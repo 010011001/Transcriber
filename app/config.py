@@ -1,0 +1,37 @@
+"""Application configuration settings."""
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+class Settings:
+    """Application settings loaded from environment variables."""
+
+    # Ollama host configuration
+    OLLAMA_HOST: str = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
+
+    # Upload configuration
+    UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))
+    OUTPUT_DIR: Path = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
+    MAX_FILE_SIZE_MB: int = int(os.getenv("MAX_FILE_SIZE_MB", "500"))
+    MAX_FILE_SIZE_BYTES: int = MAX_FILE_SIZE_MB * 1024 * 1024
+
+    # Whisper model configuration
+    WHISPER_MODEL: str = os.getenv("WHISPER_MODEL", "base")
+
+    # Logging
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
+
+    # Server configuration
+    HOST: str = os.getenv("HOST", "0.0.0.0")
+    PORT: int = int(os.getenv("PORT", "8000"))
+
+    def __init__(self):
+        """Ensure upload and output directories exist."""
+        self.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        self.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()

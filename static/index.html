@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio/Video Transcriber</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Audio/Video Transcriber</h1>
+            <p class="subtitle">Transcribe and summarize audio using local Whisper & Ollama</p>
+            <!-- GPU Monitor link hidden for privacy - access via /gpu-monitor directly -->
+        </header>
+
+        <main>
+            <!-- Tab Navigation -->
+            <div class="tabs">
+                <button class="tab-btn active" data-tab="transcribe">Transcribe</button>
+                <button class="tab-btn" data-tab="process">Process</button>
+            </div>
+
+            <!-- Tab 1: Transcribe -->
+            <div class="tab-content active" id="transcribe-tab">
+                <!-- Source Type Toggle -->
+                <div class="source-toggle">
+                    <button class="toggle-btn active" data-source="file">File Upload</button>
+                    <button class="toggle-btn" data-source="url">Video URL</button>
+                </div>
+
+                <!-- File Upload Form -->
+                <section class="card" id="file-section">
+                    <h2>Upload Audio/Video</h2>
+                    <form id="file-form" class="transcribe-form">
+                        <div class="form-group">
+                            <label for="file-input" class="file-label">
+                                <span class="file-icon">📁</span>
+                                <span class="file-text" id="file-name">Choose a file...</span>
+                                <input type="file" id="file-input" name="file" accept="video/*,audio/*" required>
+                            </label>
+                        </div>
+                        <div class="form-group">
+                            <a href="/transcriber-dashboard" target="_blank" class="btn btn-secondary">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+                            Dashboard
+                        </a></div>
+                        <div class="form-group">
+                            <input type="text" id="file-source-name" placeholder="Source name (optional, defaults to filename)">
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="file-submit">
+                            <span class="btn-text">Transcribe</span>
+                            <span class="spinner hidden"></span>
+                        </button>
+                    </form>
+                </section>
+
+                <!-- URL Form -->
+                <section class="card hidden" id="url-section">
+                    <h2>From Video URL</h2>
+                    <p class="section-description">Enter a YouTube, Vimeo, or other supported video URL</p>
+                    <form id="url-form" class="transcribe-form">
+                        <div class="form-group">
+                            <input type="url" id="video-url" placeholder="https://www.youtube.com/watch?v=..." required>
+                        </div>
+                        <div class="form-group">
+                            <input type="text" id="url-source-name" placeholder="Source name (optional, defaults to video title)">
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="url-submit">
+                            <span class="btn-text">Transcribe</span>
+                            <span class="spinner hidden"></span>
+                        </button>
+                    </form>
+                </section>
+
+                <!-- Status Section -->
+                <section class="card hidden" id="status-section">
+                    <h2>Status</h2>
+                    <div class="status-steps">
+                        <div class="step" id="step-upload">
+                            <span class="step-icon">📤</span>
+                            <span class="step-text">Uploading…</span>
+                        </div>
+                        <div class="step" id="step-transcribe">
+                            <span class="step-icon">🎤</span>
+                            <span class="step-text">Transcribing…</span>
+                        </div>
+                        <div class="step" id="step-summarise">
+                            <span class="step-icon">📝</span>
+                            <span class="step-text">Summarising…</span>
+                        </div>
+                        <div class="step" id="step-save">
+                            <span class="step-icon">💾</span>
+                            <span class="step-text">Saving…</span>
+                        </div>
+                        <div class="step" id="step-done">
+                            <span class="step-icon">✅</span>
+                            <span class="step-text">Done!</span>
+                        </div>
+                    </div>
+                    <p class="status-detail hidden" id="status-detail"></p>
+                </section>
+
+                <!-- Results Section -->
+                <section class="card hidden" id="results-section">
+                    <h2>Results</h2>
+                    <p class="output-folder hidden" id="output-folder"></p>
+
+                    <div class="results-group">
+                        <div class="results-header">
+                            <h3>Transcript</h3>
+                            <div class="result-actions">
+                                <button class="btn btn-small" id="copy-transcript" title="Copy transcript">
+                                    <span class="btn-icon">📋</span> Copy
+                                </button>
+                                <button class="btn btn-small" id="download-transcript" title="Download transcript">
+                                    <span class="btn-icon">⬇</span> Download
+                                </button>
+                            </div>
+                        </div>
+                        <textarea class="result-textarea" id="transcript-result" readonly></textarea>
+                    </div>
+
+                    <div class="results-group">
+                        <div class="results-header">
+                            <h3>Summary</h3>
+                            <div class="result-actions">
+                                <button class="btn btn-small" id="copy-summary" title="Copy summary">
+                                    <span class="btn-icon">📋</span> Copy
+                                </button>
+                                <button class="btn btn-small" id="download-summary" title="Download summary">
+                                    <span class="btn-icon">⬇</span> Download
+                                </button>
+                            </div>
+                        </div>
+                        <textarea class="result-textarea" id="summary-result" readonly></textarea>
+                    </div>
+                </section>
+
+                <!-- Error Section -->
+                <section class="card error-card hidden" id="error-section">
+                    <h2>Error</h2>
+                    <div id="error-message"></div>
+                </section>
+            </div>
+
+            <!-- Tab 2: Process -->
+            <div class="tab-content hidden" id="process-tab">
+                <section class="card">
+                    <h2>Process Transcript</h2>
+                    <p class="section-description">Paste any transcript and apply processing actions</p>
+
+                    <div class="form-group">
+                        <label for="process-transcript">Transcript</label>
+                        <textarea class="process-textarea" id="process-transcript" placeholder="Paste your transcript here..."></textarea>
+                    </div>
+
+                    <div class="action-buttons">
+                        <button class="btn btn-secondary action-btn" data-action="summarise">Summarise</button>
+                        <button class="btn btn-secondary action-btn" data-action="clean">Clean up</button>
+                        <button class="btn btn-secondary action-btn" data-action="action_items">Action items</button>
+                        <button class="btn btn-secondary action-btn" data-action="translate">Translate</button>
+                    </div>
+
+                    <div class="language-input hidden" id="language-input">
+                        <input type="text" id="target-language" placeholder="Enter target language (e.g., Spanish, French)">
+                    </div>
+
+                    <div class="process-status hidden" id="process-status">
+                        <div class="spinner-small"></div>
+                        <span>Processing...</span>
+                    </div>
+
+                    <div class="form-group hidden" id="process-result-group">
+                        <label for="process-result">Result</label>
+                        <div class="result-with-copy">
+                            <textarea class="process-textarea" id="process-result" readonly></textarea>
+                            <button class="btn btn-small copy-btn" id="copy-process-result" title="Copy result">
+                                <span class="btn-icon">📋</span> Copy
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </main>
+
+        <footer>
+            <p>Powered by <a href="https://github.com/openai/whisper" target="_blank" rel="noopener">Whisper</a> & <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a></p>
+        </footer>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay hidden" id="loading-overlay">
+        <div class="spinner-large"></div>
+        <p id="loading-text">Processing...</p>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

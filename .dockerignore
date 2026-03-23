@@ -1,0 +1,19 @@
+# Exclude large files from build context
+*.whl
+*.mp4
+*.mp3
+*.wav
+*.avi
+*.mkv
+*.mov
+*.flac
+*.ogg
+*.m4a
+uploads/*
+outputs/*
+.git
+.gitignore
+*.log
+__pycache__
+*.pyc
+.pytest_cache

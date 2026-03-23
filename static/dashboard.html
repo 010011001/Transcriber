@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Transcriber Dashboard</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #0a0a0f;
+            color: #fff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            align-items: start;
+        }
+        h1 {
+            grid-column: 1 / -1;
+            text-align: center;
+            color: #ff6b35;
+            margin-bottom: 10px;
+            font-size: 2em;
+        }
+        .left-column { display: flex; flex-direction: column; gap: 20px; }
+        .right-column { display: flex; flex-direction: column; gap: 20px; }
+        
+        .active-task-wrapper {
+            max-height: 600px;
+            overflow-y: auto;
+            padding-right: 5px;
+        }
+        .active-task-item {
+            background: #0f0f1a;
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid #2d3a5a;
+            margin-bottom: 15px;
+        }
+        .task-filename {
+            color: #fff;
+            font-weight: bold;
+            margin-bottom: 8px;
+            word-break: break-all;
+            font-size: 0.9em;
+        }
+        .task-status {
+            color: #ffaa00;
+            font-size: 0.8em;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .task-status.processing { color: #00ff88; }
+        .active-task-wrapper::-webkit-scrollbar { width: 6px; }
+        .active-task-wrapper::-webkit-scrollbar-track { background: #1a1a2e; }
+        .active-task-wrapper::-webkit-scrollbar-thumb { background: #2d3a5a; border-radius: 10px; }
+        .gpu-card {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            border-radius: 20px;
+            padding: 30px;
+            border: 1px solid #2d3a5a;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+        }
+        .gpu-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 25px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid #2d3a5a;
+        }
+        .gpu-name {
+            font-size: 1.5em;
+            color: #ff6b35;
+        }
+        .gpu-status {
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 0.9em;
+            font-weight: bold;
+        }
+        .status-active { background: #00ff88; color: #000; }
+        .status-idle { background: #666; color: #fff; }
+        .status-hot { background: #ff4444; color: #fff; }
+        .metrics {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 25px;
+        }
+        .metric {
+            background: #0f0f1a;
+            padding: 20px;
+            border-radius: 15px;
+            text-align: center;
+            border: 1px solid #2d3a5a;
+        }
+        .metric-label {
+            color: #888;
+            font-size: 0.85em;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .metric-value {
+            font-size: 2.2em;
+            font-weight: bold;
+            color: #fff;
+        }
+        .metric-unit {
+            font-size: 0.9em;
+            color: #666;
+        }
+        .temp-hot { color: #ff4444 !important; }
+        .temp-warm { color: #ffaa00 !important; }
+        .temp-cool { color: #00ff88 !important; }
+        .vram-bar {
+            background: #0f0f1a;
+            border-radius: 15px;
+            padding: 20px;
+            border: 1px solid #2d3a5a;
+        }
+        .vram-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .vram-title { color: #888; text-transform: uppercase; letter-spacing: 1px; font-size: 0.85em; }
+        .vram-values { color: #fff; font-weight: bold; }
+        .progress-bar {
+            background: #1a1a2e;
+            height: 25px;
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            border-radius: 12px;
+            transition: width 0.5s ease;
+        }
+        .vram-low { background: linear-gradient(90deg, #00ff88, #00cc6a); }
+        .vram-medium { background: linear-gradient(90deg, #ffaa00, #ff8800); }
+        .vram-high { background: linear-gradient(90deg, #ff4444, #ff0000); }
+        .gpu-usage-bar {
+            background: #0f0f1a;
+            border-radius: 15px;
+            padding: 20px;
+            border: 1px solid #2d3a5a;
+        }
+        .gpu-usage-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .gpu-usage-title { color: #888; text-transform: uppercase; letter-spacing: 1px; font-size: 0.85em; }
+        .gpu-usage-value { color: #fff; font-weight: bold; font-size: 1.2em; }
+        .gpu-usage-fill { background: linear-gradient(90deg, #ff6b35, #ff8c5a); }
+        .timestamp {
+            text-align: center;
+            color: #444;
+            margin-top: 20px;
+            font-size: 0.8em;
+        }
+        .footer {
+            grid-column: 1 / -1;
+            text-align: center;
+            margin-top: 20px;
+            color: #444;
+            font-size: 0.8em;
+        }
+        .live-indicator {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            background: #00ff88;
+            border-radius: 50%;
+            margin-right: 8px;
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+
+        .transcription-card {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            border-radius: 20px;
+            padding: 30px;
+            border: 1px solid #2d3a5a;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+        }
+        .transcription-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid #2d3a5a;
+        }
+        .transcription-title {
+            font-size: 1.3em;
+            color: #ff6b35;
+        }
+        .transcription-stats {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+        }
+        .stat-item {
+            background: #0f0f1a;
+            padding: 20px;
+            border-radius: 15px;
+            text-align: center;
+            border: 1px solid #2d3a5a;
+        }
+        .stat-label {
+            color: #888;
+            font-size: 0.85em;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .stat-value {
+            font-size: 1.8em;
+            font-weight: bold;
+            color: #00ff88;
+        }
+        .stat-unit {
+            font-size: 0.9em;
+            color: #666;
+        }
+        .no-data {
+            color: #666;
+            font-size: 1em;
+        }
+        .updating {
+            color: #ffaa00;
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Transcriber Dashboard</h1>
+        
+        <div class="left-column">
+            <!-- Active Jobs Card -->
+            <div class="transcription-card">
+                <div class="transcription-header">
+                    <span class="transcription-title">Live Activity</span>
+                    <span id="active-tasks-count" class="stat-unit" style="color: #00ff88; font-weight: bold;">0 Active</span>
+                </div>
+                <div class="active-task-wrapper" id="active-tasks-list">
+                    <div class="no-data" style="text-align: center; padding: 20px;">No ongoing transcriptions</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="right-column">
+
+
+        <!-- Transcription Stats -->
+        <div class="transcription-card">
+            <div class="transcription-header">
+                <span class="transcription-title">Last Transcription</span>
+            </div>
+            <div class="transcription-stats">
+                <div class="stat-item">
+                    <div class="stat-label">Duration</div>
+                    <div class="stat-value" id="trans-duration">
+                        <span class="no-data">No data yet</span>
+                    </div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">Tokens Used</div>
+                    <div class="stat-value" id="trans-tokens">
+                        <span class="no-data">--</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Usage Statistics -->
+        <div class="transcription-card">
+            <div class="transcription-header">
+                <span class="transcription-title">Usage Tracking</span>
+            </div>
+            <div class="transcription-stats">
+                <div class="stat-item">
+                    <div class="stat-label">Today (GST)</div>
+                    <div class="stat-value" id="daily-usage">
+                        <span class="no-data">Loading...</span>
+                    </div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">Last 7 Days</div>
+                    <div class="stat-value" id="week-usage">
+                        <span class="no-data">Loading...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="footer">
+            Real-time updates every 2 seconds | <a href="/" style="color: #ff6b35;">Back to Transcriber</a>
+        </div>
+    </div>
+
+    <script>
+        const POLL_INTERVAL = 2000;
+        let lastDuration = null;
+        let lastTokens = null;
+
+        async function fetchDashboardStats() {
+            try {
+                const response = await fetch('/dashboard-stats', { credentials: 'include' });
+                const data = await response.json();
+
+                // Active Tasks List
+                const activeWrapper = document.getElementById('active-tasks-list');
+                const activeCount = document.getElementById('active-tasks-count');
+                const activeTasks = data.active_tasks || [];
+                
+                activeCount.textContent = `${activeTasks.length} Active`;
+                
+                if (activeTasks.length > 0) {
+                    activeWrapper.innerHTML = '';
+                    activeTasks.forEach(task => {
+                        const isProcessing = task.status.toLowerCase() === 'processing' || task.status.toLowerCase() === 'transcribing';
+                        const statusClass = isProcessing ? 'task-status processing' : 'task-status';
+                        const statusText = isProcessing ? 'Transcribing ⚙️' : task.status;
+                        
+                        const el = document.createElement('div');
+                        el.className = 'active-task-item';
+                        el.innerHTML = `
+                            <div class="task-filename">${task.filename}</div>
+                            <div class="${statusClass}">${statusText}</div>
+                        `;
+                        activeWrapper.appendChild(el);
+                    });
+                } else {
+                    activeWrapper.innerHTML = '<div class="no-data" style="text-align: center; padding: 20px;">No ongoing transcriptions</div>';
+                }
+
+                // Transcription stats
+                if (data.last_transcription) {
+                    const trans = data.last_transcription;
+
+                    // Duration
+                    const durationEl = document.getElementById('trans-duration');
+                    if (trans.duration_seconds !== null && trans.duration_seconds !== undefined) {
+                        lastDuration = trans.duration_seconds;
+                        const mins = Math.floor(trans.duration_seconds / 60);
+                        const secs = Math.round(trans.duration_seconds % 60);
+                        if (mins > 0) {
+                            durationEl.innerHTML = `${mins}m ${secs}s`;
+                        } else {
+                            durationEl.innerHTML = `${secs}<span class="stat-unit">s</span>`;
+                        }
+                    } else {
+                        durationEl.innerHTML = '<span class="updating">Processing...</span>';
+                    }
+
+                    // Tokens
+                    const tokensEl = document.getElementById('trans-tokens');
+                    if (trans.tokens_used !== null && trans.tokens_used !== undefined) {
+                        lastTokens = trans.tokens_used;
+                        tokensEl.innerHTML = trans.tokens_used.toLocaleString() + '<span class="stat-unit"> tokens</span>';
+                    } else {
+                        tokensEl.innerHTML = '<span class="updating">Processing...</span>';
+                    }
+                } else {
+                    document.getElementById('trans-duration').innerHTML = '<span class="no-data">No data yet</span>';
+                    document.getElementById('trans-tokens').innerHTML = '<span class="no-data">--</span>';
+                }
+
+            } catch (e) {
+                console.error('Failed to fetch dashboard stats:', e);
+            }
+        }
+
+        async function fetchUsageStats() {
+            try {
+                const response = await fetch('/usage-stats', { credentials: 'include' });
+                const data = await response.json();
+                
+                const formatDur = (secs) => {
+                    const m = Math.floor(secs / 60);
+                    const s = Math.round(secs % 60);
+                    return m > 0 ? `${m}m ${s}s` : `${s}<span class="stat-unit">s</span>`;
+                };
+
+                const dailyEl = document.getElementById('daily-usage');
+                dailyEl.innerHTML = `${formatDur(data.daily.duration_seconds)} <span class="stat-unit">/ ${data.daily.tokens_used.toLocaleString()} tokens</span>`;
+
+                const weekEl = document.getElementById('week-usage');
+                weekEl.innerHTML = `${formatDur(data.week.duration_seconds)} <span class="stat-unit">/ ${data.week.tokens_used.toLocaleString()} tokens</span>`;
+            } catch (e) {
+                console.error('Failed to fetch usage stats:', e);
+            }
+        }
+
+        // Initial fetch
+        fetchDashboardStats();
+        fetchUsageStats();
+
+        // Set up polling
+        setInterval(fetchDashboardStats, POLL_INTERVAL);
+        setInterval(fetchUsageStats, POLL_INTERVAL);
+    </script>
+</body>
+</html>

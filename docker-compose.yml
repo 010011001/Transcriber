@@ -1,0 +1,35 @@
+services:
+  transcriber:
+    build: .
+    container_name: transcriber
+    network_mode: host
+    environment:
+      - OLLAMA_HOST=http://127.0.0.1:11434
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - HOST=0.0.0.0
+      - PORT=8002
+      # AMD GPU settings for PyTorch ROCm 7.2 - Navi 24 (RX 6400)
+      - ROCM_PATH=/opt/rocm-7.2.0
+      - HSA_OVERRIDE_GFX_VERSION=10.3.0
+    volumes:
+      - ./uploads:/app/uploads
+      - ./outputs:/app/outputs
+      - ./static:/app/static:ro
+      - ./transcription_logs.txt:/app/transcription_logs.txt
+      # Pass AMD GPU devices for ROCm
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - 44
+      - 992
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
