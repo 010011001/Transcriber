@@ -1,28 +1,51 @@
 """Status routes for checking task progress."""
 import logging
-from typing import Dict
+from typing import Optional
+import redis
 from fastapi import APIRouter, HTTPException
 
+from app.config import settings
 from app.models import TaskStatusResponse, TaskStatus, ErrorResponse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/status", tags=["status"])
 
-# Reference to tasks dict (imported from transcribe module)
-# This is a workaround for sharing state between route modules
-_tasks_ref: Dict = {}
 
+def get_task_from_redis(task_id: str) -> Optional[dict]:
+    """Get task data from Redis.
 
-def set_tasks_dict(tasks: Dict) -> None:
-    """Set the tasks dictionary reference."""
-    global _tasks_ref
-    _tasks_ref = tasks
+    Args:
+        task_id: Unique identifier for the transcription task.
 
+    Returns:
+        Task dictionary if found, None otherwise.
+    """
+    redis_client = redis.from_url(settings.REDIS_URL)
+    task_key = f"task:{task_id}"
 
-def get_tasks_dict() -> Dict:
-    """Get the tasks dictionary reference."""
-    return _tasks_ref
+    task_data = redis_client.hgetall(task_key)
+    if not task_data:
+        return None
+
+    # Convert bytes to strings and handle empty values
+    result = {}
+    for key, value in task_data.items():
+        key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+        value_str = value.decode('utf-8') if isinstance(value, bytes) else value
+        # Convert empty strings to None for optional fields
+        if value_str == "" or value_str == "None":
+            result[key_str] = None
+        elif key_str in ("groq_tokens", "ollama_tokens"):
+            result[key_str] = int(value_str) if value_str else 0
+        elif key_str in ("duration_seconds", "whisper_time_seconds", "ollama_time_seconds"):
+            result[key_str] = float(value_str) if value_str else None
+        elif key_str in ("created_at", "completed_at"):
+            result[key_str] = float(value_str) if value_str else None
+        else:
+            result[key_str] = value_str
+
+    return result
 
 
 @router.get(
@@ -44,28 +67,35 @@ async def get_task_status(task_id: str):
     Raises:
         HTTPException: If task is not found.
     """
-    tasks = get_tasks_dict()
+    task = get_task_from_redis(task_id)
 
-    if task_id not in tasks:
+    if task is None:
         raise HTTPException(
             status_code=404,
             detail=f"Task not found: {task_id}"
         )
 
-    task = tasks[task_id]
+    # Parse status enum
+    status_str = task.get("status", TaskStatus.PENDING.value)
+    try:
+        status = TaskStatus(status_str)
+    except ValueError:
+        status = TaskStatus.PENDING
 
     return TaskStatusResponse(
         task_id=task_id,
-        status=task.get("status", TaskStatus.PENDING),
+        status=status,
         step=task.get("step"),
         transcript=task.get("transcript"),
         summary=task.get("summary"),
         output_folder=task.get("output_folder"),
         error=task.get("error"),
+        source_name=task.get("source_name"),
         created_at=task.get("created_at"),
         completed_at=task.get("completed_at"),
         duration_seconds=task.get("duration_seconds"),
-        tokens_used=task.get("tokens_used"),
         whisper_time_seconds=task.get("whisper_time_seconds"),
         ollama_time_seconds=task.get("ollama_time_seconds"),
+        groq_tokens=task.get("groq_tokens"),
+        ollama_tokens=task.get("ollama_tokens"),
     )

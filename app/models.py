@@ -47,7 +47,8 @@ class TranscriptionResponse(BaseModel):
     output_folder: Optional[str] = Field(None, description="Folder path where outputs are saved")
     error: Optional[str] = Field(None, description="Error message if failed")
     duration_seconds: Optional[float] = Field(None, description="Total processing time in seconds")
-    tokens_used: Optional[int] = Field(None, description="Total tokens used for summary generation")
+    groq_tokens: Optional[int] = Field(None, description="Tokens representing the Groq transcript length")
+    ollama_tokens: Optional[int] = Field(None, description="Tokens used for Ollama summary generation")
 
 
 class ProcessRequest(BaseModel):
@@ -79,12 +80,14 @@ class TaskStatusResponse(BaseModel):
     summary: Optional[str] = Field(None, description="Summary if completed")
     output_folder: Optional[str] = Field(None, description="Output folder path if completed")
     error: Optional[str] = Field(None, description="Error message if failed")
+    source_name: Optional[str] = Field(None, description="Source name for output folder")
     created_at: Optional[float] = Field(None, description="Task creation timestamp")
     completed_at: Optional[float] = Field(None, description="Task completion timestamp")
     duration_seconds: Optional[float] = Field(None, description="Total processing time in seconds")
     whisper_time_seconds: Optional[float] = Field(None, description="Whisper transcription time")
     ollama_time_seconds: Optional[float] = Field(None, description="Ollama processing time")
-    tokens_used: Optional[int] = Field(None, description="Total tokens used by Ollama")
+    groq_tokens: Optional[int] = Field(None, description="Tokens representing the Groq transcript length")
+    ollama_tokens: Optional[int] = Field(None, description="Tokens used by Ollama")
 
 
 class ErrorResponse(BaseModel):

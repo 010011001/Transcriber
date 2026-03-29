@@ -216,3 +216,39 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 - `app/services/ollama_processor.py` - All LLM operations
 - `app/services/output_manager.py` - Organized file output
 - `app/routes/transcribe.py` - Main transcription flow
+
+## Docker Architecture (Updated March 2026)
+
+Split architecture for reliability - Docker engine stays on fast internal SSD, project data on external HDD.
+
+| Component | Location |
+|-----------|----------|
+| Docker Engine | `/var/lib/docker` (internal SSD) |
+| Redis data | `/mnt/external/docker-data/redis` |
+| n8n data | `/mnt/external/docker-data/n8n-data` |
+| Supabase DB | `/mnt/external/docker-data/supabase-db` |
+| Supabase storage | `/mnt/external/docker-data/supabase-storage` |
+| Transcriber outputs | `/mnt/external/Projects/Transcriber/outputs` |
+| Transcriber uploads | `/mnt/external/Projects/Transcriber/uploads` |
+| Redis backups | `/mnt/external/docker-data/backups` |
+
+**Why split?** Internal SSD for Docker engine gives fast image pulls and builds. External HDD stores large persistent data (redis, n8n, supabase, outputs) protecting against data loss if internal drive fails.
+
+## Docker Architecture (Updated March 2026)
+
+| Component | Location |
+|-----------|----------|
+| Docker Engine | `/var/lib/docker` (internal NVMe drive) |
+| Redis data | `/mnt/external/docker-data/redis` |
+| n8n data | `/mnt/external/docker-data/n8n-data` |
+| Supabase DB | `/mnt/external/docker-data/supabase-db` |
+| Supabase storage | `/mnt/external/docker-data/supabase-storage` |
+| Transcriber outputs | `/mnt/external/Projects/Transcriber/outputs` |
+| Transcriber uploads | `/mnt/external/Projects/Transcriber/uploads` |
+| Redis backups | `/mnt/external/docker-data/backups` |
+
+### Why Split Architecture?
+- **Internal (/var/lib/docker)**: Fast NVMe SSD for Docker engine (images, layers, build cache)
+- **External (/mnt/external)**: HDD for persistent data (volumes, outputs, uploads)
+- Protects against Docker corruption on external drive
+- Preserves data even if Docker images need rebuilding

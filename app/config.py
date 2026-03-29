@@ -9,6 +9,16 @@ load_dotenv()
 class Settings:
     """Application settings loaded from environment variables."""
 
+    # Redis configuration for Celery
+    REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
+    REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
+    REDIS_DB: int = int(os.getenv("REDIS_DB", "0"))
+    REDIS_URL: str = os.getenv("REDIS_URL", f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}")
+
+    # Celery configuration
+    CELERY_BROKER_URL: str = os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0")
+    CELERY_RESULT_BACKEND: str = os.getenv("CELERY_RESULT_BACKEND", "redis://127.0.0.1:6379/0")
+
     # Ollama host configuration
     OLLAMA_HOST: str = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
 
@@ -18,8 +28,11 @@ class Settings:
     MAX_FILE_SIZE_MB: int = int(os.getenv("MAX_FILE_SIZE_MB", "500"))
     MAX_FILE_SIZE_BYTES: int = MAX_FILE_SIZE_MB * 1024 * 1024
 
-    # Whisper model configuration
+    # Whisper model configuration (legacy local whisper fallback)
     WHISPER_MODEL: str = os.getenv("WHISPER_MODEL", "base")
+
+    # Groq API key for cloud Whisper transcription
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
 
     # Logging
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")

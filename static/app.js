@@ -1,227 +1,229 @@
 /**
- * Audio/Video Transcriber Frontend Application
- * Handles transcription and processing with 2-tab interface
+ * EtherScript Transcription - Frontend Application
+ * Handles transcription, processing, and dashboard with screen switching
  */
 
 const API_BASE = window.location.origin;
-const POLL_INTERVAL = 1500;
+const POLL_INTERVAL = 2000;
+const DASHBOARD_REFRESH_INTERVAL = 5000;
 
-// DOM Elements
-const elements = {
-    // Tabs
-    tabBtns: document.querySelectorAll('.tab-btn'),
-    tabContents: document.querySelectorAll('.tab-content'),
-
-    // Source toggle
-    toggleBtns: document.querySelectorAll('.toggle-btn'),
-    fileSection: document.getElementById('file-section'),
-    urlSection: document.getElementById('url-section'),
-
-    // File form
-    fileForm: document.getElementById('file-form'),
-    fileInput: document.getElementById('file-input'),
-    fileName: document.getElementById('file-name'),
-    fileSourceName: document.getElementById('file-source-name'),
-    fileSubmit: document.getElementById('file-submit'),
-
-    // URL form
-    urlForm: document.getElementById('url-form'),
-    videoUrl: document.getElementById('video-url'),
-    urlSourceName: document.getElementById('url-source-name'),
-    urlSubmit: document.getElementById('url-submit'),
-
-    // Status
-    statusSection: document.getElementById('status-section'),
-    statusDetail: document.getElementById('status-detail'),
-    steps: {
-        upload: document.getElementById('step-upload'),
-        transcribe: document.getElementById('step-transcribe'),
-        summarise: document.getElementById('step-summarise'),
-        save: document.getElementById('step-save'),
-        done: document.getElementById('step-done'),
-    },
-
-    // Results
-    resultsSection: document.getElementById('results-section'),
-    outputFolder: document.getElementById('output-folder'),
-    transcriptResult: document.getElementById('transcript-result'),
-    summaryResult: document.getElementById('summary-result'),
-    copyTranscript: document.getElementById('copy-transcript'),
-    copySummary: document.getElementById('copy-summary'),
-    downloadTranscript: document.getElementById('download-transcript'),
-    downloadSummary: document.getElementById('download-summary'),
-
-    // Error
-    errorSection: document.getElementById('error-section'),
-    errorMessage: document.getElementById('error-message'),
-
-    // Process tab
-    processTranscript: document.getElementById('process-transcript'),
-    actionBtns: document.querySelectorAll('.action-btn'),
-    languageInput: document.getElementById('language-input'),
-    targetLanguage: document.getElementById('target-language'),
-    processStatus: document.getElementById('process-status'),
-    processResultGroup: document.getElementById('process-result-group'),
-    processResult: document.getElementById('process-result'),
-    copyProcessResult: document.getElementById('copy-process-result'),
-
-    // Loading overlay
-    loadingOverlay: document.getElementById('loading-overlay'),
-    loadingText: document.getElementById('loading-text'),
-};
-
+// ========================================
 // State
+// ========================================
 let currentTaskId = null;
 let pollTimer = null;
+let dashboardTimer = null;
 let currentSourceName = '';
-let activeSubmitButton = null; // Track which button is active
+let currentSourceUrl = '';
+let activeSubmitButton = null;
+let currentScreen = 'workspace';
 
-/**
- * Tab switching
- */
+// ========================================
+// Screen Switching
+// ========================================
+function switchScreen(screenName) {
+    // Hide all screens
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+
+    // Show target screen
+    const screen = document.getElementById(`screen-${screenName}`);
+    if (screen) {
+        screen.classList.add('active');
+        currentScreen = screenName;
+    }
+
+    // Update nav active states
+    document.querySelectorAll('.nav-item').forEach(item => {
+        if (item.dataset.screen === screenName) {
+            item.classList.add('active');
+        } else {
+            item.classList.remove('active');
+        }
+    });
+
+    // Start/stop dashboard refresh
+    if (screenName === 'dashboard') {
+        loadDashboardData();
+        startDashboardRefresh();
+    } else {
+        stopDashboardRefresh();
+    }
+}
+
+function startDashboardRefresh() {
+    stopDashboardRefresh();
+    dashboardTimer = setInterval(loadDashboardData, DASHBOARD_REFRESH_INTERVAL);
+}
+
+function stopDashboardRefresh() {
+    if (dashboardTimer) {
+        clearInterval(dashboardTimer);
+        dashboardTimer = null;
+    }
+}
+
+// ========================================
+// Tab Switching
+// ========================================
 function switchTab(tabName) {
-    elements.tabBtns.forEach(btn => {
+    document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
-    elements.tabContents.forEach(content => {
+    document.querySelectorAll('.tab-content').forEach(content => {
         content.classList.toggle('active', content.id === `${tabName}-tab`);
     });
 }
 
-/**
- * Source type switching
- */
+// ========================================
+// Source Type Switching
+// ========================================
 function switchSource(source) {
-    elements.toggleBtns.forEach(btn => {
+    document.querySelectorAll('.toggle-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.source === source);
     });
-    elements.fileSection.classList.toggle('hidden', source !== 'file');
-    elements.urlSection.classList.toggle('hidden', source !== 'url');
+    document.getElementById('file-section')?.classList.toggle('hidden', source !== 'file');
+    document.getElementById('url-section')?.classList.toggle('hidden', source !== 'url');
 }
 
-/**
- * Show/hide loading overlay
- */
-function setLoading(isLoading, text = 'Processing...') {
-    if (isLoading) {
-        elements.loadingOverlay.classList.remove('hidden');
-        elements.loadingText.textContent = text;
-    } else {
-        elements.loadingOverlay.classList.add('hidden');
+// ========================================
+// UI State Functions
+// ========================================
+function hideAllSections() {
+    ['status-section', 'results-section', 'error-section'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    });
+    const prog = document.getElementById('progress-fill');
+    if (prog) prog.style.width = '0%';
+}
+
+function resetStatusSteps() {
+    ['upload', 'transcribe', 'summarise', 'save', 'done'].forEach(step => {
+        const el = document.getElementById(`step-${step}`);
+        if (el) el.classList.remove('active', 'completed');
+    });
+}
+
+function setStatusStep(stepName) {
+    resetStatusSteps();
+    const step = document.getElementById(`step-${stepName}`);
+    if (step) step.classList.add('active');
+
+    // Update worker chips
+    const chipMap = { 'upload': 'chip-upload', 'transcribe': 'chip-whisper', 'summarise': 'chip-ollama', 'save': 'chip-save' };
+    Object.keys(chipMap).forEach(key => {
+        const chip = document.getElementById(chipMap[key]);
+        if (chip) {
+            chip.classList.remove('active', 'completed');
+            if (key === stepName) chip.classList.add('active');
+        }
+    });
+
+    // Animate progress bar
+    const progressMap = { 'upload': '15%', 'transcribe': '45%', 'summarise': '85%', 'save': '95%', 'done': '100%' };
+    const fill = document.getElementById('progress-fill');
+    if (fill && progressMap[stepName]) fill.style.width = progressMap[stepName];
+    const modernFill = document.getElementById('processing-progress-bar');
+    if (modernFill && progressMap[stepName]) modernFill.style.width = progressMap[stepName];
+    const modernText = document.getElementById('processing-percent');
+    if (modernText && progressMap[stepName]) modernText.textContent = progressMap[stepName];
+}
+
+function completeStatusStep(stepName) {
+    const step = document.getElementById(`step-${stepName}`);
+    if (step) {
+        step.classList.remove('active');
+        step.classList.add('completed');
+    }
+    const chipMap = { 'upload': 'chip-upload', 'transcribe': 'chip-whisper', 'summarise': 'chip-ollama', 'save': 'chip-save' };
+    const chip = document.getElementById(chipMap[stepName]);
+    if (chip) {
+        chip.classList.remove('active');
+        chip.classList.add('completed');
     }
 }
 
-/**
- * Set button loading state
- */
 function setButtonLoading(button, isLoading) {
     if (!button) return;
-
     const btnText = button.querySelector('.btn-text');
     const spinner = button.querySelector('.spinner');
-
     if (isLoading) {
         button.disabled = true;
-        button.classList.add('loading');
         if (btnText) btnText.classList.add('hidden');
         if (spinner) spinner.classList.remove('hidden');
     } else {
         button.disabled = false;
-        button.classList.remove('loading');
         if (btnText) btnText.classList.remove('hidden');
         if (spinner) spinner.classList.add('hidden');
     }
 }
 
-/**
- * Reset ALL button loading states
- */
 function resetAllButtonStates() {
-    setButtonLoading(elements.fileSubmit, false);
-    setButtonLoading(elements.urlSubmit, false);
+    setButtonLoading(document.getElementById('file-submit'), false);
+    setButtonLoading(document.getElementById('url-submit'), false);
     activeSubmitButton = null;
 }
 
-/**
- * Reset status steps
- */
-function resetStatusSteps() {
-    Object.values(elements.steps).forEach(step => {
-        step.classList.remove('active', 'completed');
-    });
-}
-
-/**
- * Set active status step
- */
-function setStatusStep(stepName) {
-    resetStatusSteps();
-    const step = elements.steps[stepName];
-    if (step) {
-        step.classList.add('active');
-    }
-}
-
-/**
- * Complete a status step
- */
-function completeStatusStep(stepName) {
-    const step = elements.steps[stepName];
-    if (step) {
-        step.classList.remove('active');
-        step.classList.add('completed');
-    }
-}
-
-/**
- * Hide all result sections
- */
-function hideAllSections() {
-    elements.statusSection.classList.add('hidden');
-    elements.resultsSection.classList.add('hidden');
-    elements.errorSection.classList.add('hidden');
-}
-
-/**
- * Show error message
- */
 function showError(message) {
     hideAllSections();
     resetAllButtonStates();
-    setLoading(false);
-    elements.errorSection.classList.remove('hidden');
-    elements.errorMessage.textContent = message;
-}
-
-/**
- * Show transcript result
- */
-function showResults(transcript, summary, outputFolder, sourceName) {
-    hideAllSections();
-    resetAllButtonStates();
-    setLoading(false);
-    elements.resultsSection.classList.remove('hidden');
-    elements.transcriptResult.textContent = transcript;
-    elements.summaryResult.textContent = summary;
-
-    currentSourceName = sourceName || 'transcription';
-
-    if (outputFolder) {
-        elements.outputFolder.classList.remove('hidden');
-        elements.outputFolder.textContent = `Saved to outputs/${outputFolder.split('/').pop()}/`;
+    stopPolling();
+    const errSec = document.getElementById('error-section');
+    if (errSec) {
+        errSec.classList.remove('hidden');
+        document.getElementById('error-message').textContent = message;
     } else {
-        elements.outputFolder.classList.add('hidden');
+        alert("Error: " + message);
+        switchScreen('workspace');
     }
 }
 
-/**
- * Copy text to clipboard
- */
+function cleanTranscript(text) {
+    if (!text) return '';
+    // Remove speaker labels like "Speaker 1", "Speaker 2"
+    text = text.replace(/^Speaker\s+\d+\s*$/gm, '');
+    // Remove timestamps like "00:00:00" or "00:01:30"
+    text = text.replace(/^\d{2}:\d{2}(:\d{2})?\s*$/gm, '');
+    // Remove lines with just dashes or empty lines
+    text = text.replace(/^[-\s]*$/gm, '');
+    // Collapse multiple blank lines into single line break
+    text = text.replace(/\n{3,}/g, '\n\n');
+    // Convert to paragraphs
+    const paragraphs = text.split(/\n\n+/).filter(p => p.trim());
+    return paragraphs.map(p => '<p>' + p.trim().replace(/\n/g, ' ') + '</p>').join('');
+}
+
+function formatTranscript(text) {
+    if (!text) return '';
+    // Use clean transcript format without speaker labels
+    return cleanTranscript(text);
+}
+
+function showResults(transcript, summary, outputFolder, sourceName) {
+    hideAllSections();
+    resetAllButtonStates();
+    const container = document.getElementById('transcript-container');
+    if (container) container.innerHTML = formatTranscript(transcript);
+    const sumRes = document.getElementById('summary-result');
+    if (sumRes) sumRes.innerHTML = window.marked ? marked.parse(summary || '') : (summary || '');
+    const editorTitle = document.getElementById('editor-title');
+    if (editorTitle) editorTitle.textContent = sourceName || 'Transcription Recording';
+    currentSourceName = sourceName || 'transcription';
+
+    if (outputFolder) {
+        const folderEl = document.getElementById('output-folder');
+        if (folderEl) folderEl.textContent = `Saved to outputs/${outputFolder.split('/').pop()}/`;
+    }
+}
+
+// ========================================
+// Copy & Download
+// ========================================
 async function copyToClipboard(text, button) {
     try {
         await navigator.clipboard.writeText(text);
         const originalHTML = button.innerHTML;
-        button.innerHTML = '<span class="btn-icon">✓</span> Copied';
+        button.innerHTML = '<span class="material-symbols-outlined">check</span>';
         button.disabled = true;
         setTimeout(() => {
             button.innerHTML = originalHTML;
@@ -232,9 +234,6 @@ async function copyToClipboard(text, button) {
     }
 }
 
-/**
- * Download text as file
- */
 function downloadText(text, filename) {
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
@@ -247,46 +246,65 @@ function downloadText(text, filename) {
     URL.revokeObjectURL(url);
 }
 
-/**
- * Poll for task status
- */
+// ========================================
+// Polling
+// ========================================
 async function pollStatus(taskId) {
     try {
         const response = await fetch(`${API_BASE}/status/${taskId}`);
-
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
-        console.log('Poll status:', data.status);
+
+        // Update processing screen if visible
+        updateProcessingScreen(data);
 
         if (data.status === 'completed') {
-            console.log('Task completed, resetting states...');
             currentTaskId = null;
             stopPolling();
             completeStatusStep('save');
             setStatusStep('done');
-            showResults(data.transcript, data.summary, data.output_folder, currentSourceName);
+            // Switch to editor screen first, then populate results
+            switchScreen('editor');
+            setTimeout(() => {
+                showResults(data.transcript, data.summary, data.output_folder,
+                    data.source_name || currentSourceName);
+                // Populate source URL AFTER screen switch ensures DOM is ready
+                function populateSource() {
+                    console.log('currentSourceUrl:', currentSourceUrl);
+                    const sourceEl = document.getElementById('stat-source');
+                    if (sourceEl) {
+                        const url = currentSourceUrl || '--';
+                        sourceEl.textContent = url;
+                        sourceEl.href = url.startsWith('http') ? url : '#';
+                    }
+                    const groqEl = document.getElementById('stat-groq');
+                    if (groqEl) groqEl.textContent = data.groq_tokens || '--';
+                    const ollamaEl = document.getElementById('stat-ollama');
+                    if (ollamaEl) ollamaEl.textContent = data.ollama_tokens || '--';
+                }
+                setTimeout(populateSource, 600);
+                setTimeout(populateSource, 1200);
+            }, 300);
         } else if (data.status === 'failed') {
-            console.log('Task failed');
             currentTaskId = null;
             stopPolling();
             showError(data.error || 'Transcription failed');
+            switchScreen('workspace');
         } else if (data.status === 'processing') {
-            if (data.step === 'summarising') {
+            if (data.step === 'transcribing') {
+                completeStatusStep('upload');
+                setStatusStep('transcribe');
+                updateStatusSubtitle('Transcribing...');
+            } else if (data.step === 'summarising') {
                 completeStatusStep('transcribe');
                 setStatusStep('summarise');
-                setLoading(true, 'Summarising...');
+                updateStatusSubtitle('Summarising...');
             } else if (data.step === 'saving') {
                 completeStatusStep('summarise');
                 setStatusStep('save');
-                setLoading(true, 'Saving...');
+                updateStatusSubtitle('Saving...');
             }
-        } else if (data.status === 'pending') {
-            // Task is pending, continue polling
         }
-
     } catch (error) {
         console.error('Poll error:', error);
         stopPolling();
@@ -294,46 +312,85 @@ async function pollStatus(taskId) {
     }
 }
 
-/**
- * Start polling for task status
- */
+function updateStatusSubtitle(text) {
+    const subtitle = document.getElementById('status-subtitle');
+    if (subtitle) subtitle.textContent = text;
+}
+
+function updateProcessingScreen(data) {
+    // Update progress
+    const percentEl = document.getElementById('processing-percent');
+    const progressBar = document.getElementById('processing-progress-bar');
+    if (percentEl && data.progress !== undefined) {
+        percentEl.textContent = `${Math.round(data.progress)}%`;
+        progressBar.style.width = `${data.progress}%`;
+    }
+
+    // Update speed
+    const speedEl = document.getElementById('processing-speed');
+    if (speedEl && data.speed) {
+        speedEl.textContent = `${data.speed}x`;
+    }
+
+    // Update ETA
+    const etaEl = document.getElementById('stat-eta');
+    if (etaEl && data.eta) {
+        etaEl.innerHTML = `${data.eta} <span>min</span>`;
+    }
+
+    // Update live transcript
+    if (data.transcript) {
+        const liveText = document.getElementById('live-ai-text');
+        if (liveText) {
+            // Show last 100 chars as live preview
+            const preview = data.transcript.slice(-150) + '...';
+            liveText.textContent = preview;
+        }
+    }
+}
+
 function startPolling(taskId) {
     currentTaskId = taskId;
     stopPolling();
-    console.log('Starting polling for task:', taskId);
     pollTimer = setInterval(() => pollStatus(taskId), POLL_INTERVAL);
 }
 
-/**
- * Stop polling
- */
 function stopPolling() {
     if (pollTimer) {
-        console.log('Stopping polling');
         clearInterval(pollTimer);
         pollTimer = null;
     }
 }
 
-/**
- * Submit file for transcription
- */
+// ========================================
+// Upload Handlers
+// ========================================
 async function submitFile(file, sourceName) {
     try {
-        setLoading(true, 'Uploading...');
-        setButtonLoading(elements.fileSubmit, true);
-        activeSubmitButton = elements.fileSubmit;
+        hideAllSections();
+        resetStatusSteps();
+        const statSec = document.getElementById('status-section');
+        if (statSec) statSec.classList.remove('hidden');
+        updateStatusSubtitle('Uploading...');
+        const progFill = document.getElementById('progress-fill');
+        if (progFill) progFill.style.width = '15%';
+        setButtonLoading(document.getElementById('file-submit'), true);
+        activeSubmitButton = document.getElementById('file-submit');
         setStatusStep('upload');
 
         const formData = new FormData();
         formData.append('file', file);
-        if (sourceName) {
-            formData.append('source_name', sourceName);
-        }
+        if (sourceName) formData.append('source_name', sourceName);
+
+        // Update processing screen filename
+        document.getElementById('processing-filename').textContent = file.name;
+
+        // Switch to processing screen
+        switchScreen('processing');
 
         const response = await fetch(`${API_BASE}/transcribe/file`, {
             method: 'POST',
-            body: formData,
+            body: formData
         });
 
         if (!response.ok) {
@@ -342,38 +399,44 @@ async function submitFile(file, sourceName) {
         }
 
         const data = await response.json();
-        console.log('File upload response:', data);
         currentSourceName = sourceName || file.name.replace(/\.[^/.]+$/, '');
+        const fileInput = document.getElementById('file-input');
+        currentSourceUrl = fileInput && fileInput.files[0] ? fileInput.files[0].name : '';
 
         completeStatusStep('upload');
         setStatusStep('transcribe');
-        setLoading(true, 'Transcribing...');
+        updateStatusSubtitle('Transcribing...');
 
-        // Start polling
         startPolling(data.task_id);
-
     } catch (error) {
         console.error('Submit file error:', error);
-        setLoading(false);
-        resetAllButtonStates();
         showError(`Failed to upload file: ${error.message}`);
     }
 }
 
-/**
- * Submit URL for transcription
- */
 async function submitUrl(url, sourceName) {
     try {
-        setLoading(true, 'Starting transcription...');
-        setButtonLoading(elements.urlSubmit, true);
-        activeSubmitButton = elements.urlSubmit;
+        hideAllSections();
+        resetStatusSteps();
+        const statSec = document.getElementById('status-section');
+        if (statSec) statSec.classList.remove('hidden');
+        updateStatusSubtitle('Starting transcription...');
+        const progFill = document.getElementById('progress-fill');
+        if (progFill) progFill.style.width = '15%';
+        setButtonLoading(document.getElementById('url-submit'), true);
+        activeSubmitButton = document.getElementById('url-submit');
         setStatusStep('upload');
+
+        // Update processing screen filename
+        document.getElementById('processing-filename').textContent = url.length > 50 ? url.slice(0, 50) + '...' : url;
+
+        // Switch to processing screen
+        switchScreen('processing');
 
         const response = await fetch(`${API_BASE}/transcribe/url`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ video_url: url, source_name: sourceName || undefined }),
+            body: JSON.stringify({ video_url: url, source_name: sourceName || undefined })
         });
 
         if (!response.ok) {
@@ -382,41 +445,35 @@ async function submitUrl(url, sourceName) {
         }
 
         const data = await response.json();
-        console.log('URL upload response:', data);
         currentSourceName = sourceName || '';
+        currentSourceUrl = url;
 
         completeStatusStep('upload');
         setStatusStep('transcribe');
-        setLoading(true, 'Downloading & transcribing...');
+        updateStatusSubtitle('Downloading & transcribing...');
 
-        // Start polling
         startPolling(data.task_id);
-
     } catch (error) {
         console.error('Submit URL error:', error);
-        setLoading(false);
-        resetAllButtonStates();
         showError(`Failed to start transcription: ${error.message}`);
     }
 }
 
-/**
- * Process transcript with action
- */
+// ========================================
+// Process Handler
+// ========================================
 async function processTranscript(transcript, action, language = null) {
     try {
-        elements.processStatus.classList.remove('hidden');
-        elements.processResultGroup.classList.add('hidden');
+        document.getElementById('process-status')?.classList.remove('hidden');
+        document.getElementById('process-result-group')?.classList.add('hidden');
 
         const body = { transcript, action };
-        if (language) {
-            body.language = language;
-        }
+        if (language) body.language = language;
 
         const response = await fetch(`${API_BASE}/transcribe/process`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
+            body: JSON.stringify(body)
         });
 
         if (!response.ok) {
@@ -426,153 +483,250 @@ async function processTranscript(transcript, action, language = null) {
 
         const data = await response.json();
 
-        elements.processStatus.classList.add('hidden');
-        elements.processResultGroup.classList.remove('hidden');
-        elements.processResult.value = data.result;
-
+        document.getElementById('process-status')?.classList.add('hidden');
+        document.getElementById('process-result-group')?.classList.remove('hidden');
+        const processResultEl = document.getElementById('process-result');
+        if (processResultEl) processResultEl.value = data.result;
     } catch (error) {
-        elements.processStatus.classList.add('hidden');
+        document.getElementById('process-status')?.classList.add('hidden');
         showError(`Failed to process transcript: ${error.message}`);
     }
 }
 
+// ========================================
+// Dashboard
+// ========================================
+async function loadDashboardData() {
+    try {
+        // Load stats
+        const statsResponse = await fetch(`${API_BASE}/api/dashboard-stats`);
+        if (statsResponse.ok) {
+            const stats = await statsResponse.json();
+            updateDashboardStats(stats);
+        }
+    } catch (error) {
+        console.error('Dashboard load error:', error);
+    }
+}
+
+function updateDashboardStats(stats) {
+    if (stats.pending !== undefined) {
+        const el = document.getElementById('stat-pending');
+        if (el) el.textContent = stats.pending;
+    }
+    if (stats.processing !== undefined || stats.active !== undefined) {
+        const el = document.getElementById('stat-processing');
+        if (el) el.textContent = stats.processing || stats.active || 0;
+    }
+    if (stats.completed !== undefined || stats.done !== undefined) {
+        const el = document.getElementById('stat-completed');
+        if (el) el.textContent = stats.completed || stats.done || 0;
+    }
+    if (stats.failed !== undefined || stats.error !== undefined) {
+        const el = document.getElementById('stat-failed');
+        if (el) el.textContent = stats.failed || stats.error || 0;
+    }
+}
+
+// ========================================
 // Event Listeners
+// ========================================
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('App initialized');
+    console.log('EtherScript app initialized');
+
+    // Screen navigation
+    document.querySelectorAll('[data-screen]').forEach(item => {
+        item.addEventListener('click', (e) => {
+            e.preventDefault();
+            const screen = e.currentTarget.dataset.screen;
+            if (screen) switchScreen(screen);
+        });
+    });
 
     // Tab switching
-    elements.tabBtns.forEach(btn => {
+    document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
     // Source toggle
-    elements.toggleBtns.forEach(btn => {
+    document.querySelectorAll('.toggle-btn').forEach(btn => {
         btn.addEventListener('click', () => switchSource(btn.dataset.source));
     });
 
     // File input change
-    elements.fileInput.addEventListener('change', () => {
-        const file = elements.fileInput.files[0];
-        if (file) {
-            let sizeText;
-            if (file.size < 1024 * 1024) {
-                sizeText = `${(file.size / 1024).toFixed(1)} KB`;
-            } else {
-                sizeText = `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+    const fileInput = document.getElementById('file-input');
+    const fileName = document.getElementById('file-name');
+    const fileSourceName = document.getElementById('file-source-name');
+
+    if (fileInput) {
+        fileInput.addEventListener('change', () => {
+            const file = fileInput.files[0];
+            if (file && fileName) {
+                let sizeText;
+                if (file.size < 1024 * 1024) {
+                    sizeText = `${(file.size / 1024).toFixed(1)} KB`;
+                } else {
+                    sizeText = `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+                }
+                fileName.textContent = `${file.name} (${sizeText})`;
+                fileName.classList.add('has-file');
+                if (fileSourceName && !fileSourceName.value) {
+                    fileSourceName.placeholder = file.name.replace(/\.[^/.]+$/, '');
+                }
             }
-            elements.fileName.textContent = `${file.name} (${sizeText})`;
-            elements.fileName.classList.add('has-file');
-            // Auto-fill source name from filename
-            if (!elements.fileSourceName.value) {
-                elements.fileSourceName.placeholder = file.name.replace(/\.[^/.]+$/, '');
-            }
-        }
-    });
+        });
+    }
 
     // File form submit
-    elements.fileForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const file = elements.fileInput.files[0];
-        if (!file) {
-            showError('Please select a file');
-            return;
-        }
-        const sourceName = elements.fileSourceName.value.trim() || null;
-        submitFile(file, sourceName);
-    });
+    const fileForm = document.getElementById('file-form');
+    if (fileForm) {
+        fileForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const file = fileInput?.files[0];
+            if (!file) {
+                showError('Please select a file');
+                return;
+            }
+            const sourceName = fileSourceName?.value.trim() || null;
+            submitFile(file, sourceName);
+        });
+    }
 
     // URL form submit
-    elements.urlForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const url = elements.videoUrl.value.trim();
-        if (!url) {
-            showError('Please enter a video URL');
-            return;
-        }
-        const sourceName = elements.urlSourceName.value.trim() || null;
-        submitUrl(url, sourceName);
-    });
+    const urlForm = document.getElementById('url-form');
+    const videoUrl = document.getElementById('video-url');
+    const urlSourceName = document.getElementById('url-source-name');
+
+    if (urlForm) {
+        urlForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const url = videoUrl?.value.trim();
+            if (!url) {
+                showError('Please enter a video URL');
+                return;
+            }
+            const sourceName = urlSourceName?.value.trim() || null;
+            submitUrl(url, sourceName);
+        });
+    }
 
     // Copy buttons
-    elements.copyTranscript.addEventListener('click', () => {
-        copyToClipboard(elements.transcriptResult.textContent, elements.copyTranscript);
-    });
-
-    elements.copySummary.addEventListener('click', () => {
-        copyToClipboard(elements.summaryResult.textContent, elements.copySummary);
-    });
+    const copyTranscript = document.getElementById('copy-transcript');
+    const copySummary = document.getElementById('copy-summary');
+    if (copyTranscript) {
+        copyTranscript.addEventListener('click', () => {
+            copyToClipboard(document.getElementById('transcript-container')?.innerText || '', copyTranscript);
+        });
+    }
+    if (copySummary) {
+        copySummary.addEventListener('click', () => {
+            copyToClipboard(document.getElementById('summary-result')?.textContent || '', copySummary);
+        });
+    }
 
     // Download buttons
-    elements.downloadTranscript.addEventListener('click', () => {
-        const filename = `${currentSourceName}_transcript.txt`;
-        downloadText(elements.transcriptResult.textContent, filename);
-    });
+    const downloadTranscript = document.getElementById('download-transcript');
+    const downloadSummary = document.getElementById('download-summary');
+    if (downloadTranscript) {
+        downloadTranscript.addEventListener('click', () => {
+            const filename = `${currentSourceName}_transcript.txt`;
+            downloadText(document.getElementById('transcript-container')?.innerText || '', filename);
+        });
+    }
+    if (downloadSummary) {
+        downloadSummary.addEventListener('click', () => {
+            const filename = `${currentSourceName}_summary.txt`;
+            downloadText(document.getElementById('summary-result')?.textContent || '', filename);
+        });
+    }
 
-    elements.downloadSummary.addEventListener('click', () => {
-        const filename = `${currentSourceName}_summary.txt`;
-        downloadText(elements.summaryResult.textContent, filename);
-    });
+    // Action buttons (Process tab)
+    const actionBtns = document.querySelectorAll('[data-action]');
+    const languageInput = document.getElementById('language-input');
+    const targetLanguage = document.getElementById('target-language');
 
-    // Action buttons
-    elements.actionBtns.forEach(btn => {
+    actionBtns.forEach(btn => {
         btn.addEventListener('click', () => {
-            const transcript = elements.processTranscript.value.trim();
+            const transcript = document.getElementById('process-transcript')?.value.trim();
             if (!transcript) {
                 showError('Please paste a transcript first');
                 return;
             }
-
             const action = btn.dataset.action;
-
-            // Show/hide language input for translate
-            elements.languageInput.classList.toggle('hidden', action !== 'translate');
-
+            languageInput?.classList.toggle('hidden', action !== 'translate');
             if (action !== 'translate') {
                 processTranscript(transcript, action);
             }
         });
     });
 
-    // Translate button with language
-    elements.languageInput.querySelector('input')?.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') {
-            const transcript = elements.processTranscript.value.trim();
-            const language = elements.targetLanguage.value.trim();
-            if (!transcript) {
-                showError('Please paste a transcript first');
-                return;
+    // Translate with language
+    if (targetLanguage && languageInput) {
+        languageInput.querySelector('input')?.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                const transcript = document.getElementById('process-transcript')?.value.trim();
+                const language = targetLanguage.value.trim();
+                if (transcript && language) {
+                    processTranscript(transcript, 'translate', language);
+                }
             }
-            if (!language) {
-                showError('Please enter a target language');
-                return;
-            }
-            processTranscript(transcript, 'translate', language);
-        }
-    });
-
-    // Also allow clicking translate after entering language
-    const translateBtn = document.querySelector('[data-action="translate"]');
-    translateBtn?.addEventListener('click', () => {
-        if (!elements.languageInput.classList.contains('hidden')) {
-            const transcript = elements.processTranscript.value.trim();
-            const language = elements.targetLanguage.value.trim();
-            if (transcript && language) {
-                processTranscript(transcript, 'translate', language);
-            }
-        }
-    });
+        });
+    }
 
     // Copy process result
-    elements.copyProcessResult.addEventListener('click', () => {
-        copyToClipboard(elements.processResult.value, elements.copyProcessResult);
-    });
+    const copyProcessResult = document.getElementById('copy-process-result');
+    if (copyProcessResult) {
+        copyProcessResult.addEventListener('click', () => {
+            copyToClipboard(document.getElementById('process-result')?.value || '', copyProcessResult);
+        });
+    }
 
-    // Visibility change to pause/resume polling
+    // Cancel process button
+    const cancelBtn = document.getElementById('btn-cancel-process');
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => {
+            stopPolling();
+            currentTaskId = null;
+            switchScreen('workspace');
+        });
+    }
+
+    // Pause stream button
+    const pauseBtn = document.getElementById('btn-pause-stream');
+    if (pauseBtn) {
+        pauseBtn.addEventListener('click', () => {
+            if (pollTimer) {
+                stopPolling();
+                pauseBtn.textContent = 'Resume Stream';
+            } else if (currentTaskId) {
+                startPolling(currentTaskId);
+                pauseBtn.textContent = 'Pause Stream';
+            }
+        });
+    }
+
+    // New Upload buttons
+    const newUploadBtn = document.getElementById('btn-new-upload');
+    const newUploadDashboardBtn = document.getElementById('btn-new-upload-dashboard');
+    const btnTranscribeAnother = document.getElementById('btn-transcribe-another');
+    if (newUploadBtn) {
+        newUploadBtn.addEventListener('click', () => switchScreen('workspace'));
+    }
+    if (newUploadDashboardBtn) {
+        newUploadDashboardBtn.addEventListener('click', () => switchScreen('workspace'));
+    }
+    if (btnTranscribeAnother) {
+        btnTranscribeAnother.addEventListener('click', () => switchScreen('workspace'));
+    }
+    // Visibility change - pause polling when tab hidden
     document.addEventListener('visibilitychange', () => {
         if (document.hidden && pollTimer) {
             stopPolling();
         } else if (!document.hidden && currentTaskId) {
             startPolling(currentTaskId);
+        }
+        if (!document.hidden && currentScreen === 'dashboard') {
+            loadDashboardData();
         }
     });
 });

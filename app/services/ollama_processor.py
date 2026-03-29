@@ -27,7 +27,7 @@ class OllamaProcessor:
         self.host = host or os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
         self.client = ollama.Client(host=self.host)
 
-    def _generate(self, prompt: str, system: Optional[str] = None) -> Tuple[str, int]:
+    def _generate(self, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:
         """Generate text using Ollama.
 
         Args:
@@ -35,7 +35,7 @@ class OllamaProcessor:
             system: Optional system prompt.
 
         Returns:
-            Tuple of (generated text, tokens used).
+            Tuple of (generated text, prompt_tokens, eval_tokens).
 
         Raises:
             OllamaProcessorError: If generation fails.
@@ -67,20 +67,20 @@ class OllamaProcessor:
 
             logger.info(f"Ollama generation complete. Tokens: prompt={prompt_tokens}, response={eval_tokens}, total={total_tokens}")
 
-            return response["response"].strip(), total_tokens
+            return response["response"].strip(), prompt_tokens, eval_tokens
 
         except Exception as e:
             logger.error(f"Ollama generation error: {e}")
             raise OllamaProcessorError(f"Failed to generate response: {str(e)}")
 
-    def summarise(self, transcript: str) -> Tuple[str, int]:
+    def summarise(self, transcript: str) -> Tuple[str, int, int]:
         """Generate a comprehensive summary of the transcript.
 
         Args:
             transcript: The transcript text to summarize.
 
         Returns:
-            Tuple of (detailed summary text, tokens used).
+            Tuple of (detailed summary text, prompt_tokens, eval_tokens).
 
         Raises:
             OllamaProcessorError: If summarization fails.
@@ -111,14 +111,14 @@ Do not be brief - depth is more important than brevity for summaries."""
 
         return self._generate(prompt, system)
 
-    def clean_transcript(self, transcript: str) -> Tuple[str, int]:
+    def clean_transcript(self, transcript: str) -> Tuple[str, int, int]:
         """Clean and format the transcript by removing filler words and fixing grammar.
 
         Args:
             transcript: The transcript text to clean.
 
         Returns:
-            Tuple of (cleaned transcript text, tokens used).
+            Tuple of (cleaned transcript text, prompt_tokens, eval_tokens).
 
         Raises:
             OllamaProcessorError: If cleaning fails.
@@ -152,14 +152,14 @@ If multiple speakers are detected, clearly indicate speaker changes with line br
 
         return self._generate(prompt, system)
 
-    def extract_action_items(self, transcript: str) -> Tuple[str, int]:
+    def extract_action_items(self, transcript: str) -> Tuple[str, int, int]:
         """Extract action items from the transcript.
 
         Args:
             transcript: The transcript text to extract action items from.
 
         Returns:
-            Tuple of (action items list, tokens used).
+            Tuple of (action items list, prompt_tokens, eval_tokens).
 
         Raises:
             OllamaProcessorError: If extraction fails.
@@ -193,7 +193,7 @@ Use bullet points or numbered lists for clarity."""
 
         return self._generate(prompt, system)
 
-    def translate(self, transcript: str, language: str) -> Tuple[str, int]:
+    def translate(self, transcript: str, language: str) -> Tuple[str, int, int]:
         """Translate the transcript to the specified language.
 
         Args:
@@ -201,7 +201,7 @@ Use bullet points or numbered lists for clarity."""
             language: Target language (e.g., "Spanish", "French", "German").
 
         Returns:
-            Tuple of (translated transcript text, tokens used).
+            Tuple of (translated transcript text, prompt_tokens, eval_tokens).
 
         Raises:
             OllamaProcessorError: If translation fails.

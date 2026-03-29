@@ -1,23 +1,35 @@
+# =============================================================================
+# Transcriber — Docker Compose with Redis and 8 Celery Workers
+# =============================================================================
 services:
-  transcriber:
+  # ---------------------------------------------------------------------------
+  # FastAPI Gateway — receives tasks and publishes to Redis queue
+  # ---------------------------------------------------------------------------
+  api:
     build: .
-    container_name: transcriber
-    network_mode: host
+    container_name: transcriber_api
+    image: transcriber:latest
+    ports:
+      - "8002:8002"
     environment:
-      - OLLAMA_HOST=http://127.0.0.1:11434
+      - OLLAMA_HOST=http://host.docker.internal:11434
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - HOST=0.0.0.0
       - PORT=8002
-      # AMD GPU settings for PyTorch ROCm 7.2 - Navi 24 (RX 6400)
-      - ROCM_PATH=/opt/rocm-7.2.0
-      - HSA_OVERRIDE_GFX_VERSION=10.3.0
+      # Groq API key for cloud Whisper transcription (primary)
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      # Redis URL for dashboard stats endpoint
+      - REDIS_URL=redis://redis:6379/0
+      # Celery configuration — connects to Redis
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
     volumes:
-      - ./uploads:/app/uploads
-      - ./outputs:/app/outputs
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
       - ./static:/app/static:ro
       - ./transcription_logs.txt:/app/transcription_logs.txt
-      # Pass AMD GPU devices for ROCm
+      # Pass AMD GPU devices for ROCm (if using local Whisper fallback)
       - /dev/kfd:/dev/kfd
       - /dev/dri:/dev/dri
     devices:
@@ -26,6 +38,9 @@ services:
     group_add:
       - 44
       - 992
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
@@ -33,3 +48,226 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    stop_grace_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Redis — Celery message broker and result backend
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: transcriber_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - /mnt/external/docker-data/redis:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    init: true
+
+  # ---------------------------------------------------------------------------
+  # Celery Workers — process transcription tasks from Redis queue
+  # Each worker has its own unique Groq API key for rate limit distribution
+  # ---------------------------------------------------------------------------
+
+  worker-1:
+    build: .
+    container_name: transcriber_worker_1
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_1}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-1
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-1", "--concurrency=2"]
+
+  worker-2:
+    build: .
+    container_name: transcriber_worker_2
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_2}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-2
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-2", "--concurrency=2"]
+
+  worker-3:
+    build: .
+    container_name: transcriber_worker_3
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_3}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-3
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-3", "--concurrency=2"]
+
+  worker-4:
+    build: .
+    container_name: transcriber_worker_4
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_4}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-4
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-4", "--concurrency=2"]
+
+  worker-5:
+    build: .
+    container_name: transcriber_worker_5
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_5}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-5
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-5", "--concurrency=2"]
+
+  worker-6:
+    build: .
+    container_name: transcriber_worker_6
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_6}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-6
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-6", "--concurrency=2"]
+
+  worker-7:
+    build: .
+    container_name: transcriber_worker_7
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_7}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-7
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-7", "--concurrency=2"]
+
+  worker-8:
+    build: .
+    container_name: transcriber_worker_8
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_8}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-8
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-8", "--concurrency=2"]
+
+# ---------------------------------------------------------------------------
+# Named Volumes
+# ---------------------------------------------------------------------------

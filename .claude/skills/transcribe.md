@@ -1,6 +1,6 @@
 ---
 name: transcribe
-description: Transcribe audio/video files or URLs to text and generate AI-powered summaries using local Whisper and Ollama. Handles file uploads, YouTube/Vimeo URLs, and provides summarization, cleaning, action item extraction, and translation.
+description: Transcribe audio/video files or URLs to text using Groq cloud Whisper, with Ollama LLM processing for summaries, cleaning, action items, and translation.
 type: skill
 ---
 
@@ -14,31 +14,44 @@ Use this skill when you need to:
 - Extract action items from transcripts
 - Translate transcripts to different languages
 
-## When to Use This Skill
+## Architecture
 
-Invoke this skill when the user asks you to:
-- "Transcribe this audio/video file"
-- "Transcribe this YouTube video"
-- "Summarize this transcript"
-- "Extract action items from this text"
-- "Clean up this transcript"
-- "Translate this to [language]"
+```
+FastAPI Gateway (8002) --> Redis Queue --> 8 Celery Workers
+                                              |
+                                              +-> Groq Cloud Whisper (speech-to-text)
+                                              +-> Ollama (LLM processing)
+```
+
+- **Groq Whisper**: Cloud-based speech-to-text (whisper-large-v3 model)
+- **Ollama**: Local or cloud LLM for summaries and processing (configurable model)
+- **Redis**: Message broker and task result storage
+- **8 Workers**: Distributed task processing with unique Groq API keys for rate limits
 
 ## API Integration
 
-The Transcriber API runs at `http://localhost:8002` and provides these endpoints:
+Base URL: `http://localhost:8002`
 
-### Endpoints
+### Transcription Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/transcribe/file` | Upload audio/video file for transcription |
 | POST | `/transcribe/url` | Transcribe from video URL |
 | POST | `/transcribe/process` | Process transcript (summarize, clean, extract actions, translate) |
-| GET | `/outputs` | List all output folders |
 | GET | `/status/{task_id}` | Check transcription task status |
+| GET | `/outputs` | List all output folders |
 
-### Example: Transcribe a File
+### Dashboard & Stats Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/health` | Health check |
+| GET | `/dashboard-stats` | Active tasks and last transcription stats |
+| GET | `/transcriber-dashboard` | Dashboard web UI |
+| GET | `/usage-stats` | Daily and weekly usage statistics (GST timezone) |
+
+## Example: Transcribe a File
 
 ```bash
 # Upload file
@@ -53,7 +66,7 @@ curl "http://localhost:8002/status/{task_id}"
 curl "http://localhost:8002/outputs"
 ```
 
-### Example: Transcribe a URL
+## Example: Transcribe a URL
 
 ```bash
 curl -X POST "http://localhost:8002/transcribe/url" \
@@ -61,7 +74,7 @@ curl -X POST "http://localhost:8002/transcribe/url" \
   -d '{"video_url": "https://youtube.com/watch?v=...", "source_name": "optional_name"}'
 ```
 
-### Example: Process Transcript
+## Example: Process Transcript
 
 ```bash
 # Summarize
@@ -84,27 +97,50 @@ curl -X POST "http://localhost:8002/transcribe/process" \
 
 | Action | Description |
 |--------|-------------|
-| `summarise` | Generate a concise summary of the transcript |
+| `summarise` | Generate a concise summary |
 | `clean` | Remove filler words and fix grammar |
-| `action_items` | Extract bullet-point tasks and todos |
+| `action_items` | Extract bullet-point tasks |
 | `translate` | Translate to specified language (requires `language` parameter) |
 
-## Implementation
+## Checking Worker Status
 
-This skill uses the local FastAPI transcription service with:
-- **Whisper** (`base` model) for speech-to-text transcription
-- **Ollama** (`minimax-m2.7:cloud`) for AI processing
-- **yt-dlp** for video URL downloading
-- **FFmpeg** for audio extraction
-
-## Service Status
-
-To check if the service is running:
 ```bash
-curl http://localhost:8002/health
+# List running containers
+docker ps --format "table {{.Names}}\t{{.Status}}"
+
+# Check Redis connectivity
+docker exec transcriber_redis redis-cli ping
+
+# View worker logs
+docker compose logs -f worker-1
+docker compose logs -f worker-2
+# ... up to worker-8
 ```
 
-To restart the service (requires Docker):
+## Service Health
+
 ```bash
-cd /mnt/external/Projects/Transcriber && docker compose down && docker compose up -d
+# API health
+curl http://localhost:8002/health
+
+# Dashboard stats (active tasks, last transcription)
+curl http://localhost:8002/dashboard-stats
+
+# Usage statistics
+curl http://localhost:8002/usage-stats
+```
+
+## Restart Services
+
+```bash
+cd /mnt/external/Projects/Transcriber
+
+# Full restart (API + workers + Redis)
+docker compose down && docker compose up -d
+
+# Restart API only
+docker compose restart api
+
+# Restart specific worker
+docker compose restart worker-1
 ```

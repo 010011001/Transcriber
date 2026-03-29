@@ -1,0 +1,79 @@
+"""Celery application factory.
+
+This module creates and configures the Celery application instance.
+The app is configured to use Redis as the message broker and result backend.
+
+Usage:
+    # Start a worker:
+    celery -A app.celery_app worker --loglevel=info --hostname=worker-1
+
+    # Submit a task:
+    from app.worker.tasks import process_file_transcription, process_url_transcription
+
+    task = process_file_transcription.delay(
+        task_id="uuid",
+        file_path="/path/to/file.wav",
+        source_name="optional_name",
+        client_ip="127.0.0.1"
+    )
+"""
+
+import os
+import logging
+from celery import Celery
+
+logger = logging.getLogger(__name__)
+
+# Create Celery application
+celery_app = Celery("transcriber")
+
+# Configure Celery from environment
+celery_app.conf.update(
+    broker_url=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0"),
+    result_backend=os.getenv("CELERY_RESULT_BACKEND", "redis://127.0.0.1:6379/0"),
+    task_serializer="json",
+    accept_content=["json"],
+    result_serializer="json",
+    timezone="UTC",
+    enable_utc=True,
+    task_track_started=True,
+    task_time_limit=3600,  # 1 hour max per task
+    task_soft_time_limit=3300,  # 55 minutes soft limit
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+)
+
+# Auto-discover tasks in app.worker module
+celery_app.autodiscover_tasks(["app.worker"])
+
+
+@celery_app.task(bind=True, name="app.celery_app.health_check")
+def health_check(self):
+    """Simple health check task to verify worker is responsive."""
+    return {
+        "status": "healthy",
+        "worker": self.request.hostname,
+    }
+
+
+def get_task_result(task_id: str) -> dict:
+    """Get task result from Redis.
+
+    Args:
+        task_id: The task identifier.
+
+    Returns:
+        Dictionary with task result or None if not found.
+    """
+    try:
+        import redis
+        import json
+        redis_url = os.getenv("CELERY_RESULT_BACKEND", "redis://127.0.0.1:6379/0")
+        client = redis.from_url(redis_url)
+        data = client.get(f"task:{task_id}")
+        if data:
+            return json.loads(data)
+    except Exception as e:
+        logger.error(f"Failed to get task result from Redis: {e}")
+    return None
