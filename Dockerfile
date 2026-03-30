@@ -6,10 +6,11 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install system dependencies (ffmpeg for audio extraction, yt-dlp for downloads)
+# Install system dependencies (ffmpeg for audio extraction, yt-dlp for downloads, nodejs for yt-dlp JS runtime)
 RUN apt-get update && apt-get install -y \
     ffmpeg \
     curl \
+    nodejs \
     && curl -Ls https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
     && chmod a+x /usr/local/bin/yt-dlp \
     && apt-get clean \

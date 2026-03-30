@@ -25,11 +25,13 @@ class Downloader:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def download_audio_from_url(self, url: str) -> Tuple[str, str]:
+    def download_audio_from_url(self, url: str, task_id: str = None) -> Tuple[str, str]:
         """Download audio from URL and extract as WAV file.
 
         Args:
             url: URL of the video to download.
+            task_id: Unique task identifier for unique temp file paths. Falls back to
+                a hash of the URL if not provided.
 
         Returns:
             Tuple of (saved_file_path, video_title).
@@ -37,13 +39,16 @@ class Downloader:
         Raises:
             DownloaderError: If download fails.
         """
+        import hashlib
         logger.info(f"Downloading audio from URL: {url}")
 
-        # Create a temp output path with a placeholder name
-        temp_output = str(self.output_dir / "temp_audio")
+        # Unique temp output path per task to avoid collisions between workers
+        if task_id is None:
+            task_id = hashlib.sha256(url.encode()).hexdigest()[:16]
+        temp_output = str(self.output_dir / f"temp_audio_{task_id}")
 
         # First, get video title for naming
-        title = self._get_video_title(url)
+        title = self._get_video_title(url, task_id)
 
         # Sanitize title for filename
         safe_title = self._sanitize_filename(title)
@@ -52,6 +57,8 @@ class Downloader:
         # yt-dlp command to download best audio and extract as wav
         cmd = [
             "yt-dlp",
+            "--js-runtimes", "node:/usr/bin/node",
+            "--remote-components", "ejs:github",
             "--format", "bestaudio/best",
             "--extract-audio",
             "--audio-format", "wav",
@@ -73,7 +80,7 @@ class Downloader:
             logger.info(f"yt-dlp output: {result.stdout}")
 
             # Find the downloaded file (yt-dlp may have added extension)
-            temp_files = list(self.output_dir.glob("temp_audio.*"))
+            temp_files = list(self.output_dir.glob(f"temp_audio_{task_id}.*"))
             if not temp_files:
                 raise DownloaderError("yt-dlp did not create an output file")
 
@@ -92,25 +99,37 @@ class Downloader:
             return str(final_path), title
 
         except subprocess.TimeoutExpired:
+            self._cleanup_temp_files(task_id)
             raise DownloaderError(f"Download timed out for URL: {url}")
         except subprocess.CalledProcessError as e:
+            self._cleanup_temp_files(task_id)
             logger.error(f"yt-dlp error: {e.stderr}")
             raise DownloaderError(f"Failed to download video: {e.stderr}")
         except FileNotFoundError:
+            self._cleanup_temp_files(task_id)
             raise DownloaderError("yt-dlp not found. Please ensure it is installed.")
 
-    def _get_video_title(self, url: str) -> str:
+    def _get_video_title(self, url: str, task_id: str = None) -> str:
         """Get the video title from URL using yt-dlp.
 
         Args:
             url: URL of the video.
+            task_id: Unique task identifier for unique temp file. Falls back to
+                a hash of the URL if not provided.
 
         Returns:
             Video title string.
         """
+        import hashlib
+        if task_id is None:
+            task_id = hashlib.sha256(url.encode()).hexdigest()[:16]
+        temp_output = str(self.output_dir / f"temp_title_{task_id}")
         cmd = [
             "yt-dlp",
+            "--js-runtimes", "node:/usr/bin/node",
+            "--remote-components", "ejs:github",
             "--get-title",
+            "--output", temp_output,
             "--no-playlist",
             "--no-color",
             url
@@ -129,6 +148,26 @@ class Downloader:
             return title if title else "video"
         except subprocess.CalledProcessError:
             return "video"
+        finally:
+            # Clean up temp file if it exists
+            for f in self.output_dir.glob(f"temp_title_{task_id}.*"):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+
+    def _cleanup_temp_files(self, task_id: str) -> None:
+        """Remove any temp files left behind by a failed download.
+
+        Args:
+            task_id: Task identifier for temp file names.
+        """
+        for pattern in [f"temp_audio_{task_id}.*", f"temp_title_{task_id}.*"]:
+            for f in self.output_dir.glob(pattern):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
 
     def _sanitize_filename(self, filename: str) -> str:
         """Sanitize filename by removing/replacing invalid characters.

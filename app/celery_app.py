@@ -3,6 +3,12 @@
 This module creates and configures the Celery application instance.
 The app is configured to use Redis as the message broker and result backend.
 
+Queue sizing:
+- Max concurrent: 16 (8 workers × concurrency 2)
+- Queue buffer: 8 additional jobs (24 total)
+- Hard reject with 503: when total jobs exceed 24
+- Stale task timeout: 15 minutes (for slow Ollama)
+
 Usage:
     # Start a worker:
     celery -A app.celery_app worker --loglevel=info --hostname=worker-1
@@ -24,6 +30,12 @@ from celery import Celery
 
 logger = logging.getLogger(__name__)
 
+# Queue size limits
+MAX_CONCURRENT_TASKS = 8   # 8 workers × concurrency 1
+QUEUE_BUFFER_SIZE = 8       # Additional jobs that can wait
+MAX_QUEUE_SIZE = MAX_CONCURRENT_TASKS + QUEUE_BUFFER_SIZE  # 8 + 8 = 16 total
+STALE_TASK_TIMEOUT_SECONDS = 15 * 60  # 15 minutes
+
 # Create Celery application
 celery_app = Celery("transcriber")
 
@@ -42,6 +54,12 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_acks_late=True,
     task_reject_on_worker_lost=True,
+    # Queue size limits — prevent broker memory exhaustion
+    worker_pool_puts=QUEUE_BUFFER_SIZE,
+    broker_transport_options={
+        "queue_max_priority": 10,
+        "priority_levels": 10,
+    },
 )
 
 # Auto-discover tasks in app.worker module

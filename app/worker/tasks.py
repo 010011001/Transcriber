@@ -6,12 +6,16 @@ from the environment.
 
 Task Flow:
 1. Worker picks up task from Redis queue
-2. Updates task status to Redis
+2. Updates task status to Redis (including started_at timestamp)
 3. Extracts audio (file) or downloads audio (URL)
 4. Transcribes via Groq Whisper API
 5. Summarizes via Ollama
 6. Saves outputs to disk
 7. Updates final status to Redis
+
+Stale Task Handling:
+- Tasks that have been "processing" for more than 15 minutes are considered stale
+- The queue_monitor service periodically cancels stale tasks so they can be retried
 """
 
 import logging
@@ -24,6 +28,7 @@ from typing import Optional, Tuple
 from celery import Task
 
 from app.config import settings
+from app.celery_app import STALE_TASK_TIMEOUT_SECONDS
 from app.services.audio_extractor import AudioExtractor, AudioExtractorError
 from app.services.downloader import Downloader, DownloaderError
 from app.services.groq_whisper import GroqWhisperService, GroqWhisperError
@@ -114,12 +119,47 @@ class TranscriptionTask(Task):
         update_task_status(task_id, "failed", error=str(exc))
 
     def before_start(self, task_id, args, kwargs):
-        """Called before task starts - capture worker name."""
+        """Called before task starts.
+
+        Checks if task has been processing too long (stale) and cancels it
+        if it has exceeded the stale timeout. Also records the started_at
+        timestamp so the queue_monitor can detect stale tasks.
+        """
+        import redis
+
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        client = redis.from_url(redis_url)
+        task_key = f"task:{task_id}"
+
+        # Get current task data
+        task_data = client.hgetall(task_key)
+        if task_data:
+            started_at = None
+            for key, value in task_data.items():
+                key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+                if key_str == "started_at":
+                    value_str = value.decode('utf-8') if isinstance(value, bytes) else value
+                    started_at = float(value_str) if value_str else None
+                    break
+
+            # If already has a started_at, check if stale (worker crashed and task was re-queued)
+            if started_at:
+                elapsed = time.time() - started_at
+                if elapsed > STALE_TASK_TIMEOUT_SECONDS:
+                    logger.warning(f"Task {task_id} is stale (started {elapsed:.0f}s ago, limit {STALE_TASK_TIMEOUT_SECONDS}s). Cancelling.")
+                    update_task_status(task_id, "failed", error=f"Task timed out after {STALE_TASK_TIMEOUT_SECONDS // 60} minutes (stale)")
+                    self.request.chain = None
+                    raise Task.retry(exc=Exception(f"Task {task_id} is stale"), countdown=0, max_retries=0)
+
+        # Record started_at timestamp so queue_monitor can track staleness
+        client.hset(task_key, "started_at", str(time.time()))
+        client.expire(task_key, 604800)
+
         # Get worker name from request hostname
         if hasattr(self, 'request') and self.request.hostname:
             worker_name = self.request.hostname
-            # Update initial status with worker name
             update_task_status(task_id, "processing", step="queued", worker=worker_name)
+
         return super().before_start(task_id, args, kwargs)
 
 

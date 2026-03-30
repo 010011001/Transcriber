@@ -34,6 +34,10 @@ async def lifespan(app: FastAPI):
     # Ensure upload directory exists
     settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
+    # Start background stale task cleanup thread
+    from app.services.queue_monitor import start_cleanup_thread
+    start_cleanup_thread(interval_seconds=60)
+
     yield
 
     # Shutdown

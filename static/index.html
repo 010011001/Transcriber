@@ -554,6 +554,114 @@
     }
 
     /* ===================================
+       Error Modal
+       =================================== */
+    #error-modal-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(25, 28, 30, 0.5);
+        backdrop-filter: blur(4px);
+        z-index: 1000;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+    }
+
+    #error-modal-overlay.active {
+        display: flex;
+    }
+
+    .error-modal {
+        background: var(--surface-container-lowest);
+        border-radius: var(--radius-xl);
+        padding: 2rem;
+        max-width: 480px;
+        width: 100%;
+        box-shadow: 0 24px 64px rgba(25, 28, 30, 0.25);
+        text-align: center;
+        animation: modalSlideIn 0.25s ease-out;
+    }
+
+    @keyframes modalSlideIn {
+        from {
+            opacity: 0;
+            transform: translateY(-20px) scale(0.95);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+    }
+
+    .error-modal-icon {
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+        background: rgba(186, 26, 26, 0.1);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 1.25rem;
+    }
+
+    .error-modal-icon .material-symbols-outlined {
+        font-size: 2rem;
+        color: var(--error);
+    }
+
+    .error-modal h2 {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: var(--error);
+        margin-bottom: 0.5rem;
+        letter-spacing: -0.01em;
+    }
+
+    .error-modal-message {
+        font-size: 0.9375rem;
+        color: var(--on-surface-variant);
+        line-height: 1.6;
+        margin-bottom: 1.75rem;
+        word-break: break-word;
+    }
+
+    .error-modal-actions {
+        display: flex;
+        gap: 0.75rem;
+        justify-content: center;
+    }
+
+    .error-modal-actions .btn {
+        padding: 0.75rem 1.5rem;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.875rem;
+        font-weight: 600;
+        border-radius: var(--radius-md);
+        cursor: pointer;
+        border: none;
+        transition: all 0.2s ease;
+    }
+
+    .btn-error-dismiss {
+        background: var(--surface-container);
+        color: var(--on-surface);
+    }
+
+    .btn-error-dismiss:hover {
+        background: var(--surface-container-high);
+    }
+
+    .btn-error-retry {
+        background: var(--error);
+        color: var(--on-error);
+    }
+
+    .btn-error-retry:hover {
+        filter: brightness(1.1);
+    }
+
+    /* ===================================
        Screen 2: Processing
        =================================== */
     #screen-processing {
@@ -1868,5 +1976,20 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
+
+<!-- Error Modal -->
+<div id="error-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="error-modal-title">
+    <div class="error-modal">
+        <div class="error-modal-icon">
+            <span class="material-symbols-outlined">error</span>
+        </div>
+        <h2 id="error-modal-title">Transcription Failed</h2>
+        <p class="error-modal-message" id="error-modal-message"></p>
+        <div class="error-modal-actions">
+            <button class="btn btn-error-dismiss" id="error-modal-dismiss">Dismiss</button>
+            <button class="btn btn-error-retry" id="error-modal-retry">Try Again</button>
+        </div>
+    </div>
+</div>
 </body>
 </html>

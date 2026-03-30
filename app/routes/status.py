@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.config import settings
 from app.models import TaskStatusResponse, TaskStatus, ErrorResponse
+from app.services.queue_monitor import get_queue_position
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def get_task_from_redis(task_id: str) -> Optional[dict]:
             result[key_str] = int(value_str) if value_str else 0
         elif key_str in ("duration_seconds", "whisper_time_seconds", "ollama_time_seconds"):
             result[key_str] = float(value_str) if value_str else None
-        elif key_str in ("created_at", "completed_at"):
+        elif key_str in ("created_at", "started_at", "completed_at"):
             result[key_str] = float(value_str) if value_str else None
         else:
             result[key_str] = value_str
@@ -82,6 +83,11 @@ async def get_task_status(task_id: str):
     except ValueError:
         status = TaskStatus.PENDING
 
+    # Get queue position if task is still pending
+    queue_position = None
+    if status == TaskStatus.PENDING:
+        queue_position = get_queue_position(task_id)
+
     return TaskStatusResponse(
         task_id=task_id,
         status=status,
@@ -92,10 +98,12 @@ async def get_task_status(task_id: str):
         error=task.get("error"),
         source_name=task.get("source_name"),
         created_at=task.get("created_at"),
+        started_at=task.get("started_at"),
         completed_at=task.get("completed_at"),
         duration_seconds=task.get("duration_seconds"),
         whisper_time_seconds=task.get("whisper_time_seconds"),
         ollama_time_seconds=task.get("ollama_time_seconds"),
         groq_tokens=task.get("groq_tokens"),
         ollama_tokens=task.get("ollama_tokens"),
+        queue_position=queue_position,
     )

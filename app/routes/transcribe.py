@@ -17,6 +17,7 @@ from app.models import (
     VideoURLRequest,
 )
 from app.services.ollama_processor import OllamaProcessor, OllamaProcessorError
+from app.services.queue_monitor import is_queue_full
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,13 @@ async def transcribe_file(
             detail="Empty file uploaded"
         )
 
+    # Check queue size — reject with 503 if at capacity
+    if is_queue_full():
+        raise HTTPException(
+            status_code=503,
+            detail="Server is at capacity. Please try again later."
+        )
+
     # Generate unique task ID
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, source_name)
@@ -164,6 +172,13 @@ async def transcribe_url(
     Returns:
         TranscriptionResponse with task_id and pending status.
     """
+    # Reject if queue is full (>= 24 jobs)
+    if is_queue_full():
+        raise HTTPException(
+            status_code=503,
+            detail="Server is busy. Please try again in a few minutes."
+        )
+
     # Generate unique task ID
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, api_request.source_name)

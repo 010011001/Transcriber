@@ -82,12 +82,14 @@ class TaskStatusResponse(BaseModel):
     error: Optional[str] = Field(None, description="Error message if failed")
     source_name: Optional[str] = Field(None, description="Source name for output folder")
     created_at: Optional[float] = Field(None, description="Task creation timestamp")
+    started_at: Optional[float] = Field(None, description="Task started processing timestamp")
     completed_at: Optional[float] = Field(None, description="Task completion timestamp")
     duration_seconds: Optional[float] = Field(None, description="Total processing time in seconds")
     whisper_time_seconds: Optional[float] = Field(None, description="Whisper transcription time")
     ollama_time_seconds: Optional[float] = Field(None, description="Ollama processing time")
     groq_tokens: Optional[int] = Field(None, description="Tokens representing the Groq transcript length")
     ollama_tokens: Optional[int] = Field(None, description="Tokens used by Ollama")
+    queue_position: Optional[int] = Field(None, description="Queue position for pending tasks (1 = next to run)")
 
 
 class ErrorResponse(BaseModel):

@@ -168,14 +168,39 @@ function showError(message) {
     hideAllSections();
     resetAllButtonStates();
     stopPolling();
-    const errSec = document.getElementById('error-section');
-    if (errSec) {
-        errSec.classList.remove('hidden');
-        document.getElementById('error-message').textContent = message;
-    } else {
-        alert("Error: " + message);
-        switchScreen('workspace');
+    showErrorModal(message);
+}
+
+function showErrorModal(message) {
+    const overlay = document.getElementById('error-modal-overlay');
+    const msgEl = document.getElementById('error-modal-message');
+    if (!overlay || !msgEl) return;
+    msgEl.textContent = message || 'An unexpected error occurred.';
+    overlay.classList.add('active');
+}
+
+function hideErrorModal() {
+    const overlay = document.getElementById('error-modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+}
+
+function resetToUpload() {
+    hideErrorModal();
+    switchScreen('workspace');
+    // Clear file input
+    const fileInput = document.getElementById('file-input');
+    if (fileInput) fileInput.value = '';
+    const fileName = document.getElementById('file-name');
+    if (fileName) {
+        fileName.textContent = '';
+        fileName.classList.remove('has-file');
     }
+    // Clear URL input
+    const videoUrl = document.getElementById('video-url');
+    if (videoUrl) videoUrl.value = '';
+    currentTaskId = null;
+    currentSourceName = '';
+    currentSourceUrl = '';
 }
 
 function cleanTranscript(text) {
@@ -288,8 +313,7 @@ async function pollStatus(taskId) {
         } else if (data.status === 'failed') {
             currentTaskId = null;
             stopPolling();
-            showError(data.error || 'Transcription failed');
-            switchScreen('workspace');
+            showErrorModal(data.error || 'Transcription failed');
         } else if (data.status === 'processing') {
             if (data.step === 'transcribing') {
                 completeStatusStep('upload');
@@ -717,6 +741,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (btnTranscribeAnother) {
         btnTranscribeAnother.addEventListener('click', () => switchScreen('workspace'));
+    }
+
+    // Error modal buttons
+    const errorDismissBtn = document.getElementById('error-modal-dismiss');
+    const errorRetryBtn = document.getElementById('error-modal-retry');
+    if (errorDismissBtn) {
+        errorDismissBtn.addEventListener('click', () => {
+            hideErrorModal();
+            switchScreen('workspace');
+        });
+    }
+    if (errorRetryBtn) {
+        errorRetryBtn.addEventListener('click', resetToUpload);
+    }
+    // Close on overlay click (outside modal)
+    const errorOverlay = document.getElementById('error-modal-overlay');
+    if (errorOverlay) {
+        errorOverlay.addEventListener('click', (e) => {
+            if (e.target === errorOverlay) {
+                hideErrorModal();
+                switchScreen('workspace');
+            }
+        });
     }
     // Visibility change - pause polling when tab hidden
     document.addEventListener('visibilitychange', () => {
