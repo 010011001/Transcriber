@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.models import TaskStatus
 from app.routes import transcribe, status as status_routes
+from app.routes.generate import router as generate_router
 
 # Configure logging
 logging.basicConfig(
@@ -76,6 +77,7 @@ if static_dir.exists():
 app.include_router(transcribe.router)
 app.include_router(transcribe.outputs_router)
 app.include_router(status_routes.router)
+app.include_router(generate_router)
 
 
 @app.get("/", tags=["root"])

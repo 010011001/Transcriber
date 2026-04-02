@@ -17,6 +17,7 @@ let currentSourceName = '';
 let currentSourceUrl = '';
 let activeSubmitButton = null;
 let currentScreen = 'workspace';
+let storedTranscript = null; // Holds transcript for action generation
 
 // ========================================
 // Screen Switching
@@ -227,17 +228,646 @@ function formatTranscript(text) {
 function showResults(transcript, summary, outputFolder, sourceName) {
     hideAllSections();
     resetAllButtonStates();
+    storedTranscript = transcript;
     const container = document.getElementById('transcript-container');
     if (container) container.innerHTML = formatTranscript(transcript);
-    const sumRes = document.getElementById('summary-result');
-    if (sumRes) sumRes.innerHTML = window.marked ? marked.parse(summary || '') : (summary || '');
     const editorTitle = document.getElementById('editor-title');
     if (editorTitle) editorTitle.textContent = sourceName || 'Transcription Recording';
     currentSourceName = sourceName || 'transcription';
 
+    // Update subtitle with source type
+    const subtitleEl = document.getElementById('result-subtitle');
+    if (subtitleEl) {
+        subtitleEl.textContent = 'Transcribed from YouTube.';
+    }
+
+    // Clear detected context
+    const detectedCtx = document.getElementById('detected-context');
+    if (detectedCtx) detectedCtx.textContent = '';
+
+    // Clear previous action cards
+    const cardsContainer = document.getElementById('action-cards-container');
+    if (cardsContainer) cardsContainer.innerHTML = '';
+
+    // Show loading state in synthesis cards track
+    const track = document.getElementById('synthesis-cards-track');
+    const dots = document.getElementById('synthesis-scroll-dots');
+    if (track) {
+        track.innerHTML = `
+            <div class="synthesis-loading-state">
+                <div class="spinner"></div>
+                <span>Analyzing content...</span>
+            </div>
+        `;
+    }
+    if (dots) dots.innerHTML = '';
+
+    // Trigger AI analysis if we have a task ID
+    if (currentTaskId) {
+        analyzeTranscript(currentTaskId);
+    } else {
+        showAllFallbackButtons();
+    }
+
     if (outputFolder) {
         const folderEl = document.getElementById('output-folder');
         if (folderEl) folderEl.textContent = `Saved to outputs/${outputFolder.split('/').pop()}/`;
+    }
+}
+
+// ========================================
+// Dynamic Action Analysis
+// ========================================
+async function analyzeTranscript(taskId) {
+    try {
+        const response = await fetch(`${API_BASE}/generate/analyze/${taskId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        const analysis = await response.json();
+
+        // Update detected context subtitle
+        const detectedCtx = document.getElementById('detected-context');
+        if (detectedCtx && analysis.detected_context) {
+            detectedCtx.textContent = analysis.detected_context;
+        }
+
+        renderDynamicActionButtons(analysis);
+    } catch (err) {
+        console.error('Analysis error:', err);
+        showAllFallbackButtons();
+    }
+}
+
+function renderDynamicActionButtons(analysis) {
+    const track = document.getElementById('synthesis-cards-track');
+    const dots = document.getElementById('synthesis-scroll-dots');
+    if (!track) return;
+
+    const confidence = analysis.confidence || 0.8;
+    const contentType = analysis.content_type || 'unknown';
+    const primaryActions = analysis.suggested_actions || [];
+    const allActions = analysis.all_actions || [];
+
+    track.innerHTML = '';
+
+    if (primaryActions.length === 0) {
+        track.innerHTML = '<div class="synthesis-loading-state"><span>No actions available</span></div>';
+        if (dots) dots.innerHTML = '';
+        return;
+    }
+
+    // Build CTA labels
+    const ctaLabels = {
+        // Meeting actions
+        meeting_summary: 'VIEW SYNTHESIS',
+        action_items: 'VIEW ITEMS',
+        follow_up_email: 'VIEW EMAIL',
+        // Discovery call actions
+        project_proposal: 'REVIEW PROPOSAL',
+        cost_estimate: 'VIEW ESTIMATE',
+        sow: 'VIEW SOW',
+        // Project discussion actions
+        build_plan: 'VIEW PLAN',
+        phase_breakdown: 'VIEW PHASES',
+        tech_stack: 'VIEW STACK',
+        // Lecture actions
+        study_notes: 'VIEW NOTES',
+        key_concepts: 'VIEW CONCEPTS',
+        quiz_questions: 'VIEW QUIZ',
+        // Blog actions
+        blog_summary: 'VIEW SUMMARY',
+        key_takeaways: 'VIEW TAKEAWAYS',
+        social_posts: 'VIEW POSTS',
+        // News commentary actions
+        news_summary: 'VIEW SUMMARY',
+        key_facts: 'VIEW FACTS',
+        opinion_analysis: 'VIEW ANALYSIS',
+        // Interview actions
+        interview_summary: 'VIEW SUMMARY',
+        key_quotes: 'VIEW QUOTES',
+        bio_draft: 'VIEW BIO',
+        // Podcast actions
+        episode_summary: 'VIEW SUMMARY',
+        key_moments: 'VIEW MOMENTS',
+        show_notes: 'VIEW NOTES',
+        // Sales pitch actions
+        pitch_summary: 'VIEW SUMMARY',
+        feature_list: 'VIEW FEATURES',
+        competitor_analysis: 'VIEW ANALYSIS',
+        // Legal/financial actions
+        document_summary: 'VIEW SUMMARY',
+        key_clauses: 'VIEW CLAUSES',
+        risk_points: 'VIEW RISKS',
+    };
+
+    // Build icon map
+    const iconMap = {
+        // Meeting actions
+        meeting_summary: 'description',
+        action_items: 'checklist',
+        follow_up_email: 'mail',
+        // Discovery call actions
+        project_proposal: 'description',
+        cost_estimate: 'attach_money',
+        sow: 'article',
+        // Project discussion actions
+        build_plan: 'construction',
+        phase_breakdown: 'view_kanban',
+        tech_stack: 'settings',
+        // Lecture actions
+        study_notes: 'menu_book',
+        key_concepts: 'lightbulb',
+        quiz_questions: 'quiz',
+        // Blog actions
+        blog_summary: 'newspaper',
+        key_takeaways: 'flag',
+        social_posts: 'share',
+        // News commentary actions
+        news_summary: 'newspaper',
+        key_facts: 'check_circle',
+        opinion_analysis: 'analytics',
+        // Interview actions
+        interview_summary: 'mic',
+        key_quotes: 'format_quote',
+        bio_draft: 'person',
+        // Podcast actions
+        episode_summary: 'podcasts',
+        key_moments: 'star',
+        show_notes: 'note',
+        // Sales pitch actions
+        pitch_summary: 'campaign',
+        feature_list: 'list',
+        competitor_analysis: 'compare_arrows',
+        // Legal/financial actions
+        document_summary: 'description',
+        key_clauses: 'gavel',
+        risk_points: 'warning',
+    };
+
+    // Confidence tiers - but always filter to content-appropriate actions when type is known
+    // When content_type is "unknown", only show generic actions (blog_summary, key_takeaways, social_posts)
+    const isUnknownType = contentType === 'unknown';
+
+    // Generic actions that work for any content type
+    const genericActionIds = ['blog_summary', 'key_takeaways', 'social_posts'];
+
+    if (isUnknownType) {
+        // For unknown content type, filter to only generic actions
+        const unknownActions = primaryActions.filter(a => genericActionIds.includes(a.id));
+        if (unknownActions.length > 0) {
+            unknownActions.forEach((action) => {
+                track.appendChild(createActionCard(action, ctaLabels, iconMap, false));
+            });
+        } else if (allActions.length > 0) {
+            // If no generic actions in primary, get them from all_actions
+            const fallbackActions = allActions.filter(a => genericActionIds.includes(a.id));
+            fallbackActions.forEach((action) => {
+                track.appendChild(createActionCard(action, ctaLabels, iconMap, false));
+            });
+        }
+    } else if (confidence >= 0.8) {
+        // High confidence: show only detected type's cards
+        primaryActions.forEach((action) => {
+            track.appendChild(createActionCard(action, ctaLabels, iconMap, false));
+        });
+    } else if (confidence >= 0.6 && confidence < 0.8) {
+        // Medium-high confidence: show primary + collapsed More Options
+        primaryActions.forEach((action) => {
+            track.appendChild(createActionCard(action, ctaLabels, iconMap, false));
+        });
+        // Add More Options expandable
+        const otherActions = allActions.filter(a => !primaryActions.some(p => p.id === a.id));
+        if (otherActions.length > 0) {
+            track.appendChild(createMoreOptionsCard(otherActions, ctaLabels, iconMap));
+        }
+    } else if (confidence >= 0.4 && confidence < 0.6) {
+        // Medium-low confidence: show all cards grouped with suggested badge
+        // First, add suggested section label
+        const suggestedLabel = document.createElement('div');
+        suggestedLabel.className = 'synthesis-group-label';
+        suggestedLabel.innerHTML = '<span class="suggested-badge">Suggested</span> for this content';
+        track.appendChild(suggestedLabel);
+
+        primaryActions.forEach((action) => {
+            track.appendChild(createActionCard(action, ctaLabels, iconMap, true));
+        });
+
+        // Add divider and Other Options section
+        if (allActions.length > primaryActions.length) {
+            const otherLabel = document.createElement('div');
+            otherLabel.className = 'synthesis-group-label';
+            otherLabel.textContent = 'Other Options';
+            track.appendChild(otherLabel);
+
+            const otherActions = allActions.filter(a => !primaryActions.some(p => p.id === a.id));
+            otherActions.forEach((action) => {
+                track.appendChild(createActionCard(action, ctaLabels, iconMap, false));
+            });
+        }
+    } else {
+        // Low confidence (< 0.4): show generic actions only
+        const detectedCtx = document.getElementById('detected-context');
+        if (detectedCtx) {
+            detectedCtx.textContent = 'Showing general purpose options';
+        }
+        const lowConfidenceActions = allActions.filter(a => genericActionIds.includes(a.id));
+        lowConfidenceActions.forEach((action) => {
+            track.appendChild(createActionCard(action, ctaLabels, iconMap, false));
+        });
+    }
+
+    // Render dots based on visible cards (excluding group labels)
+    if (dots) {
+        dots.innerHTML = '';
+        const visibleCards = track.querySelectorAll('.synthesis-card:not(.more-options-card)');
+        visibleCards.forEach((_, i) => {
+            const dot = document.createElement('div');
+            dot.className = 'scroll-dot' + (i === 0 ? ' active' : '');
+            dot.dataset.index = i;
+            dot.addEventListener('click', () => scrollToCard(i));
+            dots.appendChild(dot);
+        });
+    }
+
+    // Setup scroll arrows
+    setupScrollArrows();
+
+    // Arrow event listeners
+    document.getElementById('scroll-left')?.addEventListener('click', () => scrollLeft());
+    document.getElementById('scroll-right')?.addEventListener('click', () => scrollRight());
+
+    // Track scroll to update dots
+    track.addEventListener('scroll', updateScrollDots);
+
+    // CTA click delegation
+    track.querySelectorAll('.synthesis-card-cta').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const actionId = btn.dataset.action;
+            handleSynthesisCardClick(actionId);
+        });
+    });
+
+    // More options expand/collapse
+    track.querySelectorAll('.more-options-toggle').forEach(toggle => {
+        toggle.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const moreCard = toggle.closest('.more-options-card');
+            const moreContent = moreCard.querySelector('.more-options-content');
+            const isExpanded = moreCard.classList.toggle('expanded');
+            toggle.innerHTML = isExpanded ? '▲ Less Options' : '▼ More Options';
+            moreContent.style.display = isExpanded ? 'flex' : 'none';
+        });
+    });
+}
+
+function createActionCard(action, ctaLabels, iconMap, isHighlighted) {
+    const card = document.createElement('div');
+    card.className = 'synthesis-card' + (isHighlighted ? ' highlighted' : '');
+    card.dataset.action = action.id;
+    card.innerHTML = `
+        <div class="synthesis-card-header">
+            <div class="synthesis-card-icon">
+                <span class="material-symbols-outlined">${iconMap[action.id] || 'article'}</span>
+            </div>
+            <div class="synthesis-card-external">
+                <span class="material-symbols-outlined" style="font-size:1rem;">open_in_new</span>
+            </div>
+        </div>
+        <div class="synthesis-card-title">${action.label}</div>
+        <div class="synthesis-card-description">${action.card_description || action.description || ''}</div>
+        <button class="synthesis-card-cta" data-action="${action.id}">
+            <span class="btn-text">${ctaLabels[action.id] || 'GENERATE'}</span>
+            <span class="spinner hidden"></span>
+        </button>
+    `;
+    return card;
+}
+
+function createMoreOptionsCard(moreActions, ctaLabels, iconMap) {
+    const card = document.createElement('div');
+    card.className = 'synthesis-card more-options-card';
+    card.innerHTML = `
+        <div class="synthesis-card-header">
+            <div class="synthesis-card-icon">
+                <span class="material-symbols-outlined">more_horiz</span>
+            </div>
+        </div>
+        <div class="synthesis-card-title">More Options</div>
+        <div class="synthesis-card-description">${moreActions.length} additional actions available</div>
+        <button class="more-options-toggle">▼ More Options</button>
+        <div class="more-options-content" style="display: none; flex-direction: column; gap: 0.75rem; margin-top: 1rem; width: 100%;">
+            ${moreActions.map(action => `
+                <button class="synthesis-card-cta" data-action="${action.id}" style="width: 100%;">
+                    <span class="btn-text">${ctaLabels[action.id] || 'GENERATE'}</span>
+                </button>
+            `).join('')}
+        </div>
+    `;
+    return card;
+}
+
+function showAllFallbackButtons() {
+    const track = document.getElementById('synthesis-cards-track');
+    const dots = document.getElementById('synthesis-scroll-dots');
+    const detectedCtx = document.getElementById('detected-context');
+
+    if (detectedCtx) {
+        detectedCtx.textContent = 'Showing all available options';
+    }
+
+    if (!track) return;
+
+    const ctaLabels = {
+        meeting_summary: 'VIEW SYNTHESIS', action_items: 'VIEW ITEMS',
+        follow_up_email: 'VIEW EMAIL', project_proposal: 'REVIEW PROPOSAL',
+        cost_estimate: 'VIEW ESTIMATE', sow: 'VIEW SOW',
+        build_plan: 'VIEW PLAN', phase_breakdown: 'VIEW PHASES',
+        tech_stack: 'VIEW STACK', study_notes: 'VIEW NOTES',
+        key_concepts: 'VIEW CONCEPTS', quiz_questions: 'VIEW QUIZ',
+        blog_summary: 'VIEW SUMMARY', key_takeaways: 'VIEW TAKEAWAYS',
+        social_posts: 'VIEW POSTS', news_summary: 'VIEW SUMMARY',
+        key_facts: 'VIEW FACTS', opinion_analysis: 'VIEW ANALYSIS',
+        interview_summary: 'VIEW SUMMARY', key_quotes: 'VIEW QUOTES',
+        bio_draft: 'VIEW BIO', episode_summary: 'VIEW SUMMARY',
+        key_moments: 'VIEW MOMENTS', show_notes: 'VIEW NOTES',
+        pitch_summary: 'VIEW SUMMARY', feature_list: 'VIEW FEATURES',
+        competitor_analysis: 'VIEW ANALYSIS', document_summary: 'VIEW SUMMARY',
+        key_clauses: 'VIEW CLAUSES', risk_points: 'VIEW RISKS',
+    };
+
+    const iconMap = {
+        meeting_summary: 'description', action_items: 'checklist',
+        follow_up_email: 'mail', project_proposal: 'description',
+        cost_estimate: 'attach_money', sow: 'article',
+        build_plan: 'construction', phase_breakdown: 'view_kanban',
+        tech_stack: 'settings', study_notes: 'menu_book',
+        key_concepts: 'lightbulb', quiz_questions: 'quiz',
+        blog_summary: 'newspaper', key_takeaways: 'flag',
+        social_posts: 'share', news_summary: 'newspaper',
+        key_facts: 'check_circle', opinion_analysis: 'analytics',
+        interview_summary: 'mic', key_quotes: 'format_quote',
+        bio_draft: 'person', episode_summary: 'podcasts',
+        key_moments: 'star', show_notes: 'note',
+        pitch_summary: 'campaign', feature_list: 'list',
+        competitor_analysis: 'compare_arrows', document_summary: 'description',
+        key_clauses: 'gavel', risk_points: 'warning',
+    };
+
+    const allActions = [
+        { id: 'meeting_summary', label: '📝 Meeting Summary', card_description: 'Comprehensive overview of key discussion points, decisions made, and action items from the meeting.' },
+        { id: 'action_items', label: '✅ Action Items', card_description: 'Extracted tasks, owners, and deadlines organized in a clean checklist format.' },
+        { id: 'follow_up_email', label: '📧 Follow-up Email', card_description: 'Professional follow-up email summarizing outcomes and next steps.' },
+        { id: 'project_proposal', label: '📋 Project Proposal', card_description: 'Full business proposal with scope, timeline, budget, and deliverables.' },
+        { id: 'cost_estimate', label: '💰 Cost Estimate', card_description: 'Itemized cost breakdown with assumptions and pricing.' },
+        { id: 'sow', label: '📄 Statement of Work', card_description: 'Formal statement of work document for contractual purposes.' },
+        { id: 'build_plan', label: '🏗️ Build Plan', card_description: 'Step-by-step build plan with phases, tasks, and milestones.' },
+        { id: 'phase_breakdown', label: '📊 Phase Breakdown', card_description: 'Detailed phase breakdown with tasks and deliverables per phase.' },
+        { id: 'tech_stack', label: '⚙️ Tech Stack', card_description: 'Recommended technology stack with justification based on requirements.' },
+        { id: 'study_notes', label: '📚 Study Notes', card_description: 'Structured study notes with headers, key topics, and definitions.' },
+        { id: 'key_concepts', label: '💡 Key Concepts', card_description: 'Key concepts with definitions and explanations from the content.' },
+        { id: 'quiz_questions', label: '❓ Quiz Questions', card_description: '10 quiz questions with answers to test understanding.' },
+        { id: 'blog_summary', label: '📰 Blog Summary', card_description: 'Concise summary of the blog post with key points and takeaways.' },
+        { id: 'key_takeaways', label: '🎯 Key Takeaways', card_description: 'Numbered list of key takeaways from the content.' },
+        { id: 'social_posts', label: '📱 Social Posts', card_description: 'LinkedIn, Twitter/X, and general social media posts.' },
+        { id: 'news_summary', label: '📰 News Summary', card_description: 'Main news story, key facts, and timeline of events.' },
+        { id: 'key_facts', label: '✅ Key Facts', card_description: 'Bullet list of verified facts separated from opinions.' },
+        { id: 'opinion_analysis', label: '🎯 Opinion Analysis', card_description: 'Author stance, arguments, and fact vs opinion analysis.' },
+        { id: 'interview_summary', label: '🎤 Interview Summary', card_description: 'Guest background, topics discussed, and key moments.' },
+        { id: 'key_quotes', label: '💬 Key Quotes', card_description: 'Notable quotable statements from the interview.' },
+        { id: 'bio_draft', label: '👤 Bio Draft', card_description: 'Professional bio for the interviewee based on interview.' },
+        { id: 'episode_summary', label: '🎙️ Episode Summary', card_description: 'Episode overview, guest info, and main topics.' },
+        { id: 'key_moments', label: '⭐ Key Moments', card_description: 'Most interesting or important moments from the episode.' },
+        { id: 'show_notes', label: '📋 Show Notes', card_description: 'Professional show notes with guest bio and resources.' },
+        { id: 'pitch_summary', label: '🎯 Pitch Summary', card_description: 'Product/service pitched and key value propositions.' },
+        { id: 'feature_list', label: '⚙️ Feature List', card_description: 'Structured list of features and benefits mentioned.' },
+        { id: 'competitor_analysis', label: '🔍 Competitive Analysis', card_description: 'Competitor mentions and how the pitch differentiates.' },
+        { id: 'document_summary', label: '📄 Document Summary', card_description: 'Plain English summary of legal or financial document.' },
+        { id: 'key_clauses', label: '⚖️ Key Clauses', card_description: 'Important terms, obligations, and conditions extracted.' },
+        { id: 'risk_points', label: '⚠️ Risk Points', card_description: 'Potential risks, liabilities, and concerns identified.' },
+    ];
+
+    track.innerHTML = '';
+    allActions.forEach((action, index) => {
+        const card = document.createElement('div');
+        card.className = 'synthesis-card';
+        card.dataset.action = action.id;
+        card.innerHTML = `
+            <div class="synthesis-card-header">
+                <div class="synthesis-card-icon">
+                    <span class="material-symbols-outlined">${iconMap[action.id] || 'article'}</span>
+                </div>
+                <div class="synthesis-card-external">
+                    <span class="material-symbols-outlined" style="font-size:1rem;">open_in_new</span>
+                </div>
+            </div>
+            <div class="synthesis-card-title">${action.label}</div>
+            <div class="synthesis-card-description">${action.card_description}</div>
+            <button class="synthesis-card-cta" data-action="${action.id}">
+                <span class="btn-text">${ctaLabels[action.id] || 'GENERATE'}</span>
+                <span class="spinner hidden"></span>
+            </button>
+        `;
+        track.appendChild(card);
+    });
+
+    if (dots) {
+        dots.innerHTML = '';
+        allActions.forEach((_, i) => {
+            const dot = document.createElement('div');
+            dot.className = 'scroll-dot' + (i === 0 ? ' active' : '');
+            dot.dataset.index = i;
+            dot.addEventListener('click', () => scrollToCard(i));
+            dots.appendChild(dot);
+        });
+    }
+
+    setupScrollArrows();
+
+    document.getElementById('scroll-left')?.addEventListener('click', () => scrollLeft());
+    document.getElementById('scroll-right')?.addEventListener('click', () => scrollRight());
+
+    track.addEventListener('scroll', updateScrollDots);
+
+    track.querySelectorAll('.synthesis-card-cta').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const actionId = btn.dataset.action;
+            handleSynthesisCardClick(actionId);
+        });
+    });
+}
+
+// ========================================
+// Scroll Navigation
+// ========================================
+function setupScrollArrows() {
+    const track = document.getElementById('synthesis-cards-track');
+    const leftArrow = document.getElementById('scroll-left');
+    const rightArrow = document.getElementById('scroll-right');
+    if (!track) return;
+
+    const update = () => {
+        const maxScroll = track.scrollWidth - track.clientWidth;
+        if (leftArrow) leftArrow.classList.toggle('hidden', track.scrollLeft <= 5);
+        if (rightArrow) rightArrow.classList.toggle('hidden', track.scrollLeft >= maxScroll - 5);
+    };
+
+    track.addEventListener('scroll', update, { passive: true });
+    update();
+}
+
+function scrollLeft() {
+    const track = document.getElementById('synthesis-cards-track');
+    if (!track) return;
+    const card = track.querySelector('.synthesis-card');
+    const cardWidth = card ? card.offsetWidth + 16 : 292; // card + gap
+    track.scrollBy({ left: -cardWidth * 1, behavior: 'smooth' });
+}
+
+function scrollRight() {
+    const track = document.getElementById('synthesis-cards-track');
+    if (!track) return;
+    const card = track.querySelector('.synthesis-card');
+    const cardWidth = card ? card.offsetWidth + 16 : 292;
+    track.scrollBy({ left: cardWidth * 1, behavior: 'smooth' });
+}
+
+function scrollToCard(index) {
+    const track = document.getElementById('synthesis-cards-track');
+    if (!track) return;
+    const card = track.querySelector('.synthesis-card');
+    const cardWidth = card ? card.offsetWidth + 16 : 292;
+    track.scrollTo({ left: index * cardWidth, behavior: 'smooth' });
+}
+
+function updateScrollDots() {
+    const track = document.getElementById('synthesis-cards-track');
+    const dots = document.querySelectorAll('.scroll-dot');
+    if (!track || dots.length === 0) return;
+
+    const maxScroll = track.scrollWidth - track.clientWidth;
+    const progress = maxScroll > 0 ? track.scrollLeft / maxScroll : 0;
+    const activeIndex = Math.round(progress * (dots.length - 1));
+
+    dots.forEach((dot, i) => {
+        dot.classList.toggle('active', i === activeIndex);
+    });
+}
+
+// ========================================
+// Synthesis Card Click Handler
+// ========================================
+async function handleSynthesisCardClick(actionId) {
+    if (!currentTaskId) {
+        showError('No active transcription. Please transcribe a file first.');
+        return;
+    }
+
+    const card = document.querySelector(`.synthesis-card[data-action="${actionId}"]`);
+    if (!card) return;
+
+    const cardId = `action-card-${actionId}`;
+    const existingCard = document.getElementById(cardId);
+
+    // If result card already exists, toggle it
+    if (existingCard) {
+        existingCard.classList.toggle('expanded');
+        return;
+    }
+
+    // Show loading state on card
+    card.classList.add('generating');
+    const ctaBtn = card.querySelector('.synthesis-card-cta');
+    const btnText = ctaBtn?.querySelector('.btn-text');
+    const spinner = ctaBtn?.querySelector('.spinner');
+    if (ctaBtn) ctaBtn.disabled = true;
+    if (btnText) btnText.classList.add('hidden');
+    if (spinner) spinner.classList.remove('hidden');
+
+    // Create result card below synthesis section
+    const cardsContainer = document.getElementById('action-cards-container');
+    if (!cardsContainer) return;
+
+    const actionLabels = {
+        meeting_summary: 'Meeting Summary', action_items: 'Action Items',
+        follow_up_email: 'Follow-up Email', project_proposal: 'Project Proposal',
+        cost_estimate: 'Cost Estimate', sow: 'Statement of Work',
+        build_plan: 'Build Plan', phase_breakdown: 'Phase Breakdown',
+        tech_stack: 'Tech Stack', study_notes: 'Study Notes',
+        key_concepts: 'Key Concepts', quiz_questions: 'Quiz Questions',
+        blog_summary: 'Blog Summary', key_takeaways: 'Key Takeaways',
+        social_posts: 'Social Posts',
+    };
+
+    const resultCard = document.createElement('div');
+    resultCard.className = 'action-card expanded';
+    resultCard.id = cardId;
+    resultCard.innerHTML = `
+        <div class="action-card-header" onclick="toggleActionCard('${actionId}')">
+            <span class="action-card-title">${actionLabels[actionId] || actionId}</span>
+            <div class="action-card-toggle">
+                <span class="material-symbols-outlined">expand_more</span>
+            </div>
+        </div>
+        <div class="action-card-body">
+            <div class="action-card-loading">
+                <div class="spinner"></div>
+                <span>Generating...</span>
+            </div>
+        </div>
+    `;
+    cardsContainer.appendChild(resultCard);
+
+    try {
+        const response = await fetch(`${API_BASE}/generate/${currentTaskId}/action`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action_id: actionId })
+        });
+
+        if (!response.ok) {
+            const errData = await response.json().catch(() => ({}));
+            throw new Error(errData.detail || `HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        const htmlContent = window.marked ? marked.parse(data.content || '') : (data.content || '');
+
+        const body = resultCard.querySelector('.action-card-body');
+        body.innerHTML = `
+            <div class="action-card-actions">
+                <button class="action-card-btn" onclick="copyActionCard(this, '${actionId}')" title="Copy">
+                    <span class="material-symbols-outlined">content_copy</span> Copy
+                </button>
+                <button class="action-card-btn" onclick="downloadActionCardTxt('${actionId}')" title="Download TXT">
+                    <span class="material-symbols-outlined">download</span> TXT
+                </button>
+                <button class="action-card-btn" onclick="downloadActionCardPdf('${actionId}')" title="Download PDF">
+                    <span class="material-symbols-outlined">picture_as_pdf</span> PDF
+                </button>
+            </div>
+            <div class="action-card-content" data-raw="${encodeURIComponent(data.content || '')}">${htmlContent}</div>
+        `;
+    } catch (err) {
+        const body = resultCard.querySelector('.action-card-body');
+        if (body) {
+            body.innerHTML = `
+                <div class="action-card-error">
+                    <strong>Error:</strong> ${err.message || 'Generation failed.'}
+                </div>
+            `;
+        }
+    } finally {
+        // Reset card loading state
+        card.classList.remove('generating');
+        if (ctaBtn) ctaBtn.disabled = false;
+        if (btnText) btnText.classList.remove('hidden');
+        if (spinner) spinner.classList.add('hidden');
     }
 }
 
@@ -284,7 +914,6 @@ async function pollStatus(taskId) {
         updateProcessingScreen(data);
 
         if (data.status === 'completed') {
-            currentTaskId = null;
             stopPolling();
             completeStatusStep('save');
             setStatusStep('done');
@@ -309,6 +938,8 @@ async function pollStatus(taskId) {
                 }
                 setTimeout(populateSource, 600);
                 setTimeout(populateSource, 1200);
+                // Clear currentTaskId AFTER showResults has used it
+                currentTaskId = null;
             }, 300);
         } else if (data.status === 'failed') {
             currentTaskId = null;
@@ -743,7 +1374,9 @@ document.addEventListener('DOMContentLoaded', () => {
         btnTranscribeAnother.addEventListener('click', () => switchScreen('workspace'));
     }
 
-    // Error modal buttons
+    // ========================================
+    // Error Modal
+    // ========================================
     const errorDismissBtn = document.getElementById('error-modal-dismiss');
     const errorRetryBtn = document.getElementById('error-modal-retry');
     if (errorDismissBtn) {
@@ -765,13 +1398,177 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
-    // Visibility change - pause polling when tab hidden
-    document.addEventListener('visibilitychange', () => {
-        if (document.hidden && pollTimer) {
-            stopPolling();
-        } else if (!document.hidden && currentTaskId) {
-            startPolling(currentTaskId);
+    // ========================================
+    // Action Generation
+    // ========================================
+    async function generateAction(actionType) {
+        const buttons = document.querySelectorAll('.action-gen-btn');
+        const cardId = `action-card-${actionType}`;
+
+        // If card already exists and is expanded, collapse it (toggle)
+        const existingCard = document.getElementById(cardId);
+        if (existingCard) {
+            existingCard.classList.toggle('expanded');
+            return;
         }
+
+        // Disable all action buttons while generating
+        buttons.forEach(btn => {
+            const btnText = btn.querySelector('.btn-text');
+            const spinner = btn.querySelector('.spinner');
+            btn.disabled = true;
+            if (btnText) btnText.classList.add('hidden');
+            if (spinner) spinner.classList.remove('hidden');
+        });
+
+        // Create placeholder card in loading state
+        const cardsContainer = document.getElementById('action-cards-container');
+        if (!cardsContainer) return;
+
+        const actionLabels = { summary: 'Meeting Summary', proposal: 'Proposal', brief: 'Project Brief' };
+        const card = document.createElement('div');
+        card.className = 'action-card expanded';
+        card.id = cardId;
+        card.innerHTML = `
+            <div class="action-card-header" onclick="toggleActionCard('${actionType}')">
+                <span class="action-card-title">${actionLabels[actionType] || actionType}</span>
+                <div class="action-card-toggle">
+                    <span class="material-symbols-outlined">expand_more</span>
+                </div>
+            </div>
+            <div class="action-card-body">
+                <div class="action-card-loading">
+                    <div class="spinner"></div>
+                    <span>Generating ${actionLabels[actionType]}...</span>
+                </div>
+            </div>
+        `;
+        cardsContainer.appendChild(card);
+
+        try {
+            const response = await fetch(`${API_BASE}/generate/${currentTaskId || ''}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: actionType, transcript: storedTranscript })
+            });
+
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({}));
+                throw new Error(errData.error || `HTTP ${response.status}`);
+            }
+
+            const data = await response.json();
+            const htmlContent = window.marked ? marked.parse(data.result || '') : (data.result || '');
+
+            // Update card body with result
+            const body = card.querySelector('.action-card-body');
+            body.innerHTML = `
+                <div class="action-card-actions">
+                    <button class="action-card-btn" onclick="copyActionCard(this, '${actionType}')" title="Copy">
+                        <span class="material-symbols-outlined">content_copy</span> Copy
+                    </button>
+                    <button class="action-card-btn" onclick="downloadActionCardTxt('${actionType}')" title="Download TXT">
+                        <span class="material-symbols-outlined">download</span> TXT
+                    </button>
+                    <button class="action-card-btn" onclick="downloadActionCardPdf('${actionType}')" title="Download PDF">
+                        <span class="material-symbols-outlined">picture_as_pdf</span> PDF
+                    </button>
+                </div>
+                <div class="action-card-content" data-raw="${encodeURIComponent(data.result || '')}">${htmlContent}</div>
+            `;
+        } catch (err) {
+            // Show error inside card, keep card visible
+            const body = card.querySelector('.action-card-body');
+            if (body) {
+                body.innerHTML = `
+                    <div class="action-card-error">
+                        <strong>Error:</strong> ${err.message || 'Generation failed. Please try again.'}
+                    </div>
+                `;
+            }
+        } finally {
+            // Re-enable all action buttons
+            buttons.forEach(btn => {
+                const btnText = btn.querySelector('.btn-text');
+                const spinner = btn.querySelector('.spinner');
+                btn.disabled = false;
+                if (btnText) btnText.classList.remove('hidden');
+                if (spinner) spinner.classList.add('hidden');
+            });
+        }
+    }
+
+    function toggleActionCard(actionType) {
+        const card = document.getElementById(`action-card-${actionType}`);
+        if (card) card.classList.toggle('expanded');
+    }
+
+    function copyActionCard(button, actionType) {
+        const card = document.getElementById(`action-card-${actionType}`);
+        if (!card) return;
+        const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
+        copyToClipboard(raw, button);
+    }
+
+    function downloadActionCardTxt(actionType) {
+        const card = document.getElementById(`action-card-${actionType}`);
+        if (!card) return;
+        const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
+        const labels = { summary: 'Meeting_Summary', proposal: 'Proposal', brief: 'Project_Brief' };
+        const filename = `${currentSourceName}_${labels[actionType] || actionType}.txt`;
+        downloadText(raw, filename);
+    }
+
+    function downloadActionCardPdf(actionType) {
+        const card = document.getElementById(`action-card-${actionType}`);
+        if (!card) return;
+        const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
+        const labels = { summary: 'Meeting Summary', proposal: 'Proposal', brief: 'Project Brief' };
+        const title = labels[actionType] || actionType;
+
+        // Use jsPDF if available, otherwise fall back to print
+        if (window.jspdf) {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            const pageWidth = doc.internal.pageSize.getWidth();
+            const pageHeight = doc.internal.pageSize.getHeight();
+            const margin = 20;
+            const maxWidth = pageWidth - margin * 2;
+            let y = margin;
+
+            // Title
+            doc.setFontSize(14);
+            doc.setFont('helvetica', 'bold');
+            doc.text(title, margin, y);
+            y += 10;
+
+            // Body - split into lines
+            doc.setFontSize(10);
+            doc.setFont('helvetica', 'normal');
+            const lines = doc.splitTextToSize(raw, maxWidth);
+            for (const line of lines) {
+                if (y > pageHeight - margin) {
+                    doc.addPage();
+                    y = margin;
+                }
+                doc.text(line, margin, y);
+                y += 6;
+            }
+            doc.save(`${currentSourceName}_${title.replace(/\s+/g, '_')}.pdf`);
+        } else {
+            // Fallback: open print dialog
+            const printWin = window.open('', '_blank');
+            if (!printWin) return;
+            printWin.document.write(`<html><head><title>${title}</title><style>body{font-family:Inter,sans-serif;padding:2rem;max-width:800px;margin:0 auto;white-space:pre-wrap;}</style></head><body>${raw}</body></html>`);
+            printWin.document.close();
+            printWin.print();
+        }
+    }
+
+    // ========================================
+    // Visibility Change
+    // ========================================
+    document.addEventListener('visibilitychange', () => {
         if (!document.hidden && currentScreen === 'dashboard') {
             loadDashboardData();
         }

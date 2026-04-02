@@ -20,6 +20,73 @@ class ProcessAction(str, Enum):
     TRANSLATE = "translate"
 
 
+class GenerationType(str, Enum):
+    """Action types for post-transcription content generation."""
+    SUMMARY = "summary"
+    PROPOSAL = "proposal"
+    BRIEF = "brief"
+
+
+class ActionType(str, Enum):
+    """Action IDs for dynamic content generation."""
+    # Meeting actions
+    MEETING_SUMMARY = "meeting_summary"
+    ACTION_ITEMS = "action_items"
+    FOLLOW_UP_EMAIL = "follow_up_email"
+    # Discovery call actions
+    PROJECT_PROPOSAL = "project_proposal"
+    COST_ESTIMATE = "cost_estimate"
+    SOW = "sow"
+    # Project discussion actions
+    BUILD_PLAN = "build_plan"
+    PHASE_BREAKDOWN = "phase_breakdown"
+    TECH_STACK = "tech_stack"
+    # Lecture actions
+    STUDY_NOTES = "study_notes"
+    KEY_CONCEPTS = "key_concepts"
+    QUIZ_QUESTIONS = "quiz_questions"
+    # Blog actions
+    BLOG_SUMMARY = "blog_summary"
+    KEY_TAKEAWAYS = "key_takeaways"
+    SOCIAL_POSTS = "social_posts"
+    # News commentary actions
+    NEWS_SUMMARY = "news_summary"
+    KEY_FACTS = "key_facts"
+    OPINION_ANALYSIS = "opinion_analysis"
+    # Interview actions
+    INTERVIEW_SUMMARY = "interview_summary"
+    KEY_QUOTES = "key_quotes"
+    BIO_DRAFT = "bio_draft"
+    # Podcast actions
+    EPISODE_SUMMARY = "episode_summary"
+    KEY_MOMENTS = "key_moments"
+    SHOW_NOTES = "show_notes"
+    # Sales pitch actions
+    PITCH_SUMMARY = "pitch_summary"
+    FEATURE_LIST = "feature_list"
+    COMPETITOR_ANALYSIS = "competitor_analysis"
+    # Legal/financial actions
+    DOCUMENT_SUMMARY = "document_summary"
+    KEY_CLAUSES = "key_clauses"
+    RISK_POINTS = "risk_points"
+
+
+class SuggestedAction(BaseModel):
+    """A suggested action returned from transcript analysis."""
+    id: str = Field(..., description="Unique action identifier")
+    label: str = Field(..., description="Display label with emoji")
+    description: str = Field(..., description="One line describing what it generates")
+    card_description: str = Field(..., description="Specific description of what this generation will produce based on the transcript content")
+
+
+class AnalysisResult(BaseModel):
+    """Result of AI-powered transcript analysis."""
+    content_type: str = Field(..., description="One of: meeting, discovery_call, project_discussion, lecture, blog, unknown")
+    confidence: float = Field(..., description="Confidence score 0.0 to 1.0")
+    detected_context: str = Field(..., description="One sentence describing what the transcript is about")
+    suggested_actions: list[SuggestedAction] = Field(default_factory=list, description="List of suggested actions")
+
+
 class VideoURLRequest(BaseModel):
     """Request model for video URL transcription."""
     video_url: str = Field(..., description="URL of the video to transcribe")
@@ -62,6 +129,33 @@ class ProcessResponse(BaseModel):
     """Response model for transcript processing."""
     result: str = Field(..., description="Processed result")
     action: ProcessAction = Field(..., description="Action that was performed")
+
+
+class GenerationRequest(BaseModel):
+    """Request model for generating content from a transcript."""
+    action_type: GenerationType = Field(..., description="Type of content to generate")
+
+
+class GenerationResponse(BaseModel):
+    """Response model for generated content."""
+    task_id: str = Field(..., description="Unique identifier for the transcription task")
+    action_type: GenerationType = Field(..., description="Type of content generated")
+    content: str = Field(..., description="Generated content text")
+    output_path: Optional[str] = Field(None, description="Path to the saved output file")
+
+
+class GenerationRequest(BaseModel):
+    """Request model for generating content from a transcript."""
+    action_type: GenerationType = Field(..., description="Type of content to generate: summary, proposal, or brief")
+    transcript: Optional[str] = Field(None, description="Transcript text (optional if task_id provided)")
+
+
+class GenerationResponse(BaseModel):
+    """Response model for generated content."""
+    task_id: str = Field(..., description="Task identifier")
+    action_type: GenerationType = Field(..., description="Type of content generated")
+    content: str = Field(..., description="Generated content text")
+    output_path: Optional[str] = Field(None, description="Path to saved output file")
 
 
 class OutputFolder(BaseModel):

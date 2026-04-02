@@ -959,6 +959,508 @@
         height: 100%;
     }
 
+    /* ===================================
+       Results Content Wrapper
+       =================================== */
+    .results-content-wrapper {
+        max-width: 860px;
+        margin: 0 auto;
+        width: 100%;
+        padding: 0 1.5rem;
+    }
+
+    /* ===================================
+       Synthesis Section (Document Cards)
+       =================================== */
+    .synthesis-section {
+        margin-bottom: 1.5rem;
+    }
+
+    .synthesis-label {
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--on-surface-variant);
+        margin-bottom: 0.75rem;
+        opacity: 0.7;
+    }
+
+    .synthesis-scroll-wrapper {
+        position: relative;
+        width: 100%;
+        border: 1px solid var(--surface-container-high);
+        border-radius: var(--radius-xl);
+        background: var(--surface-container-low);
+        padding: 1rem;
+    }
+
+    .synthesis-cards-track {
+        display: flex;
+        overflow-x: scroll;
+        scroll-behavior: smooth;
+        scroll-snap-type: x mandatory;
+        gap: 1rem;
+        padding-bottom: 0.5rem;
+        -webkit-overflow-scrolling: touch;
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+    }
+
+    .synthesis-cards-track::-webkit-scrollbar {
+        display: none;
+    }
+
+    .synthesis-card {
+        scroll-snap-align: start;
+        min-width: calc((100% - 2rem) / 3);
+        max-width: calc((100% - 2rem) / 3);
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--surface-container-lowest);
+        border: 1px solid var(--surface-container-high);
+        border-radius: var(--radius-xl);
+        padding: 1.25rem;
+        cursor: pointer;
+        transition: box-shadow 0.2s ease, transform 0.2s ease;
+        position: relative;
+    }
+
+    .synthesis-card:hover {
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+        transform: translateY(-2px);
+    }
+
+    .synthesis-card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 0.75rem;
+    }
+
+    .synthesis-card-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: var(--radius-md);
+        background: var(--primary-fixed);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--primary);
+    }
+
+    .synthesis-card-icon .material-symbols-outlined {
+        font-size: 1.25rem;
+    }
+
+    .synthesis-card-external {
+        color: var(--outline-variant);
+        opacity: 0;
+        transition: opacity 0.2s;
+    }
+
+    .synthesis-card:hover .synthesis-card-external {
+        opacity: 1;
+    }
+
+    .synthesis-card-title {
+        font-size: 0.9rem;
+        font-weight: 700;
+        color: var(--on-surface);
+        margin-bottom: 0.5rem;
+        line-height: 1.3;
+    }
+
+    .synthesis-card-description {
+        font-size: 0.75rem;
+        color: var(--on-surface-variant);
+        line-height: 1.5;
+        flex: 1;
+        margin-bottom: 1rem;
+    }
+
+    .synthesis-card-cta {
+        width: 100%;
+        padding: 0.625rem 1rem;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--on-primary);
+        background: var(--primary);
+        border: none;
+        border-radius: var(--radius-md);
+        cursor: pointer;
+        transition: all 0.2s ease;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.375rem;
+    }
+
+    .synthesis-card-cta:hover:not(:disabled) {
+        filter: brightness(1.1);
+    }
+
+    .synthesis-card-cta:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+
+    .synthesis-card.generating .synthesis-card-cta {
+        background: var(--surface-container-high);
+        color: var(--on-surface-variant);
+    }
+
+    .synthesis-card.generating .synthesis-card-cta .spinner {
+        width: 14px;
+        height: 14px;
+        border: 2px solid var(--on-surface-variant);
+        border-top-color: transparent;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+    }
+
+    .scroll-arrow {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: var(--surface-container-high);
+        border: none;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.25rem;
+        color: var(--on-surface);
+        transition: all 0.2s ease;
+        z-index: 2;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    .scroll-left { left: 0.5rem; }
+    .scroll-right { right: 0.5rem; }
+
+    .synthesis-scroll-wrapper:hover .scroll-arrow,
+    .synthesis-scroll-wrapper:focus-within .scroll-arrow {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .scroll-arrow:hover {
+        background: var(--surface-container-highest);
+    }
+
+    .scroll-arrow.hidden {
+        display: none;
+    }
+
+    .synthesis-scroll-dots {
+        display: flex;
+        justify-content: center;
+        gap: 0.375rem;
+        margin-top: 0.75rem;
+        min-height: 8px;
+    }
+
+    .scroll-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--outline-variant);
+        transition: all 0.2s ease;
+        cursor: pointer;
+    }
+
+    .scroll-dot.active {
+        background: var(--primary);
+        width: 18px;
+        border-radius: 3px;
+    }
+
+    /* Synthesis Group Labels and Badges */
+    .synthesis-group-label {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.5rem 0.25rem;
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: var(--on-surface-variant);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        min-width: 100%;
+    }
+
+    .synthesis-group-label:not(:first-child) {
+        margin-top: 1rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--surface-container-high);
+    }
+
+    .suggested-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.2rem 0.5rem;
+        font-size: 0.65rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        background: var(--primary);
+        color: var(--on-primary);
+        border-radius: var(--radius-sm);
+    }
+
+    /* Highlighted card (suggested type) */
+    .synthesis-card.highlighted {
+        border-color: var(--primary);
+        background: var(--surface-container-lowest);
+    }
+
+    .synthesis-card.highlighted:hover {
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+    }
+
+    /* More Options Section */
+    .more-options-toggle {
+        width: 100%;
+        padding: 0.625rem 1rem;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--on-surface-variant);
+        background: var(--surface-container-high);
+        border: none;
+        border-radius: var(--radius-md);
+        cursor: pointer;
+        transition: all 0.2s ease;
+        margin-top: 0.5rem;
+    }
+
+    .more-options-toggle:hover {
+        background: var(--surface-container-highest);
+        color: var(--on-surface);
+    }
+
+    .more-options-content {
+        width: 100%;
+    }
+
+    .more-options-content .synthesis-card-cta {
+        width: 100%;
+        margin-bottom: 0.5rem;
+    }
+
+    .action-loading-state {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        padding: 2rem;
+        color: var(--on-surface-variant);
+        font-size: 0.875rem;
+        background: var(--surface-container-low);
+        border-radius: var(--radius-xl);
+        width: 100%;
+    }
+
+    .detected-context {
+        font-size: 0.8rem;
+        font-style: italic;
+        color: var(--on-surface-variant);
+        margin-top: 0.5rem;
+        opacity: 0.8;
+    }
+
+    @keyframes spin {
+        to { transform: rotate(360deg); }
+    }
+
+    /* ===================================
+       Generated Action Cards (below synthesis)
+       =================================== */
+    .action-card {
+        background: var(--surface-container-lowest);
+        border-radius: var(--radius-xl);
+        overflow: hidden;
+        margin-bottom: 1rem;
+    }
+
+    .action-card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 1rem 1.25rem;
+        cursor: pointer;
+        background: var(--surface-container-low);
+        transition: background 0.2s ease;
+        user-select: none;
+    }
+
+    .action-card-header:hover {
+        background: var(--surface-container);
+    }
+
+    .action-card-title {
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--on-surface-variant);
+    }
+
+    .action-card-toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .action-card-toggle .material-symbols-outlined {
+        font-size: 1.25rem;
+        color: var(--on-surface-variant);
+        transition: transform 0.2s ease;
+    }
+
+    .action-card.expanded .action-card-toggle .material-symbols-outlined {
+        transform: rotate(180deg);
+    }
+
+    .action-card-body {
+        display: none;
+        padding: 1.25rem;
+    }
+
+    .action-card.expanded .action-card-body {
+        display: block;
+    }
+
+    .action-card-actions {
+        display: flex;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+        padding-bottom: 1rem;
+        border-bottom: 1px solid var(--surface-container);
+    }
+
+    .action-card-btn {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.375rem 0.75rem;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--primary);
+        background: var(--primary-fixed);
+        border: none;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+        transition: all 0.2s ease;
+    }
+
+    .action-card-btn:hover {
+        background: var(--primary-fixed-dim);
+    }
+
+    .action-card-btn .material-symbols-outlined {
+        font-size: 1rem;
+    }
+
+    .action-card-content {
+        font-size: 0.9rem;
+        color: var(--on-surface-variant);
+        line-height: 1.7;
+        max-height: 40vh;
+        overflow-y: auto;
+    }
+
+    .action-card-content h1,
+    .action-card-content h2,
+    .action-card-content h3,
+    .action-card-content h4 {
+        font-weight: 700;
+        color: var(--on-surface);
+        margin: 1rem 0 0.5rem;
+    }
+
+    .action-card-content h1 { font-size: 1.2rem; }
+    .action-card-content h2 { font-size: 1.1rem; }
+    .action-card-content h3 { font-size: 1rem; }
+    .action-card-content h4 { font-size: 0.95rem; }
+
+    .action-card-content p {
+        margin-bottom: 0.75rem;
+    }
+
+    .action-card-content ul,
+    .action-card-content ol {
+        margin: 0.5rem 0 0.75rem 1.25rem;
+    }
+
+    .action-card-content li {
+        margin-bottom: 0.25rem;
+    }
+
+    .action-card-content strong {
+        font-weight: 700;
+        color: var(--on-surface);
+    }
+
+    .action-card-content code {
+        background: var(--surface-container);
+        padding: 0.125rem 0.375rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.85em;
+    }
+
+    .action-card-content pre {
+        background: var(--surface-container);
+        padding: 1rem;
+        border-radius: var(--radius-md);
+        overflow-x: auto;
+        margin: 0.75rem 0;
+    }
+
+    .action-card-content pre code {
+        background: none;
+        padding: 0;
+    }
+
+    .action-card-error {
+        color: var(--error);
+        font-size: 0.875rem;
+        padding: 0.75rem;
+        background: rgba(186, 26, 26, 0.08);
+        border-radius: var(--radius-md);
+    }
+
+    .action-card-loading {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 2rem;
+        color: var(--on-surface-variant);
+        font-size: 0.875rem;
+        gap: 0.75rem;
+    }
+
+    .action-card-loading .spinner {
+        width: 20px;
+        height: 20px;
+        border: 2px solid var(--outline-variant);
+        border-top-color: var(--primary);
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+    }
+
     .summary-card {
         background: var(--surface-container-lowest);
         border-radius: var(--radius-xl);
@@ -1178,6 +1680,55 @@
 
     .btn-secondary:hover {
         background: var(--surface-container-high);
+    }
+
+    /* Transcribe Another File Bar */
+    .transcribe-another-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 1.25rem 1.5rem;
+        background: var(--primary-container);
+        border-radius: var(--radius-xl);
+        cursor: pointer;
+        transition: all 0.2s ease;
+        margin-top: 1.5rem;
+        width: 100%;
+        max-width: 860px;
+        margin-left: auto;
+        margin-right: auto;
+    }
+
+    .transcribe-another-bar:hover {
+        background: var(--primary);
+        color: white;
+    }
+
+    .transcribe-another-left {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+    }
+
+    .transcribe-another-icon {
+        font-size: 1.5rem;
+        font-weight: 300;
+    }
+
+    .transcribe-another-title {
+        font-weight: 600;
+        font-size: 0.95rem;
+    }
+
+    .transcribe-another-subtitle {
+        font-size: 0.75rem;
+        opacity: 0.7;
+        margin-top: 0.2rem;
+    }
+
+    .transcribe-another-arrow {
+        font-size: 1.25rem;
+        opacity: 0.7;
     }
 
     /* Result Subtitle */
@@ -1513,6 +2064,9 @@
         display: none !important;
     }
 </style>
+
+<!-- jsPDF for PDF export -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
 <body>
 <!-- Background Decoration -->
@@ -1748,31 +2302,29 @@
                 <p class="editor-label">Project Archival</p>
                 <h1 class="editor-title" id="editor-title">The Architectural Editor</h1>
                 <p class="result-subtitle" id="result-subtitle">Audio transcription archive</p>
+                <p class="detected-context" id="detected-context"></p>
             </header>
 
-            <!-- Results Grid -->
-            <div class="editor-grid">
-                <!-- Left: Summary -->
-                <div class="summary-section">
-                    <div class="summary-card">
-                        <div class="summary-header">
-                            <h3>Concise Summary</h3>
-                            <div class="summary-actions">
-                                <button id="copy-summary" title="Copy Summary">
-                                    <span class="material-symbols-outlined">content_copy</span>
-                                </button>
-                                <button id="download-summary" title="Download Summary">
-                                    <span class="material-symbols-outlined">download</span>
-                                </button>
-                            </div>
+            <!-- Results Content Wrapper -->
+            <div class="results-content-wrapper">
+                <!-- Document Synthesis -->
+                <div class="synthesis-section" id="synthesis-section">
+                    <div class="synthesis-label">DOCUMENT SYNTHESIS</div>
+                    <div class="synthesis-scroll-wrapper">
+                        <button class="scroll-arrow scroll-left" id="scroll-left" aria-label="Scroll left">‹</button>
+                        <div class="synthesis-cards-track" id="synthesis-cards-track">
+                            <!-- Cards injected by app.js -->
                         </div>
-                        <div class="summary-content custom-scrollbar" id="summary-result">
-                            <!-- Summary content will be injected here -->
-                        </div>
+                        <button class="scroll-arrow scroll-right" id="scroll-right" aria-label="Scroll right">›</button>
+                    </div>
+                    <div class="synthesis-scroll-dots" id="synthesis-scroll-dots">
+                        <!-- Dots injected by app.js -->
                     </div>
                 </div>
+                <!-- Generated output collapsible cards container -->
+                <div id="action-cards-container"></div>
 
-                <!-- Right: Transcript -->
+                <!-- Full Transcript -->
                 <div class="transcript-section">
                     <div class="transcript-card">
                         <div class="transcript-header">
@@ -1800,14 +2352,19 @@
                                style="word-break: break-all; color: var(--primary);">--</a>
                         </div>
                     </div>
+                </div>
+            </div>
 
-                    <!-- Transcribe Another File Button -->
-                    <div class="editor-actions">
-                        <button id="btn-transcribe-another" class="btn-secondary" onclick="switchScreen('workspace')">
-                            Transcribe Another File
-                        </button>
+            <!-- Transcribe Another File Bar -->
+            <div class="transcribe-another-bar" onclick="switchScreen('workspace')">
+                <div class="transcribe-another-left">
+                    <span class="transcribe-another-icon">+</span>
+                    <div>
+                        <div class="transcribe-another-title">Transcribe Another File</div>
+                        <div class="transcribe-another-subtitle">Upload a new audio or video file</div>
                     </div>
                 </div>
+                <span class="transcribe-another-arrow">→</span>
             </div>
         </div>
 
@@ -1844,6 +2401,11 @@
         </div>
     </section>
 </main>
+
+<!-- jsPDF for PDF export -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- jsPDF for PDF export -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
 <!-- App JavaScript -->
 <script src="app.js"></script>

@@ -101,6 +101,48 @@ class OutputManager:
 
         return str(folder_path), str(transcript_path), str(summary_path)
 
+    def save_transcript_only(
+        self,
+        transcript: str,
+        source_name: str
+    ) -> Tuple[str, str, str]:
+        """Save transcript only to organized output folder (no summary).
+
+        Args:
+            transcript: The transcribed text.
+            source_name: Source identifier (filename without extension or video title).
+
+        Returns:
+            Tuple of (folder_path, transcript_path, empty_str).
+
+        Raises:
+            OutputManagerError: If saving fails.
+        """
+        # Sanitize source name
+        safe_source = self._sanitize_source_name(source_name)
+
+        # Create folder name with date prefix
+        today = date.today().isoformat()
+        folder_name = f"{today}_{safe_source}"
+        folder_path = self.output_dir / folder_name
+
+        # Create folder
+        try:
+            folder_path.mkdir(parents=True, exist_ok=True)
+            logger.info(f"Created output folder: {folder_path}")
+        except Exception as e:
+            raise OutputManagerError(f"Failed to create output folder: {str(e)}")
+
+        # Write transcript
+        transcript_path = folder_path / "transcript.txt"
+        try:
+            transcript_path.write_text(transcript, encoding="utf-8")
+            logger.info(f"Saved transcript to: {transcript_path}")
+        except Exception as e:
+            raise OutputManagerError(f"Failed to save transcript: {str(e)}")
+
+        return str(folder_path), str(transcript_path), ""
+
     def list_outputs(self) -> list:
         """List all output folders.
 

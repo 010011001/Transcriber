@@ -80,7 +80,16 @@ class Downloader:
             logger.info(f"yt-dlp output: {result.stdout}")
 
             # Find the downloaded file (yt-dlp may have added extension)
-            temp_files = list(self.output_dir.glob(f"temp_audio_{task_id}.*"))
+            # Retry logic for race condition where file exists but isn't fully written
+            temp_files = None
+            for attempt in range(4):
+                temp_files = list(self.output_dir.glob(f"temp_audio_{task_id}.*"))
+                if temp_files:
+                    break
+                if attempt < 3:
+                    logger.warning(f"Downloaded file not found, retrying in 2s (attempt {attempt + 2}/4)...")
+                    import time
+                    time.sleep(2)
             if not temp_files:
                 raise DownloaderError("yt-dlp did not create an output file")
 

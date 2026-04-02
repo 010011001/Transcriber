@@ -291,3 +291,319 @@ Translation in {language}:"""
 while maintaining the original meaning, tone, and formatting."""
 
         return self._generate(prompt, system)
+
+    def generate_summary(self, transcript: str) -> Tuple[str, int, int]:
+        """Generate a structured meeting summary from a transcript.
+
+        Args:
+            transcript: The transcript text to summarize.
+
+        Returns:
+            Tuple of (meeting summary text, prompt_tokens, eval_tokens).
+
+        Raises:
+            OllamaProcessorError: If generation fails.
+        """
+        logger.info("Generating meeting summary with Ollama")
+
+        prompt = f"""You are a professional meeting analyst. Create a well-structured meeting summary from the following transcript.
+
+Generate a comprehensive meeting summary with these sections:
+
+## Meeting Overview
+Brief introduction setting the context, date/time if mentioned, and main purpose.
+
+## Key Discussion Points
+Major topics discussed, organized by theme or sequence.
+
+## Decisions Made
+Any decisions, agreements, or conclusions reached during the meeting.
+
+## Action Items
+Tasks, commitments, or follow-ups identified (who is responsible for what if mentioned).
+
+## Next Steps
+Any planned future actions, meetings, or deadlines mentioned.
+
+Be thorough but well-organized. Use markdown formatting.
+
+Transcript:
+{transcript}
+
+Meeting Summary:"""
+
+        system = """You are an expert meeting analyst. Create clear, well-structured meeting summaries with distinct sections for overview, discussion points, decisions, action items, and next steps. Use markdown formatting with headers and bullet points."""
+
+        return self._generate(prompt, system)
+
+    def generate_proposal(self, transcript: str) -> Tuple[str, int, int]:
+        """Generate a business proposal from a transcript.
+
+        Args:
+            transcript: The transcript text to base the proposal on.
+
+        Returns:
+            Tuple of (proposal text, prompt_tokens, eval_tokens).
+
+        Raises:
+            OllamaProcessorError: If generation fails.
+        """
+        logger.info("Generating business proposal with Ollama")
+
+        prompt = f"""You are a professional business analyst. Based on the following transcript, create a comprehensive business proposal document.
+
+Structure the proposal as follows:
+
+## Executive Summary
+Brief overview of the proposal's purpose and key benefits.
+
+## Problem Statement
+The challenge or opportunity identified from the discussion.
+
+## Proposed Solution
+Detailed description of the proposed approach, solution, or initiative.
+
+## Key Benefits
+Expected outcomes, advantages, and value proposition.
+
+## Implementation Plan
+High-level steps or phases for implementation if discussed.
+
+## Resource Requirements
+Budget, team, or resources mentioned or implied.
+
+## Timeline
+Any timelines, milestones, or deadlines discussed.
+
+## Risk Considerations
+Potential challenges or risks identified and how to mitigate them.
+
+Use professional, persuasive language. Format as a complete proposal document.
+
+Transcript:
+{transcript}
+
+Business Proposal:"""
+
+        system = """You are an expert business analyst. Create comprehensive, professional business proposals with clear sections covering the executive summary, problem statement, proposed solution, benefits, implementation plan, resources, timeline, and risks. Use persuasive but factual language."""
+
+        return self._generate(prompt, system)
+
+    def generate_brief(self, transcript: str) -> Tuple[str, int, int]:
+        """Generate a project brief from a transcript.
+
+        Args:
+            transcript: The transcript text to base the brief on.
+
+        Returns:
+            Tuple of (project brief text, prompt_tokens, eval_tokens).
+
+        Raises:
+            OllamaProcessorError: If generation fails.
+        """
+        logger.info("Generating project brief with Ollama")
+
+        prompt = f"""You are a professional project manager. Create a clear and concise project brief based on the following transcript.
+
+Structure the brief as follows:
+
+## Project Overview
+Name or title of the project, its purpose, and high-level description.
+
+## Objectives
+The specific goals and success criteria for the project.
+
+## Scope
+What is included and explicitly excluded from the project.
+
+## Stakeholders
+Key people or groups involved or affected (names, roles, or descriptions if mentioned).
+
+## Key Requirements
+Functional or technical requirements discussed.
+
+## Deliverables
+Expected outputs, documents, or results.
+
+## Timeline & Milestones
+Key dates, phases, or milestones mentioned.
+
+## Risks & Mitigation
+Identified risks and planned responses.
+
+Be concise and actionable. This brief should serve as a quick reference for anyone needing to understand the project's essence.
+
+Transcript:
+{transcript}
+
+Project Brief:"""
+
+        system = """You are an expert project manager. Create concise, actionable project briefs with clear sections for overview, objectives, scope, stakeholders, requirements, deliverables, timeline, and risks. Use bullet points and tables where appropriate for scannability."""
+
+        return self._generate(prompt, system)
+
+    def analyze_transcript(self, transcript: str) -> Tuple[dict, int, int]:
+        """Analyze a transcript and return structured metadata about its content type.
+
+        Args:
+            transcript: The transcript text to analyze.
+
+        Returns:
+            Tuple of (analysis dict with content_type, confidence, detected_context,
+                      suggested_actions, prompt_tokens, eval_tokens).
+
+        Raises:
+            OllamaProcessorError: If analysis fails.
+        """
+        logger.info("Analyzing transcript with Ollama")
+
+        prompt = f"""Analyze the following transcript and return ONLY valid JSON with no markdown, no explanation, just the JSON object.
+
+The JSON must have these exact fields:
+- content_type: one of "meeting", "discovery_call", "project_discussion", "lecture", "blog", "news_commentary", "interview", "podcast", "sales_pitch", "legal_financial", or "unknown"
+- confidence: a float between 0.0 and 1.0 indicating how confident you are in the classification
+- detected_context: a descriptive paragraph (2-3 sentences) describing:
+  1. What the content is about
+  2. Who seems to be speaking (if detectable - e.g., "two developers discussing", "professor lecturing", "interviewer and guest")
+  3. Key topics or themes covered
+  Example: "Technical discussion between developers about building an AI agent framework. Two engineers explaining architecture decisions, implementation challenges, and multi-agent collaboration patterns."
+- suggested_actions: an array of 3-5 MOST relevant action objects for the detected content type. Each object must have:
+  - id: the action identifier string (e.g. "meeting_summary", "action_items", etc.)
+  - label: display label with emoji (e.g. "📝 Meeting Summary")
+  - description: brief one-line description of what it generates
+  - card_description: ONE specific sentence describing exactly what this particular transcript's content will produce. Be highly specific to the actual transcript content.
+- all_actions: an array of ALL available action objects (for fallback when confidence is medium)
+
+Content Type Classification Guide - look for these STRONG signals, not just keywords:
+
+**meeting** - Business/professional meetings
+- Strong signals: agenda, attendees, action items, follow up, next steps, multiple participants discussing work tasks, decisions being made, "let's discuss", "moving on to", standup, meeting notes, recap, vote, brainstorm
+- Structure: Multiple speakers taking turns, someone facilitating, discussion format
+- Typical length: 15-60 minutes
+
+**discovery_call** - Sales or intake calls
+- Strong signals: client asking about services, budget discussion, project requirements gathering, "what do you need", "our pricing", scope definition, vendor and client dynamic, "proposal", "timeline", "deliverables"
+- Structure: One party selling/asking questions, one party describing needs and evaluating
+- Typical: One person asking questions, other describing their situation
+
+**project_discussion** - Technical planning or engineering discussion
+- Strong signals: architecture, implementation, sprint, deployment, codebase, tech stack, API, database, git, pull request, technical planning, developers talking about building something, "feature", "deployment", "bug", "issue"
+- Structure: Technical language, planning discussion, code-related terminology, multiple developers or technical people
+- Typical: Developers/engineers discussing implementation
+
+**lecture** - Educational or instructional content
+- Strong signals: "today we will learn", "students", "chapter", "let me explain", "as you can see", educational institution context, structured topic delivery, professor/teacher tone, "in summary", "key takeaways", exam preparation, homework, assignment
+- Structure: One main speaker, educational tone, structured content delivery, addressing an audience as learners
+- Typical: Professor or teacher explaining concepts to students
+
+**blog** - Written content being read aloud
+- Strong signals: "in this article", "readers", "introduction", "conclusion", "as mentioned", "subscribe", "share", "comment", written narrative being read aloud, structured essay format, "in my opinion", SEO content
+- Structure: Written-style language, structured narrative with intro/body/conclusion, addressing readers directly
+- Typical: Scripted written content read aloud by author
+
+**news_commentary** - News or current events content
+- Strong signals: "breaking news", "sources say", "according to", journalist tone, current events, "yesterday", "today", named public figures, company names with news context, "leaked", "announced", "reported", April Fools, satire, opinion pieces about current events
+- Structure: News anchor or commentator style, references to recent happenings, factual reporting with opinion
+- Typical: News anchor, journalist, commentator, or pundit discussing events
+
+**interview** - Q&A or interview format
+- Strong signals: Q&A format, "my next guest", "tell me about yourself", "how did you get into", host introducing a guest, personal background questions, "in your experience", biographical, "let's welcome"
+- Structure: Two people - one interviewing, one being interviewed, clear question-answer pattern
+- Typical: Talk show host interviewing guest, journalist interviewing subject
+
+**podcast** - Entertainment or conversational discussion
+- Strong signals: casual banter, "welcome back", "today's episode", "our sponsor", host and guest on equal footing, entertainment discussion, "follow us on", "leave a review", relaxed tone, "episode", "podcast"
+- Structure: Conversational, equal footing between speakers, entertainment focused, casual language
+- Typical: Podcast hosts discussing topics with casual conversation style
+
+**sales_pitch** - Product or service presentation
+- Strong signals: product demo, "our solution", "key features", pricing tiers, "sign up", "free trial", ROI, testimonials, "schedule a demo", webinar format, presenter showing a product, promotional content
+- Structure: One presenter promoting a product/service, feature explanations, benefits focus, call to action
+- Typical: Sales presentation, webinar, product demo, pitch deck
+
+**legal_financial** - Legal or financial content
+- Strong signals: contract terms, "whereas", "hereinafter", clauses, liability, compliance, financial statements, quarterly results, earnings call, "fiscal year", legal terminology, "shall", "may", "hereby", financial numbers, regulatory
+- Structure: Formal language, numbers heavy, precise terminology, dense information
+- Typical: Earnings calls, legal contracts, regulatory filings, financial reports
+
+IMPORTANT: Never default to "meeting" unless meeting signals are clearly present. Analyze the FULL transcript carefully and look for the STRONGEST signals. If truly ambiguous between multiple types, pick the one with the most signals. Only return "unknown" if no clear signals for any type.
+
+When content_type is "unknown":
+- Set confidence to 0.5 or lower
+- ONLY suggest generic content-agnostic actions that work for ANY content type: blog_summary, key_takeaways, social_posts
+- Do NOT suggest meeting-specific actions (meeting_summary, action_items, follow_up_email) for unknown content
+- Do NOT suggest lecture-specific actions (study_notes, key_concepts, quiz_questions) for unknown content
+- Do NOT suggest any other content-type-specific actions for unknown content
+
+Confidence Threshold Logic:
+- confidence >= 0.8: Very confident - show only the detected type's most relevant suggested_actions
+- confidence >= 0.6 and < 0.8: Confident - show suggested_actions PLUS include all_actions for "More Options"
+- confidence >= 0.4 and < 0.6: Unsure - show all actions grouped by category with detected type actions highlighted first
+- confidence < 0.4: Unknown - show all actions ungrouped
+
+All action IDs and their labels:
+- meeting_summary: "📝 Meeting Summary"
+- action_items: "✅ Action Items"
+- follow_up_email: "📧 Follow-up Email"
+- project_proposal: "📋 Project Proposal"
+- cost_estimate: "💰 Cost Estimate"
+- sow: "📄 Statement of Work"
+- build_plan: "🏗️ Build Plan"
+- phase_breakdown: "📊 Phase Breakdown"
+- tech_stack: "⚙️ Tech Stack"
+- study_notes: "📚 Study Notes"
+- key_concepts: "💡 Key Concepts"
+- quiz_questions: "❓ Quiz Questions"
+- blog_summary: "📰 Blog Summary"
+- key_takeaways: "🎯 Key Takeaways"
+- social_posts: "📱 Social Posts"
+- news_summary: "📰 News Summary"
+- key_facts: "✅ Key Facts"
+- opinion_analysis: "🎯 Opinion Analysis"
+- interview_summary: "🎤 Interview Summary"
+- key_quotes: "💬 Key Quotes"
+- bio_draft: "👤 Bio Draft"
+- episode_summary: "🎙️ Episode Summary"
+- key_moments: "⭐ Key Moments"
+- show_notes: "📋 Show Notes"
+- pitch_summary: "🎯 Pitch Summary"
+- feature_list: "⚙️ Feature List"
+- competitor_analysis: "🔍 Competitive Analysis"
+- document_summary: "📄 Document Summary"
+- key_clauses: "⚖️ Key Clauses"
+- risk_points: "⚠️ Risk Points"
+
+Transcript:
+{transcript}
+
+JSON:"""
+
+        system = """You are an expert at analyzing transcripts and classifying their content type. Always respond with ONLY valid JSON and nothing else. No markdown, no code blocks, no explanation."""
+
+        result_text, prompt_tokens, eval_tokens = self._generate(prompt, system)
+
+        # Parse JSON response
+        import json
+        try:
+            # Try to extract JSON from response (handle potential markdown code blocks)
+            json_str = result_text.strip()
+            if json_str.startswith("```"):
+                json_str = json_str.split("```")[1] if "```" in json_str else json_str
+                json_str = json_str.strip()
+            # Remove leading/trailing braces if partial
+            if not json_str.startswith("{"):
+                start = json_str.find("{")
+                end = json_str.rfind("}") + 1
+                if start != -1 and end != 0:
+                    json_str = json_str[start:end]
+
+            parsed = json.loads(json_str)
+            return parsed, prompt_tokens, eval_tokens
+        except (json.JSONDecodeError, ValueError) as e:
+            logger.warning(f"Failed to parse analysis JSON: {e}, response was: {result_text[:200]}")
+            return {
+                "content_type": "unknown",
+                "confidence": 0.0,
+                "detected_context": "Unable to analyze transcript content.",
+                "suggested_actions": []
+            }, prompt_tokens, eval_tokens

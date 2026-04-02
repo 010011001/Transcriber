@@ -69,6 +69,10 @@ def get_queue_size() -> int:
     client = get_redis_client()
     count = 0
     for key in client.scan_iter("task:*"):
+        key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+        if ":generated:" in key_str or ":analysis" in key_str:
+            continue
+
         task_data = client.hgetall(key)
         if task_data:
             status = None
@@ -89,8 +93,10 @@ def get_pending_task_ids() -> list:
     pending = []
 
     for key in client.scan_iter("task:*"):
-        # Derive task_id from Redis key (format: "task:{uuid}")
         key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+        if ":generated:" in key_str or ":analysis" in key_str:
+            continue
+        # Derive task_id from Redis key (format: "task:{uuid}")
         task_id = key_str.split(":", 1)[1] if ":" in key_str else key_str
 
         task_data = client.hgetall(key)
@@ -149,8 +155,10 @@ def cleanup_stale_tasks() -> list:
     logger.info(f"Running stale task cleanup (cutoff: {STALE_TASK_TIMEOUT_SECONDS}s, now: {time.time():.0f})")
 
     for key in client.scan_iter("task:*"):
-        # Derive task_id from Redis key (format: "task:{uuid}")
         key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+        # Skip generated content keys and analysis keys
+        if ":generated:" in key_str or ":analysis" in key_str:
+            continue
         task_id = key_str.split(":", 1)[1] if ":" in key_str else key_str
 
         task_data = client.hgetall(key)
@@ -224,6 +232,9 @@ def get_queue_stats() -> dict:
     failed = 0
 
     for key in client.scan_iter("task:*"):
+        key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+        if ":generated:" in key_str or ":analysis" in key_str:
+            continue
         task_data = client.hgetall(key)
         if not task_data:
             continue

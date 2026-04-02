@@ -9,9 +9,8 @@ Task Flow:
 2. Updates task status to Redis (including started_at timestamp)
 3. Extracts audio (file) or downloads audio (URL)
 4. Transcribes via Groq Whisper API
-5. Summarizes via Ollama
-6. Saves outputs to disk
-7. Updates final status to Redis
+5. Saves transcript to disk
+6. Updates final status to Redis
 
 Stale Task Handling:
 - Tasks that have been "processing" for more than 15 minutes are considered stale
@@ -32,7 +31,6 @@ from app.celery_app import STALE_TASK_TIMEOUT_SECONDS
 from app.services.audio_extractor import AudioExtractor, AudioExtractorError
 from app.services.downloader import Downloader, DownloaderError
 from app.services.groq_whisper import GroqWhisperService, GroqWhisperError
-from app.services.ollama_processor import OllamaProcessor, OllamaProcessorError
 from app.services.output_manager import OutputManager, OutputManagerError
 
 logger = logging.getLogger(__name__)
@@ -173,7 +171,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
         """
         start_time = time.time()
         task_groq_tokens = 0
-        task_ollama_tokens = 0
         extracted_path = None
 
         # Get worker name from request hostname (available via self)
@@ -185,39 +182,33 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             raise GroqWhisperError("GROQ_API_KEY is not set")
 
         try:
-            update_task_status(task_id, "processing", step="extracting audio", worker=worker_name)
+            update_task_status(task_id, "processing", step="uploading", worker=worker_name)
             logger.info(f"Processing file transcription for task {task_id} on {worker_name}")
 
             # Initialize services
             audio_extractor = AudioExtractor(settings.UPLOAD_DIR)
             whisper_service = GroqWhisperService(api_key=api_key)
-            ollama_processor = OllamaProcessor(host=settings.OLLAMA_HOST)
             output_manager = OutputManager(settings.OUTPUT_DIR)
 
             # Generate output path for WAV
             audio_path = str(settings.UPLOAD_DIR / f"{task_id}.wav")
 
             # Extract audio from file
-            update_task_status(task_id, "processing", step="extracting audio")
+            update_task_status(task_id, "processing", step="extracting")
             extracted_path = audio_extractor.extract_audio_from_file(file_path, audio_path)
 
             # Transcribe via Groq cloud
             update_task_status(task_id, "processing", step="transcribing")
             transcript = whisper_service.transcribe_audio(extracted_path)
+            # Track tokens (Groq doesn't return token count in same way, use char count as proxy)
+            task_groq_tokens = len(transcript) // 4  # rough token estimate
 
-            # Generate summary with Ollama
-            update_task_status(task_id, "processing", step="summarising")
-            summary_result = ollama_processor.summarise(transcript)
-            summary, groq_tokens, ollama_tokens = summary_result
-            task_groq_tokens += groq_tokens
-            task_ollama_tokens += ollama_tokens
-
-            # Save outputs
+            # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
             if not source_name:
                 source_name = Path(file_path).stem
 
-            folder_path, _, _ = output_manager.save_outputs(transcript, summary, source_name)
+            folder_path, _, _ = output_manager.save_transcript_only(transcript, source_name)
 
             # Clean up audio file
             try:
@@ -239,7 +230,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     f"Source Info: {source_name}\n"
                     f"Duration: {duration:.2f} seconds\n"
                     f"Groq Tokens: {task_groq_tokens}\n"
-                    f"Ollama Tokens: {task_ollama_tokens}\n"
                 )
                 with open(Path(folder_path) / "transcriber_logs.txt", "w", encoding="utf-8") as f:
                     f.write(log_content)
@@ -251,31 +241,27 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 task_id,
                 "completed",
                 transcript=transcript,
-                summary=summary,
                 output_folder=folder_path,
                 duration_seconds=round(duration, 2),
                 groq_tokens=task_groq_tokens,
-                ollama_tokens=task_ollama_tokens,
                 source_name=source_name,
             )
 
             logger.info(
                 f"Task {task_id} completed successfully in {duration:.2f}s "
-                f"with Groq: {task_groq_tokens}, Ollama: {task_ollama_tokens} tokens"
+                f"with Groq: {task_groq_tokens} tokens"
             )
 
             return {
                 "task_id": task_id,
                 "status": "completed",
                 "transcript": transcript,
-                "summary": summary,
                 "output_folder": folder_path,
                 "duration_seconds": round(duration, 2),
                 "groq_tokens": task_groq_tokens,
-                "ollama_tokens": task_ollama_tokens,
             }
 
-        except (AudioExtractorError, GroqWhisperError, OllamaProcessorError, OutputManagerError) as e:
+        except (AudioExtractorError, GroqWhisperError, OutputManagerError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
             raise
@@ -305,7 +291,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
         """
         start_time = time.time()
         task_groq_tokens = 0
-        task_ollama_tokens = 0
         audio_path = None
 
         # Get worker name from request hostname (available via self)
@@ -317,13 +302,12 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             raise GroqWhisperError("GROQ_API_KEY is not set")
 
         try:
-            update_task_status(task_id, "processing", step="downloading", worker=worker_name)
+            update_task_status(task_id, "processing", step="uploading", worker=worker_name)
             logger.info(f"Processing URL transcription for task {task_id} on {worker_name}: {video_url}")
 
             # Initialize services
             downloader = Downloader(settings.UPLOAD_DIR)
             whisper_service = GroqWhisperService(api_key=api_key)
-            ollama_processor = OllamaProcessor(host=settings.OLLAMA_HOST)
             output_manager = OutputManager(settings.OUTPUT_DIR)
 
             # Download audio and get video title
@@ -337,17 +321,12 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             # Transcribe via Groq cloud
             update_task_status(task_id, "processing", step="transcribing")
             transcript = whisper_service.transcribe_audio(audio_path)
+            # Track tokens (Groq doesn't return token count in same way, use char count as proxy)
+            task_groq_tokens = len(transcript) // 4  # rough token estimate
 
-            # Generate summary with Ollama
-            update_task_status(task_id, "processing", step="summarising")
-            summary_result = ollama_processor.summarise(transcript)
-            summary, groq_tokens, ollama_tokens = summary_result
-            task_groq_tokens += groq_tokens
-            task_ollama_tokens += ollama_tokens
-
-            # Save outputs
+            # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
-            folder_path, _, _ = output_manager.save_outputs(transcript, summary, source_name)
+            folder_path, _, _ = output_manager.save_transcript_only(transcript, source_name)
 
             # Clean up audio file
             try:
@@ -370,7 +349,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     f"Name: {source_name}\n"
                     f"Duration: {duration:.2f} seconds\n"
                     f"Groq Tokens: {task_groq_tokens}\n"
-                    f"Ollama Tokens: {task_ollama_tokens}\n"
                 )
                 with open(Path(folder_path) / "transcriber_logs.txt", "w", encoding="utf-8") as f:
                     f.write(log_content)
@@ -382,31 +360,27 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 task_id,
                 "completed",
                 transcript=transcript,
-                summary=summary,
                 output_folder=folder_path,
                 duration_seconds=round(duration, 2),
                 groq_tokens=task_groq_tokens,
-                ollama_tokens=task_ollama_tokens,
                 source_name=source_name,
             )
 
             logger.info(
                 f"Task {task_id} completed successfully in {duration:.2f}s "
-                f"with Groq: {task_groq_tokens}, Ollama: {task_ollama_tokens} tokens"
+                f"with Groq: {task_groq_tokens} tokens"
             )
 
             return {
                 "task_id": task_id,
                 "status": "completed",
                 "transcript": transcript,
-                "summary": summary,
                 "output_folder": folder_path,
                 "duration_seconds": round(duration, 2),
                 "groq_tokens": task_groq_tokens,
-                "ollama_tokens": task_ollama_tokens,
             }
 
-        except (DownloaderError, GroqWhisperError, OllamaProcessorError, OutputManagerError) as e:
+        except (DownloaderError, GroqWhisperError, OutputManagerError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
             raise
