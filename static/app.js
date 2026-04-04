@@ -11,6 +11,7 @@ const DASHBOARD_REFRESH_INTERVAL = 5000;
 // State
 // ========================================
 let currentTaskId = null;
+let storedTaskId = null;
 let pollTimer = null;
 let dashboardTimer = null;
 let currentSourceName = '';
@@ -200,29 +201,26 @@ function resetToUpload() {
     const videoUrl = document.getElementById('video-url');
     if (videoUrl) videoUrl.value = '';
     currentTaskId = null;
+    storedTaskId = null;
     currentSourceName = '';
     currentSourceUrl = '';
 }
 
 function cleanTranscript(text) {
     if (!text) return '';
-    // Remove speaker labels like "Speaker 1", "Speaker 2"
     text = text.replace(/^Speaker\s+\d+\s*$/gm, '');
-    // Remove timestamps like "00:00:00" or "00:01:30"
     text = text.replace(/^\d{2}:\d{2}(:\d{2})?\s*$/gm, '');
-    // Remove lines with just dashes or empty lines
     text = text.replace(/^[-\s]*$/gm, '');
-    // Collapse multiple blank lines into single line break
-    text = text.replace(/\n{3,}/g, '\n\n');
-    // Convert to paragraphs
-    const paragraphs = text.split(/\n\n+/).filter(p => p.trim());
-    return paragraphs.map(p => '<p>' + p.trim().replace(/\n/g, ' ') + '</p>').join('');
-}
-
-function formatTranscript(text) {
-    if (!text) return '';
-    // Use clean transcript format without speaker labels
-    return cleanTranscript(text);
+    const sentences = text
+        .replace(/\n+/g, ' ')
+        .split(/(?<=[.!?])\s+/)
+        .filter(s => s.trim().length > 0);
+    const paragraphs = [];
+    for (let i = 0; i < sentences.length; i += 4) {
+        const chunk = sentences.slice(i, i + 4).join(' ');
+        if (chunk.trim()) paragraphs.push('<p>' + chunk.trim() + '</p>');
+    }
+    return paragraphs.join('');
 }
 
 function showResults(transcript, summary, outputFolder, sourceName) {
@@ -230,7 +228,7 @@ function showResults(transcript, summary, outputFolder, sourceName) {
     resetAllButtonStates();
     storedTranscript = transcript;
     const container = document.getElementById('transcript-container');
-    if (container) container.innerHTML = formatTranscript(transcript);
+    if (container) container.innerHTML = cleanTranscript(transcript);
     const editorTitle = document.getElementById('editor-title');
     if (editorTitle) editorTitle.textContent = sourceName || 'Transcription Recording';
     currentSourceName = sourceName || 'transcription';
@@ -763,7 +761,8 @@ function updateScrollDots() {
 // Synthesis Card Click Handler
 // ========================================
 async function handleSynthesisCardClick(actionId) {
-    if (!currentTaskId) {
+    const taskId = storedTaskId || currentTaskId;
+    if (!taskId) {
         showError('No active transcription. Please transcribe a file first.');
         return;
     }
@@ -824,7 +823,7 @@ async function handleSynthesisCardClick(actionId) {
     cardsContainer.appendChild(resultCard);
 
     try {
-        const response = await fetch(`${API_BASE}/generate/${currentTaskId}/action`, {
+        const response = await fetch(`${API_BASE}/generate/${taskId}/action`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action_id: actionId })
@@ -902,6 +901,75 @@ function downloadText(text, filename) {
 }
 
 // ========================================
+// Action Card Helpers (global scope for inline onclick)
+// ========================================
+function toggleActionCard(actionType) {
+    const card = document.getElementById(`action-card-${actionType}`);
+    if (card) {
+        card.classList.toggle('expanded');
+    }
+}
+
+function copyActionCard(button, actionType) {
+    const card = document.getElementById(`action-card-${actionType}`);
+    if (!card) return;
+    const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
+    copyToClipboard(raw, button);
+}
+
+function downloadActionCardTxt(actionType) {
+    const card = document.getElementById(`action-card-${actionType}`);
+    if (!card) return;
+    const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
+    const labels = { summary: 'Meeting_Summary', proposal: 'Proposal', brief: 'Project_Brief' };
+    const filename = `${currentSourceName}_${labels[actionType] || actionType}.txt`;
+    downloadText(raw, filename);
+}
+
+function downloadActionCardPdf(actionType) {
+    const card = document.getElementById(`action-card-${actionType}`);
+    if (!card) return;
+    const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
+    const labels = { summary: 'Meeting Summary', proposal: 'Proposal', brief: 'Project Brief' };
+    const title = labels[actionType] || actionType;
+
+    // Use jsPDF if available, otherwise fall back to print
+    if (window.jspdf) {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+        const margin = 20;
+        const maxWidth = pageWidth - margin * 2;
+        let y = margin;
+
+        doc.setFontSize(14);
+        doc.setFont('helvetica', 'bold');
+        doc.text(title, margin, y);
+        y += 10;
+
+        doc.setFontSize(10);
+        doc.setFont('helvetica', 'normal');
+        const lines = doc.splitTextToSize(raw, maxWidth);
+        for (const line of lines) {
+            if (y > pageHeight - margin) {
+                doc.addPage();
+                y = margin;
+            }
+            doc.text(line, margin, y);
+            y += 6;
+        }
+        doc.save(`${currentSourceName}_${title.replace(/\s+/g, '_')}.pdf`);
+    } else {
+        const printWin = window.open('', '_blank');
+        if (!printWin) return;
+        printWin.document.write(`<html><head><title>${title}</title><style>body{font-family:Inter,sans-serif;padding:2rem;max-width:800px;margin:0 auto;white-space:pre-wrap;}</style></head><body>${raw}</body></html>`);
+        printWin.document.close();
+        printWin.print();
+    }
+}
+
+// ========================================
 // Polling
 // ========================================
 async function pollStatus(taskId) {
@@ -917,6 +985,8 @@ async function pollStatus(taskId) {
             stopPolling();
             completeStatusStep('save');
             setStatusStep('done');
+            // Persist task ID for card button clicks before async operations
+            storedTaskId = currentTaskId;
             // Switch to editor screen first, then populate results
             switchScreen('editor');
             setTimeout(() => {
@@ -943,6 +1013,7 @@ async function pollStatus(taskId) {
             }, 300);
         } else if (data.status === 'failed') {
             currentTaskId = null;
+            storedTaskId = null;
             stopPolling();
             showErrorModal(data.error || 'Transcription failed');
         } else if (data.status === 'processing') {
@@ -1342,6 +1413,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cancelBtn.addEventListener('click', () => {
             stopPolling();
             currentTaskId = null;
+            storedTaskId = null;
             switchScreen('workspace');
         });
     }
@@ -1495,73 +1567,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (btnText) btnText.classList.remove('hidden');
                 if (spinner) spinner.classList.add('hidden');
             });
-        }
-    }
-
-    function toggleActionCard(actionType) {
-        const card = document.getElementById(`action-card-${actionType}`);
-        if (card) card.classList.toggle('expanded');
-    }
-
-    function copyActionCard(button, actionType) {
-        const card = document.getElementById(`action-card-${actionType}`);
-        if (!card) return;
-        const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
-        copyToClipboard(raw, button);
-    }
-
-    function downloadActionCardTxt(actionType) {
-        const card = document.getElementById(`action-card-${actionType}`);
-        if (!card) return;
-        const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
-        const labels = { summary: 'Meeting_Summary', proposal: 'Proposal', brief: 'Project_Brief' };
-        const filename = `${currentSourceName}_${labels[actionType] || actionType}.txt`;
-        downloadText(raw, filename);
-    }
-
-    function downloadActionCardPdf(actionType) {
-        const card = document.getElementById(`action-card-${actionType}`);
-        if (!card) return;
-        const raw = decodeURIComponent(card.querySelector('.action-card-content')?.dataset.raw || '');
-        const labels = { summary: 'Meeting Summary', proposal: 'Proposal', brief: 'Project Brief' };
-        const title = labels[actionType] || actionType;
-
-        // Use jsPDF if available, otherwise fall back to print
-        if (window.jspdf) {
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF();
-            const pageWidth = doc.internal.pageSize.getWidth();
-            const pageHeight = doc.internal.pageSize.getHeight();
-            const margin = 20;
-            const maxWidth = pageWidth - margin * 2;
-            let y = margin;
-
-            // Title
-            doc.setFontSize(14);
-            doc.setFont('helvetica', 'bold');
-            doc.text(title, margin, y);
-            y += 10;
-
-            // Body - split into lines
-            doc.setFontSize(10);
-            doc.setFont('helvetica', 'normal');
-            const lines = doc.splitTextToSize(raw, maxWidth);
-            for (const line of lines) {
-                if (y > pageHeight - margin) {
-                    doc.addPage();
-                    y = margin;
-                }
-                doc.text(line, margin, y);
-                y += 6;
-            }
-            doc.save(`${currentSourceName}_${title.replace(/\s+/g, '_')}.pdf`);
-        } else {
-            // Fallback: open print dialog
-            const printWin = window.open('', '_blank');
-            if (!printWin) return;
-            printWin.document.write(`<html><head><title>${title}</title><style>body{font-family:Inter,sans-serif;padding:2rem;max-width:800px;margin:0 auto;white-space:pre-wrap;}</style></head><body>${raw}</body></html>`);
-            printWin.document.close();
-            printWin.print();
         }
     }
 
