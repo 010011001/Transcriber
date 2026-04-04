@@ -1,2632 +1,3077 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8"/>
-<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
-<title>SoundInk - The Architectural Editor</title>
-<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
-<style>
-    /* ===================================
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>SoundInk - The Architectural Editor</title>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
+        rel="stylesheet" />
+    <style>
+        /* ===================================
        Verbatim Indigo Design System
        =================================== */
 
-    /* CSS Variables */
-    :root {
-        --background: #f7f9fb;
-        --surface: #f7f9fb;
-        --surface-container-lowest: #ffffff;
-        --surface-container-low: #f2f4f6;
-        --surface-container: #eceef0;
-        --surface-container-high: #e6e8ea;
-        --surface-container-highest: #e0e3e5;
+        /* CSS Variables */
+        :root {
+            --background: #f7f9fb;
+            --surface: #f7f9fb;
+            --surface-container-lowest: #ffffff;
+            --surface-container-low: #f2f4f6;
+            --surface-container: #eceef0;
+            --surface-container-high: #e6e8ea;
+            --surface-container-highest: #e0e3e5;
 
-        --on-surface: #191c1e;
-        --on-surface-variant: #464555;
-        --outline: #777587;
-        --outline-variant: #c7c4d8;
+            --on-surface: #191c1e;
+            --on-surface-variant: #464555;
+            --outline: #777587;
+            --outline-variant: #c7c4d8;
 
-        --primary: #393c9d;
-        --primary-container: #5155b6;
-        --on-primary: #ffffff;
-        --on-primary-container: #d8d8ff;
-        --primary-fixed: #e1e0ff;
-        --primary-fixed-dim: #c0c1ff;
+            --primary: #393c9d;
+            --primary-container: #5155b6;
+            --on-primary: #ffffff;
+            --on-primary-container: #d8d8ff;
+            --primary-fixed: #e1e0ff;
+            --primary-fixed-dim: #c0c1ff;
 
-        --secondary: #58579b;
-        --secondary-container: #b6b4ff;
-        --on-secondary: #ffffff;
-        --on-secondary-container: #454386;
+            --secondary: #58579b;
+            --secondary-container: #b6b4ff;
+            --on-secondary: #ffffff;
+            --on-secondary-container: #454386;
 
-        --error: #ba1a1a;
-        --on-error: #ffffff;
+            --error: #ba1a1a;
+            --on-error: #ffffff;
 
-        --signature-gradient: linear-gradient(135deg, #393c9d 0%, #5155b6 100%);
-        --ambient-shadow: 0 8px 32px rgba(25,28,30,0.06);
+            --signature-gradient: linear-gradient(135deg, #393c9d 0%, #5155b6 100%);
+            --ambient-shadow: 0 8px 32px rgba(25, 28, 30, 0.06);
 
-        --radius-sm: 0.375rem;
-        --radius-md: 0.5rem;
-        --radius-lg: 0.75rem;
-        --radius-xl: 1rem;
-    }
+            --radius-sm: 0.375rem;
+            --radius-md: 0.5rem;
+            --radius-lg: 0.75rem;
+            --radius-xl: 1rem;
+        }
 
-    /* Reset */
-    *, *::before, *::after {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-    }
+        /* Reset */
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
 
-    /* Font Face - Inter from local */
-    @font-face {
-        font-family: 'Inter';
-        src: url('fonts/Inter-Regular.ttf') format('woff2');
-        font-weight: 400;
-        font-style: normal;
-        font-display: swap;
-    }
-    @font-face {
-        font-family: 'Inter';
-        src: url('fonts/Inter-Medium.ttf') format('woff2');
-        font-weight: 500;
-        font-style: normal;
-        font-display: swap;
-    }
-    @font-face {
-        font-family: 'Inter';
-        src: url('fonts/Inter-SemiBold.ttf') format('woff2');
-        font-weight: 600;
-        font-style: normal;
-        font-display: swap;
-    }
-    @font-face {
-        font-family: 'Inter';
-        src: url('fonts/Inter-Bold.ttf') format('woff2');
-        font-weight: 700;
-        font-style: normal;
-        font-display: swap;
-    }
+        /* Font Face - Inter from local */
+        @font-face {
+            font-family: 'Inter';
+            src: url('fonts/Inter-Regular.ttf') format('woff2');
+            font-weight: 400;
+            font-style: normal;
+            font-display: swap;
+        }
 
-    body {
-        font-family: 'Inter', sans-serif;
-        background-color: var(--background);
-        color: var(--on-surface);
-        line-height: 1.6;
-        min-height: 100vh;
-        display: flex;
-        flex-direction: column;
-        -webkit-font-smoothing: antialiased;
-    }
+        @font-face {
+            font-family: 'Inter';
+            src: url('fonts/Inter-Medium.ttf') format('woff2');
+            font-weight: 500;
+            font-style: normal;
+            font-display: swap;
+        }
 
-    /* Material Symbols */
-    .material-symbols-outlined {
-        font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
-        display: inline-block;
-        line-height: 1;
-        text-transform: none;
-        letter-spacing: normal;
-        word-wrap: normal;
-        white-space: nowrap;
-        direction: ltr;
-        vertical-align: middle;
-    }
+        @font-face {
+            font-family: 'Inter';
+            src: url('fonts/Inter-SemiBold.ttf') format('woff2');
+            font-weight: 600;
+            font-style: normal;
+            font-display: swap;
+        }
 
-    /* ===================================
+        @font-face {
+            font-family: 'Inter';
+            src: url('fonts/Inter-Bold.ttf') format('woff2');
+            font-weight: 700;
+            font-style: normal;
+            font-display: swap;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--background);
+            color: var(--on-surface);
+            line-height: 1.6;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Material Symbols */
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+            display: inline-block;
+            line-height: 1;
+            text-transform: none;
+            letter-spacing: normal;
+            word-wrap: normal;
+            white-space: nowrap;
+            direction: ltr;
+            vertical-align: middle;
+        }
+
+        /* ===================================
        Screens
        =================================== */
-    .screen {
-        display: none;
-        flex-direction: column;
-        min-height: 100vh;
-    }
+        .screen {
+            display: none;
+            flex-direction: column;
+            min-height: 100vh;
+        }
 
-    .screen.active {
-        display: flex;
-    }
+        .screen.active {
+            display: flex;
+        }
 
-    /* ===================================
+        /* ===================================
        Navigation
        =================================== */
-    .nav {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        z-index: 50;
-        background: rgba(247, 249, 251, 0.9);
-        backdrop-filter: blur(12px);
-        border-bottom: 1px solid var(--surface-container);
-    }
+        .nav {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 50;
+            background: rgba(247, 249, 251, 0.9);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--surface-container);
+        }
 
-    .nav-inner {
-        max-width: 1200px;
-        margin: 0 auto;
-        padding: 0 1.5rem;
-        height: 64px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-    }
+        .nav-inner {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 0 1.5rem;
+            height: 64px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
 
-    .nav-brand {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-    }
+        .nav-brand {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
 
-    .nav-logo {
-        width: 40px;
-        height: 40px;
-        border-radius: var(--radius-md);
-        background: var(--signature-gradient);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        box-shadow: var(--ambient-shadow);
-    }
+        .nav-logo {
+            width: 40px;
+            height: 40px;
+            border-radius: var(--radius-md);
+            background: var(--signature-gradient);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: var(--ambient-shadow);
+        }
 
-    .nav-logo .material-symbols-outlined {
-        color: white;
-        font-size: 1.5rem;
-    }
+        .nav-logo .material-symbols-outlined {
+            color: white;
+            font-size: 1.5rem;
+        }
 
-    .nav-title {
-        font-size: 1.25rem;
-        font-weight: 700;
-        color: var(--primary);
-        letter-spacing: -0.02em;
-    }
+        .nav-title {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--primary);
+            letter-spacing: -0.02em;
+        }
 
-    .nav-badge {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        padding: 0.5rem 1rem;
-        background: var(--primary-fixed);
-        border-radius: var(--radius-full);
-    }
+        .nav-badge {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 1rem;
+            background: var(--primary-fixed);
+            border-radius: var(--radius-full);
+        }
 
-    .nav-badge .material-symbols-outlined {
-        color: var(--primary);
-        font-size: 1.25rem;
-    }
+        .nav-badge .material-symbols-outlined {
+            color: var(--primary);
+            font-size: 1.25rem;
+        }
 
-    .nav-badge span {
-        font-size: 0.875rem;
-        font-weight: 700;
-        color: var(--primary);
-    }
+        .nav-badge span {
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: var(--primary);
+        }
 
-    /* ===================================
+        /* ===================================
        Main Content
        =================================== */
-    .main {
-        flex: 1;
-        padding-top: 64px;
-    }
+        .main {
+            flex: 1;
+            padding-top: 64px;
+        }
 
-    /* ===================================
+        /* ===================================
        Screen 1: Upload Workspace
        =================================== */
-    #screen-workspace {
-        justify-content: center;
-        padding: 2rem 1.5rem;
-    }
+        #screen-workspace {
+            justify-content: center;
+            padding: 2rem 1.5rem;
+        }
 
-    .workspace-container {
-        max-width: 720px;
-        margin: 0 auto;
-        width: 100%;
-    }
+        .workspace-container {
+            max-width: 720px;
+            margin: 0 auto;
+            width: 100%;
+        }
 
-    .workspace-header {
-        text-align: center;
-        margin-bottom: 2.5rem;
-    }
+        .workspace-header {
+            text-align: center;
+            margin-bottom: 2.5rem;
+        }
 
-    .workspace-header h1 {
-        font-size: 2.75rem;
-        font-weight: 800;
-        letter-spacing: -0.02em;
-        color: var(--on-surface);
-        line-height: 1.1;
-    }
+        .workspace-header h1 {
+            font-size: 2.75rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: var(--on-surface);
+            line-height: 1.1;
+        }
 
-    .workspace-header p {
-        margin-top: 0.75rem;
-        font-size: 1.125rem;
-        color: var(--on-surface-variant);
-        max-width: 540px;
-        margin-left: auto;
-        margin-right: auto;
-    }
+        .workspace-header p {
+            margin-top: 0.75rem;
+            font-size: 1.125rem;
+            color: var(--on-surface-variant);
+            max-width: 540px;
+            margin-left: auto;
+            margin-right: auto;
+        }
 
-    /* Upload Zone */
-    .upload-zone {
-        background: var(--surface-container-high);
-        border-radius: var(--radius-xl);
-        padding: 3rem 2rem;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        cursor: pointer;
-        transition: all 0.2s ease;
-        position: relative;
-    }
+        /* Upload Zone */
+        .upload-zone {
+            background: var(--surface-container-high);
+            border-radius: var(--radius-xl);
+            padding: 3rem 2rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            position: relative;
+        }
 
-    .upload-zone:hover {
-        background: var(--primary-fixed);
-    }
+        .upload-zone:hover {
+            background: var(--primary-fixed);
+        }
 
-    .upload-zone.drag-over {
-        background: var(--primary-fixed);
-    }
+        .upload-zone.drag-over {
+            background: var(--primary-fixed);
+        }
 
-    .upload-icon {
-        width: 72px;
-        height: 72px;
-        border-radius: var(--radius-lg);
-        background: var(--surface-container-lowest);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin-bottom: 1.5rem;
-        box-shadow: var(--ambient-shadow);
-        transition: transform 0.2s ease;
-    }
+        .upload-icon {
+            width: 72px;
+            height: 72px;
+            border-radius: var(--radius-lg);
+            background: var(--surface-container-lowest);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 1.5rem;
+            box-shadow: var(--ambient-shadow);
+            transition: transform 0.2s ease;
+        }
 
-    .upload-zone:hover .upload-icon {
-        transform: scale(1.05);
-    }
+        .upload-zone:hover .upload-icon {
+            transform: scale(1.05);
+        }
 
-    .upload-icon .material-symbols-outlined {
-        font-size: 2.5rem;
-        color: var(--primary);
-    }
+        .upload-icon .material-symbols-outlined {
+            font-size: 2.5rem;
+            color: var(--primary);
+        }
 
-    .upload-zone h3 {
-        font-size: 1.25rem;
-        font-weight: 700;
-        color: var(--on-surface);
-        margin-bottom: 0.5rem;
-    }
+        .upload-zone h3 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--on-surface);
+            margin-bottom: 0.5rem;
+        }
 
-    .upload-zone p {
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: var(--on-surface-variant);
-        letter-spacing: 0.02em;
-    }
+        .upload-zone p {
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: var(--on-surface-variant);
+            letter-spacing: 0.02em;
+        }
 
-    .upload-input {
-        position: absolute;
-        inset: 0;
-        opacity: 0;
-        cursor: pointer;
-    }
-
-    /* Or Divider */
-    .divider {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        padding: 1.5rem 0;
-    }
-
-    .divider-line {
-        flex: 1;
-        height: 1px;
-        background: var(--outline-variant);
-        opacity: 0.5;
-    }
-
-    .divider span {
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--on-surface-variant);
-    }
-
-    /* URL Input */
-    .url-input-wrapper {
-        position: relative;
-        margin-bottom: 1.5rem;
-    }
-
-    .url-input-icon {
-        position: absolute;
-        left: 1rem;
-        top: 50%;
-        transform: translateY(-50%);
-        color: var(--outline);
-    }
-
-    .url-input {
-        width: 100%;
-        padding: 1.125rem 1rem 1.125rem 3rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 1rem;
-        background: var(--surface-container-lowest);
-        border: none;
-        border-radius: var(--radius-lg);
-        color: var(--on-surface);
-        box-shadow: var(--ambient-shadow);
-        transition: all 0.2s ease;
-    }
-
-    .url-input:focus {
-        outline: none;
-        box-shadow: var(--ambient-shadow), 0 0 0 2px var(--primary-fixed-dim);
-    }
-
-    .url-input::placeholder {
-        color: var(--outline);
-    }
-
-    /* Primary Button */
-    .btn-primary {
-        width: 100%;
-        padding: 1.125rem 2rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 1rem;
-        font-weight: 700;
-        color: var(--on-primary);
-        background: var(--signature-gradient);
-        border: none;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        box-shadow: var(--ambient-shadow);
-        transition: all 0.2s ease;
-    }
-
-    .btn-primary:hover {
-        filter: brightness(1.05);
-        transform: translateY(-1px);
-    }
-
-    .btn-primary:active {
-        transform: scale(0.98);
-    }
-
-    /* Badges */
-    .badges {
-        display: flex;
-        justify-content: center;
-        gap: 1.5rem;
-        margin-top: 1rem;
-    }
-
-    .badge {
-        display: flex;
-        align-items: center;
-        gap: 0.375rem;
-    }
-
-    .badge .material-symbols-outlined {
-        font-size: 1rem;
-        color: var(--primary);
-    }
-
-    .badge span {
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--on-surface-variant);
-    }
-
-    /* Feature Cards */
-    .feature-cards {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 1rem;
-        margin-top: 3rem;
-    }
-
-    .feature-card {
-        padding: 1.25rem;
-        background: var(--surface-container-low);
-        border-radius: var(--radius-lg);
-    }
-
-    .feature-card .material-symbols-outlined {
-        font-size: 1.5rem;
-        color: var(--primary);
-        margin-bottom: 0.75rem;
-    }
-
-    .feature-card h4 {
-        font-size: 0.875rem;
-        font-weight: 700;
-        color: var(--on-surface);
-        margin-bottom: 0.375rem;
-    }
-
-    .feature-card p {
-        font-size: 0.8125rem;
-        color: var(--on-surface-variant);
-        line-height: 1.5;
-    }
-
-    /* Source Name Input */
-    .source-name-wrapper {
-        margin-top: 1rem;
-    }
-
-    .source-name-input {
-        width: 100%;
-        padding: 0.75rem 1rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.875rem;
-        background: var(--surface-container);
-        border: none;
-        border-radius: var(--radius-md);
-        color: var(--on-surface);
-    }
-
-    .source-name-input:focus {
-        outline: none;
-        background: var(--surface-container-high);
-    }
-
-    .source-name-input::placeholder {
-        color: var(--on-surface-variant);
-    }
-
-    /* Footer */
-    .footer {
-        padding: 2rem 1.5rem;
-        text-align: center;
-        border-top: 1px solid var(--surface-container);
-    }
-
-    .footer-content {
-        max-width: 1200px;
-        margin: 0 auto;
-        display: flex;
-        flex-direction: column;
-        md: flex-row;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-    }
-
-    .footer-brand {
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.1em;
-        color: var(--outline);
-    }
-
-    .footer-links {
-        display: flex;
-        gap: 2rem;
-    }
-
-    .footer-links a {
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.1em;
-        color: var(--outline);
-        text-decoration: none;
-        transition: color 0.2s ease;
-    }
-
-    .footer-links a:hover {
-        color: var(--primary);
-    }
-
-    /* Decorative Background */
-    .bg-decoration {
-        position: fixed;
-        inset: 0;
-        pointer-events: none;
-        overflow: hidden;
-        z-index: -1;
-    }
-
-    .bg-decoration::before {
-        content: '';
-        position: absolute;
-        top: -200px;
-        right: -200px;
-        width: 600px;
-        height: 600px;
-        background: radial-gradient(circle, var(--primary-fixed-dim) 0%, transparent 70%);
-        opacity: 0.15;
-        filter: blur(80px);
-    }
-
-    .bg-decoration::after {
-        content: '';
-        position: absolute;
-        bottom: -200px;
-        left: -200px;
-        width: 600px;
-        height: 600px;
-        background: radial-gradient(circle, var(--secondary-container) 0%, transparent 70%);
-        opacity: 0.1;
-        filter: blur(80px);
-    }
-
-    /* ===================================
-       Error Modal
-       =================================== */
-    #error-modal-overlay {
-        display: none;
-        position: fixed;
-        inset: 0;
-        background: rgba(25, 28, 30, 0.5);
-        backdrop-filter: blur(4px);
-        z-index: 1000;
-        align-items: center;
-        justify-content: center;
-        padding: 1rem;
-    }
-
-    #error-modal-overlay.active {
-        display: flex;
-    }
-
-    .error-modal {
-        background: var(--surface-container-lowest);
-        border-radius: var(--radius-xl);
-        padding: 2rem;
-        max-width: 480px;
-        width: 100%;
-        box-shadow: 0 24px 64px rgba(25, 28, 30, 0.25);
-        text-align: center;
-        animation: modalSlideIn 0.25s ease-out;
-    }
-
-    @keyframes modalSlideIn {
-        from {
+        .upload-input {
+            position: absolute;
+            inset: 0;
             opacity: 0;
-            transform: translateY(-20px) scale(0.95);
+            cursor: pointer;
         }
-        to {
-            opacity: 1;
-            transform: translateY(0) scale(1);
+
+        /* Or Divider */
+        .divider {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            padding: 1.5rem 0;
         }
-    }
 
-    .error-modal-icon {
-        width: 64px;
-        height: 64px;
-        border-radius: 50%;
-        background: rgba(186, 26, 26, 0.1);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin: 0 auto 1.25rem;
-    }
-
-    .error-modal-icon .material-symbols-outlined {
-        font-size: 2rem;
-        color: var(--error);
-    }
-
-    .error-modal h2 {
-        font-size: 1.25rem;
-        font-weight: 700;
-        color: var(--error);
-        margin-bottom: 0.5rem;
-        letter-spacing: -0.01em;
-    }
-
-    .error-modal-message {
-        font-size: 0.9375rem;
-        color: var(--on-surface-variant);
-        line-height: 1.6;
-        margin-bottom: 1.75rem;
-        word-break: break-word;
-    }
-
-    .error-modal-actions {
-        display: flex;
-        gap: 0.75rem;
-        justify-content: center;
-    }
-
-    .error-modal-actions .btn {
-        padding: 0.75rem 1.5rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.875rem;
-        font-weight: 600;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        border: none;
-        transition: all 0.2s ease;
-    }
-
-    .btn-error-dismiss {
-        background: var(--surface-container);
-        color: var(--on-surface);
-    }
-
-    .btn-error-dismiss:hover {
-        background: var(--surface-container-high);
-    }
-
-    .btn-error-retry {
-        background: var(--error);
-        color: var(--on-error);
-    }
-
-    .btn-error-retry:hover {
-        filter: brightness(1.1);
-    }
-
-    /* ===================================
-       Screen 2: Processing
-       =================================== */
-    #screen-processing {
-        justify-content: center;
-        padding: 2rem 1.5rem;
-    }
-
-    .processing-container {
-        max-width: 640px;
-        margin: 0 auto;
-        width: 100%;
-    }
-
-    .processing-card {
-        background: var(--surface-container-lowest);
-        border-radius: var(--radius-xl);
-        padding: 3rem 2.5rem;
-        box-shadow: var(--ambient-shadow);
-        text-align: center;
-    }
-
-    .processing-icon {
-        position: relative;
-        width: 96px;
-        height: 96px;
-        margin: 0 auto 2.5rem;
-    }
-
-    .processing-pulse {
-        position: absolute;
-        inset: 0;
-        border-radius: 50%;
-        background: var(--primary-fixed);
-        animation: pulse-ring 2s ease-out infinite;
-    }
-
-    @keyframes pulse-ring {
-        0% {
-            transform: scale(1);
+        .divider-line {
+            flex: 1;
+            height: 1px;
+            background: var(--outline-variant);
             opacity: 0.5;
         }
-        100% {
-            transform: scale(1.5);
-            opacity: 0;
-        }
-    }
 
-    .processing-icon-inner {
-        position: absolute;
-        inset: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--surface-container-high);
-        border-radius: 50%;
-    }
-
-    .processing-icon .material-symbols-outlined {
-        font-size: 2.5rem;
-        color: var(--primary);
-    }
-
-    .processing-title {
-        font-size: 1.5rem;
-        font-weight: 800;
-        color: var(--on-surface);
-        margin-bottom: 0.75rem;
-    }
-
-    .processing-subtitle {
-        font-size: 1rem;
-        color: var(--on-surface-variant);
-        max-width: 320px;
-        margin: 0 auto 2rem;
-        line-height: 1.6;
-    }
-
-    /* Progress Bar */
-    .progress-wrapper {
-        max-width: 320px;
-        margin: 0 auto 0.75rem;
-    }
-
-    .progress-track {
-        height: 8px;
-        background: var(--surface-container-highest);
-        border-radius: var(--radius-full);
-        overflow: hidden;
-    }
-
-    .progress-fill {
-        height: 100%;
-        width: 0%;
-        background: var(--signature-gradient);
-        border-radius: var(--radius-full);
-        transition: width 0.5s ease;
-        position: relative;
-    }
-
-    .progress-fill::after {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3));
-        animation: shimmer 1.5s infinite;
-    }
-
-    @keyframes shimmer {
-        0% { transform: translateX(-100%); }
-        100% { transform: translateX(100%); }
-    }
-
-    .progress-label {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--outline);
-        margin-bottom: 2rem;
-    }
-
-    .progress-label span:last-child {
-        color: var(--primary);
-    }
-
-    /* Processing Steps */
-    .processing-steps {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 0.75rem;
-        margin-bottom: 2rem;
-    }
-
-    .proc-step {
-        padding: 1rem;
-        background: var(--surface-container-low);
-        border-radius: var(--radius-md);
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.5rem;
-        opacity: 0.5;
-        transition: all 0.3s ease;
-    }
-
-    .proc-step.active {
-        opacity: 1;
-        background: var(--primary-fixed);
-    }
-
-    .proc-step.completed {
-        opacity: 1;
-        background: rgba(16, 185, 129, 0.1);
-    }
-
-    .proc-step .material-symbols-outlined {
-        font-size: 1.5rem;
-        color: var(--outline);
-    }
-
-    .proc-step.active .material-symbols-outlined {
-        color: var(--primary);
-        animation: spin 3s linear infinite;
-    }
-
-    .proc-step.completed .material-symbols-outlined {
-        color: #10b981;
-    }
-
-    @keyframes spin {
-        to { transform: rotate(360deg); }
-    }
-
-    .proc-step span:last-child {
-        font-size: 0.625rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--outline);
-    }
-
-    .proc-step.active span:last-child {
-        color: var(--primary);
-    }
-
-    .proc-step.completed span:last-child {
-        color: #10b981;
-    }
-
-    /* Processing Info Cards */
-    .proc-info {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 1.5rem;
-        margin-top: 1.5rem;
-        padding-top: 1.5rem;
-        border-top: 1px solid var(--surface-container);
-    }
-
-    .proc-info-item {
-        display: flex;
-        align-items: flex-start;
-        gap: 0.75rem;
-        text-align: left;
-    }
-
-    .proc-info-icon {
-        width: 40px;
-        height: 40px;
-        border-radius: 50%;
-        background: var(--secondary-container);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-    }
-
-    .proc-info-icon .material-symbols-outlined {
-        font-size: 1.25rem;
-        color: var(--on-secondary-container);
-    }
-
-    .proc-info-text h4 {
-        font-size: 0.875rem;
-        font-weight: 700;
-        color: var(--on-surface);
-        margin-bottom: 0.25rem;
-    }
-
-    .proc-info-text p {
-        font-size: 0.75rem;
-        color: var(--on-surface-variant);
-        line-height: 1.5;
-    }
-
-    /* Processing Filename */
-    .processing-filename {
-        font-size: 0.875rem;
-        font-weight: 600;
-        color: var(--on-surface-variant);
-        margin-bottom: 0.5rem;
-    }
-
-    /* ===================================
-       Screen 3: Editor/Results
-       =================================== */
-    #screen-editor {
-        padding: 2rem 1.5rem 3rem;
-        overflow-y: auto;
-    }
-
-    .editor-container {
-        max-width: 1200px;
-        margin: 0 auto;
-        width: 100%;
-        padding: 2rem;
-    }
-
-    .editor-header {
-        margin-bottom: 2rem;
-    }
-
-    .editor-label {
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--on-surface-variant);
-        margin-bottom: 0.5rem;
-    }
-
-    .editor-title {
-        font-size: 2.5rem;
-        font-weight: 800;
-        letter-spacing: -0.02em;
-        color: var(--on-surface);
-    }
-
-    .editor-grid {
-        display: grid;
-        grid-template-columns: 7fr 5fr;
-        gap: 2rem;
-        align-items: start;
-        margin-bottom: 1.5rem;
-    }
-
-    /* Summary Section */
-    .summary-section {
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-        height: 100%;
-    }
-
-    /* ===================================
-       Results Content Wrapper
-       =================================== */
-    .results-content-wrapper {
-        max-width: 860px;
-        margin: 0 auto;
-        width: 100%;
-        padding: 0 1.5rem;
-    }
-
-    /* ===================================
-       Synthesis Section (Document Cards)
-       =================================== */
-    .synthesis-section {
-        margin-bottom: 1.5rem;
-    }
-
-    .synthesis-label {
-        font-size: 0.7rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.1em;
-        color: var(--on-surface-variant);
-        margin-bottom: 0.75rem;
-        opacity: 0.7;
-    }
-
-    .synthesis-scroll-wrapper {
-        position: relative;
-        width: 100%;
-        border: 1px solid var(--surface-container-high);
-        border-radius: var(--radius-xl);
-        background: var(--surface-container-low);
-        padding: 1rem;
-    }
-
-    .synthesis-cards-track {
-        display: flex;
-        overflow-x: scroll;
-        scroll-behavior: smooth;
-        scroll-snap-type: x mandatory;
-        gap: 1rem;
-        padding-bottom: 0.5rem;
-        -webkit-overflow-scrolling: touch;
-        -ms-overflow-style: none;
-        scrollbar-width: none;
-    }
-
-    .synthesis-cards-track::-webkit-scrollbar {
-        display: none;
-    }
-
-    .synthesis-card {
-        scroll-snap-align: start;
-        min-width: calc((100% - 2rem) / 3);
-        max-width: calc((100% - 2rem) / 3);
-        flex-shrink: 0;
-        display: flex;
-        flex-direction: column;
-        background: var(--surface-container-lowest);
-        border: 1px solid var(--surface-container-high);
-        border-radius: var(--radius-xl);
-        padding: 1.25rem;
-        cursor: pointer;
-        transition: box-shadow 0.2s ease, transform 0.2s ease;
-        position: relative;
-    }
-
-    .synthesis-card:hover {
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
-        transform: translateY(-2px);
-    }
-
-    .synthesis-card-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        margin-bottom: 0.75rem;
-    }
-
-    .synthesis-card-icon {
-        width: 36px;
-        height: 36px;
-        border-radius: var(--radius-md);
-        background: var(--primary-fixed);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--primary);
-    }
-
-    .synthesis-card-icon .material-symbols-outlined {
-        font-size: 1.25rem;
-    }
-
-    .synthesis-card-external {
-        color: var(--outline-variant);
-        opacity: 0;
-        transition: opacity 0.2s;
-    }
-
-    .synthesis-card:hover .synthesis-card-external {
-        opacity: 1;
-    }
-
-    .synthesis-card-title {
-        font-size: 0.9rem;
-        font-weight: 700;
-        color: var(--on-surface);
-        margin-bottom: 0.5rem;
-        line-height: 1.3;
-    }
-
-    .synthesis-card-description {
-        font-size: 0.75rem;
-        color: var(--on-surface-variant);
-        line-height: 1.5;
-        flex: 1;
-        margin-bottom: 1rem;
-    }
-
-    .synthesis-card-cta {
-        width: 100%;
-        padding: 0.625rem 1rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--on-primary);
-        background: var(--primary);
-        border: none;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        transition: all 0.2s ease;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.375rem;
-    }
-
-    .synthesis-card-cta:hover:not(:disabled) {
-        filter: brightness(1.1);
-    }
-
-    .synthesis-card-cta:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
-    }
-
-    .synthesis-card.generating .synthesis-card-cta {
-        background: var(--surface-container-high);
-        color: var(--on-surface-variant);
-    }
-
-    .synthesis-card.generating .synthesis-card-cta .spinner {
-        width: 14px;
-        height: 14px;
-        border: 2px solid var(--on-surface-variant);
-        border-top-color: transparent;
-        border-radius: 50%;
-        animation: spin 0.8s linear infinite;
-    }
-
-    .scroll-arrow {
-        position: absolute;
-        top: 50%;
-        transform: translateY(-50%);
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
-        background: var(--surface-container-high);
-        border: none;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 1.25rem;
-        color: var(--on-surface);
-        transition: all 0.2s ease;
-        z-index: 2;
-        opacity: 0;
-        pointer-events: none;
-    }
-
-    .scroll-left { left: 0.5rem; }
-    .scroll-right { right: 0.5rem; }
-
-    .synthesis-scroll-wrapper:hover .scroll-arrow,
-    .synthesis-scroll-wrapper:focus-within .scroll-arrow {
-        opacity: 1;
-        pointer-events: auto;
-    }
-
-    .scroll-arrow:hover {
-        background: var(--surface-container-highest);
-    }
-
-    .scroll-arrow.hidden {
-        display: none;
-    }
-
-    .synthesis-scroll-dots {
-        display: flex;
-        justify-content: center;
-        gap: 0.375rem;
-        margin-top: 0.75rem;
-        min-height: 8px;
-    }
-
-    .scroll-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--outline-variant);
-        transition: all 0.2s ease;
-        cursor: pointer;
-    }
-
-    .scroll-dot.active {
-        background: var(--primary);
-        width: 18px;
-        border-radius: 3px;
-    }
-
-    /* Synthesis Group Labels and Badges */
-    .synthesis-group-label {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        padding: 0.5rem 0.25rem;
-        font-size: 0.7rem;
-        font-weight: 600;
-        color: var(--on-surface-variant);
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        min-width: 100%;
-    }
-
-    .synthesis-group-label:not(:first-child) {
-        margin-top: 1rem;
-        padding-top: 1rem;
-        border-top: 1px solid var(--surface-container-high);
-    }
-
-    .suggested-badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 0.2rem 0.5rem;
-        font-size: 0.65rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        background: var(--primary);
-        color: var(--on-primary);
-        border-radius: var(--radius-sm);
-    }
-
-    /* Highlighted card (suggested type) */
-    .synthesis-card.highlighted {
-        border-color: var(--primary);
-        background: var(--surface-container-lowest);
-    }
-
-    .synthesis-card.highlighted:hover {
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
-    }
-
-    /* More Options Section */
-    .more-options-toggle {
-        width: 100%;
-        padding: 0.625rem 1rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--on-surface-variant);
-        background: var(--surface-container-high);
-        border: none;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        transition: all 0.2s ease;
-        margin-top: 0.5rem;
-    }
-
-    .more-options-toggle:hover {
-        background: var(--surface-container-highest);
-        color: var(--on-surface);
-    }
-
-    .more-options-content {
-        width: 100%;
-    }
-
-    .more-options-content .synthesis-card-cta {
-        width: 100%;
-        margin-bottom: 0.5rem;
-    }
-
-    .action-loading-state {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.75rem;
-        padding: 2rem;
-        color: var(--on-surface-variant);
-        font-size: 0.875rem;
-        background: var(--surface-container-low);
-        border-radius: var(--radius-xl);
-        width: 100%;
-    }
-
-    .detected-context {
-        font-size: 0.8rem;
-        font-style: italic;
-        color: var(--on-surface-variant);
-        margin-top: 0.5rem;
-        opacity: 0.8;
-    }
-
-    @keyframes spin {
-        to { transform: rotate(360deg); }
-    }
-
-    /* ===================================
-       Generated Action Cards (below synthesis)
-       =================================== */
-    .action-card {
-        background: var(--surface-container-lowest);
-        border-radius: var(--radius-xl);
-        overflow: hidden;
-        margin-bottom: 1rem;
-    }
-
-    .action-card-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 1rem 1.25rem;
-        cursor: pointer;
-        background: var(--surface-container-low);
-        transition: background 0.2s ease;
-        user-select: none;
-    }
-
-    .action-card-header:hover {
-        background: var(--surface-container);
-    }
-
-    .action-card-title {
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--on-surface-variant);
-    }
-
-    .action-card-toggle {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .action-card-toggle .material-symbols-outlined {
-        font-size: 1.25rem;
-        color: var(--on-surface-variant);
-        transition: transform 0.2s ease;
-    }
-
-    .action-card.expanded .action-card-toggle .material-symbols-outlined {
-        transform: rotate(180deg);
-    }
-
-    .action-card-body {
-        display: none;
-        padding: 1.25rem;
-    }
-
-    .action-card.expanded .action-card-body {
-        display: block;
-    }
-
-    .action-card-actions {
-        display: flex;
-        gap: 0.5rem;
-        margin-bottom: 1rem;
-        padding-bottom: 1rem;
-        border-bottom: 1px solid var(--surface-container);
-    }
-
-    .action-card-btn {
-        display: flex;
-        align-items: center;
-        gap: 0.25rem;
-        padding: 0.375rem 0.75rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.75rem;
-        font-weight: 600;
-        color: var(--primary);
-        background: var(--primary-fixed);
-        border: none;
-        border-radius: var(--radius-sm);
-        cursor: pointer;
-        transition: all 0.2s ease;
-    }
-
-    .action-card-btn:hover {
-        background: var(--primary-fixed-dim);
-    }
-
-    .action-card-btn .material-symbols-outlined {
-        font-size: 1rem;
-    }
-
-    .action-card-content {
-        font-size: 0.9rem;
-        color: var(--on-surface-variant);
-        line-height: 1.7;
-        max-height: 40vh;
-        overflow-y: auto;
-    }
-
-    .action-card-content h1,
-    .action-card-content h2,
-    .action-card-content h3,
-    .action-card-content h4 {
-        font-weight: 700;
-        color: var(--on-surface);
-        margin: 1rem 0 0.5rem;
-    }
-
-    .action-card-content h1 { font-size: 1.2rem; }
-    .action-card-content h2 { font-size: 1.1rem; }
-    .action-card-content h3 { font-size: 1rem; }
-    .action-card-content h4 { font-size: 0.95rem; }
-
-    .action-card-content p {
-        margin-bottom: 0.75rem;
-    }
-
-    .action-card-content ul,
-    .action-card-content ol {
-        margin: 0.5rem 0 0.75rem 1.25rem;
-    }
-
-    .action-card-content li {
-        margin-bottom: 0.25rem;
-    }
-
-    .action-card-content strong {
-        font-weight: 700;
-        color: var(--on-surface);
-    }
-
-    .action-card-content code {
-        background: var(--surface-container);
-        padding: 0.125rem 0.375rem;
-        border-radius: var(--radius-sm);
-        font-size: 0.85em;
-    }
-
-    .action-card-content pre {
-        background: var(--surface-container);
-        padding: 1rem;
-        border-radius: var(--radius-md);
-        overflow-x: auto;
-        margin: 0.75rem 0;
-    }
-
-    .action-card-content pre code {
-        background: none;
-        padding: 0;
-    }
-
-    .action-card-error {
-        color: var(--error);
-        font-size: 0.875rem;
-        padding: 0.75rem;
-        background: rgba(186, 26, 26, 0.08);
-        border-radius: var(--radius-md);
-    }
-
-    .action-card-loading {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 2rem;
-        color: var(--on-surface-variant);
-        font-size: 0.875rem;
-        gap: 0.75rem;
-    }
-
-    .action-card-loading .spinner {
-        width: 20px;
-        height: 20px;
-        border: 2px solid var(--outline-variant);
-        border-top-color: var(--primary);
-        border-radius: 50%;
-        animation: spin 0.8s linear infinite;
-    }
-
-    .summary-card {
-        background: var(--surface-container-lowest);
-        border-radius: var(--radius-xl);
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
-    }
-
-    .summary-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 1.5rem 1.5rem 0;
-    }
-
-    .summary-header h3 {
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--on-surface-variant);
-    }
-
-    .summary-actions {
-        display: flex;
-        gap: 0.25rem;
-    }
-
-    .summary-actions button {
-        width: 36px;
-        height: 36px;
-        border: none;
-        background: transparent;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: all 0.2s ease;
-    }
-
-    .summary-actions button:hover {
-        background: var(--surface-container-highest);
-    }
-
-    .summary-actions .material-symbols-outlined {
-        font-size: 1.25rem;
-        color: var(--primary);
-    }
-
-    .summary-content {
-        padding: 1.5rem;
-        overflow-y: auto;
-        flex: 1;
-        height: 0;
-    }
-
-    .summary-content h4 {
-        font-size: 1.25rem;
-        font-weight: 700;
-        color: var(--on-surface);
-        margin-bottom: 1rem;
-    }
-
-    .summary-content p {
-        font-size: 1rem;
-        color: var(--on-surface-variant);
-        line-height: 1.7;
-    }
-
-    .summary-heading {
-        font-size: 1.1rem;
-        font-weight: 600;
-        color: var(--on-surface);
-        margin: 1.2rem 0 0.5rem 0;
-        letter-spacing: -0.01em;
-    }
-
-    .summary-heading:first-child {
-        margin-top: 0;
-    }
-
-    /* Metadata Card */
-    .metadata-card {
-        background: var(--surface-container-low);
-        border-radius: var(--radius-lg);
-        padding: 1.25rem;
-    }
-
-    .metadata-row {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .metadata-row:not(:last-child) {
-        border-bottom: 1px solid var(--surface-container);
-    }
-
-    .metadata-label {
-        font-size: 0.75rem;
-        font-weight: 600;
-        color: var(--on-surface-variant);
-    }
-
-    .metadata-value {
-        font-size: 0.875rem;
-        font-weight: 600;
-        color: var(--on-surface);
-    }
-
-    /* Transcript Section */
-    .transcript-section {
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-    }
-
-    .transcript-card {
-        background: var(--surface-container-high);
-        border-radius: var(--radius-xl);
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
-    }
-
-    .transcript-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 1.5rem;
-        border-bottom: 1px solid var(--surface-container);
-    }
-
-    .transcript-header h3 {
-        font-size: 1.125rem;
-        font-weight: 700;
-        color: var(--on-surface);
-    }
-
-    .transcript-actions {
-        display: flex;
-        gap: 0.25rem;
-    }
-
-    .transcript-actions button {
-        width: 36px;
-        height: 36px;
-        border: none;
-        background: transparent;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: all 0.2s ease;
-    }
-
-    .transcript-actions button:hover {
-        background: var(--surface-container);
-    }
-
-    .transcript-actions .material-symbols-outlined {
-        font-size: 1.25rem;
-        color: var(--primary);
-    }
-
-    .transcript-content {
-        font-size: 0.9rem;
-        line-height: 1.8;
-        color: var(--on-surface-variant);
-        max-height: 400px;
-        overflow-y: auto;
-        scroll-behavior: smooth;
-        flex: 1;
-        padding: 1rem 1.5rem;
-    }
-
-    .transcript-content p {
-        font-size: 0.9375rem;
-        line-height: 1.8;
-        color: var(--on-surface);
-        margin-bottom: 1.25rem;
-    }
-
-    /* Custom Scrollbar */
-    .custom-scrollbar::-webkit-scrollbar {
-        width: 4px;
-    }
-
-    .custom-scrollbar::-webkit-scrollbar-track {
-        background: transparent;
-    }
-
-    .custom-scrollbar::-webkit-scrollbar-thumb {
-        background: var(--outline-variant);
-        border-radius: 10px;
-    }
-
-    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-        background: var(--outline);
-    }
-
-    /* New Upload Button */
-    .btn-secondary {
-        padding: 1rem 2rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.875rem;
-        font-weight: 700;
-        color: var(--on-surface);
-        background: var(--surface-container);
-        border: none;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        transition: all 0.2s ease;
-    }
-
-    .btn-secondary:hover {
-        background: var(--surface-container-high);
-    }
-
-    /* Transcribe Another File Bar */
-    .transcribe-another-bar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 1.25rem 1.5rem;
-        background: var(--primary-container);
-        border-radius: var(--radius-xl);
-        cursor: pointer;
-        transition: all 0.2s ease;
-        margin-top: 1.5rem;
-        width: 100%;
-        max-width: 860px;
-        margin-left: auto;
-        margin-right: auto;
-    }
-
-    .transcribe-another-bar:hover {
-        background: var(--primary);
-        color: white;
-    }
-
-    .transcribe-another-left {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-    }
-
-    .transcribe-another-icon {
-        font-size: 1.5rem;
-        font-weight: 300;
-    }
-
-    .transcribe-another-title {
-        font-weight: 600;
-        font-size: 0.95rem;
-    }
-
-    .transcribe-another-subtitle {
-        font-size: 0.75rem;
-        opacity: 0.7;
-        margin-top: 0.2rem;
-    }
-
-    .transcribe-another-arrow {
-        font-size: 1.25rem;
-        opacity: 0.7;
-    }
-
-    /* Result Subtitle */
-    .result-subtitle {
-        font-size: 0.875rem;
-        color: var(--on-surface-variant);
-        margin-top: 0.5rem;
-        line-height: 1.5;
-    }
-
-    /* Summary Headings */
-    .summary-heading {
-        font-size: 1.1rem;
-        font-weight: 600;
-        color: var(--on-surface);
-        margin: 1.2rem 0 0.5rem 0;
-        letter-spacing: -0.01em;
-    }
-
-    .summary-heading:first-child {
-        margin-top: 0;
-    }
-
-    .summary-content p {
-        margin-bottom: 0.875rem;
-        line-height: 1.6;
-        color: var(--on-surface-variant);
-    }
-
-    .summary-content strong {
-        font-weight: 600;
-        color: var(--on-surface);
-    }
-
-    /* Metadata Card */
-       =================================== */
-    .tabs-container {
-        margin-top: 2rem;
-    }
-
-    .tabs {
-        display: flex;
-        gap: 0.5rem;
-        padding: 0.375rem;
-        background: var(--surface-container);
-        border-radius: var(--radius-lg);
-        width: fit-content;
-    }
-
-    .tab-btn {
-        padding: 0.75rem 1.5rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.875rem;
-        font-weight: 600;
-        color: var(--on-surface-variant);
-        background: transparent;
-        border: none;
-        border-radius: var(--radius-md);
-        cursor: pointer;
-        transition: all 0.2s ease;
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .tab-btn .material-symbols-outlined {
-        font-size: 1.125rem;
-    }
-
-    .tab-btn:hover {
-        color: var(--on-surface);
-        background: var(--surface-container-high);
-    }
-
-    .tab-btn.active {
-        color: var(--on-primary);
-        background: var(--signature-gradient);
-        box-shadow: 0 4px 15px rgba(57, 60, 157, 0.2);
-    }
-
-    .tab-content {
-        display: none;
-        margin-top: 1.5rem;
-    }
-
-    .tab-content.active {
-        display: block;
-    }
-
-    /* ===================================
-       Process Tab
-       =================================== */
-    .process-card {
-        background: var(--surface-container-lowest);
-        border-radius: var(--radius-xl);
-        padding: 2rem;
-        box-shadow: var(--ambient-shadow);
-    }
-
-    .process-input {
-        margin-bottom: 1.5rem;
-    }
-
-    .process-textarea {
-        width: 100%;
-        min-height: 180px;
-        padding: 1rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.9375rem;
-        line-height: 1.7;
-        background: var(--surface-container);
-        border: 1px solid var(--surface-container-high);
-        border-radius: var(--radius-md);
-        color: var(--on-surface);
-        resize: vertical;
-    }
-
-    .process-textarea:focus {
-        outline: none;
-        border-color: var(--primary);
-    }
-
-    .action-buttons {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 1rem;
-    }
-
-    .btn-action {
-        padding: 1.25rem 1rem;
-        background: var(--surface-container);
-        border: 1px solid var(--surface-container-high);
-        border-radius: var(--radius-lg);
-        cursor: pointer;
-        transition: all 0.2s ease;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .btn-action .material-symbols-outlined {
-        font-size: 1.5rem;
-        color: var(--primary);
-    }
-
-    .btn-action span:last-child {
-        font-size: 0.8125rem;
-        font-weight: 600;
-        color: var(--on-surface);
-    }
-
-    .btn-action:hover {
-        background: var(--primary-fixed);
-        border-color: var(--primary-fixed-dim);
-    }
-
-    .btn-action:hover .material-symbols-outlined {
-        color: var(--primary-container);
-    }
-
-    /* Language Input */
-    .language-input {
-        margin-top: 1rem;
-    }
-
-    .language-input input {
-        width: 200px;
-        padding: 0.75rem 1rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.875rem;
-        background: var(--surface-container);
-        border: 1px solid var(--surface-container-high);
-        border-radius: var(--radius-md);
-        color: var(--on-surface);
-    }
-
-    .language-input input:focus {
-        outline: none;
-        border-color: var(--primary);
-    }
-
-    /* Process Status */
-    .process-status {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.75rem;
-        padding: 1rem;
-        background: var(--surface-container);
-        border-radius: var(--radius-md);
-        margin-top: 1rem;
-    }
-
-    .spinner {
-        width: 20px;
-        height: 20px;
-        border: 2px solid var(--outline-variant);
-        border-top-color: var(--primary);
-        border-radius: 50%;
-        animation: spin 0.8s linear infinite;
-    }
-
-    .process-status span {
-        font-size: 0.875rem;
-        color: var(--on-surface-variant);
-    }
-
-    /* Process Result */
-    .process-result-group {
-        margin-top: 1.5rem;
-        padding-top: 1.5rem;
-        border-top: 1px solid var(--surface-container);
-    }
-
-    .process-result-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 1rem;
-    }
-
-    .process-result-header h4 {
-        font-size: 0.875rem;
-        font-weight: 700;
-        color: var(--on-surface);
-    }
-
-    .process-result textarea {
-        width: 100%;
-        min-height: 150px;
-        padding: 1rem;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.9375rem;
-        line-height: 1.7;
-        background: var(--surface-container-low);
-        border: 1px solid var(--surface-container);
-        border-radius: var(--radius-md);
-        color: var(--on-surface);
-        resize: vertical;
-    }
-
-    .process-result textarea:focus {
-        outline: none;
-    }
-
-    /* ===================================
-       Status Section (Hidden by default)
-       =================================== */
-    #status-section,
-    #results-section,
-    #error-section {
-        display: none;
-    }
-
-    #status-section.active,
-    #results-section.active,
-    #error-section.active {
-        display: block;
-    }
-
-    /* ===================================
-       Responsive
-       =================================== */
-    @media (max-width: 768px) {
-        .workspace-header h1 {
-            font-size: 2rem;
+        .divider span {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--on-surface-variant);
         }
 
+        /* URL Input */
+        .url-input-wrapper {
+            position: relative;
+            margin-bottom: 1.5rem;
+        }
+
+        .url-input-icon {
+            position: absolute;
+            left: 1rem;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--outline);
+        }
+
+        .url-input {
+            width: 100%;
+            padding: 1.125rem 1rem 1.125rem 3rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 1rem;
+            background: var(--surface-container-lowest);
+            border: none;
+            border-radius: var(--radius-lg);
+            color: var(--on-surface);
+            box-shadow: var(--ambient-shadow);
+            transition: all 0.2s ease;
+        }
+
+        .url-input:focus {
+            outline: none;
+            box-shadow: var(--ambient-shadow), 0 0 0 2px var(--primary-fixed-dim);
+        }
+
+        .url-input::placeholder {
+            color: var(--outline);
+        }
+
+        /* Primary Button */
+        .btn-primary {
+            width: 100%;
+            padding: 1.125rem 2rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--on-primary);
+            background: var(--signature-gradient);
+            border: none;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            box-shadow: var(--ambient-shadow);
+            transition: all 0.2s ease;
+        }
+
+        .btn-primary:hover {
+            filter: brightness(1.05);
+            transform: translateY(-1px);
+        }
+
+        .btn-primary:active {
+            transform: scale(0.98);
+        }
+
+        /* Badges */
+        .badges {
+            display: flex;
+            justify-content: center;
+            gap: 1.5rem;
+            margin-top: 1rem;
+        }
+
+        .badge {
+            display: flex;
+            align-items: center;
+            gap: 0.375rem;
+        }
+
+        .badge .material-symbols-outlined {
+            font-size: 1rem;
+            color: var(--primary);
+        }
+
+        .badge span {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--on-surface-variant);
+        }
+
+        /* Feature Cards */
         .feature-cards {
-            grid-template-columns: 1fr;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1rem;
+            margin-top: 3rem;
         }
 
-        .processing-steps {
-            grid-template-columns: 1fr;
+        .feature-card {
+            padding: 1.25rem;
+            background: var(--surface-container-low);
+            border-radius: var(--radius-lg);
         }
 
-        .proc-info {
-            grid-template-columns: 1fr;
+        .feature-card .material-symbols-outlined {
+            font-size: 1.5rem;
+            color: var(--primary);
+            margin-bottom: 0.75rem;
         }
 
-        .editor-grid {
-            grid-template-columns: 1fr;
-            height: auto;
+        .feature-card h4 {
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: var(--on-surface);
+            margin-bottom: 0.375rem;
         }
 
-        .summary-card,
-        .transcript-card {
-            max-height: 50vh;
+        .feature-card p {
+            font-size: 0.8125rem;
+            color: var(--on-surface-variant);
+            line-height: 1.5;
         }
 
-        .editor-title {
-            font-size: 1.75rem;
+        /* Source Name Input */
+        .source-name-wrapper {
+            margin-top: 1rem;
         }
 
-        .action-buttons {
-            grid-template-columns: repeat(2, 1fr);
+        .source-name-input {
+            width: 100%;
+            padding: 0.75rem 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            background: var(--surface-container);
+            border: none;
+            border-radius: var(--radius-md);
+            color: var(--on-surface);
+        }
+
+        .source-name-input:focus {
+            outline: none;
+            background: var(--surface-container-high);
+        }
+
+        .source-name-input::placeholder {
+            color: var(--on-surface-variant);
+        }
+
+        /* Footer */
+        .footer {
+            padding: 2rem 1.5rem;
+            text-align: center;
+            border-top: 1px solid var(--surface-container);
         }
 
         .footer-content {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: flex;
             flex-direction: column;
+            md: flex-row;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .footer-brand {
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--outline);
+        }
+
+        .footer-links {
+            display: flex;
+            gap: 2rem;
+        }
+
+        .footer-links a {
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--outline);
+            text-decoration: none;
+            transition: color 0.2s ease;
+        }
+
+        .footer-links a:hover {
+            color: var(--primary);
+        }
+
+        /* Decorative Background */
+        .bg-decoration {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: -1;
+        }
+
+        .bg-decoration::before {
+            content: '';
+            position: absolute;
+            top: -200px;
+            right: -200px;
+            width: 600px;
+            height: 600px;
+            background: radial-gradient(circle, var(--primary-fixed-dim) 0%, transparent 70%);
+            opacity: 0.15;
+            filter: blur(80px);
+        }
+
+        .bg-decoration::after {
+            content: '';
+            position: absolute;
+            bottom: -200px;
+            left: -200px;
+            width: 600px;
+            height: 600px;
+            background: radial-gradient(circle, var(--secondary-container) 0%, transparent 70%);
+            opacity: 0.1;
+            filter: blur(80px);
+        }
+
+        /* ===================================
+       Error Modal
+       =================================== */
+        #error-modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(25, 28, 30, 0.5);
+            backdrop-filter: blur(4px);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+        }
+
+        #error-modal-overlay.active {
+            display: flex;
+        }
+
+        .error-modal {
+            background: var(--surface-container-lowest);
+            border-radius: var(--radius-xl);
+            padding: 2rem;
+            max-width: 480px;
+            width: 100%;
+            box-shadow: 0 24px 64px rgba(25, 28, 30, 0.25);
+            text-align: center;
+            animation: modalSlideIn 0.25s ease-out;
+        }
+
+        @keyframes modalSlideIn {
+            from {
+                opacity: 0;
+                transform: translateY(-20px) scale(0.95);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
+        .error-modal-icon {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            background: rgba(186, 26, 26, 0.1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 1.25rem;
+        }
+
+        .error-modal-icon .material-symbols-outlined {
+            font-size: 2rem;
+            color: var(--error);
+        }
+
+        .error-modal h2 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--error);
+            margin-bottom: 0.5rem;
+            letter-spacing: -0.01em;
+        }
+
+        .error-modal-message {
+            font-size: 0.9375rem;
+            color: var(--on-surface-variant);
+            line-height: 1.6;
+            margin-bottom: 1.75rem;
+            word-break: break-word;
+        }
+
+        .error-modal-actions {
+            display: flex;
+            gap: 0.75rem;
+            justify-content: center;
+        }
+
+        .error-modal-actions .btn {
+            padding: 0.75rem 1.5rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            font-weight: 600;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            border: none;
+            transition: all 0.2s ease;
+        }
+
+        .btn-error-dismiss {
+            background: var(--surface-container);
+            color: var(--on-surface);
+        }
+
+        .btn-error-dismiss:hover {
+            background: var(--surface-container-high);
+        }
+
+        .btn-error-retry {
+            background: var(--error);
+            color: var(--on-error);
+        }
+
+        .btn-error-retry:hover {
+            filter: brightness(1.1);
+        }
+
+        /* ===================================
+       Screen 2: Processing
+       =================================== */
+        #screen-processing {
+            justify-content: center;
+            padding: 2rem 1.5rem;
+        }
+
+        .processing-container {
+            max-width: 640px;
+            margin: 0 auto;
+            width: 100%;
+        }
+
+        .processing-card {
+            background: var(--surface-container-lowest);
+            border-radius: var(--radius-xl);
+            padding: 3rem 2.5rem;
+            box-shadow: var(--ambient-shadow);
             text-align: center;
         }
 
-        /* Fix synthesis cards on mobile - switch from horizontal scroll to vertical stack */
+        .processing-icon {
+            position: relative;
+            width: 96px;
+            height: 96px;
+            margin: 0 auto 2.5rem;
+        }
+
+        .processing-pulse {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            background: var(--primary-fixed);
+            animation: pulse-ring 2s ease-out infinite;
+        }
+
+        @keyframes pulse-ring {
+            0% {
+                transform: scale(1);
+                opacity: 0.5;
+            }
+
+            100% {
+                transform: scale(1.5);
+                opacity: 0;
+            }
+        }
+
+        .processing-icon-inner {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--surface-container-high);
+            border-radius: 50%;
+        }
+
+        .processing-icon .material-symbols-outlined {
+            font-size: 2.5rem;
+            color: var(--primary);
+        }
+
+        .processing-title {
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: var(--on-surface);
+            margin-bottom: 0.75rem;
+        }
+
+        .processing-subtitle {
+            font-size: 1rem;
+            color: var(--on-surface-variant);
+            max-width: 320px;
+            margin: 0 auto 2rem;
+            line-height: 1.6;
+        }
+
+        /* Progress Bar */
+        .progress-wrapper {
+            max-width: 320px;
+            margin: 0 auto 0.75rem;
+        }
+
+        .progress-track {
+            height: 8px;
+            background: var(--surface-container-highest);
+            border-radius: var(--radius-full);
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--signature-gradient);
+            border-radius: var(--radius-full);
+            transition: width 0.5s ease;
+            position: relative;
+        }
+
+        .progress-fill::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3));
+            animation: shimmer 1.5s infinite;
+        }
+
+        @keyframes shimmer {
+            0% {
+                transform: translateX(-100%);
+            }
+
+            100% {
+                transform: translateX(100%);
+            }
+        }
+
+        .progress-label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--outline);
+            margin-bottom: 2rem;
+        }
+
+        .progress-label span:last-child {
+            color: var(--primary);
+        }
+
+        /* Processing Steps */
+        .processing-steps {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 0.75rem;
+            margin-bottom: 2rem;
+        }
+
+        .proc-step {
+            padding: 1rem;
+            background: var(--surface-container-low);
+            border-radius: var(--radius-md);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.5rem;
+            opacity: 0.5;
+            transition: all 0.3s ease;
+        }
+
+        .proc-step.active {
+            opacity: 1;
+            background: var(--primary-fixed);
+        }
+
+        .proc-step.completed {
+            opacity: 1;
+            background: rgba(16, 185, 129, 0.1);
+        }
+
+        .proc-step .material-symbols-outlined {
+            font-size: 1.5rem;
+            color: var(--outline);
+        }
+
+        .proc-step.active .material-symbols-outlined {
+            color: var(--primary);
+            animation: spin 3s linear infinite;
+        }
+
+        .proc-step.completed .material-symbols-outlined {
+            color: #10b981;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .proc-step span:last-child {
+            font-size: 0.625rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--outline);
+        }
+
+        .proc-step.active span:last-child {
+            color: var(--primary);
+        }
+
+        .proc-step.completed span:last-child {
+            color: #10b981;
+        }
+
+        /* Processing Info Cards */
+        .proc-info {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 1.5rem;
+            margin-top: 1.5rem;
+            padding-top: 1.5rem;
+            border-top: 1px solid var(--surface-container);
+        }
+
+        .proc-info-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            text-align: left;
+        }
+
+        .proc-info-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: var(--secondary-container);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .proc-info-icon .material-symbols-outlined {
+            font-size: 1.25rem;
+            color: var(--on-secondary-container);
+        }
+
+        .proc-info-text h4 {
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: var(--on-surface);
+            margin-bottom: 0.25rem;
+        }
+
+        .proc-info-text p {
+            font-size: 0.75rem;
+            color: var(--on-surface-variant);
+            line-height: 1.5;
+        }
+
+        /* Processing Filename */
+        .processing-filename {
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--on-surface-variant);
+            margin-bottom: 0.5rem;
+        }
+
+        /* ===================================
+       Screen 3: Editor/Results
+       =================================== */
+        #screen-editor {
+            padding: 2rem 1.5rem 3rem;
+            overflow-y: auto;
+        }
+
+        .editor-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            width: 100%;
+            padding: 2rem;
+        }
+
+        .editor-header {
+            margin-bottom: 2rem;
+        }
+
+        .editor-label {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--on-surface-variant);
+            margin-bottom: 0.5rem;
+        }
+
+        .editor-title {
+            font-size: 2.5rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: var(--on-surface);
+        }
+
+        .editor-grid {
+            display: grid;
+            grid-template-columns: 7fr 5fr;
+            gap: 2rem;
+            align-items: start;
+            margin-bottom: 1.5rem;
+        }
+
+        /* Summary Section */
+        .summary-section {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            height: 100%;
+        }
+
+        /* ===================================
+       Results Content Wrapper
+       =================================== */
+        .results-content-wrapper {
+            max-width: 860px;
+            margin: 0 auto;
+            width: 100%;
+            padding: 0 1.5rem;
+        }
+
+        /* ===================================
+       Synthesis Section (Document Cards)
+       =================================== */
+        .synthesis-section {
+            margin-bottom: 1.5rem;
+        }
+
+        .synthesis-label {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--on-surface-variant);
+            margin-bottom: 0.75rem;
+            opacity: 0.7;
+        }
+
         .synthesis-scroll-wrapper {
-            overflow: visible;
+            position: relative;
+            width: 100%;
+            border: 1px solid var(--surface-container-high);
+            border-radius: var(--radius-xl);
+            background: var(--surface-container-low);
+            padding: 1rem;
         }
 
         .synthesis-cards-track {
             display: flex;
-            flex-direction: column;
-            overflow-x: visible;
-            scroll-snap-type: none;
-            gap: 0.75rem;
+            overflow-x: scroll;
+            scroll-behavior: smooth;
+            scroll-snap-type: x mandatory;
+            gap: 1rem;
+            padding-bottom: 0.5rem;
+            -webkit-overflow-scrolling: touch;
+            -ms-overflow-style: none;
+            scrollbar-width: none;
         }
 
-        .synthesis-card {
-            min-width: unset;
-            max-width: 100%;
-            width: 100%;
-        }
-
-        .synthesis-card-description {
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
-            overflow: hidden;
-            font-size: 0.8rem;
-        }
-
-        .synthesis-card-cta {
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        /* Action cards on mobile */
-        .action-card {
-            width: 100%;
-        }
-
-        .action-card-content {
-            max-height: 200px;
-            overflow-y: auto;
-        }
-
-        /* Hide scroll arrows on mobile since we're switching to vertical layout */
-        .scroll-arrow {
+        .synthesis-cards-track::-webkit-scrollbar {
             display: none;
         }
 
-        /* Hide scroll dots on mobile */
-        .synthesis-scroll-dots {
-            display: none;
-        }
-    }
-
-    @media (max-width: 480px) {
-        .workspace-header h1 {
-            font-size: 1.75rem;
-        }
-
-        .upload-zone {
-            padding: 2rem 1rem;
-        }
-
-        .badges {
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-
-        .processing-card {
-            padding: 2rem 1.5rem;
-        }
-
-        .action-buttons {
-            grid-template-columns: 1fr;
-        }
-
-        /* Synthesis card mobile refinements */
         .synthesis-card {
-            padding: 1rem;
+            scroll-snap-align: start;
+            min-width: calc((100% - 2rem) / 3);
+            max-width: calc((100% - 2rem) / 3);
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            background: var(--surface-container-lowest);
+            border: 1px solid var(--surface-container-high);
+            border-radius: var(--radius-xl);
+            padding: 1.25rem;
+            cursor: pointer;
+            transition: box-shadow 0.2s ease, transform 0.2s ease;
+            position: relative;
+        }
+
+        .synthesis-card:hover {
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+            transform: translateY(-2px);
+        }
+
+        .synthesis-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 0.75rem;
+        }
+
+        .synthesis-card-icon {
+            width: 36px;
+            height: 36px;
+            border-radius: var(--radius-md);
+            background: var(--primary-fixed);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--primary);
+        }
+
+        .synthesis-card-icon .material-symbols-outlined {
+            font-size: 1.25rem;
+        }
+
+        .synthesis-card-external {
+            color: var(--outline-variant);
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        .synthesis-card:hover .synthesis-card-external {
+            opacity: 1;
         }
 
         .synthesis-card-title {
-            font-size: 0.85rem;
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: var(--on-surface);
+            margin-bottom: 0.5rem;
+            line-height: 1.3;
         }
 
         .synthesis-card-description {
             font-size: 0.75rem;
-            -webkit-line-clamp: 2;
+            color: var(--on-surface-variant);
+            line-height: 1.5;
+            flex: 1;
+            margin-bottom: 1rem;
         }
 
-        .action-card {
-            padding: 0.75rem;
+        .synthesis-card-cta {
+            width: 100%;
+            padding: 0.625rem 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--on-primary);
+            background: var(--primary);
+            border: none;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.375rem;
         }
-    }
 
-    /* ===================================
-       Utilities
+        .synthesis-card-cta:hover:not(:disabled) {
+            filter: brightness(1.1);
+        }
+
+        .synthesis-card-cta:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .synthesis-card.generating .synthesis-card-cta {
+            background: var(--surface-container-high);
+            color: var(--on-surface-variant);
+        }
+
+        .synthesis-card.generating .synthesis-card-cta .spinner {
+            width: 14px;
+            height: 14px;
+            border: 2px solid var(--on-surface-variant);
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        .scroll-arrow {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background: var(--surface-container-high);
+            border: none;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            color: var(--on-surface);
+            transition: all 0.2s ease;
+            z-index: 2;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .scroll-left {
+            left: 0.5rem;
+        }
+
+        .scroll-right {
+            right: 0.5rem;
+        }
+
+        .synthesis-scroll-wrapper:hover .scroll-arrow,
+        .synthesis-scroll-wrapper:focus-within .scroll-arrow {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .scroll-arrow:hover {
+            background: var(--surface-container-highest);
+        }
+
+        .scroll-arrow.hidden {
+            display: none;
+        }
+
+        .synthesis-scroll-dots {
+            display: flex;
+            justify-content: center;
+            gap: 0.375rem;
+            margin-top: 0.75rem;
+            min-height: 8px;
+        }
+
+        .scroll-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--outline-variant);
+            transition: all 0.2s ease;
+            cursor: pointer;
+        }
+
+        .scroll-dot.active {
+            background: var(--primary);
+            width: 18px;
+            border-radius: 3px;
+        }
+
+        /* Synthesis Group Labels and Badges */
+        .synthesis-group-label {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 0.25rem;
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: var(--on-surface-variant);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            min-width: 100%;
+        }
+
+        .synthesis-group-label:not(:first-child) {
+            margin-top: 1rem;
+            padding-top: 1rem;
+            border-top: 1px solid var(--surface-container-high);
+        }
+
+        .suggested-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.2rem 0.5rem;
+            font-size: 0.65rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            background: var(--primary);
+            color: var(--on-primary);
+            border-radius: var(--radius-sm);
+        }
+
+        /* Highlighted card (suggested type) */
+        .synthesis-card.highlighted {
+            border-color: var(--primary);
+            background: var(--surface-container-lowest);
+        }
+
+        .synthesis-card.highlighted:hover {
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+        }
+
+        /* More Options Section */
+        .more-options-toggle {
+            width: 100%;
+            padding: 0.625rem 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--on-surface-variant);
+            background: var(--surface-container-high);
+            border: none;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            margin-top: 0.5rem;
+        }
+
+        .more-options-toggle:hover {
+            background: var(--surface-container-highest);
+            color: var(--on-surface);
+        }
+
+        .more-options-content {
+            width: 100%;
+        }
+
+        .more-options-content .synthesis-card-cta {
+            width: 100%;
+            margin-bottom: 0.5rem;
+        }
+
+        .action-loading-state {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.75rem;
+            padding: 2rem;
+            color: var(--on-surface-variant);
+            font-size: 0.875rem;
+            background: var(--surface-container-low);
+            border-radius: var(--radius-xl);
+            width: 100%;
+        }
+
+        .detected-context {
+            font-size: 0.8rem;
+            font-style: italic;
+            color: var(--on-surface-variant);
+            margin-top: 0.5rem;
+            opacity: 0.8;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        /* ===================================
+       Generated Action Cards (below synthesis)
        =================================== */
-    .hidden {
-        display: none !important;
-    }
-</style>
-
-<!-- jsPDF for PDF export -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-</head>
-<body>
-<!-- Background Decoration -->
-<div class="bg-decoration"></div>
-
-<!-- Navigation -->
-<nav class="nav">
-    <div class="nav-inner">
-        <div class="nav-brand">
-            <div class="nav-logo">
-                <span class="material-symbols-outlined">history_edu</span>
-            </div>
-            <span class="nav-title">SoundInk</span>
-        </div>
-        <div class="nav-badge">
-            <span class="material-symbols-outlined">history_edu</span>
-            <span>SoundInk</span>
-        </div>
-    </div>
-</nav>
-
-<!-- Main Content -->
-<main class="main">
-    <!-- Screen 1: Upload Workspace -->
-    <section id="screen-workspace" class="screen active">
-        <div class="workspace-container">
-            <!-- Header -->
-            <header class="workspace-header">
-                <h1>The Architectural Editor</h1>
-                <p>Transform your audio into authoritative archives. Clean, precise, and professional transcription.</p>
-            </header>
-
-            <!-- Upload Section -->
-            <section>
-                <form id="file-form">
-                    <div class="upload-zone" id="upload-zone">
-                        <input type="file" id="file-input" class="upload-input" accept="audio/*,video/*"/>
-                        <div class="upload-icon">
-                            <span class="material-symbols-outlined">cloud_upload</span>
-                        </div>
-                        <h3>Drag and drop audio or video</h3>
-                        <p>MP3, WAV, MP4, OR MOV UP TO 500MB</p>
-                    </div>
-                    <div id="file-name" class="source-name-wrapper"></div>
-                    <div class="source-name-wrapper">
-                        <input type="text" id="file-source-name" class="source-name-input" placeholder="Source name (optional)"/>
-                    </div>
-                    <button type="submit" id="file-submit" class="btn-primary">
-                        <span class="btn-text">Transcribe Now</span>
-                    </button>
-                </form>
-
-                <!-- Divider -->
-                <div class="divider">
-                    <div class="divider-line"></div>
-                    <span>Or Paste a Link</span>
-                    <div class="divider-line"></div>
-                </div>
-
-                <!-- URL Form -->
-                <form id="url-form">
-                    <div class="url-input-wrapper">
-                        <span class="material-symbols-outlined url-input-icon">link</span>
-                        <input type="url" id="video-url" class="url-input" placeholder="Paste YouTube, Vimeo, or direct video URL..."/>
-                    </div>
-                    <div class="source-name-wrapper">
-                        <input type="text" id="url-source-name" class="source-name-input" placeholder="Source name (optional)"/>
-                    </div>
-                    <button type="submit" id="url-submit" class="btn-primary">
-                        <span class="btn-text">Transcribe Now</span>
-                    </button>
-                </form>
-
-                <!-- Badges -->
-                <div class="badges">
-                    <div class="badge">
-                        <span class="material-symbols-outlined">verified</span>
-                        <span>99% Accuracy</span>
-                    </div>
-                    <div class="badge">
-                        <span class="material-symbols-outlined">bolt</span>
-                        <span>Fast Processing</span>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Feature Cards -->
-            <section class="feature-cards">
-                <div class="feature-card">
-                    <span class="material-symbols-outlined">auto_awesome</span>
-                    <h4>AI Summary</h4>
-                    <p>Automatic generation of executive summaries and key takeaways for every file.</p>
-                </div>
-                <div class="feature-card">
-                    <span class="material-symbols-outlined">record_voice_over</span>
-                    <h4>Speaker Diarization</h4>
-                    <p>Intelligent separation of multiple voices with distinct editorial formatting.</p>
-                </div>
-                <div class="feature-card">
-                    <span class="material-symbols-outlined">description</span>
-                    <h4>Rich Export</h4>
-                    <p>Export your transcripts as PDF, SRT, or TXT with professional timestamps.</p>
-                </div>
-            </section>
-        </div>
-
-        <!-- Footer -->
-        <footer class="footer">
-            <div class="footer-content">
-                <div class="footer-brand">2024 SoundInk. The Architectural Editor.</div>
-                <div class="footer-links">
-                    <a href="#">Privacy Policy</a>
-                    <a href="#">Terms of Service</a>
-                    <a href="#">Support</a>
-                </div>
-            </div>
-        </footer>
-    </section>
-
-    <!-- Screen 2: Processing -->
-    <section id="screen-processing" class="screen">
-        <div id="processing-screen" class="processing-container">
-            <div class="processing-card">
-                <!-- Animated Icon -->
-                <div class="processing-icon">
-                    <div class="processing-pulse"></div>
-                    <div class="processing-icon-inner">
-                        <span class="material-symbols-outlined">graphic_eq</span>
-                    </div>
-                </div>
-
-                <p class="processing-filename" id="processing-filename">filename.mp4</p>
-                <h1 class="processing-title">Transcribing your file...</h1>
-                <p class="processing-subtitle">This may take a few moments. We are processing your audio through our high-fidelity architectural engine.</p>
-
-                <!-- Progress Bar -->
-                <div class="progress-wrapper">
-                    <div class="progress-track">
-                        <div class="progress-fill" id="processing-progress-bar"></div>
-                    </div>
-                </div>
-                <div class="progress-label">
-                    <span id="status-subtitle">Processing Audio</span>
-                    <span id="processing-percent">0%</span>
-                </div>
-
-                <!-- Steps -->
-                <div class="processing-steps">
-                    <div class="proc-step" id="step-upload">
-                        <span class="material-symbols-outlined">check_circle</span>
-                        <span>Uploaded</span>
-                    </div>
-                    <div class="proc-step" id="step-transcribe">
-                        <span class="material-symbols-outlined">sync</span>
-                        <span>Analyzing</span>
-                    </div>
-                    <div class="proc-step" id="step-summarise">
-                        <span class="material-symbols-outlined">description</span>
-                        <span>Finalizing</span>
-                    </div>
-                    <div class="proc-step" id="step-save">
-                        <span class="material-symbols-outlined">save</span>
-                        <span>Saving</span>
-                    </div>
-                    <div class="proc-step" id="step-done">
-                        <span class="material-symbols-outlined">check_circle</span>
-                        <span>Done</span>
-                    </div>
-                </div>
-
-                <!-- Worker Chips (for status display) -->
-                <div class="worker-chips" style="display: flex; gap: 0.5rem; justify-content: center; margin-bottom: 1.5rem;">
-                    <div class="worker-chip" id="chip-upload">
-                        <span class="chip-icon material-symbols-outlined">cloud_upload</span>
-                        <span class="chip-text">Upload</span>
-                    </div>
-                    <div class="worker-chip" id="chip-whisper">
-                        <span class="chip-icon material-symbols-outlined">graphic_eq</span>
-                        <span class="chip-text">Whisper</span>
-                    </div>
-                    <div class="worker-chip" id="chip-ollama">
-                        <span class="chip-icon material-symbols-outlined">psychology</span>
-                        <span class="chip-text">Ollama</span>
-                    </div>
-                    <div class="worker-chip" id="chip-save">
-                        <span class="chip-icon material-symbols-outlined">save</span>
-                        <span class="chip-text">Save</span>
-                    </div>
-                </div>
-
-                <!-- Live AI Text Preview -->
-                <p id="live-ai-text" style="font-size: 0.75rem; color: var(--on-surface-variant); margin-bottom: 1rem; min-height: 1.5rem;"></p>
-
-                <!-- Processing Stats -->
-                <div style="display: flex; gap: 2rem; justify-content: center; font-size: 0.75rem;">
-                    <div id="processing-speed" style="color: var(--primary); font-weight: 600;">--x</div>
-                    <div id="stat-eta" style="color: var(--on-surface-variant);"><span>--</span> <span>min</span></div>
-                </div>
-
-                <!-- Legacy progress bar for setStatusStep -->
-                <div id="progress-fill" style="display: none;"></div>
-
-                <!-- Info Cards -->
-                <div class="proc-info">
-                    <div class="proc-info-item">
-                        <div class="proc-info-icon">
-                            <span class="material-symbols-outlined">security</span>
-                        </div>
-                        <div class="proc-info-text">
-                            <h4>Secure Isolation</h4>
-                            <p>Your data is processed in a temporary encrypted environment and purged after export.</p>
-                        </div>
-                    </div>
-                    <div class="proc-info-item">
-                        <div class="proc-info-icon">
-                            <span class="material-symbols-outlined">bolt</span>
-                        </div>
-                        <div class="proc-info-text">
-                            <h4>Neural Engine</h4>
-                            <p>Using proprietary models trained for acoustic clarity and architectural terminology.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <!-- Screen 3: Editor/Results -->
-    <section id="screen-editor" class="screen">
-        <div class="editor-container">
-            <!-- Header -->
-            <header class="editor-header">
-                <p class="editor-label">Project Archival</p>
-                <h1 class="editor-title" id="editor-title">The Architectural Editor</h1>
-                <p class="result-subtitle" id="result-subtitle">Audio transcription archive</p>
-                <p class="detected-context" id="detected-context"></p>
-            </header>
-
-            <!-- Results Content Wrapper -->
-            <div class="results-content-wrapper">
-                <!-- Document Synthesis -->
-                <div class="synthesis-section" id="synthesis-section">
-                    <div class="synthesis-label">DOCUMENT SYNTHESIS</div>
-                    <div class="synthesis-scroll-wrapper">
-                        <button class="scroll-arrow scroll-left" id="scroll-left" aria-label="Scroll left">‹</button>
-                        <div class="synthesis-cards-track" id="synthesis-cards-track">
-                            <!-- Cards injected by app.js -->
-                        </div>
-                        <button class="scroll-arrow scroll-right" id="scroll-right" aria-label="Scroll right">›</button>
-                    </div>
-                    <div class="synthesis-scroll-dots" id="synthesis-scroll-dots">
-                        <!-- Dots injected by app.js -->
-                    </div>
-                </div>
-                <!-- Generated output collapsible cards container -->
-                <div id="action-cards-container"></div>
-
-                <!-- Full Transcript -->
-                <div class="transcript-section">
-                    <div class="transcript-card">
-                        <div class="transcript-header">
-                            <h3>Full Transcript</h3>
-                            <div class="transcript-actions">
-                                <button id="copy-transcript" title="Copy Transcript">
-                                    <span class="material-symbols-outlined">content_copy</span>
-                                </button>
-                                <button id="download-transcript" title="Download Transcript">
-                                    <span class="material-symbols-outlined">download</span>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="transcript-content custom-scrollbar" id="transcript-container">
-                            <!-- Transcript content will be injected here -->
-                        </div>
-                    </div>
-
-                    <!-- Metadata -->
-                    <div class="metadata-card">
-                        <div class="metadata-row" style="align-items: center;">
-                            <span class="metadata-label">Source:&nbsp;</span>
-                            <a class="metadata-value" id="stat-source" href="#"
-                               target="_blank"
-                               style="word-break: break-all; color: var(--primary);">--</a>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Transcribe Another File Bar -->
-            <div class="transcribe-another-bar" onclick="switchScreen('workspace')">
-                <div class="transcribe-another-left">
-                    <span class="transcribe-another-icon">+</span>
-                    <div>
-                        <div class="transcribe-another-title">Transcribe Another File</div>
-                        <div class="transcribe-another-subtitle">Upload a new audio or video file</div>
-                    </div>
-                </div>
-                <span class="transcribe-another-arrow">→</span>
-            </div>
-        </div>
-
-        <!-- Footer -->
-        <footer class="footer">
-            <div class="footer-content">
-                <div class="footer-brand">2024 SoundInk. The Architectural Editor.</div>
-                <div class="footer-links">
-                    <a href="#">Privacy Policy</a>
-                    <a href="#">Terms of Service</a>
-                    <a href="#">Support</a>
-                </div>
-            </div>
-        </footer>
-    </section>
-
-    <!-- Hidden Status/Results/Error Sections (for app.js compatibility) -->
-    <section id="status-section"></section>
-    <section id="results-section"></section>
-    <section id="error-section">
-        <div class="workspace-container" style="padding-top: 4rem;">
-            <div class="processing-card" style="text-align: center;">
-                <div class="processing-icon">
-                    <div class="processing-icon-inner" style="background: rgba(186, 26, 26, 0.1);">
-                        <span class="material-symbols-outlined" style="color: var(--error);">error</span>
-                    </div>
-                </div>
-                <h1 class="processing-title" style="color: var(--error);">Error</h1>
-                <p id="error-message" class="processing-subtitle">An error occurred during transcription.</p>
-                <button id="btn-new-upload-dashboard" class="btn-secondary" onclick="switchScreen('workspace')" style="margin-top: 1.5rem;">
-                    Try Again
-                </button>
-            </div>
-        </div>
-    </section>
-</main>
-
-<!-- jsPDF for PDF export -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<!-- jsPDF for PDF export -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-
-<!-- Marked.js for markdown rendering -->
-<script src="/static/marked.min.js"></script>
-
-<!-- App JavaScript -->
-<script src="app.js"></script>
-
-<!-- Upload Zone Drag & Drop -->
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const uploadZone = document.getElementById('upload-zone');
-    const fileInput = document.getElementById('file-input');
-
-    if (uploadZone && fileInput) {
-        // Prevent default drag behaviors
-        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
-            uploadZone.addEventListener(eventName, preventDefaults, false);
-            document.body.addEventListener(eventName, preventDefaults, false);
-        });
-
-        function preventDefaults(e) {
-            e.preventDefault();
-            e.stopPropagation();
+        .action-card {
+            width: 100%;
+            background: var(--surface-container-lowest);
+            border-radius: var(--radius-xl);
+            overflow: hidden;
+            border: 1px solid var(--outline-variant);
         }
 
-        // Highlight drop zone
-        ['dragenter', 'dragover'].forEach(eventName => {
-            uploadZone.addEventListener(eventName, () => {
-                uploadZone.classList.add('drag-over');
-            }, false);
-        });
-
-        ['dragleave', 'drop'].forEach(eventName => {
-            uploadZone.addEventListener(eventName, () => {
-                uploadZone.classList.remove('drag-over');
-            }, false);
-        });
-
-        // Handle drop
-        uploadZone.addEventListener('drop', (e) => {
-            const files = e.dataTransfer.files;
-            if (files.length > 0) {
-                fileInput.files = files;
-                // Trigger change event
-                fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        });
-    }
-
-    // ========================================
-    // Results Screen Improvements
-    // ========================================
-
-    // Format summary text by cleaning markdown
-    function formatSummary(text) {
-        if (!text) return '';
-
-        // Convert ## headings to styled divs
-        text = text.replace(/^#{1,3}\s+(.+)$/gm, '<h3 class="summary-heading">$1</h3>');
-
-        // Convert **bold** to strong
-        text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-
-        // Remove --- dividers
-        text = text.replace(/^---+$/gm, '');
-
-        // Convert markdown tables to clean text (remove pipes)
-        text = text.replace(/^\|(.+)\|$/gm, (match, content) => {
-            // Skip separator rows like |---|---|
-            if (content.replace(/[\s\-]/g, '').length === 0) return '';
-            // Convert table row to clean text
-            return content.split('|').map(c => c.trim()).filter(c => c).join(' · ');
-        });
-
-        // Remove remaining markdown list markers
-        text = text.replace(/^[\-\*]\s+/gm, '');
-
-        // Remove remaining bold markers that weren't caught
-        text = text.replace(/\*\*\*?([^*]+)\*\*\*?/g, '$1');
-
-        // Convert line breaks to paragraphs
-        const paragraphs = text.split(/\n\n+/).filter(p => p.trim());
-        return paragraphs.map(p => {
-            p = p.trim();
-            if (p.startsWith('<h3')) return p;
-            return '<p>' + p.replace(/\n/g, ' ') + '</p>';
-        }).join('');
-    }
-
-    // MutationObserver to reformat summary content after showResults sets it
-    const summaryObserver = new MutationObserver(function(mutations) {
-        const summaryEl = document.getElementById('summary-result');
-        if (summaryEl && summaryEl.innerHTML && summaryEl.dataset.formatted !== 'true') {
-            // Only process if it looks like raw markdown (contains ## or **)
-            if (summaryEl.innerHTML.includes('##') || summaryEl.innerHTML.includes('**')) {
-                const originalText = summaryEl.textContent;
-                summaryEl.innerHTML = formatSummary(originalText);
-                summaryEl.dataset.formatted = 'true';
-            }
+        .action-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1rem 1.25rem;
+            cursor: pointer;
+            background: var(--surface-container-low);
+            transition: background 0.2s ease;
+            user-select: none;
         }
-    });
 
-    // Observe the summary-result element for changes
-    const summaryEl = document.getElementById('summary-result');
-    if (summaryEl) {
-        summaryObserver.observe(summaryEl, { childList: true, subtree: true, characterData: true });
-    }
+        .action-card-header:hover {
+            background: var(--surface-container);
+        }
 
-    // Override showResults to handle subtitle
-    const originalShowResults = window.showResults;
-    if (originalShowResults) {
-        window.showResults = function(transcript, summary, outputFolder, sourceName, stats) {
-            // Call original
-            originalShowResults(transcript, summary, outputFolder, sourceName, stats);
+        .action-card-title {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--on-surface-variant);
+        }
 
-            // Update subtitle with elegant description
-            const subtitleEl = document.getElementById('result-subtitle');
-            if (subtitleEl) {
-                if (sourceName && sourceName.length > 0) {
-                    // Check if it looks like a YouTube title (long, no file extension, or contains video indicators)
-                    const isYouTube = sourceName.includes('youtube') || sourceName.includes('youtu.be') ||
-                        sourceName.includes('watch?v=') || !/\.[^/.]+$/.test(sourceName);
-                    if (isYouTube) {
-                        subtitleEl.textContent = 'Transcribed from YouTube. AI-processed audio archive.';
-                    } else {
-                        subtitleEl.textContent = 'Audio processed with deep neural architecture for maximum linguistic fidelity.';
-                    }
-                } else {
-                    subtitleEl.textContent = 'Audio transcription archive';
+        .action-card-toggle {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .action-card-toggle .material-symbols-outlined {
+            font-size: 1.25rem;
+            color: var(--on-surface-variant);
+            transition: transform 0.2s ease;
+        }
+
+        .action-card.expanded .action-card-toggle .material-symbols-outlined {
+            transform: rotate(180deg);
+        }
+
+        .action-card-body {
+            display: none;
+            padding: 1.25rem;
+        }
+
+        .action-card.expanded .action-card-body {
+            display: block;
+        }
+
+        .action-card-actions {
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid var(--surface-container);
+        }
+
+        .action-card-btn {
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+            padding: 0.375rem 0.75rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--primary);
+            background: var(--primary-fixed);
+            border: none;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .action-card-btn:hover {
+            background: var(--primary-fixed-dim);
+        }
+
+        .action-card-btn .material-symbols-outlined {
+            font-size: 1rem;
+        }
+
+        .action-card-content {
+            font-size: 0.9rem;
+            line-height: 1.7;
+            color: var(--on-surface-variant);
+            max-height: 500px;
+            overflow-y: auto;
+        }
+
+        .action-card-content h1,
+        .action-card-content h2,
+        .action-card-content h3,
+        .action-card-content h4 {
+            font-weight: 700;
+            color: var(--on-surface);
+            margin: 1rem 0 0.5rem;
+        }
+
+        .action-card-content h1 {
+            font-size: 1.2rem;
+        }
+
+        .action-card-content h2 {
+            font-size: 1.1rem;
+        }
+
+        .action-card-content h3 {
+            font-size: 1rem;
+        }
+
+        .action-card-content h4 {
+            font-size: 0.95rem;
+        }
+
+        .action-card-content p {
+            margin-bottom: 0.75rem;
+        }
+
+        .action-card-content ul,
+        .action-card-content ol {
+            margin: 0.5rem 0 0.75rem 1.25rem;
+        }
+
+        .action-card-content li {
+            margin-bottom: 0.25rem;
+        }
+
+        .action-card-content strong {
+            font-weight: 700;
+            color: var(--on-surface);
+        }
+
+        .action-card-content code {
+            background: var(--surface-container);
+            padding: 0.125rem 0.375rem;
+            border-radius: var(--radius-sm);
+            font-size: 0.85em;
+        }
+
+        .action-card-content pre {
+            background: var(--surface-container);
+            padding: 1rem;
+            border-radius: var(--radius-md);
+            overflow-x: auto;
+            margin: 0.75rem 0;
+        }
+
+        .action-card-content pre code {
+            background: none;
+            padding: 0;
+        }
+
+        .action-card-error {
+            color: var(--error);
+            font-size: 0.875rem;
+            padding: 0.75rem;
+            background: rgba(186, 26, 26, 0.08);
+            border-radius: var(--radius-md);
+        }
+
+        .action-card-loading {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2rem;
+            color: var(--on-surface-variant);
+            font-size: 0.875rem;
+            gap: 0.75rem;
+        }
+
+        .action-card-loading .spinner {
+            width: 20px;
+            height: 20px;
+            border: 2px solid var(--outline-variant);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        .summary-card {
+            background: var(--surface-container-lowest);
+            border-radius: var(--radius-xl);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .summary-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1.5rem 1.5rem 0;
+        }
+
+        .summary-header h3 {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--on-surface-variant);
+        }
+
+        .summary-actions {
+            display: flex;
+            gap: 0.25rem;
+        }
+
+        .summary-actions button {
+            width: 36px;
+            height: 36px;
+            border: none;
+            background: transparent;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+        }
+
+        .summary-actions button:hover {
+            background: var(--surface-container-highest);
+        }
+
+        .summary-actions .material-symbols-outlined {
+            font-size: 1.25rem;
+            color: var(--primary);
+        }
+
+        .summary-content {
+            padding: 1.5rem;
+            overflow-y: auto;
+            flex: 1;
+            height: 0;
+        }
+
+        .summary-content h4 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--on-surface);
+            margin-bottom: 1rem;
+        }
+
+        .summary-content p {
+            font-size: 1rem;
+            color: var(--on-surface-variant);
+            line-height: 1.7;
+        }
+
+        .summary-heading {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: var(--on-surface);
+            margin: 1.2rem 0 0.5rem 0;
+            letter-spacing: -0.01em;
+        }
+
+        .summary-heading:first-child {
+            margin-top: 0;
+        }
+
+        /* Metadata Card */
+        .metadata-card {
+            background: var(--surface-container-low);
+            border-radius: var(--radius-lg);
+            padding: 1.25rem;
+        }
+
+        .metadata-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .metadata-row:not(:last-child) {
+            border-bottom: 1px solid var(--surface-container);
+        }
+
+        .metadata-label {
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--on-surface-variant);
+        }
+
+        .metadata-value {
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--on-surface);
+        }
+
+        /* Transcript Section */
+        .transcript-section {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .transcript-card {
+            background: var(--surface-container-high);
+            border-radius: var(--radius-xl);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .transcript-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1.5rem;
+            border-bottom: 1px solid var(--surface-container);
+        }
+
+        .transcript-header h3 {
+            font-size: 1.125rem;
+            font-weight: 700;
+            color: var(--on-surface);
+        }
+
+        .transcript-actions {
+            display: flex;
+            gap: 0.25rem;
+        }
+
+        .transcript-actions button {
+            width: 36px;
+            height: 36px;
+            border: none;
+            background: transparent;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+        }
+
+        .transcript-actions button:hover {
+            background: var(--surface-container);
+        }
+
+        .transcript-actions .material-symbols-outlined {
+            font-size: 1.25rem;
+            color: var(--primary);
+        }
+
+        .transcript-content {
+            height: auto;
+            min-height: 150px;
+            max-height: 600px;
+            overflow-y: auto;
+            scroll-behavior: smooth;
+            font-size: 0.9rem;
+            line-height: 1.8;
+            color: var(--on-surface-variant);
+            flex: 1;
+            padding: 1rem 1.5rem;
+        }
+
+        .transcript-content p {
+            font-size: 0.9375rem;
+            line-height: 1.8;
+            color: var(--on-surface);
+            margin-bottom: 1.25rem;
+        }
+
+        /* Custom Scrollbar */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: var(--outline-variant);
+            border-radius: 10px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: var(--outline);
+        }
+
+        /* New Upload Button */
+        .btn-secondary {
+            padding: 1rem 2rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: var(--on-surface);
+            background: var(--surface-container);
+            border: none;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .btn-secondary:hover {
+            background: var(--surface-container-high);
+        }
+
+        /* Transcribe Another File Bar */
+        .transcribe-another-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1.25rem 1.5rem;
+            background: var(--primary-container);
+            border-radius: var(--radius-xl);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            margin-top: 1.5rem;
+            width: 100%;
+            max-width: 860px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+
+        .transcribe-another-bar:hover {
+            background: var(--primary);
+            color: white;
+        }
+
+        .transcribe-another-left {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .transcribe-another-icon {
+            font-size: 1.5rem;
+            font-weight: 300;
+        }
+
+        .transcribe-another-title {
+            font-weight: 600;
+            font-size: 0.95rem;
+        }
+
+        .transcribe-another-subtitle {
+            font-size: 0.75rem;
+            opacity: 0.7;
+            margin-top: 0.2rem;
+        }
+
+        .transcribe-another-arrow {
+            font-size: 1.25rem;
+            opacity: 0.7;
+        }
+
+        /* Result Subtitle */
+        .result-subtitle {
+            font-size: 0.875rem;
+            color: var(--on-surface-variant);
+            margin-top: 0.5rem;
+            line-height: 1.5;
+        }
+
+        /* Summary Headings */
+        .summary-heading {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: var(--on-surface);
+            margin: 1.2rem 0 0.5rem 0;
+            letter-spacing: -0.01em;
+        }
+
+        .summary-heading:first-child {
+            margin-top: 0;
+        }
+
+        .summary-content p {
+            margin-bottom: 0.875rem;
+            line-height: 1.6;
+            color: var(--on-surface-variant);
+        }
+
+        .summary-content strong {
+            font-weight: 600;
+            color: var(--on-surface);
+        }
+
+        /* Metadata Card */
+        ===================================*/ .tabs-container {
+            margin-top: 2rem;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 0.5rem;
+            padding: 0.375rem;
+            background: var(--surface-container);
+            border-radius: var(--radius-lg);
+            width: fit-content;
+        }
+
+        .tab-btn {
+            padding: 0.75rem 1.5rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--on-surface-variant);
+            background: transparent;
+            border: none;
+            border-radius: var(--radius-md);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .tab-btn .material-symbols-outlined {
+            font-size: 1.125rem;
+        }
+
+        .tab-btn:hover {
+            color: var(--on-surface);
+            background: var(--surface-container-high);
+        }
+
+        .tab-btn.active {
+            color: var(--on-primary);
+            background: var(--signature-gradient);
+            box-shadow: 0 4px 15px rgba(57, 60, 157, 0.2);
+        }
+
+        .tab-content {
+            display: none;
+            margin-top: 1.5rem;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        /* ===================================
+       Process Tab
+       =================================== */
+        .process-card {
+            background: var(--surface-container-lowest);
+            border-radius: var(--radius-xl);
+            padding: 2rem;
+            box-shadow: var(--ambient-shadow);
+        }
+
+        .process-input {
+            margin-bottom: 1.5rem;
+        }
+
+        .process-textarea {
+            width: 100%;
+            min-height: 180px;
+            padding: 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.9375rem;
+            line-height: 1.7;
+            background: var(--surface-container);
+            border: 1px solid var(--surface-container-high);
+            border-radius: var(--radius-md);
+            color: var(--on-surface);
+            resize: vertical;
+        }
+
+        .process-textarea:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        .action-buttons {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 1rem;
+        }
+
+        .btn-action {
+            padding: 1.25rem 1rem;
+            background: var(--surface-container);
+            border: 1px solid var(--surface-container-high);
+            border-radius: var(--radius-lg);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .btn-action .material-symbols-outlined {
+            font-size: 1.5rem;
+            color: var(--primary);
+        }
+
+        .btn-action span:last-child {
+            font-size: 0.8125rem;
+            font-weight: 600;
+            color: var(--on-surface);
+        }
+
+        .btn-action:hover {
+            background: var(--primary-fixed);
+            border-color: var(--primary-fixed-dim);
+        }
+
+        .btn-action:hover .material-symbols-outlined {
+            color: var(--primary-container);
+        }
+
+        /* Language Input */
+        .language-input {
+            margin-top: 1rem;
+        }
+
+        .language-input input {
+            width: 200px;
+            padding: 0.75rem 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            background: var(--surface-container);
+            border: 1px solid var(--surface-container-high);
+            border-radius: var(--radius-md);
+            color: var(--on-surface);
+        }
+
+        .language-input input:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        /* Process Status */
+        .process-status {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.75rem;
+            padding: 1rem;
+            background: var(--surface-container);
+            border-radius: var(--radius-md);
+            margin-top: 1rem;
+        }
+
+        .spinner {
+            width: 20px;
+            height: 20px;
+            border: 2px solid var(--outline-variant);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        .process-status span {
+            font-size: 0.875rem;
+            color: var(--on-surface-variant);
+        }
+
+        /* Process Result */
+        .process-result-group {
+            margin-top: 1.5rem;
+            padding-top: 1.5rem;
+            border-top: 1px solid var(--surface-container);
+        }
+
+        .process-result-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .process-result-header h4 {
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: var(--on-surface);
+        }
+
+        .process-result textarea {
+            width: 100%;
+            min-height: 150px;
+            padding: 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.9375rem;
+            line-height: 1.7;
+            background: var(--surface-container-low);
+            border: 1px solid var(--surface-container);
+            border-radius: var(--radius-md);
+            color: var(--on-surface);
+            resize: vertical;
+        }
+
+        .process-result textarea:focus {
+            outline: none;
+        }
+
+        /* ===================================
+       Status Section (Hidden by default)
+       =================================== */
+        #status-section,
+        #results-section,
+        #error-section {
+            display: none;
+        }
+
+        #status-section.active,
+        #results-section.active,
+        #error-section.active {
+            display: block;
+        }
+
+        /* ===================================
+       Responsive
+       =================================== */
+        @media (max-width: 768px) {
+            .workspace-header h1 {
+                font-size: 2rem;
+            }
+
+            .feature-cards {
+                grid-template-columns: 1fr;
+            }
+
+            .processing-steps {
+                grid-template-columns: 1fr;
+            }
+
+            .proc-info {
+                grid-template-columns: 1fr;
+            }
+
+            .editor-grid {
+                grid-template-columns: 1fr;
+                height: auto;
+            }
+
+            .editor-title {
+                font-size: 1.75rem;
+            }
+
+            .action-buttons {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .footer-content {
+                flex-direction: column;
+                text-align: center;
+            }
+
+            /* Fix synthesis cards on mobile - switch from horizontal scroll to vertical stack */
+            .synthesis-scroll-wrapper {
+                overflow: visible;
+            }
+
+            /* Horizontal scrollable cards on mobile */
+            .synthesis-scroll-wrapper {
+                overflow: visible;
+            }
+
+            .synthesis-cards-track {
+                display: flex;
+                flex-direction: row;
+                overflow-x: auto;
+                overflow-y: hidden;
+                scroll-snap-type: x mandatory;
+                -webkit-overflow-scrolling: touch;
+                gap: 0.75rem;
+                padding: 0.5rem 1rem 1rem;
+                scrollbar-width: none;
+                -ms-overflow-style: none;
+            }
+
+            .synthesis-cards-track::-webkit-scrollbar {
+                display: none;
+            }
+
+            .synthesis-card {
+                flex: 0 0 72%;
+                max-width: 72%;
+                min-width: 72%;
+                scroll-snap-align: start;
+                height: auto;
+                padding: 0.875rem 1rem;
+                border-radius: 0.75rem;
+                margin-bottom: 0;
+            }
+
+            .synthesis-card-header {
+                display: flex;
+                align-items: center;
+                gap: 0.5rem;
+                margin-bottom: 0.5rem;
+            }
+
+            .synthesis-card-icon {
+                width: 32px;
+                height: 32px;
+                min-width: 32px;
+            }
+
+            .synthesis-card-title {
+                font-size: 0.9375rem;
+                font-weight: 600;
+                margin: 0;
+            }
+
+            .synthesis-card-description {
+                display: -webkit-box;
+                -webkit-line-clamp: 2;
+                -webkit-box-orient: vertical;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                font-size: 0.8125rem;
+                line-height: 1.4;
+                margin-bottom: 0.75rem;
+            }
+
+            .synthesis-card-cta {
+                padding: 0.5rem 0.75rem;
+                font-size: 0.75rem;
+                min-height: 36px;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+
+            /* Compact action cards on mobile */
+            .action-card {
+                width: 100%;
+                margin-bottom: 0.5rem;
+                border-radius: 0.75rem;
+            }
+
+            .action-card-header {
+                padding: 0.75rem 1rem;
+            }
+
+            .action-card-title {
+                font-size: 0.875rem;
+                font-weight: 600;
+            }
+
+            .action-card-content {
+                font-size: 0.8125rem;
+                line-height: 1.5;
+                max-height: 500px;
+            }
+
+            .action-card-btn {
+                padding: 0.5rem 0.75rem;
+                font-size: 0.75rem;
+                min-height: 36px;
+            }
+
+            /* Transcript section fills available space on mobile */
+            .transcript-section {
+                display: flex;
+                flex-direction: column;
+                flex: 1;
+                margin-top: 1rem;
+            }
+
+            .transcript-card {
+                flex: 1;
+                display: flex;
+                flex-direction: column;
+                border-radius: 1rem;
+                margin: 0 0 0.75rem 0;
+                overflow: hidden;
+            }
+
+            .transcript-header {
+                padding: 0.875rem 1rem;
+                flex-shrink: 0;
+            }
+
+            .transcript-content {
+                flex: 1;
+                min-height: 0;
+                max-height: none;
+                overflow-y: auto;
+                -webkit-overflow-scrolling: touch;
+                padding: 1.25rem;
+                font-size: 0.8125rem;
+                line-height: 1.6;
+            }
+
+            .transcript-content p {
+                font-size: 0.9rem;
+                line-height: 1.75;
+                margin-bottom: 1rem;
+            }
+
+            .summary-card {
+                border-radius: 0.75rem;
+                margin: 0 0 0.75rem 0;
+            }
+
+            .summary-header {
+                padding: 0.75rem 1rem;
+            }
+
+            .summary-content {
+                max-height: 40vh;
+                font-size: 0.8125rem;
+                line-height: 1.5;
+                padding: 0.75rem 1rem;
+            }
+
+            /* Hide scroll arrows on mobile since we're switching to vertical layout */
+            .scroll-arrow {
+                display: none;
+            }
+
+            /* Hide scroll dots on mobile */
+            .synthesis-scroll-dots {
+                display: none;
+            }
+
+            /* Fix source/metadata on mobile - stack vertically */
+            .metadata-row {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 0.25rem;
+            }
+
+            #stat-source {
+                font-size: 0.75rem;
+                word-break: break-all;
+                color: var(--primary);
+            }
+
+            /* Vertical stacked action cards on mobile */
+            #action-cards-container {
+                display: flex;
+                flex-direction: column;
+                gap: 1rem;
+                width: 100%;
+                margin: 1rem 0;
+                padding: 0;
+            }
+
+            #action-cards-container .action-card {
+                flex: none;
+                width: 100%;
+                max-width: 100%;
+                min-width: 100%;
+            }
+
+            /* Fade effect to indicate more content to scroll */
+            .synthesis-section,
+            .synthesis-scroll-wrapper {
+                position: relative;
+            }
+
+            .synthesis-section::after,
+            .synthesis-scroll-wrapper::after {
+                content: '';
+                position: absolute;
+                right: 0;
+                top: 0;
+                width: 60px;
+                height: 100%;
+                background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.9));
+                pointer-events: none;
+                z-index: 1;
+            }
+
+            /* Swipe hint text below carousel */
+            .swipe-hint {
+                display: none;
+                text-align: center;
+                font-size: 0.75rem;
+                color: var(--on-surface-variant);
+                margin-top: 0.5rem;
+                letter-spacing: 0.05em;
+            }
+
+            @media (max-width: 768px) {
+                .swipe-hint {
+                    display: block;
                 }
             }
-        };
-    }
-});
-</script>
 
-<!-- Error Modal -->
-<div id="error-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="error-modal-title">
-    <div class="error-modal">
-        <div class="error-modal-icon">
-            <span class="material-symbols-outlined">error</span>
+            /* Fix transcript overflow on mobile - use flex, not fixed height */
+            .transcript-card {
+                flex: 1;
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
+                min-height: 200px;
+            }
+
+            .transcript-content {
+                flex: 1;
+                min-height: 0;
+                overflow-y: auto;
+                -webkit-overflow-scrolling: touch;
+                padding: 1.25rem;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .workspace-header h1 {
+                font-size: 1.75rem;
+            }
+
+            .upload-zone {
+                padding: 2rem 1rem;
+            }
+
+            .badges {
+                flex-direction: column;
+                gap: 0.5rem;
+            }
+
+            .processing-card {
+                padding: 2rem 1.5rem;
+            }
+
+            .action-buttons {
+                grid-template-columns: 1fr;
+            }
+
+            /* Further compact synthesis cards at 480px */
+            .synthesis-card {
+                padding: 0.75rem;
+            }
+
+            .synthesis-card-title {
+                font-size: 0.875rem;
+            }
+
+            .synthesis-card-description {
+                font-size: 0.75rem;
+                -webkit-line-clamp: 2;
+                margin-bottom: 0.625rem;
+            }
+
+            /* Further compact action cards at 480px */
+            .action-card {
+                padding: 0;
+                margin-bottom: 0.5rem;
+            }
+
+            .action-card-header {
+                padding: 0.625rem 0.75rem;
+            }
+
+            .action-card-body {
+                padding: 0.75rem;
+            }
+
+            .action-card-actions {
+                margin-bottom: 0.75rem;
+                padding-bottom: 0.75rem;
+            }
+
+            /* Compact transcript/summary at 480px */
+            .transcript-card,
+            .summary-card {
+                margin-bottom: 0.625rem;
+            }
+
+            .transcript-content,
+            .summary-content {
+                max-height: 35vh;
+                font-size: 0.8125rem;
+                padding: 0.625rem 0.75rem;
+            }
+
+            /* Compact result textarea */
+            .process-result textarea {
+                min-height: 120px;
+                font-size: 0.875rem;
+                padding: 0.75rem;
+            }
+
+            /* Transcribe another bar compact */
+            .transcribe-another-bar {
+                padding: 1rem;
+            }
+
+            .transcribe-another-title {
+                font-size: 0.875rem;
+            }
+        }
+
+        @media (max-width: 430px) {
+
+            /* Compact synthesis cards at 430px */
+            .synthesis-card {
+                padding: 0.875rem;
+                margin-bottom: 0.5rem;
+            }
+
+            .synthesis-card-header {
+                display: flex;
+                align-items: center;
+                gap: 0.5rem;
+                margin-bottom: 0.375rem;
+            }
+
+            .synthesis-card-icon {
+                width: 28px;
+                height: 28px;
+                flex-shrink: 0;
+            }
+
+            .synthesis-card-icon .material-symbols-outlined {
+                font-size: 1rem;
+            }
+
+            .synthesis-card-title {
+                font-size: 0.8125rem;
+                font-weight: 600;
+                margin: 0;
+                line-height: 1.2;
+            }
+
+            .synthesis-card-description {
+                font-size: 0.7rem;
+                line-height: 1.4;
+                margin-bottom: 0.5rem;
+                display: -webkit-box;
+                -webkit-line-clamp: 2;
+                -webkit-box-orient: vertical;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+
+            .synthesis-card-cta {
+                padding: 0.5rem 0.75rem;
+                font-size: 0.7rem;
+            }
+
+            /* Compact action cards at 430px */
+            .action-card {
+                margin-bottom: 0.5rem;
+            }
+
+            .action-card-header {
+                padding: 0.5rem 0.625rem;
+            }
+
+            .action-card-title {
+                font-size: 0.7rem;
+            }
+
+            .action-card-toggle .material-symbols-outlined {
+                font-size: 1rem;
+            }
+
+            .action-card-body {
+                padding: 0.75rem;
+            }
+
+            .action-card-btn {
+                padding: 0.375rem 0.5rem;
+                font-size: 0.7rem;
+                min-height: 32px;
+            }
+
+            .action-card-btn .material-symbols-outlined {
+                font-size: 0.875rem;
+            }
+
+            .action-card-content {
+                font-size: 0.8rem;
+                line-height: 1.5;
+                max-height: 500px;
+            }
+
+            /* Compact transcript card at 430px */
+            .transcript-card {
+                margin-bottom: 0.5rem;
+            }
+
+            .transcript-header {
+                padding: 0.625rem 0.75rem;
+            }
+
+            .transcript-header h3 {
+                font-size: 0.9375rem;
+            }
+
+            .transcript-content {
+                max-height: 60vh;
+                font-size: 0.75rem;
+                line-height: 1.5;
+                padding: 0.625rem 0.75rem;
+            }
+
+            .transcript-content p {
+                font-size: 0.8125rem;
+                line-height: 1.6;
+                margin-bottom: 0.75rem;
+            }
+
+            .transcript-actions button {
+                width: 30px;
+                height: 30px;
+            }
+
+            .transcript-actions .material-symbols-outlined {
+                font-size: 1.125rem;
+            }
+
+            /* Compact summary card at 430px */
+            .summary-card {
+                margin-bottom: 0.5rem;
+            }
+
+            .summary-header {
+                padding: 0.625rem 0.75rem;
+            }
+
+            .summary-header h3 {
+                font-size: 0.7rem;
+            }
+
+            .summary-content {
+                max-height: 30vh;
+                font-size: 0.75rem;
+                line-height: 1.5;
+                padding: 0.625rem 0.75rem;
+            }
+
+            .summary-content h4 {
+                font-size: 1rem;
+            }
+
+            .summary-actions button {
+                width: 30px;
+                height: 30px;
+            }
+
+            .summary-actions .material-symbols-outlined {
+                font-size: 1.125rem;
+            }
+        }
+
+        /* ===================================
+       Utilities
+       =================================== */
+        .hidden {
+            display: none !important;
+        }
+    </style>
+
+    <!-- jsPDF for PDF export -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+
+<body>
+    <!-- Background Decoration -->
+    <div class="bg-decoration"></div>
+
+    <!-- Navigation -->
+    <nav class="nav">
+        <div class="nav-inner">
+            <div class="nav-brand">
+                <div class="nav-logo">
+                    <span class="material-symbols-outlined">history_edu</span>
+                </div>
+                <span class="nav-title">SoundInk</span>
+            </div>
+            <div class="nav-badge">
+                <span class="material-symbols-outlined">history_edu</span>
+                <span>SoundInk</span>
+            </div>
         </div>
-        <h2 id="error-modal-title">Transcription Failed</h2>
-        <p class="error-modal-message" id="error-modal-message"></p>
-        <div class="error-modal-actions">
-            <button class="btn btn-error-dismiss" id="error-modal-dismiss">Dismiss</button>
-            <button class="btn btn-error-retry" id="error-modal-retry">Try Again</button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main">
+        <!-- Screen 1: Upload Workspace -->
+        <section id="screen-workspace" class="screen active">
+            <div class="workspace-container">
+                <!-- Header -->
+                <header class="workspace-header">
+                    <h1>The Architectural Editor</h1>
+                    <p>Transform your audio into authoritative archives. Clean, precise, and professional transcription.
+                    </p>
+                </header>
+
+                <!-- Upload Section -->
+                <section>
+                    <form id="file-form">
+                        <div class="upload-zone" id="upload-zone">
+                            <input type="file" id="file-input" class="upload-input" accept="audio/*,video/*" />
+                            <div class="upload-icon">
+                                <span class="material-symbols-outlined">cloud_upload</span>
+                            </div>
+                            <h3>Drag and drop audio or video</h3>
+                            <p>MP3, WAV, MP4, OR MOV UP TO 500MB</p>
+                        </div>
+                        <div id="file-name" class="source-name-wrapper"></div>
+                        <div class="source-name-wrapper">
+                            <input type="text" id="file-source-name" class="source-name-input"
+                                placeholder="Source name (optional)" />
+                        </div>
+                        <button type="submit" id="file-submit" class="btn-primary">
+                            <span class="btn-text">Transcribe Now</span>
+                        </button>
+                    </form>
+
+                    <!-- Divider -->
+                    <div class="divider">
+                        <div class="divider-line"></div>
+                        <span>Or Paste a Link</span>
+                        <div class="divider-line"></div>
+                    </div>
+
+                    <!-- URL Form -->
+                    <form id="url-form">
+                        <div class="url-input-wrapper">
+                            <span class="material-symbols-outlined url-input-icon">link</span>
+                            <input type="url" id="video-url" class="url-input"
+                                placeholder="Paste YouTube, Vimeo, or direct video URL..." />
+                        </div>
+                        <div class="source-name-wrapper">
+                            <input type="text" id="url-source-name" class="source-name-input"
+                                placeholder="Source name (optional)" />
+                        </div>
+                        <button type="submit" id="url-submit" class="btn-primary">
+                            <span class="btn-text">Transcribe Now</span>
+                        </button>
+                    </form>
+
+                    <!-- Badges -->
+                    <div class="badges">
+                        <div class="badge">
+                            <span class="material-symbols-outlined">verified</span>
+                            <span>99% Accuracy</span>
+                        </div>
+                        <div class="badge">
+                            <span class="material-symbols-outlined">bolt</span>
+                            <span>Fast Processing</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Feature Cards -->
+                <section class="feature-cards">
+                    <div class="feature-card">
+                        <span class="material-symbols-outlined">auto_awesome</span>
+                        <h4>AI Summary</h4>
+                        <p>Automatic generation of executive summaries and key takeaways for every file.</p>
+                    </div>
+                    <div class="feature-card">
+                        <span class="material-symbols-outlined">record_voice_over</span>
+                        <h4>Speaker Diarization</h4>
+                        <p>Intelligent separation of multiple voices with distinct editorial formatting.</p>
+                    </div>
+                    <div class="feature-card">
+                        <span class="material-symbols-outlined">description</span>
+                        <h4>Rich Export</h4>
+                        <p>Export your transcripts as PDF, SRT, or TXT with professional timestamps.</p>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Footer -->
+            <footer class="footer">
+                <div class="footer-content">
+                    <div class="footer-brand">2024 SoundInk. The Architectural Editor.</div>
+                    <div class="footer-links">
+                        <a href="#">Privacy Policy</a>
+                        <a href="#">Terms of Service</a>
+                        <a href="#">Support</a>
+                    </div>
+                </div>
+            </footer>
+        </section>
+
+        <!-- Screen 2: Processing -->
+        <section id="screen-processing" class="screen">
+            <div id="processing-screen" class="processing-container">
+                <div class="processing-card">
+                    <!-- Animated Icon -->
+                    <div class="processing-icon">
+                        <div class="processing-pulse"></div>
+                        <div class="processing-icon-inner">
+                            <span class="material-symbols-outlined">graphic_eq</span>
+                        </div>
+                    </div>
+
+                    <p class="processing-filename" id="processing-filename">filename.mp4</p>
+                    <h1 class="processing-title">Transcribing your file...</h1>
+                    <p class="processing-subtitle">This may take a few moments. We are processing your audio through our
+                        high-fidelity architectural engine.</p>
+
+                    <!-- Progress Bar -->
+                    <div class="progress-wrapper">
+                        <div class="progress-track">
+                            <div class="progress-fill" id="processing-progress-bar"></div>
+                        </div>
+                    </div>
+                    <div class="progress-label">
+                        <span id="status-subtitle">Processing Audio</span>
+                        <span id="processing-percent">0%</span>
+                    </div>
+
+                    <!-- Steps -->
+                    <div class="processing-steps">
+                        <div class="proc-step" id="step-upload">
+                            <span class="material-symbols-outlined">check_circle</span>
+                            <span>Uploaded</span>
+                        </div>
+                        <div class="proc-step" id="step-transcribe">
+                            <span class="material-symbols-outlined">sync</span>
+                            <span>Analyzing</span>
+                        </div>
+                        <div class="proc-step" id="step-summarise">
+                            <span class="material-symbols-outlined">description</span>
+                            <span>Finalizing</span>
+                        </div>
+                        <div class="proc-step" id="step-save">
+                            <span class="material-symbols-outlined">save</span>
+                            <span>Saving</span>
+                        </div>
+                        <div class="proc-step" id="step-done">
+                            <span class="material-symbols-outlined">check_circle</span>
+                            <span>Done</span>
+                        </div>
+                    </div>
+
+                    <!-- Worker Chips (for status display) -->
+                    <div class="worker-chips"
+                        style="display: flex; gap: 0.5rem; justify-content: center; margin-bottom: 1.5rem;">
+                        <div class="worker-chip" id="chip-upload">
+                            <span class="chip-icon material-symbols-outlined">cloud_upload</span>
+                            <span class="chip-text">Upload</span>
+                        </div>
+                        <div class="worker-chip" id="chip-whisper">
+                            <span class="chip-icon material-symbols-outlined">graphic_eq</span>
+                            <span class="chip-text">Whisper</span>
+                        </div>
+                        <div class="worker-chip" id="chip-ollama">
+                            <span class="chip-icon material-symbols-outlined">psychology</span>
+                            <span class="chip-text">Ollama</span>
+                        </div>
+                        <div class="worker-chip" id="chip-save">
+                            <span class="chip-icon material-symbols-outlined">save</span>
+                            <span class="chip-text">Save</span>
+                        </div>
+                    </div>
+
+                    <!-- Live AI Text Preview -->
+                    <p id="live-ai-text"
+                        style="font-size: 0.75rem; color: var(--on-surface-variant); margin-bottom: 1rem; min-height: 1.5rem;">
+                    </p>
+
+                    <!-- Processing Stats -->
+                    <div style="display: flex; gap: 2rem; justify-content: center; font-size: 0.75rem;">
+                        <div id="processing-speed" style="color: var(--primary); font-weight: 600;">--x</div>
+                        <div id="stat-eta" style="color: var(--on-surface-variant);"><span>--</span> <span>min</span>
+                        </div>
+                    </div>
+
+                    <!-- Legacy progress bar for setStatusStep -->
+                    <div id="progress-fill" style="display: none;"></div>
+
+                    <!-- Info Cards -->
+                    <div class="proc-info">
+                        <div class="proc-info-item">
+                            <div class="proc-info-icon">
+                                <span class="material-symbols-outlined">security</span>
+                            </div>
+                            <div class="proc-info-text">
+                                <h4>Secure Isolation</h4>
+                                <p>Your data is processed in a temporary encrypted environment and purged after export.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="proc-info-item">
+                            <div class="proc-info-icon">
+                                <span class="material-symbols-outlined">bolt</span>
+                            </div>
+                            <div class="proc-info-text">
+                                <h4>Neural Engine</h4>
+                                <p>Using proprietary models trained for acoustic clarity and architectural terminology.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Screen 3: Editor/Results -->
+        <section id="screen-editor" class="screen">
+            <div class="editor-container">
+                <!-- Header -->
+                <header class="editor-header">
+                    <p class="editor-label">Project Archival</p>
+                    <h1 class="editor-title" id="editor-title">The Architectural Editor</h1>
+                    <p class="result-subtitle" id="result-subtitle">Audio transcription archive</p>
+                    <p class="detected-context" id="detected-context"></p>
+                </header>
+
+                <!-- Results Content Wrapper -->
+                <div class="results-content-wrapper">
+                    <!-- Document Synthesis -->
+                    <div class="synthesis-section" id="synthesis-section">
+                        <div class="synthesis-label">DOCUMENT SYNTHESIS</div>
+                        <div class="synthesis-scroll-wrapper">
+                            <button class="scroll-arrow scroll-left" id="scroll-left"
+                                aria-label="Scroll left">‹</button>
+                            <div class="synthesis-cards-track" id="synthesis-cards-track">
+                                <!-- Cards injected by app.js -->
+                            </div>
+                            <button class="scroll-arrow scroll-right" id="scroll-right"
+                                aria-label="Scroll right">›</button>
+                        </div>
+                        <div class="synthesis-scroll-dots" id="synthesis-scroll-dots">
+                            <!-- Dots injected by app.js -->
+                        </div>
+                        <p class="swipe-hint">← Swipe to explore →</p>
+                    </div>
+                    <!-- Generated output collapsible cards container -->
+                    <div id="action-cards-container"></div>
+
+                    <!-- Full Transcript -->
+                    <div class="transcript-section">
+                        <div class="transcript-card">
+                            <div class="transcript-header">
+                                <h3>Full Transcript</h3>
+                                <div class="transcript-actions">
+                                    <button id="copy-transcript" title="Copy Transcript">
+                                        <span class="material-symbols-outlined">content_copy</span>
+                                    </button>
+                                    <button id="download-transcript" title="Download Transcript">
+                                        <span class="material-symbols-outlined">download</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="transcript-content custom-scrollbar" id="transcript-container">
+                                <!-- Transcript content will be injected here -->
+                            </div>
+                        </div>
+
+                        <!-- Metadata -->
+                        <div class="metadata-card">
+                            <div class="metadata-row" style="align-items: center;">
+                                <span class="metadata-label">Source:&nbsp;</span>
+                                <a class="metadata-value" id="stat-source" href="#" target="_blank"
+                                    style="word-break: break-all; color: var(--primary);">--</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Transcribe Another File Bar -->
+                <div class="transcribe-another-bar" onclick="switchScreen('workspace')">
+                    <div class="transcribe-another-left">
+                        <span class="transcribe-another-icon">+</span>
+                        <div>
+                            <div class="transcribe-another-title">Transcribe Another File</div>
+                            <div class="transcribe-another-subtitle">Upload a new audio or video file</div>
+                        </div>
+                    </div>
+                    <span class="transcribe-another-arrow">→</span>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <footer class="footer">
+                <div class="footer-content">
+                    <div class="footer-brand">2024 SoundInk. The Architectural Editor.</div>
+                    <div class="footer-links">
+                        <a href="#">Privacy Policy</a>
+                        <a href="#">Terms of Service</a>
+                        <a href="#">Support</a>
+                    </div>
+                </div>
+            </footer>
+        </section>
+
+        <!-- Hidden Status/Results/Error Sections (for app.js compatibility) -->
+        <section id="status-section"></section>
+        <section id="results-section"></section>
+        <section id="error-section">
+            <div class="workspace-container" style="padding-top: 4rem;">
+                <div class="processing-card" style="text-align: center;">
+                    <div class="processing-icon">
+                        <div class="processing-icon-inner" style="background: rgba(186, 26, 26, 0.1);">
+                            <span class="material-symbols-outlined" style="color: var(--error);">error</span>
+                        </div>
+                    </div>
+                    <h1 class="processing-title" style="color: var(--error);">Error</h1>
+                    <p id="error-message" class="processing-subtitle">An error occurred during transcription.</p>
+                    <button id="btn-new-upload-dashboard" class="btn-secondary" onclick="switchScreen('workspace')"
+                        style="margin-top: 1.5rem;">
+                        Try Again
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- jsPDF for PDF export -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- jsPDF for PDF export -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <!-- Marked.js for markdown rendering -->
+    <script src="/static/marked.min.js"></script>
+
+    <!-- App JavaScript -->
+    <script src="app.js"></script>
+
+    <!-- Upload Zone Drag & Drop -->
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const uploadZone = document.getElementById('upload-zone');
+            const fileInput = document.getElementById('file-input');
+
+            if (uploadZone && fileInput) {
+                // Prevent default drag behaviors
+                ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                    uploadZone.addEventListener(eventName, preventDefaults, false);
+                    document.body.addEventListener(eventName, preventDefaults, false);
+                });
+
+                function preventDefaults(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                }
+
+                // Highlight drop zone
+                ['dragenter', 'dragover'].forEach(eventName => {
+                    uploadZone.addEventListener(eventName, () => {
+                        uploadZone.classList.add('drag-over');
+                    }, false);
+                });
+
+                ['dragleave', 'drop'].forEach(eventName => {
+                    uploadZone.addEventListener(eventName, () => {
+                        uploadZone.classList.remove('drag-over');
+                    }, false);
+                });
+
+                // Handle drop
+                uploadZone.addEventListener('drop', (e) => {
+                    const files = e.dataTransfer.files;
+                    if (files.length > 0) {
+                        fileInput.files = files;
+                        // Trigger change event
+                        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                });
+            }
+
+            // ========================================
+            // Results Screen Improvements
+            // ========================================
+
+            // Format summary text by cleaning markdown
+            function formatSummary(text) {
+                if (!text) return '';
+
+                // Convert ## headings to styled divs
+                text = text.replace(/^#{1,3}\s+(.+)$/gm, '<h3 class="summary-heading">$1</h3>');
+
+                // Convert **bold** to strong
+                text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+
+                // Remove --- dividers
+                text = text.replace(/^---+$/gm, '');
+
+                // Convert markdown tables to clean text (remove pipes)
+                text = text.replace(/^\|(.+)\|$/gm, (match, content) => {
+                    // Skip separator rows like |---|---|
+                    if (content.replace(/[\s\-]/g, '').length === 0) return '';
+                    // Convert table row to clean text
+                    return content.split('|').map(c => c.trim()).filter(c => c).join(' · ');
+                });
+
+                // Remove remaining markdown list markers
+                text = text.replace(/^[\-\*]\s+/gm, '');
+
+                // Remove remaining bold markers that weren't caught
+                text = text.replace(/\*\*\*?([^*]+)\*\*\*?/g, '$1');
+
+                // Convert line breaks to paragraphs
+                const paragraphs = text.split(/\n\n+/).filter(p => p.trim());
+                return paragraphs.map(p => {
+                    p = p.trim();
+                    if (p.startsWith('<h3')) return p;
+                    return '<p>' + p.replace(/\n/g, ' ') + '</p>';
+                }).join('');
+            }
+
+            // MutationObserver to reformat summary content after showResults sets it
+            const summaryObserver = new MutationObserver(function (mutations) {
+                const summaryEl = document.getElementById('summary-result');
+                if (summaryEl && summaryEl.innerHTML && summaryEl.dataset.formatted !== 'true') {
+                    // Only process if it looks like raw markdown (contains ## or **)
+                    if (summaryEl.innerHTML.includes('##') || summaryEl.innerHTML.includes('**')) {
+                        const originalText = summaryEl.textContent;
+                        summaryEl.innerHTML = formatSummary(originalText);
+                        summaryEl.dataset.formatted = 'true';
+                    }
+                }
+            });
+
+            // Observe the summary-result element for changes
+            const summaryEl = document.getElementById('summary-result');
+            if (summaryEl) {
+                summaryObserver.observe(summaryEl, { childList: true, subtree: true, characterData: true });
+            }
+
+            // Override showResults to handle subtitle
+            const originalShowResults = window.showResults;
+            if (originalShowResults) {
+                window.showResults = function (transcript, summary, outputFolder, sourceName, stats) {
+                    // Call original
+                    originalShowResults(transcript, summary, outputFolder, sourceName, stats);
+
+                    // Update subtitle with elegant description
+                    const subtitleEl = document.getElementById('result-subtitle');
+                    if (subtitleEl) {
+                        if (sourceName && sourceName.length > 0) {
+                            // Check if it looks like a YouTube title (long, no file extension, or contains video indicators)
+                            const isYouTube = sourceName.includes('youtube') || sourceName.includes('youtu.be') ||
+                                sourceName.includes('watch?v=') || !/\.[^/.]+$/.test(sourceName);
+                            if (isYouTube) {
+                                subtitleEl.textContent = 'Transcribed from YouTube. AI-processed audio archive.';
+                            } else {
+                                subtitleEl.textContent = 'Audio processed with deep neural architecture for maximum linguistic fidelity.';
+                            }
+                        } else {
+                            subtitleEl.textContent = 'Audio transcription archive';
+                        }
+                    }
+                };
+            }
+        });
+    </script>
+
+    <!-- Error Modal -->
+    <div id="error-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="error-modal-title">
+        <div class="error-modal">
+            <div class="error-modal-icon">
+                <span class="material-symbols-outlined">error</span>
+            </div>
+            <h2 id="error-modal-title">Transcription Failed</h2>
+            <p class="error-modal-message" id="error-modal-message"></p>
+            <div class="error-modal-actions">
+                <button class="btn btn-error-dismiss" id="error-modal-dismiss">Dismiss</button>
+                <button class="btn btn-error-retry" id="error-modal-retry">Try Again</button>
+            </div>
         </div>
     </div>
-</div>
 </body>
+
 </html>

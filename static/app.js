@@ -1515,7 +1515,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             </div>
         `;
-        cardsContainer.appendChild(card);
+        cardsContainer.prepend(card);
 
         try {
             const response = await fetch(`${API_BASE}/generate/${currentTaskId || ''}`, {
