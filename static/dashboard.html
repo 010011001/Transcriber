@@ -567,8 +567,7 @@
 
         .worker-card.processing {
             background: rgba(57, 60, 157, 0.05);
-            border: 1px solid var(--primary);
-            border-opacity: 0.2;
+            border: 1px solid rgba(57, 60, 157, 0.3);
         }
 
         .worker-card.processing .worker-icon {
@@ -577,6 +576,16 @@
 
         .worker-card.processing .worker-name {
             color: var(--primary);
+        }
+
+        .worker-card.stdby .worker-uptime {
+            color: #ca8a04;
+        }
+
+        .worker-tasks-today {
+            font-size: 0.6875rem;
+            color: var(--on-surface-variant);
+            margin-top: 0.125rem;
         }
 
         .worker-status-dot {
@@ -594,8 +603,8 @@
         .worker-status-dot.processing { background: var(--primary); animation: pulse 1s infinite; }
         /* Offline workers - small red dot */
         .worker-status-dot.offline { background: var(--error); opacity: 0.6; }
-        /* Standby workers - yellow dot */
-        .worker-status-dot.stdby { background: var(--yellow); }
+        /* Standby workers - yellow dot with slow pulse */
+        .worker-status-dot.stdby { background: var(--yellow); animation: pulse 4s infinite; }
 
         .worker-icon {
             color: var(--on-surface-variant);
@@ -1134,6 +1143,7 @@
         <aside class="sidebar">
             <div class="sidebar-brand">
                 <div class="sidebar-logo">
+                    <a href="/" style="text-decoration:none;display:flex;align-items:center;gap:0.75rem;">
                     <div class="sidebar-logo-icon">
                         <span class="material-symbols-outlined" style="font-size: 1.5rem;">edit_document</span>
                     </div>
@@ -1141,6 +1151,7 @@
                         <div class="sidebar-logo-text">SoundInk</div>
                         <div class="sidebar-version">v2.4.0</div>
                     </div>
+                    </a>
                 </div>
             </div>
             <nav class="sidebar-nav">
@@ -1148,7 +1159,7 @@
                     <span class="material-symbols-outlined">dashboard</span>
                     <span>Overview</span>
                 </a>
-                <a class="sidebar-nav-item" href="#">
+                <a class="sidebar-nav-item" href="/">
                     <span class="material-symbols-outlined">upload_file</span>
                     <span>Transcriptions</span>
                 </a>
@@ -1177,7 +1188,7 @@
                         <span class="live-dot"></span>
                         <span>LIVE</span>
                     </div>
-                    <button class="back-btn">Back to App</button>
+                    <button class="back-btn" onclick="window.location.href='/'">Back to App</button>
                 </div>
             </header>
 
@@ -1581,11 +1592,13 @@
                 const statusClass = isProcessing ? 'processing' :
                                    worker.status === 'alive' ? 'up' :
                                    worker.status === 'stdby' ? 'stdby' : 'offline';
-                const cardClass = isProcessing ? 'processing' : '';
+                const cardClass = isProcessing ? 'processing' : (worker.status === 'stdby' ? 'stdby' : '');
                 // Compute uptime from last_active timestamp
                 let uptime = 'Offline';
                 if (isProcessing) {
                     uptime = 'WORKING';
+                } else if (worker.status === 'stdby') {
+                    uptime = 'STDBY';
                 } else if (worker.status === 'alive' && worker.last_active) {
                     const secs = Math.floor(Date.now() / 1000 - worker.last_active);
                     if (secs < 60) uptime = 'Just now';
@@ -1601,6 +1614,7 @@
                         <span class="material-symbols-outlined worker-icon">memory</span>
                         <p class="worker-name">${worker.name || 'Unknown'}</p>
                         <p class="worker-uptime">${uptime}</p>
+                        ${(worker.tasks_today > 0 || worker.status === 'stdby') ? `<p class="worker-tasks-today">${worker.tasks_today} today</p>` : ''}
                     </div>
                 `;
             }).join('');

@@ -9,6 +9,8 @@ services:
     build: .
     container_name: transcriber_api
     image: transcriber:latest
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     ports:
       - "8002:8002"
     environment:
@@ -24,9 +26,15 @@ services:
       # Celery configuration — connects to Redis
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # Supabase configuration
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - SUPABASE_DB_URL=${SUPABASE_DB_URL}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
       - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
       - ./static:/app/static:ro
       - ./transcription_logs.txt:/app/transcription_logs.txt
       # Pass AMD GPU devices for ROCm (if using local Whisper fallback)

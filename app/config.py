@@ -34,6 +34,11 @@ class Settings:
     # Groq API key for cloud Whisper transcription
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
 
+    # Supabase configuration
+    SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
+    SUPABASE_ANON_KEY: str = os.getenv("SUPABASE_ANON_KEY", "")
+    SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+
     # Logging
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
 

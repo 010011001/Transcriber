@@ -3,6 +3,7 @@
 
 <head>
     <meta charset="utf-8" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
     <meta content="width=device-width, initial-scale=1.0" name="viewport" />
     <title>SoundInk - The Architectural Editor</title>
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
@@ -60,38 +61,7 @@
             padding: 0;
         }
 
-        /* Font Face - Inter from local */
-        @font-face {
-            font-family: 'Inter';
-            src: url('fonts/Inter-Regular.ttf') format('woff2');
-            font-weight: 400;
-            font-style: normal;
-            font-display: swap;
-        }
-
-        @font-face {
-            font-family: 'Inter';
-            src: url('fonts/Inter-Medium.ttf') format('woff2');
-            font-weight: 500;
-            font-style: normal;
-            font-display: swap;
-        }
-
-        @font-face {
-            font-family: 'Inter';
-            src: url('fonts/Inter-SemiBold.ttf') format('woff2');
-            font-weight: 600;
-            font-style: normal;
-            font-display: swap;
-        }
-
-        @font-face {
-            font-family: 'Inter';
-            src: url('fonts/Inter-Bold.ttf') format('woff2');
-            font-weight: 700;
-            font-style: normal;
-            font-display: swap;
-        }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
         body {
             font-family: 'Inter', sans-serif;
@@ -201,6 +171,79 @@
             font-size: 0.875rem;
             font-weight: 700;
             color: var(--primary);
+        }
+
+        /* Nav user bar */
+        .nav-user-bar {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .nav-user-email {
+            font-size: 0.875rem;
+            color: var(--on-surface-variant);
+            max-width: 200px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .btn-nav-logout {
+            padding: 0.4rem 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--on-surface-variant);
+            background: var(--surface-container-low);
+            border: 1px solid var(--surface-container-high);
+            border-radius: var(--radius-full);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn-nav-logout:hover {
+            color: var(--error);
+            border-color: var(--error);
+            background: rgba(186, 26, 26, 0.05);
+        }
+
+        .btn-nav-register {
+            padding: 0.5rem 1.25rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--primary);
+            background: transparent;
+            border: 1.5px solid var(--primary);
+            border-radius: var(--radius-full);
+            cursor: pointer;
+            text-decoration: none;
+            transition: all 0.15s ease;
+        }
+
+        .btn-nav-register:hover {
+            background: var(--primary-fixed);
+        }
+
+        .btn-nav-login {
+            padding: 0.5rem 1.25rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--on-primary);
+            background: var(--signature-gradient);
+            border: none;
+            border-radius: var(--radius-full);
+            cursor: pointer;
+            text-decoration: none;
+            box-shadow: var(--ambient-shadow);
+            transition: filter 0.15s ease, transform 0.1s ease;
+        }
+
+        .btn-nav-login:hover {
+            filter: brightness(1.05);
+            transform: translateY(-1px);
         }
 
         /* ===================================
@@ -807,7 +850,7 @@
         /* Processing Steps */
         .processing-steps {
             display: grid;
-            grid-template-columns: repeat(3, 1fr);
+            grid-template-columns: repeat(5, 1fr);
             gap: 0.75rem;
             margin-bottom: 2rem;
         }
@@ -1281,6 +1324,19 @@
         }
 
         .action-loading-state {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.75rem;
+            padding: 2rem;
+            color: var(--on-surface-variant);
+            font-size: 0.875rem;
+            background: var(--surface-container-low);
+            border-radius: var(--radius-xl);
+            width: 100%;
+        }
+
+        .synthesis-loading-state {
             display: flex;
             align-items: center;
             justify-content: center;
@@ -2564,6 +2620,142 @@
         .hidden {
             display: none !important;
         }
+
+        /* ===================================
+       Nav Profile Dropdown
+       =================================== */
+        .nav-dropdown-wrapper {
+            position: relative;
+        }
+
+        .nav-dropdown-trigger {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            background: none;
+            border: none;
+            padding: 0.25rem;
+            border-radius: var(--radius-md);
+            transition: background 0.15s ease;
+        }
+
+        .nav-dropdown-trigger:hover {
+            background: var(--surface-container);
+        }
+
+        .nav-dropdown-avatar {
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            background: var(--signature-gradient);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 0.875rem;
+            font-weight: 700;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .nav-dropdown-avatar img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .nav-dropdown-menu {
+            display: none;
+            position: absolute;
+            top: calc(100% + 0.5rem);
+            right: 0;
+            min-width: 220px;
+            background: var(--surface-container-lowest);
+            border: 1px solid var(--surface-container-high);
+            border-radius: var(--radius-xl);
+            box-shadow: 0 8px 32px rgba(25, 28, 30, 0.12);
+            z-index: 100;
+            overflow: hidden;
+            animation: dropdownIn 0.15s ease-out;
+        }
+
+        @keyframes dropdownIn {
+            from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+            to   { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        .nav-dropdown-menu.open {
+            display: block;
+        }
+
+        .nav-dropdown-header {
+            padding: 1rem 1rem 0.75rem;
+            border-bottom: 1px solid var(--surface-container);
+        }
+
+        .nav-dropdown-name {
+            font-size: 0.9375rem;
+            font-weight: 700;
+            color: var(--on-surface);
+            margin-bottom: 0.125rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .nav-dropdown-email {
+            font-size: 0.8rem;
+            color: var(--on-surface-variant);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .nav-dropdown-items {
+            padding: 0.375rem 0;
+        }
+
+        .nav-dropdown-item {
+            display: flex;
+            align-items: center;
+            gap: 0.625rem;
+            width: 100%;
+            padding: 0.625rem 1rem;
+            font-family: 'Inter', sans-serif;
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: var(--on-surface);
+            background: none;
+            border: none;
+            cursor: pointer;
+            text-decoration: none;
+            transition: background 0.15s ease;
+            text-align: left;
+        }
+
+        .nav-dropdown-item:hover {
+            background: var(--surface-container-low);
+        }
+
+        .nav-dropdown-item .material-symbols-outlined {
+            font-size: 1.125rem;
+            color: var(--on-surface-variant);
+        }
+
+        .nav-dropdown-divider {
+            height: 1px;
+            background: var(--surface-container);
+            margin: 0.375rem 0;
+        }
+
+        .nav-dropdown-item.danger {
+            color: var(--error);
+        }
+
+        .nav-dropdown-item.danger .material-symbols-outlined {
+            color: var(--error);
+        }
     </style>
 
     <!-- jsPDF for PDF export -->
@@ -2583,9 +2775,9 @@
                 </div>
                 <span class="nav-title">SoundInk</span>
             </div>
-            <div class="nav-badge">
-                <span class="material-symbols-outlined">history_edu</span>
-                <span>SoundInk</span>
+            <div class="nav-user-bar" id="nav-user-bar">
+                <a href="#" onclick="(typeof openAuthModal==='function'?openAuthModal('signin'):document.getElementById('auth-modal-overlay').style.display='flex');return false;" class="btn-nav-login">Login</a>
+                <a href="#" onclick="(typeof openAuthModal==='function'?openAuthModal('signup'):document.getElementById('auth-modal-overlay').style.display='flex');return false;" class="btn-nav-register">Sign up</a>
             </div>
         </div>
     </nav>
@@ -2595,6 +2787,20 @@
         <!-- Screen 1: Upload Workspace -->
         <section id="screen-workspace" class="screen active">
             <div class="workspace-container">
+                <!-- User Welcome Bar (replaced by nav dropdown) -->
+                <div id="user-welcome-bar" style="display:none !important;background:var(--surface-container-low);border-radius:var(--radius-xl);padding:1.25rem 1.5rem;margin-bottom:1.5rem;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;">
+                        <div style="display:flex;align-items:center;gap:0.875rem;">
+                            <div style="width:44px;height:44px;border-radius:50%;background:var(--signature-gradient);display:flex;align-items:center;justify-content:center;color:white;font-size:1rem;font-weight:700;" id="user-avatar-initials">?</div>
+                            <div>
+                                <div style="font-size:1rem;font-weight:700;color:var(--on-surface);" id="user-welcome-name">Welcome back</div>
+                                <div style="font-size:0.8rem;color:var(--on-surface-variant);" id="user-welcome-email"></div>
+                            </div>
+                        </div>
+                        <button onclick="handleModalLogout()" style="padding:0.4rem 1rem;font-family:'Inter',sans-serif;font-size:0.8rem;font-weight:600;color:var(--on-surface-variant);background:var(--surface-container);border:1px solid var(--surface-container-high);border-radius:var(--radius-full);cursor:pointer;">Sign out</button>
+                    </div>
+                </div>
+
                 <!-- Header -->
                 <header class="workspace-header">
                     <h1>The Architectural Editor</h1>
@@ -2918,16 +3124,93 @@
         </section>
     </main>
 
-    <!-- jsPDF for PDF export -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <!-- jsPDF for PDF export -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- Auth Modal Overlay -->
+    <div id="auth-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(25,28,30,0.5);backdrop-filter:blur(4px);z-index:200;align-items:center;justify-content:center;padding:1rem;">
+        <div style="background:var(--surface-container-lowest);border-radius:var(--radius-xl);padding:2.5rem;max-width:440px;width:100%;box-shadow:0 24px 64px rgba(25,28,30,0.25);animation:modalSlideIn 0.25s ease-out;position:relative;">
+
+            <!-- Close button -->
+            <button onclick="closeAuthModal()" style="position:absolute;top:1rem;right:1rem;background:none;border:none;cursor:pointer;color:var(--on-surface-variant);font-size:1.25rem;line-height:1;padding:0.25rem;">✕</button>
+
+            <!-- Modal Header -->
+            <div style="text-align:center;margin-bottom:1.75rem;">
+                <div style="width:48px;height:48px;border-radius:var(--radius-md);background:var(--signature-gradient);display:flex;align-items:center;justify-content:center;margin:0 auto 1rem;">
+                    <span class="material-symbols-outlined" style="color:white;font-size:1.5rem;">history_edu</span>
+                </div>
+                <h2 id="auth-modal-title" style="font-size:1.375rem;font-weight:700;color:var(--on-surface);margin-bottom:0.25rem;">Welcome to SoundInk</h2>
+                <p id="auth-modal-subtitle" style="font-size:0.875rem;color:var(--on-surface-variant);">Sign in to transcribe audio and video</p>
+            </div>
+
+            <!-- Tabs -->
+            <div style="display:flex;gap:0.375rem;padding:0.375rem;background:var(--surface-container);border-radius:var(--radius-lg);margin-bottom:1.5rem;">
+                <button id="tab-signin" onclick="switchAuthTab('signin')" style="flex:1;padding:0.625rem;font-family:'Inter',sans-serif;font-size:0.875rem;font-weight:600;border:none;border-radius:var(--radius-md);cursor:pointer;transition:all 0.2s ease;background:var(--signature-gradient);color:white;">Login</button>
+                <button id="tab-signup" onclick="switchAuthTab('signup')" style="flex:1;padding:0.625rem;font-family:'Inter',sans-serif;font-size:0.875rem;font-weight:600;border:none;border-radius:var(--radius-md);cursor:pointer;transition:all 0.2s ease;background:transparent;color:var(--on-surface-variant);">Sign Up</button>
+            </div>
+
+            <!-- Error message -->
+            <div id="auth-modal-error" style="display:none;padding:0.75rem 1rem;background:rgba(186,26,26,0.08);border:1px solid rgba(186,26,26,0.2);border-radius:var(--radius-md);color:var(--error);font-size:0.875rem;margin-bottom:1.25rem;"></div>
+
+            <!-- SIGN IN FORM -->
+            <div id="form-signin">
+                <div style="margin-bottom:1rem;">
+                    <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Email</label>
+                    <input type="email" id="signin-email" placeholder="you@example.com" style="width:100%;padding:0.875rem 1rem;font-family:'Inter',sans-serif;font-size:0.9rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;" />
+                </div>
+                <div style="margin-bottom:1.25rem;">
+                    <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Password</label>
+                    <input type="password" id="signin-password" placeholder="Your password" style="width:100%;padding:0.875rem 1rem;font-family:'Inter',sans-serif;font-size:0.9rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;" />
+                </div>
+                <button onclick="handleModalLogin()" id="signin-btn" style="width:100%;padding:1rem;font-family:'Inter',sans-serif;font-size:0.95rem;font-weight:700;color:white;background:var(--signature-gradient);border:none;border-radius:var(--radius-md);cursor:pointer;">Login</button>
+            </div>
+
+            <!-- SIGN UP FORM -->
+            <div id="form-signup" style="display:none;">
+                <div style="margin-bottom:0.875rem;">
+                    <div>
+                        <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Full Name *</label>
+                        <input type="text" id="signup-fullname" placeholder="e.g. Reymark Fallorina" style="width:100%;padding:0.75rem 1rem;font-family:'Inter',sans-serif;font-size:0.875rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;" />
+                    </div>
+                </div>
+                <div style="margin-bottom:0.875rem;">
+                    <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Email *</label>
+                    <input type="email" id="signup-email" placeholder="you@example.com" style="width:100%;padding:0.75rem 1rem;font-family:'Inter',sans-serif;font-size:0.875rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;" />
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-bottom:0.875rem;">
+                    <div>
+                        <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Birthdate *</label>
+                        <input type="date" id="signup-birthdate" style="width:100%;padding:0.75rem;font-family:'Inter',sans-serif;font-size:0.875rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;" />
+                    </div>
+                    <div>
+                        <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Gender *</label>
+                        <select id="signup-gender" style="width:100%;padding:0.75rem;font-family:'Inter',sans-serif;font-size:0.875rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;">
+                            <option value="" disabled selected>Select</option>
+                            <option value="Male">Male</option>
+                            <option value="Female">Female</option>
+                            <option value="Prefer not to say">Prefer not to say</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-bottom:1.25rem;">
+                    <div>
+                        <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Password *</label>
+                        <input type="password" id="signup-password" placeholder="Min 6 characters" style="width:100%;padding:0.75rem;font-family:'Inter',sans-serif;font-size:0.875rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;" />
+                    </div>
+                    <div>
+                        <label style="display:block;font-size:0.8125rem;font-weight:600;color:var(--on-surface);margin-bottom:0.375rem;">Confirm *</label>
+                        <input type="password" id="signup-confirm" placeholder="Repeat password" style="width:100%;padding:0.75rem;font-family:'Inter',sans-serif;font-size:0.875rem;background:var(--surface-container-low);border:1.5px solid var(--surface-container-high);border-radius:var(--radius-md);color:var(--on-surface);outline:none;" />
+                    </div>
+                </div>
+                <button onclick="handleModalRegister()" id="signup-btn" style="width:100%;padding:1rem;font-family:'Inter',sans-serif;font-size:0.95rem;font-weight:700;color:white;background:var(--signature-gradient);border:none;border-radius:var(--radius-md);cursor:pointer;">Create Account</button>
+            </div>
+
+        </div>
+    </div>
 
     <!-- Marked.js for markdown rendering -->
     <script src="/static/marked.min.js"></script>
 
     <!-- App JavaScript -->
-    <script src="app.js"></script>
+    <script src="/static/auth.js"></script>
+    <script src="/static/app.js"></script>
 
     <!-- Upload Zone Drag & Drop -->
     <script>
@@ -3071,7 +3354,6 @@
                 <button class="btn btn-error-retry" id="error-modal-retry">Try Again</button>
             </div>
         </div>
-    </div>
-</body>
+    </div></body>
 
 </html>

@@ -27,7 +27,7 @@ class OllamaProcessor:
         Args:
             host: Ollama host URL. Defaults to OLLAMA_HOST env var.
         """
-        self.host = host or os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
+        self.host = host or os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")  # Docker: routes to host machine where Ollama runs
         self.client = ollama.Client(host=self.host)
 
     def _generate(self, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:

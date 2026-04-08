@@ -133,19 +133,6 @@ class ProcessResponse(BaseModel):
 
 class GenerationRequest(BaseModel):
     """Request model for generating content from a transcript."""
-    action_type: GenerationType = Field(..., description="Type of content to generate")
-
-
-class GenerationResponse(BaseModel):
-    """Response model for generated content."""
-    task_id: str = Field(..., description="Unique identifier for the transcription task")
-    action_type: GenerationType = Field(..., description="Type of content generated")
-    content: str = Field(..., description="Generated content text")
-    output_path: Optional[str] = Field(None, description="Path to the saved output file")
-
-
-class GenerationRequest(BaseModel):
-    """Request model for generating content from a transcript."""
     action_type: GenerationType = Field(..., description="Type of content to generate: summary, proposal, or brief")
     transcript: Optional[str] = Field(None, description="Transcript text (optional if task_id provided)")
 

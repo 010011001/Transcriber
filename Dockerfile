@@ -36,4 +36,4 @@ ENV HOST=0.0.0.0
 ENV PORT=8002
 
 # Run the application
-CMD uvicorn app.main:app --host 0.0.0.0 --port $PORT
+CMD uvicorn app.main:app --host 0.0.0.0 --port $PORT --reload

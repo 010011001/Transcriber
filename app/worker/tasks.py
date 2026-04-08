@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 def get_redis_client():
     """Get Redis client for task status updates."""
     import redis
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    redis_url = os.getenv("REDIS_URL", "redis://transcriber_redis:6379/0")
     return redis.from_url(redis_url)
 
 
@@ -125,7 +125,7 @@ class TranscriptionTask(Task):
         """
         import redis
 
-        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        redis_url = os.getenv("REDIS_URL", "redis://transcriber_redis:6379/0")
         client = redis.from_url(redis_url)
         task_key = f"task:{task_id}"
 

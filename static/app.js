@@ -1,5 +1,5 @@
 /**
- * EtherScript Transcription - Frontend Application
+ * SoundInk Transcription - Frontend Application
  * Handles transcription, processing, and dashboard with screen switching
  */
 
@@ -24,7 +24,10 @@ let storedTranscript = null; // Holds transcript for action generation
 // Screen Switching
 // ========================================
 function switchScreen(screenName) {
-    // Hide all screens
+    if (screenName === 'dashboard') {
+        window.location.href = '/dashboard.html';
+        return;
+    }
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
 
     // Show target screen
@@ -188,6 +191,7 @@ function hideErrorModal() {
 
 function resetToUpload() {
     hideErrorModal();
+    resetAllButtonStates();
     switchScreen('workspace');
     // Clear file input
     const fileInput = document.getElementById('file-input');
@@ -295,7 +299,7 @@ async function analyzeTranscript(taskId) {
 
         renderDynamicActionButtons(analysis);
     } catch (err) {
-        console.error('Analysis error:', err);
+        // console.error('Analysis error:', err);
         showAllFallbackButtons();
     }
 }
@@ -884,7 +888,7 @@ async function copyToClipboard(text, button) {
             button.disabled = false;
         }, 2000);
     } catch (error) {
-        console.error('Failed to copy:', error);
+        // console.error('Failed to copy:', error);
     }
 }
 
@@ -994,7 +998,7 @@ async function pollStatus(taskId) {
                     data.source_name || currentSourceName);
                 // Populate source URL AFTER screen switch ensures DOM is ready
                 function populateSource() {
-                    console.log('currentSourceUrl:', currentSourceUrl);
+                    // console.log('currentSourceUrl:', currentSourceUrl);
                     const sourceEl = document.getElementById('stat-source');
                     if (sourceEl) {
                         const url = currentSourceUrl || '--';
@@ -1032,7 +1036,7 @@ async function pollStatus(taskId) {
             }
         }
     } catch (error) {
-        console.error('Poll error:', error);
+        // console.error('Poll error:', error);
         stopPolling();
         showError(`Failed to get status: ${error.message}`);
     }
@@ -1092,6 +1096,10 @@ function stopPolling() {
 // Upload Handlers
 // ========================================
 async function submitFile(file, sourceName) {
+    if (!localStorage.getItem('soundink_access_token')) {
+        openAuthModal('signin');
+        return;
+    }
     try {
         hideAllSections();
         resetStatusSteps();
@@ -1135,12 +1143,16 @@ async function submitFile(file, sourceName) {
 
         startPolling(data.task_id);
     } catch (error) {
-        console.error('Submit file error:', error);
+        // console.error('Submit file error:', error);
         showError(`Failed to upload file: ${error.message}`);
     }
 }
 
 async function submitUrl(url, sourceName) {
+    if (!localStorage.getItem('soundink_access_token')) {
+        openAuthModal('signin');
+        return;
+    }
     try {
         hideAllSections();
         resetStatusSteps();
@@ -1180,7 +1192,7 @@ async function submitUrl(url, sourceName) {
 
         startPolling(data.task_id);
     } catch (error) {
-        console.error('Submit URL error:', error);
+        // console.error('Submit URL error:', error);
         showError(`Failed to start transcription: ${error.message}`);
     }
 }
@@ -1223,6 +1235,7 @@ async function processTranscript(transcript, action, language = null) {
 // Dashboard
 // ========================================
 async function loadDashboardData() {
+    return; // Dashboard is a separate page (dashboard.html) — not part of this screen
     try {
         // Load stats
         const statsResponse = await fetch(`${API_BASE}/api/dashboard-stats`);
@@ -1231,7 +1244,7 @@ async function loadDashboardData() {
             updateDashboardStats(stats);
         }
     } catch (error) {
-        console.error('Dashboard load error:', error);
+        // console.error('Dashboard load error:', error);
     }
 }
 
@@ -1258,7 +1271,7 @@ function updateDashboardStats(stats) {
 // Event Listeners
 // ========================================
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('EtherScript app initialized');
+    // console.log('SoundInk app initialized');
 
     // Screen navigation
     document.querySelectorAll('[data-screen]').forEach(item => {
@@ -1454,6 +1467,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (errorDismissBtn) {
         errorDismissBtn.addEventListener('click', () => {
             hideErrorModal();
+            resetAllButtonStates();
             switchScreen('workspace');
         });
     }
@@ -1466,6 +1480,7 @@ document.addEventListener('DOMContentLoaded', () => {
         errorOverlay.addEventListener('click', (e) => {
             if (e.target === errorOverlay) {
                 hideErrorModal();
+                resetAllButtonStates();
                 switchScreen('workspace');
             }
         });
@@ -1577,5 +1592,5 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!document.hidden && currentScreen === 'dashboard') {
             loadDashboardData();
         }
-    });
+});
 });

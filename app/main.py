@@ -13,7 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.models import TaskStatus
 from app.routes import transcribe, status as status_routes
+from app.routes.auth import router as auth_router
 from app.routes.generate import router as generate_router
+from app.routes.profile import router as profile_router
 
 # Configure logging
 logging.basicConfig(
@@ -74,16 +76,24 @@ if static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 # Include routers
+app.include_router(auth_router, prefix="/auth")
+app.include_router(profile_router, prefix="/profile")
 app.include_router(transcribe.router)
 app.include_router(transcribe.outputs_router)
 app.include_router(status_routes.router)
 app.include_router(generate_router)
 
 
-@app.get("/", tags=["root"])
+@app.get("/", include_in_schema=False)
 async def root():
-    """Root endpoint redirecting to the web UI."""
-    return RedirectResponse(url="/static/index.html")
+    """Root endpoint serving the web UI."""
+    return FileResponse("/app/static/index.html")
+
+
+@app.get("/profile.html", include_in_schema=False)
+async def serve_profile():
+    """Profile page."""
+    return FileResponse("/app/static/profile.html")
 
 
 @app.get("/health", tags=["health"])
@@ -118,18 +128,18 @@ async def dashboard_stats():
 
             task_id = key_str.replace("task:", "")
 
-            # Get task data as hash
-            task_data = redis_client.hgetall(key)
-            if not task_data:
-                continue
-
-            # Convert bytes to strings
+            # Get task data as hash — skip keys that are not hashes
             task = {}
-            for k, v in task_data.items():
-                k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                # Convert empty strings to None
-                task[k_str] = None if v_str == "" or v_str == "None" else v_str
+            try:
+                raw_data = redis_client.hgetall(key)
+                if raw_data:
+                    for k, v in raw_data.items():
+                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
+                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
+                        task[k_str] = None if v_str == "" or v_str == "None" else v_str
+            except redis.ResponseError:
+                # Key is not a hash (e.g., Celery result string key) — skip
+                continue
 
             status_val = task.get("status")
 
@@ -249,6 +259,7 @@ async def workers_health():
                         workers[short_name]["last_active"] = utc_now.timestamp() - uptime
 
         # Also get task counts from Redis for tasks_today
+        # Also detect active tasks to determine working vs standby state
         import redis
         redis_client = redis.from_url(settings.REDIS_URL)
 
@@ -259,31 +270,49 @@ async def workers_health():
         gst_today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0)
         today_start_ts = gst_today_start.timestamp()
 
+        # Track workers with active (processing) tasks
+        workers_with_active_tasks = set()
+
         for key in redis_client.scan_iter("task:*"):
             key_str = key.decode('utf-8') if isinstance(key, bytes) else key
             if "@" in key_str:
                 continue
 
-            task_data = redis_client.hgetall(key)
-            if not task_data:
+            # Safely read hash data — skip keys that are not hashes
+            task = {}
+            try:
+                raw_data = redis_client.hgetall(key)
+                if raw_data:
+                    for k, v in raw_data.items():
+                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
+                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
+                        task[k_str] = v_str
+            except redis.ResponseError:
+                # Key is not a hash (e.g., Celery result string key) — skip
                 continue
 
-            task = {}
-            for k, v in task_data.items():
-                k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                task[k_str] = v_str
-
             worker = task.get("worker")
-            if worker and worker in workers:
-                # Count tasks today
-                created_at = task.get("created_at")
-                if created_at:
-                    try:
-                        if float(created_at) >= today_start_ts:
-                            workers[worker]["tasks_today"] += 1
-                    except (ValueError, TypeError):
-                        pass
+            task_status = task.get("status")
+
+            if worker:
+                # Track workers currently processing (active tasks)
+                if task_status == "processing":
+                    workers_with_active_tasks.add(worker)
+
+                # Count tasks today (completed only)
+                if task_status == "completed":
+                    created_at = task.get("created_at")
+                    if created_at:
+                        try:
+                            if float(created_at) >= today_start_ts:
+                                workers[worker]["tasks_today"] += 1
+                        except (ValueError, TypeError):
+                            pass
+
+        # Determine stdby status: alive workers with no active tasks AND no completed tasks today
+        for wname, wdata in workers.items():
+            if wdata["status"] == "alive" and wname not in workers_with_active_tasks and wdata["tasks_today"] == 0:
+                wdata["status"] = "stdby"
 
     except Exception as e:
         logger.error(f"Failed to get workers health: {e}")
@@ -307,15 +336,17 @@ async def recent_transcriptions(limit: int = 10):
             if "@" in key_str:
                 continue
 
-            task_data = redis_client.hgetall(key)
-            if not task_data:
-                continue
-
+            # Safely read hash — skip non-hash keys (e.g., Celery result string keys)
             task = {}
-            for k, v in task_data.items():
-                k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                task[k_str] = v_str
+            try:
+                raw_data = redis_client.hgetall(key)
+                if raw_data:
+                    for k, v in raw_data.items():
+                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
+                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
+                        task[k_str] = v_str
+            except redis.ResponseError:
+                continue
 
             status_val = task.get("status")
             if status_val in ("completed", "failed"):
@@ -577,3 +608,19 @@ async def usage_stats():
         logger.error(f"Failed to get usage stats from Redis: {e}")
 
     return {"daily": daily, "week": week}
+
+
+# Serve standalone HTML pages (must be after all API routes)
+@app.get("/login.html", tags=["root"])
+async def login_page():
+    return FileResponse("/app/static/login.html")
+
+
+@app.get("/register.html", tags=["root"])
+async def register_page():
+    return FileResponse("/app/static/register.html")
+
+
+@app.get("/dashboard.html", tags=["root"])
+async def dashboard_page():
+    return FileResponse("/app/static/dashboard.html")
