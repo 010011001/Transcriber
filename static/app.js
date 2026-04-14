@@ -282,20 +282,31 @@ function showResults(transcript, summary, outputFolder, sourceName) {
 // ========================================
 async function analyzeTranscript(taskId) {
     try {
-        const response = await fetch(`${API_BASE}/generate/analyze/${taskId}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' }
+        // Use our new endpoint for content type detection
+        const response = await fetch(`${API_BASE}/generate/detect-type/${taskId}`, {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('soundink_access_token')}`
+            }
         });
 
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-        const analysis = await response.json();
+        const detectionResult = await response.json();
 
-        // Update detected context subtitle
-        const detectedCtx = document.getElementById('detected-context');
-        if (detectedCtx && analysis.detected_context) {
-            detectedCtx.textContent = analysis.detected_context;
-        }
+        // Convert to the format expected by renderDynamicActionButtons
+        const analysis = {
+            content_type: detectionResult.content_type,
+            confidence: detectionResult.confidence,
+            suggested_actions: detectionResult.cards.map(card => ({
+                id: card.id,
+                label: card.label,
+                description: '', // We'll populate this based on content type
+                card_description: '' // We'll populate this based on content type
+            })),
+            all_actions: [] // We can populate this if needed
+        };
 
         renderDynamicActionButtons(analysis);
     } catch (err) {
@@ -805,6 +816,16 @@ async function handleSynthesisCardClick(actionId) {
         key_concepts: 'Key Concepts', quiz_questions: 'Quiz Questions',
         blog_summary: 'Blog Summary', key_takeaways: 'Key Takeaways',
         social_posts: 'Social Posts',
+        news_summary: 'News Summary', key_facts: 'Key Facts',
+        opinion_analysis: 'Opinion Analysis', episode_summary: 'Episode Summary',
+        key_takeaways: 'Key Takeaways', guest_insights: 'Guest Insights',
+        topics: 'Topics Covered', overview: 'Overview', key_quotes: 'Key Quotes',
+        conclusions: 'Conclusions', client_needs: 'Client Requirements',
+        proposal_points: 'Proposal Points', cost_estimate: 'Budget Indicators',
+        summary: 'Summary', key_points: 'Key Points', notable_quotes: 'Notable Quotes',
+        next_steps: 'Next Steps', decisions: 'Decisions Made', phases: 'Project Phases',
+        risks: 'Risks & Concerns', key_steps: 'Key Steps', prerequisites: 'Prerequisites',
+        tips: 'Tips & Warnings', main_topics: 'Main Topics'
     };
 
     const resultCard = document.createElement('div');
@@ -827,10 +848,13 @@ async function handleSynthesisCardClick(actionId) {
     cardsContainer.appendChild(resultCard);
 
     try {
-        const response = await fetch(`${API_BASE}/generate/${taskId}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action_id: actionId })
+        // Use our new endpoint for card generation
+        const response = await fetch(`${API_BASE}/generate/card/${taskId}/${actionId}`, {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('soundink_access_token')}`
+            }
         });
 
         if (!response.ok) {
@@ -872,6 +896,95 @@ async function handleSynthesisCardClick(actionId) {
         if (btnText) btnText.classList.remove('hidden');
         if (spinner) spinner.classList.add('hidden');
     }
+}
+
+// ========================================
+// Custom Generation
+// ========================================
+async function handleCustomGeneration() {
+    const taskId = storedTaskId || currentTaskId;
+    if (!taskId) {
+        showError('No active transcription. Please transcribe a file first.');
+        return;
+    }
+
+    const textarea = document.querySelector('.synthesis-custom textarea');
+    const prompt = textarea?.value.trim();
+    if (!prompt) {
+        showError('Please enter a custom prompt.');
+        return;
+    }
+
+    const button = document.querySelector('.synthesis-custom button');
+    const originalText = button?.textContent || 'Generate';
+    const resultDiv = document.querySelector('.custom-result');
+
+    // Show loading state
+    if (button) {
+        button.textContent = 'Generating...';
+        button.disabled = true;
+    }
+    if (resultDiv) {
+        resultDiv.innerHTML = '<div class="action-card-loading"><div class="spinner"></div><span>Generating...</span></div>';
+    }
+
+    try {
+        const response = await fetch(`${API_BASE}/generate/custom/${taskId}`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('soundink_access_token')}`
+            },
+            body: JSON.stringify({ prompt: prompt })
+        });
+
+        if (!response.ok) {
+            const errData = await response.json().catch(() => ({}));
+            throw new Error(errData.detail || `HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        const htmlContent = window.marked ? marked.parse(data.content || '') : (data.content || '');
+
+        if (resultDiv) {
+            resultDiv.innerHTML = `
+                <div class="action-card expanded">
+                    <div class="action-card-header">
+                        <span class="action-card-title">Custom Generation</span>
+                    </div>
+                    <div class="action-card-body">
+                        <div class="action-card-actions">
+                            <button class="action-card-btn" onclick="copyCustomResult(this)" title="Copy">
+                                <span class="material-symbols-outlined">content_copy</span> Copy
+                            </button>
+                        </div>
+                        <div class="action-card-content" data-raw="${encodeURIComponent(data.content || '')}">${htmlContent}</div>
+                    </div>
+                </div>
+            `;
+        }
+    } catch (err) {
+        if (resultDiv) {
+            resultDiv.innerHTML = `
+                <div class="action-card-error">
+                    <strong>Error:</strong> ${err.message || 'Generation failed.'}
+                </div>
+            `;
+        }
+    } finally {
+        // Reset button state
+        if (button) {
+            button.textContent = originalText;
+            button.disabled = false;
+        }
+    }
+}
+
+function copyCustomResult(button) {
+    const contentDiv = button.closest('.action-card').querySelector('.action-card-content');
+    if (!contentDiv) return;
+    const raw = decodeURIComponent(contentDiv.dataset.raw || '');
+    copyToClipboard(raw, button);
 }
 
 // ========================================
@@ -978,7 +1091,11 @@ function downloadActionCardPdf(actionType) {
 // ========================================
 async function pollStatus(taskId) {
     try {
-        const response = await fetch(`${API_BASE}/status/${taskId}`);
+        const response = await fetch(`${API_BASE}/status/${taskId}`, {
+            headers: {
+                'Authorization': `Bearer ${localStorage.getItem('soundink_access_token')}`
+            }
+        });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
 
@@ -1124,6 +1241,9 @@ async function submitFile(file, sourceName) {
 
         const response = await fetch(`${API_BASE}/transcribe/file`, {
             method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${localStorage.getItem('soundink_access_token')}`
+            },
             body: formData
         });
 
@@ -1173,7 +1293,10 @@ async function submitUrl(url, sourceName) {
 
         const response = await fetch(`${API_BASE}/transcribe/url`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('soundink_access_token')}`
+            },
             body: JSON.stringify({ video_url: url, source_name: sourceName || undefined })
         });
 
@@ -1210,7 +1333,10 @@ async function processTranscript(transcript, action, language = null) {
 
         const response = await fetch(`${API_BASE}/transcribe/process`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('soundink_access_token')}`
+            },
             body: JSON.stringify(body)
         });
 
@@ -1586,11 +1712,19 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ========================================
+    // Custom Generation
+    // ========================================
+    const customGenerateBtn = document.querySelector('.synthesis-custom button');
+    if (customGenerateBtn) {
+        customGenerateBtn.addEventListener('click', handleCustomGeneration);
+    }
+
+    // ========================================
     // Visibility Change
     // ========================================
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && currentScreen === 'dashboard') {
             loadDashboardData();
         }
-});
+    });
 });

@@ -6,12 +6,9 @@ from pathlib import Path
 from typing import Optional
 import asyncio
 
+from app.services.exceptions import ProcessingError
+
 logger = logging.getLogger(__name__)
-
-
-class AudioExtractorError(Exception):
-    """Custom exception for audio extraction errors."""
-    pass
 
 
 class AudioExtractor:
@@ -42,7 +39,7 @@ class AudioExtractor:
             Path to the extracted audio file.
 
         Raises:
-            AudioExtractorError: If download or extraction fails.
+            ProcessingError: If download or extraction fails.
         """
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,19 +71,19 @@ class AudioExtractor:
             )
             logger.info(f"yt-dlp output: {result.stdout}")
         except subprocess.TimeoutExpired:
-            raise AudioExtractorError(f"Download timed out for URL: {url}")
+            raise ProcessingError(f"Download timed out for URL: {url}")
         except subprocess.CalledProcessError as e:
             logger.error(f"yt-dlp error: {e.stderr}")
-            raise AudioExtractorError(f"Failed to download video: {e.stderr}")
+            raise ProcessingError(f"Failed to download video: {e.stderr}")
         except FileNotFoundError:
-            raise AudioExtractorError("yt-dlp not found. Please ensure it is installed.")
+            raise ProcessingError("yt-dlp not found. Please ensure it is installed.")
 
         # Verify the file was created
         if not output_path.exists():
             # yt-dlp might have used a different extension, find the file
             potential_files = list(output_path.parent.glob(f"{output_path.stem}.*"))
             if not potential_files:
-                raise AudioExtractorError(f"Expected audio file not found at {output_path}")
+                raise ProcessingError(f"Expected audio file not found at {output_path}")
             output_path = potential_files[0]
 
         # Convert to proper WAV format if needed (16kHz, mono, 16-bit)
@@ -104,7 +101,7 @@ class AudioExtractor:
             Path to the extracted audio file.
 
         Raises:
-            AudioExtractorError: If extraction fails.
+            ProcessingError: If extraction fails.
         """
         file_path = Path(file_path)
         output_path = Path(output_path)
@@ -113,7 +110,7 @@ class AudioExtractor:
         logger.info(f"Extracting audio from file: {file_path}")
 
         if not file_path.exists():
-            raise AudioExtractorError(f"File not found: {file_path}")
+            raise ProcessingError(f"File not found: {file_path}")
 
         # FFmpeg command to extract audio and convert to WAV (16kHz, mono, 16-bit PCM)
         cmd = [
@@ -137,15 +134,15 @@ class AudioExtractor:
             )
             logger.info(f"FFmpeg extraction completed for {file_path}")
         except subprocess.TimeoutExpired:
-            raise AudioExtractorError(f"Audio extraction timed out for file: {file_path}")
+            raise ProcessingError(f"Audio extraction timed out for file: {file_path}")
         except subprocess.CalledProcessError as e:
             logger.error(f"FFmpeg error: {e.stderr}")
-            raise AudioExtractorError(f"Failed to extract audio: {e.stderr}")
+            raise ProcessingError(f"Failed to extract audio: {e.stderr}")
         except FileNotFoundError:
-            raise AudioExtractorError("ffmpeg not found. Please ensure it is installed.")
+            raise ProcessingError("ffmpeg not found. Please ensure it is installed.")
 
         if not output_path.exists():
-            raise AudioExtractorError(f"Audio file was not created at {output_path}")
+            raise ProcessingError(f"Audio file was not created at {output_path}")
 
         return str(output_path)
 

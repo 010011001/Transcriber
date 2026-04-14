@@ -28,10 +28,19 @@ from celery import Task
 
 from app.config import settings
 from app.celery_app import STALE_TASK_TIMEOUT_SECONDS
-from app.services.audio_extractor import AudioExtractor, AudioExtractorError
-from app.services.downloader import Downloader, DownloaderError
-from app.services.groq_whisper import GroqWhisperService, GroqWhisperError
-from app.services.output_manager import OutputManager, OutputManagerError
+from app.services.audio_extractor import AudioExtractor
+from app.services.downloader import Downloader
+from app.services.groq_whisper import GroqWhisperService
+from app.services.output_manager import OutputManager
+from app.services.exceptions import (
+    AudioExtractorError,
+    DownloaderError,
+    GroqWhisperError,
+    OutputManagerError,
+)
+
+# Import Supabase storage service
+from app.services.supabase_storage_service import save_transcription, save_url_cache
 
 logger = logging.getLogger(__name__)
 
@@ -236,6 +245,21 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             except Exception as e:
                 logger.error(f"Failed to write transcriber log: {e}")
 
+            # Save to Supabase (don't fail task if Supabase is down)
+            try:
+                from app.services.supabase_storage_service import save_transcription
+                save_transcription(user_id=getattr(self.request, 'user_id', 'unknown'), task_id=task_id, data={
+                    "source_type": "file",
+                    "source_name": source_name,
+                    "transcript": transcript,
+                    "summary": "",  # Summary generated on-demand
+                    "duration_seconds": round(duration, 2),
+                    "groq_tokens": task_groq_tokens,
+                    "content_type": "audio"
+                })
+            except Exception as e:
+                logger.error(f"Failed to save file transcription to Supabase: {e}")
+
             # Update final status
             update_task_status(
                 task_id,
@@ -354,6 +378,32 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     f.write(log_content)
             except Exception as e:
                 logger.error(f"Failed to write transcriber log: {e}")
+
+            # Save to Supabase (don't fail task if Supabase is down)
+            try:
+                from app.services.supabase_storage_service import save_transcription, save_url_cache
+                # Save transcription to user's records
+                save_transcription(user_id=getattr(self.request, 'user_id', 'unknown'), task_id=task_id, data={
+                    "source_type": "url",
+                    "source_name": source_name,
+                    "source_url": video_url,
+                    "transcript": transcript,
+                    "summary": "",  # Summary generated on-demand
+                    "duration_seconds": round(duration, 2),
+                    "groq_tokens": task_groq_tokens,
+                    "content_type": "video"
+                })
+                # Also save to URL cache for future reuse
+                save_url_cache(source_url=video_url, data={
+                    "transcript": transcript,
+                    "summary": "",  # Summary generated on-demand
+                    "duration_seconds": round(duration, 2),
+                    "groq_tokens": task_groq_tokens,
+                    "source_name": source_name,
+                    "content_type": "video"
+                })
+            except Exception as e:
+                logger.error(f"Failed to save URL transcription to Supabase: {e}")
 
             # Update final status
             update_task_status(

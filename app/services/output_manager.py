@@ -5,12 +5,9 @@ from datetime import date
 from pathlib import Path
 from typing import Tuple
 
+from app.services.exceptions import OutputManagerError
+
 logger = logging.getLogger(__name__)
-
-
-class OutputManagerError(Exception):
-    """Custom exception for output manager errors."""
-    pass
 
 
 class OutputManager:

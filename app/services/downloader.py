@@ -5,12 +5,9 @@ import subprocess
 from pathlib import Path
 from typing import Tuple
 
+from app.services.exceptions import NetworkError
+
 logger = logging.getLogger(__name__)
-
-
-class DownloaderError(Exception):
-    """Custom exception for downloader errors."""
-    pass
 
 
 class Downloader:
@@ -37,7 +34,7 @@ class Downloader:
             Tuple of (saved_file_path, video_title).
 
         Raises:
-            DownloaderError: If download fails.
+            NetworkError: If download fails.
         """
         import hashlib
         logger.info(f"Downloading audio from URL: {url}")
@@ -91,7 +88,7 @@ class Downloader:
                     import time
                     time.sleep(2)
             if not temp_files:
-                raise DownloaderError("yt-dlp did not create an output file")
+                raise NetworkError("yt-dlp did not create an output file")
 
             # Move/rename to final path
             temp_file = temp_files[0]
@@ -109,14 +106,14 @@ class Downloader:
 
         except subprocess.TimeoutExpired:
             self._cleanup_temp_files(task_id)
-            raise DownloaderError(f"Download timed out for URL: {url}")
+            raise NetworkError(f"Download timed out for URL: {url}")
         except subprocess.CalledProcessError as e:
             self._cleanup_temp_files(task_id)
             logger.error(f"yt-dlp error: {e.stderr}")
-            raise DownloaderError(f"Failed to download video: {e.stderr}")
+            raise NetworkError(f"Failed to download video: {e.stderr}")
         except FileNotFoundError:
             self._cleanup_temp_files(task_id)
-            raise DownloaderError("yt-dlp not found. Please ensure it is installed.")
+            raise NetworkError("yt-dlp not found. Please ensure it is installed.")
 
     def _get_video_title(self, url: str, task_id: str = None) -> str:
         """Get the video title from URL using yt-dlp.

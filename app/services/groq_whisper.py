@@ -4,12 +4,9 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from app.services.exceptions import ProcessingError
+
 logger = logging.getLogger(__name__)
-
-
-class GroqWhisperError(Exception):
-    """Custom exception for Groq Whisper transcription errors."""
-    pass
 
 
 class GroqWhisperService:
@@ -29,7 +26,7 @@ class GroqWhisperService:
         """
         self.api_key = api_key or os.getenv("GROQ_API_KEY")
         if not self.api_key:
-            raise GroqWhisperError(
+            raise ProcessingError(
                 "GROQ_API_KEY is not set. Add it to your .env file."
             )
 
@@ -43,13 +40,13 @@ class GroqWhisperService:
             Transcribed text.
 
         Raises:
-            GroqWhisperError: If transcription fails.
+            ProcessingError: If transcription fails.
         """
         from groq import Groq
 
         audio_path = Path(audio_path)
         if not audio_path.exists():
-            raise GroqWhisperError(f"Audio file not found: {audio_path}")
+            raise ProcessingError(f"Audio file not found: {audio_path}")
 
         logger.info(f"Transcribing via Groq cloud Whisper: {audio_path.name}")
 
@@ -71,4 +68,4 @@ class GroqWhisperService:
 
         except Exception as e:
             logger.error(f"Groq transcription error: {e}")
-            raise GroqWhisperError(f"Groq transcription failed: {str(e)}")
+            raise ProcessingError(f"Groq transcription failed: {str(e)}")
