@@ -1,61 +1,67 @@
 """Transcription routes for URL and file upload."""
+import html
 import logging
 import os
-import uuid
-from pathlib import Path
+import re
 from typing import Optional
-import aiofiles
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request
+from urllib.parse import urlparse
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request, Depends
 
-from app.config import settings
 from app.models import (
     ProcessAction,
     ProcessRequest,
     ProcessResponse,
-    TaskStatus,
     TranscriptionResponse,
     VideoURLRequest,
 )
-from app.services.ollama_processor import OllamaProcessor, OllamaProcessorError
-from app.services.queue_monitor import is_queue_full
+from app.services.transcription_service import (
+    transcribe_file as service_transcribe_file,
+    transcribe_url as service_transcribe_url,
+    process_transcript as service_process_transcript,
+    list_outputs as service_list_outputs
+)
+from app.middleware.auth import require_auth
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/transcribe", tags=["transcription"])
 
-# Celery tasks import
-from app.worker.tasks import process_file_task, process_url_task
+# Allowed audio/video file extensions
+ALLOWED_EXTENSIONS = {
+    ".mp3", ".mp4", ".wav", ".m4a", ".webm", ".ogg", ".flac",
+    ".aac", ".wma", ".mkv", ".avi", ".mov", ".opus",
+}
+MAX_SOURCE_NAME_LEN = 200
 
 
-def get_ollama_processor() -> OllamaProcessor:
-    """Get Ollama processor instance."""
-    return OllamaProcessor(host=settings.OLLAMA_HOST)
+def _sanitize_source_name(name: Optional[str]) -> Optional[str]:
+    """Strip HTML tags and limit length of source_name."""
+    if not name:
+        return name
+    # Strip HTML tags
+    clean = re.sub(r'<[^>]+>', '', name)
+    # Escape remaining HTML entities
+    clean = html.escape(clean)
+    # Limit length
+    return clean[:MAX_SOURCE_NAME_LEN]
 
 
-def create_task_in_redis(task_id: str, source_name: Optional[str] = None) -> None:
-    """Initialize a new task in Redis storage."""
-    import redis
-    from datetime import datetime
+def _validate_file_extension(filename: str) -> None:
+    """Validate file extension against allowlist."""
+    if not filename:
+        raise ValueError("Filename is required")
+    _, ext = os.path.splitext(filename.lower())
+    if ext not in ALLOWED_EXTENSIONS:
+        raise ValueError(f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}")
 
-    redis_client = redis.from_url(settings.REDIS_URL)
-    task_key = f"task:{task_id}"
 
-    redis_client.hset(task_key, mapping={
-        "status": TaskStatus.PENDING.value,
-        "step": "uploading",
-        "transcript": "",
-        "summary": "",
-        "output_folder": "",
-        "error": "",
-        "created_at": str(datetime.now().timestamp()),
-        "completed_at": "",
-        "duration_seconds": "",
-        "groq_tokens": "0",
-        "ollama_tokens": "0",
-        "source_name": source_name or "",
-    })
-    # Set expiry to 7 days
-    redis_client.expire(task_key, 604800)
+def _validate_url_format(url: str) -> None:
+    """Basic URL format validation."""
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        raise ValueError(f"Invalid URL format: {url}")
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"URL must use http or https scheme")
 
 
 @router.post(
@@ -70,6 +76,7 @@ async def transcribe_file(
     request: Request,
     file: UploadFile = File(...),
     source_name: Optional[str] = Form(None),
+    user = Depends(require_auth),
 ):
     """Transcribe an uploaded audio or video file.
 
@@ -84,69 +91,46 @@ async def transcribe_file(
     Returns:
         TranscriptionResponse with task_id and pending status.
     """
-    # Validate file size
-    content = await file.read()
-    file_size = len(content)
-
-    if file_size > settings.MAX_FILE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File size exceeds maximum allowed size of {settings.MAX_FILE_SIZE_MB}MB"
-        )
-
-    if file_size == 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Empty file uploaded"
-        )
-
-    # Check queue size — reject with 503 if at capacity
-    if is_queue_full():
-        raise HTTPException(
-            status_code=503,
-            detail="Server is at capacity. Please try again later."
-        )
-
-    # Generate unique task ID
-    task_id = str(uuid.uuid4())
-    create_task_in_redis(task_id, source_name)
-
-    # Save uploaded file temporarily
-    original_filename = file.filename or "upload"
-    temp_file_path = settings.UPLOAD_DIR / f"{task_id}_{original_filename}"
-
     try:
-        async with aiofiles.open(temp_file_path, 'wb') as f:
-            await f.write(content)
+        # Validate file extension
+        _validate_file_extension(file.filename or "")
+
+        # Read file content
+        content = await file.read()
 
         # Get client IP
         client_ip = request.client.host if request.client else "Unknown"
 
-        # Submit to Celery queue
-        process_file_task.delay(
-            task_id,
-            str(temp_file_path),
-            source_name,
-            client_ip
+        # Extract user ID from auth
+        user_id = user["sub"]
+
+        # Sanitize source_name
+        safe_source_name = _sanitize_source_name(source_name)
+
+        # Process file through service
+        result = await service_transcribe_file(
+            content=content,
+            filename=file.filename or "upload",
+            source_name=safe_source_name,
+            client_ip=client_ip,
+            user_id=user_id
         )
 
-        return TranscriptionResponse(
-            task_id=task_id,
-            status=TaskStatus.PENDING,
-            transcript=None,
-            summary=None,
-            output_folder=None,
-        )
+        return TranscriptionResponse(**result)
 
+    except ValueError as e:
+        if "File size exceeds" in str(e):
+            raise HTTPException(status_code=413, detail=str(e))
+        elif "capacity" in str(e):
+            raise HTTPException(status_code=503, detail=str(e))
+        else:
+            raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        try:
-            os.remove(temp_file_path)
-        except OSError:
-            pass
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to process upload: {str(e)}"
-        )
+        err_msg = str(e)
+        # Map known validation errors to 400
+        if "Empty file" in err_msg or "Unsupported file" in err_msg or "Invalid" in err_msg:
+            raise HTTPException(status_code=400, detail=err_msg)
+        raise HTTPException(status_code=500, detail=err_msg)
 
 
 @router.post(
@@ -159,6 +143,7 @@ async def transcribe_file(
 async def transcribe_url(
     api_request: VideoURLRequest,
     request: Request,
+    user = Depends(require_auth),
 ):
     """Transcribe audio from a video URL.
 
@@ -172,36 +157,36 @@ async def transcribe_url(
     Returns:
         TranscriptionResponse with task_id and pending status.
     """
-    # Reject if queue is full (>= 24 jobs)
-    if is_queue_full():
-        raise HTTPException(
-            status_code=503,
-            detail="Server is busy. Please try again in a few minutes."
+    try:
+        # Validate URL format
+        _validate_url_format(api_request.video_url)
+
+        # Get client IP
+        client_ip = request.client.host if request.client else "Unknown"
+
+        # Extract user ID from auth
+        user_id = user["sub"]
+
+        # Sanitize source_name
+        safe_source_name = _sanitize_source_name(api_request.source_name)
+
+        # Process URL through service
+        result = service_transcribe_url(
+            video_url=api_request.video_url,
+            source_name=safe_source_name,
+            client_ip=client_ip,
+            user_id=user_id
         )
 
-    # Generate unique task ID
-    task_id = str(uuid.uuid4())
-    create_task_in_redis(task_id, api_request.source_name)
+        return TranscriptionResponse(**result)
 
-    # Get client IP
-    client_ip = request.client.host if request.client else "Unknown"
-
-    # Submit to Celery queue
-    logger.info(f"SUBMIT URL TASK: task_id={task_id}, video_url={api_request.video_url}, source_name={api_request.source_name}")
-    process_url_task.delay(
-        task_id,
-        api_request.video_url,
-        api_request.source_name,
-        client_ip
-    )
-
-    return TranscriptionResponse(
-        task_id=task_id,
-        status=TaskStatus.PENDING,
-        transcript=None,
-        summary=None,
-        output_folder=None,
-    )
+    except ValueError as e:
+        if "busy" in str(e) or "capacity" in str(e):
+            raise HTTPException(status_code=503, detail=str(e))
+        else:
+            raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post(
@@ -211,7 +196,7 @@ async def transcribe_url(
         500: {"detail": "Processing error"},
     }
 )
-async def process_transcript(request: ProcessRequest):
+async def process_transcript(request: ProcessRequest, user = Depends(require_auth)):
     """Process a transcript with various actions using Ollama.
 
     Accepts a transcript and an action to perform on it:
@@ -226,47 +211,22 @@ async def process_transcript(request: ProcessRequest):
     Returns:
         ProcessResponse with the processed result.
     """
-    ollama_processor = get_ollama_processor()
-
     try:
-        if request.action == ProcessAction.SUMMARISE:
-            result_text, _, _ = ollama_processor.summarise(request.transcript)
-        elif request.action == ProcessAction.CLEAN:
-            result_text, _, _ = ollama_processor.clean_transcript(request.transcript)
-        elif request.action == ProcessAction.ACTION_ITEMS:
-            result_text, _, _ = ollama_processor.extract_action_items(request.transcript)
-        elif request.action == ProcessAction.TRANSLATE:
-            if not request.language:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Language parameter is required for translate action"
-                )
-            result_text, _, _ = ollama_processor.translate(request.transcript, request.language)
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unknown action: {request.action}"
-            )
+        result_text = service_process_transcript(
+            transcript=request.transcript,
+            action=request.action,
+            language=request.language
+        )
 
         return ProcessResponse(result=result_text, action=request.action)
 
-    except OllamaProcessorError as e:
-        logger.error(f"Ollama processing error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to process transcript: {str(e)}"
-        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"Unexpected error processing transcript: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to process transcript: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # Separate router for outputs to keep paths clean
-from app.services.output_manager import OutputManager
-
 outputs_router = APIRouter(prefix="", tags=["outputs"])
 
 
@@ -280,5 +240,7 @@ async def list_outputs():
     Returns a list of all output folders in the outputs directory,
     with their date and source information.
     """
-    output_manager = OutputManager(settings.OUTPUT_DIR)
-    return output_manager.list_outputs()
+    try:
+        return service_list_outputs()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

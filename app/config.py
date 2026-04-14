@@ -22,6 +22,9 @@ class Settings:
     # Ollama host configuration
     OLLAMA_HOST: str = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
 
+    # Ollama model for document synthesis
+    OLLAMA_SYNTHESIS_MODEL: str = os.getenv("OLLAMA_SYNTHESIS_MODEL", "qwen3.5:cloud")
+
     # Upload configuration
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))
     OUTPUT_DIR: Path = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))

@@ -1,0 +1,334 @@
+"""Statistics service for calculating dashboard and usage statistics."""
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Any, List, Optional
+import redis
+
+from app.config import settings
+from app.services.redis_service import get_redis_client
+
+logger = logging.getLogger(__name__)
+
+
+def get_dashboard_stats() -> Dict[str, Any]:
+    """Get current active tasks and last transcription stats.
+
+    Returns:
+        Dictionary with last_transcription and active_tasks information
+    """
+    last_task = None
+    last_duration = None
+    last_groq_tokens = None
+    last_ollama_tokens = None
+
+    try:
+        redis_client = get_redis_client()
+        active_tasks_info = []
+
+        # Scan for all task keys (exclude Celery result keys with @ in them)
+        for key in redis_client.scan_iter("task:*"):
+            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+
+            # Skip Celery internal keys (they have @ in the key name)
+            if "@" in key_str:
+                continue
+
+            task_id = key_str.replace("task:", "")
+
+            # Get task data as hash — skip keys that are not hashes
+            task = {}
+            try:
+                raw_data = redis_client.hgetall(key)
+                if raw_data:
+                    for k, v in raw_data.items():
+                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
+                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
+                        task[k_str] = None if v_str == "" or v_str == "None" else v_str
+            except redis.ResponseError:
+                # Key is not a hash (e.g., Celery result string key) — skip
+                continue
+
+            status_val = task.get("status")
+
+            # Find most recent completed task
+            if status_val == "completed":
+                completed_at = task.get("completed_at")
+                if completed_at:
+                    if not last_task or completed_at > last_task.get("completed_at", ""):
+                        last_task = task
+                        last_duration = task.get("duration_seconds")
+                        last_groq_tokens = task.get("groq_tokens")
+                        last_ollama_tokens = task.get("ollama_tokens")
+
+            # Find active tasks (only include tasks younger than 10 minutes)
+            if status_val in ("pending", "processing"):
+                created_at = task.get("created_at")
+                age_seconds = 0
+                has_created_at = False
+                if created_at:
+                    try:
+                        age_seconds = time.time() - float(created_at)
+                        has_created_at = True
+                    except (ValueError, TypeError):
+                        pass
+                # Skip tasks older than 10 minutes OR with missing created_at (stale/orphaned)
+                if not has_created_at or age_seconds > 600:
+                    continue
+                filename = str(task.get("source_name") or "Audio Upload")
+                active_tasks_info.append({
+                    "id": task_id,
+                    "filename": filename,
+                    "status": status_val,
+                    "worker": task.get("worker")
+                })
+
+    except Exception as e:
+        logger.error(f"Failed to get dashboard stats from Redis: {e}")
+        active_tasks_info = []
+
+    return {
+        "last_transcription": {
+            "source_name": last_task.get("source_name") if last_task else None,
+            "worker": last_task.get("worker") if last_task else None,
+            "status": "completed",
+            "duration_seconds": last_duration,
+            "groq_tokens": last_groq_tokens,
+            "ollama_tokens": last_ollama_tokens,
+        } if last_task else None,
+        "active_tasks": active_tasks_info
+    }
+
+
+def get_queue_status() -> Dict[str, int]:
+    """Get queue status by counting tasks in each status category.
+
+    Returns:
+        Dictionary with counts for pending, processing, completed, failed tasks
+    """
+    counts = {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+
+    try:
+        redis_client = get_redis_client()
+        for key in redis_client.scan_iter("task:*"):
+            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+            if "@" in key_str:
+                continue
+            status = redis_client.hget(key, "status")
+            if status:
+                s = status.decode('utf-8') if isinstance(status, bytes) else status
+                if s in counts:
+                    counts[s] += 1
+    except Exception as e:
+        logger.error(f"Failed to get queue status: {e}")
+
+    return counts
+
+
+def get_recent_transcriptions(limit: int = 10) -> Dict[str, List[Dict[str, Any]]]:
+    """Get the most recent completed transcription tasks.
+
+    Args:
+        limit: Maximum number of tasks to return
+
+    Returns:
+        Dictionary with tasks list
+    """
+    tasks = []
+
+    try:
+        redis_client = get_redis_client()
+        all_tasks = []
+
+        # Scan for all task keys (exclude Celery result keys with @ in them)
+        for key in redis_client.scan_iter("task:*"):
+            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+            if "@" in key_str:
+                continue
+
+            # Safely read hash — skip non-hash keys (e.g., Celery result string keys)
+            task = {}
+            try:
+                raw_data = redis_client.hgetall(key)
+                if raw_data:
+                    for k, v in raw_data.items():
+                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
+                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
+                        task[k_str] = v_str
+            except redis.ResponseError:
+                continue
+
+            status_val = task.get("status")
+            if status_val in ("completed", "failed"):
+                completed_at = task.get("completed_at")
+                created_at = task.get("created_at")
+                try:
+                    sort_ts = float(completed_at) if completed_at else (float(created_at) if created_at else 0)
+                except (ValueError, TypeError):
+                    sort_ts = 0
+                all_tasks.append((sort_ts, task))
+
+        # Sort by timestamp descending
+        all_tasks.sort(key=lambda x: x[0], reverse=True)
+
+        for _, task in all_tasks[:limit]:
+            status_val = task.get("status")
+            completed_at = task.get("completed_at")
+            created_at = task.get("created_at")
+            duration = task.get("duration_seconds")
+            groq_tokens = task.get("groq_tokens")
+            ollama_tokens = task.get("ollama_tokens")
+            source_name = task.get("source_name") or "Audio Upload"
+            worker = task.get("worker") or ""
+
+            # Determine type
+            output_folder = task.get("output_folder") or ""
+            if output_folder:
+                type_label = "File" if "/uploads/" not in output_folder else "URL"
+            else:
+                type_label = "--"
+
+            # Format duration
+            duration_str = "--"
+            if duration:
+                try:
+                    secs = float(duration)
+                    m = int(secs // 60)
+                    s = int(secs % 60)
+                    duration_str = f"{m}m {s}s" if m > 0 else f"{s}s"
+                except (ValueError, TypeError):
+                    duration_str = "--"
+
+            tasks.append({
+                "source_name": source_name,
+                "type": type_label,
+                "duration": duration_str,
+                "groq_tokens": int(groq_tokens) if groq_tokens and groq_tokens != "None" else 0,
+                "ollama_tokens": int(ollama_tokens) if ollama_tokens and ollama_tokens != "None" else 0,
+                "worker": worker,
+                "status": status_val,
+                "time": completed_at,  # Return Unix timestamp for timeAgo()
+            })
+
+    except Exception as e:
+        logger.error(f"Failed to get recent transcriptions: {e}")
+
+    return {"tasks": tasks}
+
+
+def get_error_rate() -> Dict[str, Dict[str, Any]]:
+    """Calculate error rate from today and last 7 days.
+
+    Returns:
+        Dictionary with today and last_7_days error rate statistics
+    """
+    gst_offset = timedelta(hours=4)
+    utc_now = datetime.now(timezone.utc)
+    gst_now = utc_now + gst_offset
+    now_ts = gst_now.timestamp()
+
+    # GST today start (midnight UTC+4)
+    gst_today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start_ts = gst_today_start.timestamp()
+    week_start_ts = (gst_now - timedelta(days=7)).timestamp()
+
+    today_total = 0
+    today_failed = 0
+    week_total = 0
+    week_failed = 0
+
+    try:
+        redis_client = get_redis_client()
+        for key in redis_client.scan_iter("task:*"):
+            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+            if "@" in key_str:
+                continue
+
+            status = redis_client.hget(key, "status")
+            completed_at = redis_client.hget(key, "completed_at")
+            if not status:
+                continue
+
+            s = status.decode('utf-8') if isinstance(status, bytes) else status
+            completed_ts = None
+            if completed_at:
+                try:
+                    completed_ts = float(completed_at.decode('utf-8') if isinstance(completed_at, bytes) else completed_at)
+                except (ValueError, TypeError):
+                    pass
+
+            # Week stats
+            if completed_ts and completed_ts >= week_start_ts:
+                week_total += 1
+                if s == "failed":
+                    week_failed += 1
+
+            # Today stats
+            if completed_ts and completed_ts >= today_start_ts:
+                today_total += 1
+                if s == "failed":
+                    today_failed += 1
+
+    except Exception as e:
+        logger.error(f"Failed to get error rate: {e}")
+
+    def calc_rate(total, failed):
+        if total == 0:
+            return 0.0
+        return round((total - failed) / total * 100, 1)
+
+    return {
+        "today": {"total": today_total, "failed": today_failed, "success_rate": calc_rate(today_total, today_failed)},
+        "last_7_days": {"total": week_total, "failed": week_failed, "success_rate": calc_rate(week_total, week_failed)},
+    }
+
+
+def get_usage_stats() -> Dict[str, Dict[str, Any]]:
+    """Calculate and return daily (GST) and weekly usage statistics from Redis.
+
+    Returns:
+        Dictionary with daily and weekly usage statistics
+    """
+    gst = timezone(timedelta(hours=4))
+    gst_now = datetime.now(gst)
+    today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    week_start = (gst_now - timedelta(days=7)).timestamp()
+
+    daily = {"duration_seconds": 0.0, "groq_tokens": 0, "ollama_tokens": 0}
+    week = {"duration_seconds": 0.0, "groq_tokens": 0, "ollama_tokens": 0}
+
+    try:
+        redis_client = get_redis_client()
+        for key in redis_client.scan_iter("task:*"):
+            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+            if "@" in key_str:
+                continue
+
+            data = redis_client.hgetall(key)
+            status = data.get(b"status", b"").decode() if isinstance(data.get(b"status"), bytes) else data.get("status", "")
+            if status != "completed":
+                continue
+            completed_at = data.get(b"completed_at", b"").decode() if isinstance(data.get(b"completed_at"), bytes) else data.get("completed_at", "")
+            if not completed_at:
+                continue
+            try:
+                ts = float(completed_at)
+                duration = float(data.get(b"duration_seconds", b"0") or 0)
+                groq = int(data.get(b"groq_tokens", b"0") or 0)
+                ollama = int(data.get(b"ollama_tokens", b"0") or 0)
+
+                if ts >= week_start:
+                    week["duration_seconds"] += duration
+                    week["groq_tokens"] += groq
+                    week["ollama_tokens"] += ollama
+
+                if ts >= today_start:
+                    daily["duration_seconds"] += duration
+                    daily["groq_tokens"] += groq
+                    daily["ollama_tokens"] += ollama
+            except (ValueError, TypeError):
+                continue
+    except Exception as e:
+        logger.error(f"Failed to get usage stats from Redis: {e}")
+
+    return {"daily": daily, "week": week}

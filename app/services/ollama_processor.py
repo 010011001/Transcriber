@@ -6,18 +6,17 @@ from typing import Optional, Tuple
 
 import ollama
 
+from app.config import settings
+from app.services.exceptions import OllamaProcessorError
+
 logger = logging.getLogger(__name__)
-
-
-class OllamaProcessorError(Exception):
-    """Custom exception for Ollama processing errors."""
-    pass
 
 
 class OllamaProcessor:
     """Service for processing transcripts using Ollama LLM."""
 
     MODEL = "minimax-m2.7:cloud"
+    SYNTHESIS_MODEL = settings.OLLAMA_SYNTHESIS_MODEL
     TIMEOUT_SECONDS = 120  # 2 minutes per attempt
     MAX_ATTEMPTS = 3
 
@@ -142,6 +141,88 @@ class OllamaProcessor:
 
         except Exception as e:
             result_holder[0] = e
+
+    def _generate_with_model(self, model: str, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:
+        """Generate text using a specific Ollama model with thread-based timeout and retry logic.
+
+        Args:
+            model: The Ollama model to use.
+            prompt: The prompt to send to the model.
+            system: Optional system prompt.
+
+        Returns:
+            Tuple of (generated text, prompt_tokens, eval_tokens).
+
+        Raises:
+            OllamaProcessorError: If generation fails after all retries.
+        """
+        options = {
+            "temperature": 0.7,
+            "num_predict": 4096,
+        }
+
+        attempt = 0
+        last_error = None
+
+        while attempt < self.MAX_ATTEMPTS:
+            attempt += 1
+            backoff = 2 ** (attempt - 1)  # 2s, 4s, 8s
+
+            # Thread-based timeout wrapper
+            result_holder = [None]  # [response] or [exception]
+            thread = threading.Thread(
+                target=self._generate_impl,
+                args=(prompt, system, options, result_holder),
+            )
+            thread.start()
+            thread.join(timeout=self.TIMEOUT_SECONDS)
+
+            if thread.is_alive():
+                # Timed out — the call is hung, raise immediately without retry
+                logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
+                thread.join()  # ensure thread terminates
+                if attempt >= self.MAX_ATTEMPTS:
+                    raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
+                logger.warning(f"Timeout detected. Retrying in {backoff}s...")
+                import time as time_module
+                time_module.sleep(backoff)
+                continue
+
+            # Thread finished — check for exception
+            if isinstance(result_holder[0], Exception):
+                error = result_holder[0]
+                last_error = error
+                error_str = str(error).lower()
+
+                # Non-retryable errors — raise immediately without retry
+                non_retryable = (
+                    isinstance(error, TypeError)  # unsupported keyword arg, bad argument, etc.
+                    or "unsupported keyword" in error_str
+                    or "invalid_request" in error_str
+                    or "bad request" in error_str
+                    or "unprocessable" in error_str
+                    or (isinstance(error, ValueError) and "invalid" in error_str)
+                )
+
+                if non_retryable:
+                    logger.error(f"Ollama generation error (non-retryable): {error}")
+                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+
+                # Retryable: connection, network, timeout-related
+                if attempt >= self.MAX_ATTEMPTS:
+                    logger.error(f"Ollama generation failed after {self.MAX_ATTEMPTS} attempts: {error}")
+                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+
+                logger.warning(f"Ollama generation error (attempt {attempt}/{self.MAX_ATTEMPTS}): {error}. Retrying in {backoff}s...")
+                import time as time_module
+                time_module.sleep(backoff)
+                continue
+
+            # Success
+            return result_holder[0]
+
+        # Should not reach here
+        raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
 
     def summarise(self, transcript: str) -> Tuple[str, int, int]:
         """Generate a comprehensive summary of the transcript.
@@ -607,3 +688,139 @@ JSON:"""
                 "detected_context": "Unable to analyze transcript content.",
                 "suggested_actions": []
             }, prompt_tokens, eval_tokens
+
+    def detect_content_type(self, transcript: str) -> dict:
+        """Detect the content type of a transcript using Ollama.
+
+        Args:
+            transcript: The transcript text to analyze.
+
+        Returns:
+            Dictionary with content type classification and confidence.
+        """
+        logger.info("Detecting content type with Ollama")
+
+        # Use first 600 words for content type detection
+        words = transcript.split()
+        excerpt = " ".join(words[:600]) if len(words) > 600 else transcript
+
+        prompt = f"""Read this transcript excerpt and classify it into exactly
+one of these categories: news, meeting, project, tutorial,
+interview, podcast, client_discovery, generic.
+
+Return ONLY a JSON object like:
+{{"type": "meeting", "confidence": 0.92}}
+
+Transcript: {excerpt}"""
+
+        system = """You are an expert content classifier. Always respond with ONLY valid JSON and nothing else."""
+
+        try:
+            result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, system)
+
+            # Parse JSON response
+            import json
+            try:
+                # Try to extract JSON from response (handle potential markdown code blocks)
+                json_str = result_text.strip()
+                if json_str.startswith("```"):
+                    json_str = json_str.split("```")[1] if "```" in json_str else json_str
+                    json_str = json_str.strip()
+                # Remove leading/trailing braces if partial
+                if not json_str.startswith("{"):
+                    start = json_str.find("{")
+                    end = json_str.rfind("}") + 1
+                    if start != -1 and end != 0:
+                        json_str = json_str[start:end]
+
+                parsed = json.loads(json_str)
+                return parsed
+            except (json.JSONDecodeError, ValueError) as e:
+                logger.warning(f"Failed to parse content type JSON: {e}, response was: {result_text[:200]}")
+                return {"type": "generic", "confidence": 0.0}
+        except Exception as e:
+            logger.error(f"Content type detection failed: {e}")
+            return {"type": "generic", "confidence": 0.0}
+
+    def generate_synthesis_card(self, card_id: str, card_label: str, content_type: str, transcript: str) -> str:
+        """Generate a synthesis card using Ollama.
+
+        Args:
+            card_id: The ID of the card to generate.
+            card_label: The label of the card.
+            content_type: The detected content type.
+            transcript: The full transcript.
+
+        Returns:
+            Generated content for the card.
+        """
+        logger.info(f"Generating synthesis card '{card_id}' with Ollama")
+
+        # Define card-specific prompts
+        prompts = {
+            # Summary cards
+            "summary": "Provide a concise summary of this transcript in 3-5 sentences.",
+            "news_summary": "Provide a concise summary of this transcript in 3-5 sentences.",
+            "meeting_summary": "Provide a concise summary of this transcript in 3-5 sentences.",
+            "episode_summary": "Provide a concise summary of this transcript in 3-5 sentences.",
+            "project_overview": "Provide a concise summary of this transcript in 3-5 sentences.",
+
+            # Key points/cards
+            "key_facts": "Extract 5-7 key facts or points from this transcript as bullet points.",
+            "key_points": "Extract 5-7 key facts or points from this transcript as bullet points.",
+            "key_takeaways": "Extract 5-7 key facts or points from this transcript as bullet points.",
+            "main_topics": "Extract 5-7 key facts or points from this transcript as bullet points.",
+
+            # Analysis cards
+            "opinion_analysis": "Analyze the opinions and viewpoints expressed. What positions are taken?",
+            "action_items": "List all action items, tasks, or follow-ups mentioned as bullet points.",
+            "decisions": "List all decisions that were made during this meeting.",
+            "next_steps": "What are the next steps or future plans mentioned?",
+            "timeline": "Extract any dates, deadlines, or chronological events mentioned.",
+            "phases": "Break down the project phases or stages mentioned.",
+            "risks": "Identify risks, concerns, or challenges mentioned.",
+            "client_needs": "Summarize the client's requirements and needs expressed.",
+            "proposal_points": "List key points that should be included in a proposal.",
+            "cost_estimate": "Extract any budget figures, cost ranges, or financial indicators mentioned.",
+            "key_steps": "Extract the key steps from this tutorial transcript as bullet points.",
+            "prerequisites": "Extract the prerequisites from this tutorial transcript as bullet points.",
+            "tips": "Extract the tips & warnings from this tutorial transcript as bullet points.",
+            "key_quotes": "Extract 3-5 memorable or important quotes from this transcript.",
+            "conclusions": "Summarize the main conclusions or outcomes from this interview.",
+            "guest_insights": "Summarize the key insights shared by the guest(s).",
+            "topics": "List all topics covered in this podcast episode.",
+            "notable_quotes": "Extract 3 notable quotes from this transcript.",
+        }
+
+        # Get the appropriate prompt for this card
+        prompt_template = prompts.get(card_id, "Provide relevant information based on the transcript.")
+
+        prompt = f"""{prompt_template}
+
+Transcript: {transcript}"""
+
+        system = """You are an expert analyst creating concise, relevant content based on transcripts."""
+
+        result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, system)
+        return result_text.strip()
+
+    def generate_custom_synthesis(self, user_prompt: str, transcript: str) -> str:
+        """Generate custom synthesis content based on user prompt.
+
+        Args:
+            user_prompt: The user's custom prompt.
+            transcript: The full transcript.
+
+        Returns:
+            Generated content based on the user prompt.
+        """
+        logger.info("Generating custom synthesis with Ollama")
+
+        prompt = f"""Based on the following transcript, {user_prompt}
+
+Transcript: {transcript}"""
+
+        system = """You are an expert analyst creating concise, relevant content based on transcripts."""
+
+        result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, system)
+        return result_text.strip()
