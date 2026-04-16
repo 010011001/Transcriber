@@ -18,6 +18,7 @@ class ProcessAction(str, Enum):
     CLEAN = "clean"
     ACTION_ITEMS = "action_items"
     TRANSLATE = "translate"
+    QNA = "qna"
 
 
 class GenerationType(str, Enum):
@@ -123,6 +124,7 @@ class ProcessRequest(BaseModel):
     transcript: str = Field(..., description="Transcript text to process")
     action: ProcessAction = Field(..., description="Action to perform")
     language: Optional[str] = Field(None, description="Target language for translate action")
+    question: Optional[str] = Field(None, description="Custom question for qna action")
 
 
 class ProcessResponse(BaseModel):

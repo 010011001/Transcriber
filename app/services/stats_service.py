@@ -125,11 +125,12 @@ def get_queue_status() -> Dict[str, int]:
     return counts
 
 
-def get_recent_transcriptions(limit: int = 10) -> Dict[str, List[Dict[str, Any]]]:
+def get_recent_transcriptions(limit: int = 10, skip: int = 0) -> Dict[str, List[Dict[str, Any]]]:
     """Get the most recent completed transcription tasks.
 
     Args:
         limit: Maximum number of tasks to return
+        skip: Number of tasks to skip for pagination
 
     Returns:
         Dictionary with tasks list
@@ -166,12 +167,13 @@ def get_recent_transcriptions(limit: int = 10) -> Dict[str, List[Dict[str, Any]]
                     sort_ts = float(completed_at) if completed_at else (float(created_at) if created_at else 0)
                 except (ValueError, TypeError):
                     sort_ts = 0
-                all_tasks.append((sort_ts, task))
+                all_tasks.append((sort_ts, key_str, task))
 
         # Sort by timestamp descending
         all_tasks.sort(key=lambda x: x[0], reverse=True)
 
-        for _, task in all_tasks[:limit]:
+        end_idx = skip + limit
+        for _, key_str, task in all_tasks[skip:end_idx]:
             status_val = task.get("status")
             completed_at = task.get("completed_at")
             created_at = task.get("created_at")
@@ -200,6 +202,7 @@ def get_recent_transcriptions(limit: int = 10) -> Dict[str, List[Dict[str, Any]]
                     duration_str = "--"
 
             tasks.append({
+                "id": key_str.replace("task:", ""),
                 "source_name": source_name,
                 "type": type_label,
                 "duration": duration_str,

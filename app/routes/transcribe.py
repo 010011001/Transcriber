@@ -215,7 +215,8 @@ async def process_transcript(request: ProcessRequest, user = Depends(require_aut
         result_text = service_process_transcript(
             transcript=request.transcript,
             action=request.action,
-            language=request.language
+            language=request.language,
+            question=request.question
         )
 
         return ProcessResponse(result=result_text, action=request.action)
