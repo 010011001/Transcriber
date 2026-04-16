@@ -91,13 +91,6 @@ async def root():
     """Root endpoint serving the web UI."""
     return FileResponse("/app/static/index.html")
 
-
-@app.get("/profile.html", include_in_schema=False)
-async def serve_profile():
-    """Profile page."""
-    return FileResponse("/app/static/profile.html")
-
-
 @app.get("/health", tags=["health"])
 async def health_check():
     """Health check endpoint."""
@@ -116,7 +109,7 @@ async def dashboard_stats(user=Depends(require_auth)):
 @app.get("/transcriber-dashboard", tags=["monitoring"])
 async def transcriber_dashboard_page():
     """Serve the Transcriber Dashboard."""
-    return FileResponse("/app/static/dashboard.html")
+    return FileResponse("/app/static/index.html")
 
 @app.get("/api/queue/status", tags=["monitoring"])
 async def queue_status(user=Depends(require_auth)):
@@ -225,10 +218,17 @@ async def workers_health(user=Depends(require_auth)):
 
 
 @app.get("/api/recent", tags=["monitoring"])
-async def recent_transcriptions(limit: int = 10, user=Depends(require_auth)):
+async def recent_transcriptions(limit: int = 10, skip: int = 0, user=Depends(require_auth)):
     """Get the most recent completed transcription tasks."""
     from app.services.stats_service import get_recent_transcriptions
-    return get_recent_transcriptions(limit)
+    return get_recent_transcriptions(limit=limit, skip=skip)
+
+@app.delete("/api/transcripts/{task_id}", tags=["monitoring"])
+async def delete_transcription(task_id: str, user=Depends(require_auth)):
+    from app.services.redis_client import get_redis_client
+    r = get_redis_client()
+    r.delete(f"task:{task_id}")
+    return {"status": "success", "message": f"Deleted task {task_id}"}
 
 
 @app.get("/api/storage/usage", tags=["monitoring"])
@@ -303,17 +303,8 @@ async def usage_stats(user=Depends(require_auth)):
     return get_usage_stats()
 
 
-# Serve standalone HTML pages (must be after all API routes)
-@app.get("/login.html", tags=["root"])
-async def login_page():
-    return FileResponse("/app/static/login.html")
-
-
-@app.get("/register.html", tags=["root"])
-async def register_page():
-    return FileResponse("/app/static/register.html")
-
-
-@app.get("/dashboard.html", tags=["root"])
-async def dashboard_page():
-    return FileResponse("/app/static/dashboard.html")
+# React Router Catch-All (must be after all API routes)
+@app.get("/{full_path:path}", include_in_schema=False)
+async def serve_spa(full_path: str):
+    """Serve the React SPA for any unhandled path."""
+    return FileResponse("/app/static/index.html")

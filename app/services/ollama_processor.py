@@ -824,3 +824,26 @@ Transcript: {transcript}"""
 
         result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, system)
         return result_text.strip()
+
+    def ask(self, transcript: str, question: str) -> Tuple[str, int, int]:
+        """Answer a custom question based strictly on the transcript.
+
+        Args:
+            transcript: The transcript text.
+            question: The user's question.
+
+        Returns:
+            Tuple of (answer text, prompt_tokens, eval_tokens).
+        """
+        logger.info(f"Generating answer for custom question: {question}")
+
+        prompt = f"""You are a helpful assistant. Please answer the following question strictly using ONLY the information provided in the transcript below. If the answer cannot be found in the transcript, say "I cannot find the answer to that in the transcript."
+
+Question: {question}
+
+Transcript:
+{transcript}"""
+
+        system = "You are a helpful assistant answering questions based solely on the provided context."
+
+        return self._generate(prompt, system)

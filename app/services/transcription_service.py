@@ -174,7 +174,8 @@ def transcribe_url(
 def process_transcript(
     transcript: str,
     action: ProcessAction,
-    language: Optional[str] = None
+    language: Optional[str] = None,
+    question: Optional[str] = None
 ) -> str:
     """Process a transcript with various actions using Ollama.
 
@@ -199,6 +200,10 @@ def process_transcript(
             if not language:
                 raise ValidationError("Language parameter is required for translate action")
             result_text, _, _ = ollama_processor.translate(transcript, language)
+        elif action == ProcessAction.QNA:
+            if not question:
+                raise ValidationError("Question parameter is required for ask action")
+            result_text, _, _ = ollama_processor.ask(transcript, question)
         else:
             raise ValidationError(f"Unknown action: {action}")
 
