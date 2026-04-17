@@ -1,12 +1,65 @@
+import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { User, Settings, Database, HardDrive, Edit3 } from 'lucide-react';
 import SaaSCard from '../components/SaaSCard';
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, updateProfile } = useAuth();
 
-  const handleProfileUpdate = () => {
-    alert("Profile picture uploads requires an active S3 bucket connection.");
+  const [formData, setFormData] = useState({
+    full_name: '',
+    birthdate: '',
+    gender: '',
+    phone: ''
+  });
+  const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    if (user) {
+      setFormData({
+        full_name: user.full_name || '',
+        birthdate: user.birthdate || '',
+        gender: user.gender || '',
+        phone: user.phone || ''
+      });
+    }
+  }, [user]);
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleProfileUpdate = async () => {
+    try {
+      setIsSaving(true);
+      setMessage({ type: '', text: '' });
+      await updateProfile(formData);
+      setMessage({ type: 'success', text: 'Profile updated successfully!' });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.response?.data?.detail || 'Failed to update profile.' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const formatBirthdate = (dateString?: string) => {
+    if (!dateString) return 'Not specified';
+    try {
+      const match = dateString.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (match) {
+        const [_, year, month, day] = match;
+        const date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
+        return new Intl.DateTimeFormat('en-US', {
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric'
+        }).format(date);
+      }
+      return dateString;
+    } catch {
+      return dateString;
+    }
   };
 
   return (
@@ -22,8 +75,8 @@ export default function Profile() {
         <div className="col-span-1 flex flex-col gap-6">
           <SaaSCard className="flex flex-col items-center text-center p-8">
             <div 
-              onClick={handleProfileUpdate}
               className="w-24 h-24 rounded-full bg-signature-gradient flex items-center justify-center text-on-primary text-3xl font-bold shadow-glow mb-4 relative group cursor-pointer transition-transform hover:scale-105 hover:ring-4 hover:ring-primary/20"
+              onClick={() => alert("Avatar uploading will be supported in a future update.")}
             >
               {user?.initials || 'U'}
               <div className="absolute inset-0 bg-black/40 rounded-full opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
@@ -50,27 +103,39 @@ export default function Profile() {
              <div className="grid grid-cols-2 gap-4 mb-6">
                <div>
                  <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Full Name</label>
-                 <input type="text" disabled value={user?.full_name || ''} className="w-full px-3 py-2 bg-surface-container-lowest border border-outline rounded-md text-sm text-on-surface cursor-not-allowed opacity-80" />
+                 <input name="full_name" type="text" value={formData.full_name} onChange={handleInputChange} className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors" />
                </div>
                <div>
                  <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Email Address</label>
                  <input type="text" disabled value={user?.email || ''} className="w-full px-3 py-2 bg-surface-container-lowest border border-outline rounded-md text-sm text-on-surface cursor-not-allowed opacity-80" />
                </div>
                <div>
-                 <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Birthdate</label>
-                 <input type="text" disabled value={user?.birthdate || 'Not specified'} className="w-full px-3 py-2 bg-surface-container-lowest border border-outline rounded-md text-sm text-on-surface cursor-not-allowed opacity-80" />
-               </div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Birthdate</label>
+                  <input name="birthdate" type="date" value={formData.birthdate} onChange={handleInputChange} className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                </div>
                <div>
                  <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Gender</label>
-                 <input type="text" disabled value={user?.gender || 'Not specified'} className="w-full px-3 py-2 bg-surface-container-lowest border border-outline rounded-md text-sm text-on-surface cursor-not-allowed opacity-80" />
+                 <select name="gender" value={formData.gender} onChange={handleInputChange} className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors capitalize">
+                    <option value="">Not specified</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="other">Other</option>
+                 </select>
                </div>
                <div className="col-span-2">
                  <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Phone (Optional)</label>
-                 <input type="text" placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                 <input name="phone" type="text" value={formData.phone} onChange={handleInputChange} placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors" />
                </div>
              </div>
              
-             <button className="px-4 py-2 bg-primary text-on-primary text-sm font-bold rounded-lg shadow-ambient hover:brightness-105 transition-all">Save Changes</button>
+             {message.text && (
+               <div className={`mb-4 px-4 py-2 rounded-md text-sm font-semibold ${message.type === 'success' ? 'bg-green-bg text-green border border-green-border' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+                 {message.text}
+               </div>
+             )}
+             <button onClick={handleProfileUpdate} disabled={isSaving} className="px-4 py-2 bg-primary text-on-primary text-sm font-bold rounded-lg shadow-ambient hover:brightness-105 transition-all disabled:opacity-50">
+               {isSaving ? 'Saving...' : 'Save Changes'}
+             </button>
           </SaaSCard>
 
           <SaaSCard className="border-t-4 border-t-secondary">

@@ -64,16 +64,30 @@ CARD_TEMPLATES = {
 
 
 def _get_task_transcript(task_id: str) -> Optional[str]:
-    """Retrieve transcript from Redis task hash."""
-    client = get_redis_client()
-    key = f"task:{task_id}"
-    transcript = client.hget(key, "transcript")
-    if transcript:
-        return transcript.decode('utf-8') if isinstance(transcript, bytes) else transcript
+    """Retrieve transcript from Supabase."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        result = client.table("transcriptions").select("transcript").eq("id", task_id).execute()
+        if result.data and len(result.data) > 0:
+            return result.data[0].get("transcript")
+    except Exception as e:
+        logger.error(f"Failed to get transcript from Supabase: {e}")
+        
+    # Fallback to redis if not yet in Supabase (during active processing)
+    try:
+        client = get_redis_client()
+        key = f"task:{task_id}"
+        transcript = client.hget(key, "transcript")
+        if transcript:
+            return transcript.decode('utf-8') if isinstance(transcript, bytes) else transcript
+    except Exception:
+        pass
+        
     return None
 
 
-async def detect_content_type(transcript: str) -> dict:
+def detect_content_type(transcript: str) -> dict:
     """
     Send first 600 words of transcript to Ollama.
     Ask it to classify the content type.
@@ -105,7 +119,7 @@ async def detect_content_type(transcript: str) -> dict:
         return {"type": "generic", "confidence": 0.0}
 
 
-async def generate_card(
+def generate_card(
     task_id: str, 
     card_id: str, 
     card_label: str,
@@ -173,7 +187,7 @@ async def generate_card(
         raise ProcessingError(f"Failed to generate card {card_id}: {str(e)}")
 
 
-async def generate_custom(
+def generate_custom(
     task_id: str,
     user_prompt: str,
     transcript: str,

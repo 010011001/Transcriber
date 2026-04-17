@@ -9,6 +9,9 @@ export default defineConfig({
     tailwindcss(),
   ],
   server: {
+    allowedHosts: [
+      'jaclyn-prelingual-eighthly.ngrok-free.dev'
+    ],
     proxy: {
       '/auth': {
         target: 'http://127.0.0.1:8002',

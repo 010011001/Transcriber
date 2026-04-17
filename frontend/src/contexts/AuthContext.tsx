@@ -9,6 +9,7 @@ interface User {
   avatar_url?: string;
   birthdate?: string;
   gender?: string;
+  phone?: string;
 }
 
 interface AuthContextType {
@@ -18,6 +19,7 @@ interface AuthContextType {
   register: (payload: any) => Promise<any>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
+  updateProfile: (data: any) => Promise<any>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -89,8 +91,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const updateProfile = async (data: any) => {
+    const response = await api.put('/auth/me', data);
+    if (response.data) {
+      // Re-fetch user to reflect changes nicely, or just update the user object locally
+      await checkAuth();
+    }
+    return response.data;
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth, updateProfile }}>
       {children}
     </AuthContext.Provider>
   );

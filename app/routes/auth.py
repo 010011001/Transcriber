@@ -21,6 +21,13 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class ProfileUpdateRequest(BaseModel):
+    full_name: str | None = None
+    birthdate: str | None = None
+    gender: str | None = None
+    phone: str | None = None
+
+
 class AuthResponse(BaseModel):
     user: dict
     session: dict | None = None
@@ -158,3 +165,26 @@ async def me(payload: dict = Depends(require_auth)):
         raise HTTPException(status_code=404, detail="Profile not found")
 
     return ProfileResponse(**result.data)
+
+@router.put("/me", response_model=ProfileResponse)
+async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_auth)):
+    """Update the current user's profile."""
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    # Filter out None values to only update provided fields
+    update_data = {k: v for k, v in body.model_dump().items() if v is not None}
+    
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields provided for update")
+
+    try:
+        result = get_supabase_client().from_("profiles").update(update_data).eq("id", user_id).execute()
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Profile not found or update failed")
+        
+        return ProfileResponse(**result.data[0])
+    except Exception as e:
+        print(f"[auth] Update profile error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update profile")
