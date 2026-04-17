@@ -6,13 +6,14 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 import aiofiles
 import redis
+import asyncio
+import random
 from datetime import datetime
 
 from app.config import settings
 from app.models import TaskStatus, ProcessAction
 from app.services.ollama_processor import OllamaProcessor
 from app.services.queue_monitor import is_queue_full
-from app.services.output_manager import OutputManager
 from app.services.exceptions import (
     ValidationError,
     ServiceUnavailableError,
@@ -58,7 +59,59 @@ def create_task_in_redis(task_id: str, source_name: Optional[str] = None, user_i
     redis_client.expire(task_key, 604800)
 
 
-async def transcribe_file(
+import time
+import threading
+
+def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: dict, user_id: str, source_name: Optional[str]):
+    """Simulate a realistic processing delay for cached URL requests."""
+    from app.services.supabase_storage_service import save_transcription, increment_url_cache_hit
+    from app.services.redis_service import update_task
+    from datetime import datetime
+    
+    try:
+        # Step 1: Uploading ~ 0.5s to 1s
+        update_task(task_id, status="processing", step="uploading")
+        time.sleep(random.uniform(0.5, 1.0))
+        
+        # Step 2: Downloading ~ 2s to 4s
+        update_task(task_id, status="processing", step="downloading")
+        time.sleep(random.uniform(2.0, 4.0))
+        
+        # Step 3: Transcribing ~ 4s to 8s
+        update_task(task_id, status="processing", step="transcribing")
+        time.sleep(random.uniform(4.0, 8.0))
+        
+        # Step 4: Saving ~ 1s
+        update_task(task_id, status="processing", step="saving")
+        time.sleep(random.uniform(0.5, 1.5))
+        
+        # Finally save to Supabase
+        save_transcription(user_id=user_id, task_id=task_id, data={
+            "source_type": "url",
+            "source_name": source_name or cached_data.get("source_name", ""),
+            "source_url": video_url,
+            "transcript": cached_data.get("transcript", ""),
+            "summary": cached_data.get("summary", ""),
+            "duration_seconds": cached_data.get("duration_seconds", 0),
+            "groq_tokens": cached_data.get("groq_tokens", 0),
+            "content_type": cached_data.get("content_type", "video")
+        })
+        increment_url_cache_hit(video_url)
+        
+        # Complete in Redis
+        update_task(
+            task_id=task_id,
+            status="completed",
+            transcript=cached_data.get("transcript", ""),
+            duration_seconds=cached_data.get("duration_seconds", 0),
+            groq_tokens=cached_data.get("groq_tokens", 0),
+            completed_at=datetime.now().timestamp(),
+            source_name=source_name or cached_data.get("source_name", "")
+        )
+    except Exception as e:
+        logger.error(f"Error in simulated processing delay for {task_id}: {e}")
+
+def transcribe_file(
     content: bytes,
     filename: str,
     source_name: Optional[str] = None,
@@ -99,8 +152,8 @@ async def transcribe_file(
     temp_file_path = settings.UPLOAD_DIR / f"{task_id}_{original_filename}"
 
     try:
-        async with aiofiles.open(temp_file_path, 'wb') as f:
-            await f.write(content)
+        with open(temp_file_path, 'wb') as f:
+            f.write(content)
 
         # Submit to Celery queue
         from app.worker.tasks import process_file_task
@@ -108,7 +161,8 @@ async def transcribe_file(
             task_id,
             str(temp_file_path),
             source_name,
-            client_ip
+            client_ip,
+            user_id
         )
 
         return {
@@ -152,15 +206,26 @@ def transcribe_url(
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, source_name, user_id)
 
-    # Submit to Celery queue
-    logger.info(f"SUBMIT URL TASK: task_id={task_id}, video_url={video_url}, source_name={source_name}")
-    from app.worker.tasks import process_url_task
-    process_url_task.delay(
-        task_id,
-        video_url,
-        source_name,
-        client_ip
-    )
+    # Check URL cache first
+    from app.services.supabase_storage_service import check_url_cache, save_transcription, increment_url_cache_hit
+    from app.services.redis_service import update_task
+    from datetime import datetime
+
+    cached_data = check_url_cache(video_url)
+    if cached_data:
+        logger.info(f"CACHE HIT in API for {video_url}. Bypassing Celery and simulating delay.")
+        threading.Thread(target=simulate_processing_delay_sync, args=(task_id, video_url, cached_data, user_id, source_name), daemon=True).start()
+    else:
+        # Submit to Celery queue if no cache
+        logger.info(f"SUBMIT URL TASK: task_id={task_id}, video_url={video_url}, source_name={source_name}")
+        from app.worker.tasks import process_url_task
+        process_url_task.delay(
+            task_id,
+            video_url,
+            source_name,
+            client_ip,
+            user_id
+        )
 
     return {
         "task_id": task_id,
@@ -212,16 +277,3 @@ def process_transcript(
     except Exception as e:
         logger.error(f"Ollama processing error: {e}")
         raise ProcessingError(f"Failed to process transcript: {str(e)}")
-
-
-def list_outputs() -> list:
-    """List all output folders.
-
-    Returns:
-        List of all output folders with their date and source information.
-    """
-    try:
-        output_manager = OutputManager(settings.OUTPUT_DIR)
-        return output_manager.list_outputs()
-    except Exception as e:
-        raise ServiceUnavailableError(f"Failed to list outputs: {e}")

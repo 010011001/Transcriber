@@ -81,7 +81,7 @@ if static_dir.exists():
 app.include_router(auth_router, prefix="/auth")
 app.include_router(profile_router, prefix="/profile")
 app.include_router(transcribe.router)
-app.include_router(transcribe.outputs_router)
+
 app.include_router(status_routes.router)
 app.include_router(generate_router)
 
@@ -103,7 +103,7 @@ async def health_check():
 async def dashboard_stats(user=Depends(require_auth)):
     """Get current active tasks and last transcription stats."""
     from app.services.stats_service import get_dashboard_stats
-    return get_dashboard_stats()
+    return get_dashboard_stats(user_id=user["sub"])
 
 
 @app.get("/transcriber-dashboard", tags=["monitoring"])
@@ -221,7 +221,7 @@ async def workers_health(user=Depends(require_auth)):
 async def recent_transcriptions(limit: int = 10, skip: int = 0, user=Depends(require_auth)):
     """Get the most recent completed transcription tasks."""
     from app.services.stats_service import get_recent_transcriptions
-    return get_recent_transcriptions(limit=limit, skip=skip)
+    return get_recent_transcriptions(user_id=user["sub"], limit=limit, skip=skip)
 
 @app.delete("/api/transcripts/{task_id}", tags=["monitoring"])
 async def delete_transcription(task_id: str, user=Depends(require_auth)):

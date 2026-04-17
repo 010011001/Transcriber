@@ -33,10 +33,8 @@ services:
       - SUPABASE_DB_URL=${SUPABASE_DB_URL}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
       - ./app:/app/app
       - ./static:/app/static:ro
-      - ./transcription_logs.txt:/app/transcription_logs.txt
       # Pass AMD GPU devices for ROCm (if using local Whisper fallback)
       - /dev/kfd:/dev/kfd
       - /dev/dri:/dev/dri
@@ -87,6 +85,8 @@ services:
   worker-1:
     build: .
     container_name: transcriber_worker_1
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_1}
@@ -98,7 +98,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy
@@ -111,6 +111,8 @@ services:
   worker-2:
     build: .
     container_name: transcriber_worker_2
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_2}
@@ -122,7 +124,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy
@@ -135,6 +137,8 @@ services:
   worker-3:
     build: .
     container_name: transcriber_worker_3
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_3}
@@ -146,7 +150,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy
@@ -159,6 +163,8 @@ services:
   worker-4:
     build: .
     container_name: transcriber_worker_4
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_4}
@@ -170,7 +176,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy
@@ -183,6 +189,8 @@ services:
   worker-5:
     build: .
     container_name: transcriber_worker_5
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_5}
@@ -194,7 +202,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy
@@ -207,6 +215,8 @@ services:
   worker-6:
     build: .
     container_name: transcriber_worker_6
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_6}
@@ -218,7 +228,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy
@@ -231,6 +241,8 @@ services:
   worker-7:
     build: .
     container_name: transcriber_worker_7
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_7}
@@ -242,7 +254,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy
@@ -255,6 +267,8 @@ services:
   worker-8:
     build: .
     container_name: transcriber_worker_8
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - GROQ_API_KEY=${GROQ_API_KEY_8}
@@ -266,7 +280,7 @@ services:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
-      - /mnt/external/Projects/Transcriber/outputs:/app/outputs
+      - ./app:/app/app
     depends_on:
       redis:
         condition: service_healthy

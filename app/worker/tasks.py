@@ -31,12 +31,10 @@ from app.celery_app import STALE_TASK_TIMEOUT_SECONDS
 from app.services.audio_extractor import AudioExtractor
 from app.services.downloader import Downloader
 from app.services.groq_whisper import GroqWhisperService
-from app.services.output_manager import OutputManager
 from app.services.exceptions import (
     AudioExtractorError,
     DownloaderError,
     GroqWhisperError,
-    OutputManagerError,
 )
 
 # Import Supabase storage service
@@ -173,7 +171,7 @@ class TranscriptionTask(Task):
 class ProcessFileTranscriptionTask(TranscriptionTask):
     """Celery task for processing file transcription."""
 
-    def run(self, task_id: str, file_path: str, source_name: Optional[str], client_ip: str) -> dict:
+    def run(self, task_id: str, file_path: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
         """Execute file transcription.
 
         With bind=True, 'self' is automatically passed as the first argument by Celery.
@@ -197,7 +195,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             # Initialize services
             audio_extractor = AudioExtractor(settings.UPLOAD_DIR)
             whisper_service = GroqWhisperService(api_key=api_key)
-            output_manager = OutputManager(settings.OUTPUT_DIR)
 
             # Generate output path for WAV
             audio_path = str(settings.UPLOAD_DIR / f"{task_id}.wav")
@@ -217,8 +214,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             if not source_name:
                 source_name = Path(file_path).stem
 
-            folder_path, _, _ = output_manager.save_transcript_only(transcript, source_name)
-
             # Clean up audio file
             try:
                 os.remove(extracted_path)
@@ -229,31 +224,15 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             # Calculate duration
             duration = time.time() - start_time
 
-            # Write transcriber_logs.txt to output folder
-            try:
-                timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                log_content = (
-                    f"Date: {timestamp}\n"
-                    f"IP Address: {client_ip}\n"
-                    f"Source Type: File\n"
-                    f"Source Info: {source_name}\n"
-                    f"Duration: {duration:.2f} seconds\n"
-                    f"Groq Tokens: {task_groq_tokens}\n"
-                )
-                with open(Path(folder_path) / "transcriber_logs.txt", "w", encoding="utf-8") as f:
-                    f.write(log_content)
-            except Exception as e:
-                logger.error(f"Failed to write transcriber log: {e}")
-
             # Save to Supabase (don't fail task if Supabase is down)
             try:
                 from app.services.supabase_storage_service import save_transcription
-                save_transcription(user_id=getattr(self.request, 'user_id', 'unknown'), task_id=task_id, data={
+                save_transcription(user_id=user_id, task_id=task_id, data={
                     "source_type": "file",
                     "source_name": source_name,
                     "transcript": transcript,
                     "summary": "",  # Summary generated on-demand
-                    "duration_seconds": round(duration, 2),
+                    "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
                     "content_type": "audio"
                 })
@@ -265,8 +244,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 task_id,
                 "completed",
                 transcript=transcript,
-                output_folder=folder_path,
-                duration_seconds=round(duration, 2),
+                duration_seconds=int(duration),
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
             )
@@ -280,12 +258,11 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 "task_id": task_id,
                 "status": "completed",
                 "transcript": transcript,
-                "output_folder": folder_path,
-                "duration_seconds": round(duration, 2),
+                "duration_seconds": int(duration),
                 "groq_tokens": task_groq_tokens,
             }
 
-        except (AudioExtractorError, GroqWhisperError, OutputManagerError) as e:
+        except (AudioExtractorError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
             raise
@@ -308,7 +285,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
 class ProcessURLTranscriptionTask(TranscriptionTask):
     """Celery task for processing URL transcription."""
 
-    def run(self, task_id: str, video_url: str, source_name: Optional[str], client_ip: str) -> dict:
+    def run(self, task_id: str, video_url: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
         """Execute URL transcription.
 
         With bind=True, 'self' is automatically passed as the first argument by Celery.
@@ -332,7 +309,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             # Initialize services
             downloader = Downloader(settings.UPLOAD_DIR)
             whisper_service = GroqWhisperService(api_key=api_key)
-            output_manager = OutputManager(settings.OUTPUT_DIR)
 
             # Download audio and get video title
             update_task_status(task_id, "processing", step="downloading", worker=worker_name)
@@ -350,7 +326,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
 
             # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
-            folder_path, _, _ = output_manager.save_transcript_only(transcript, source_name)
 
             # Clean up audio file
             try:
@@ -362,34 +337,17 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             # Calculate duration
             duration = time.time() - start_time
 
-            # Write transcriber_logs.txt to output folder
-            try:
-                timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                log_content = (
-                    f"Date: {timestamp}\n"
-                    f"IP Address: {client_ip}\n"
-                    f"Source Type: Link\n"
-                    f"Source Info: {video_url}\n"
-                    f"Name: {source_name}\n"
-                    f"Duration: {duration:.2f} seconds\n"
-                    f"Groq Tokens: {task_groq_tokens}\n"
-                )
-                with open(Path(folder_path) / "transcriber_logs.txt", "w", encoding="utf-8") as f:
-                    f.write(log_content)
-            except Exception as e:
-                logger.error(f"Failed to write transcriber log: {e}")
-
             # Save to Supabase (don't fail task if Supabase is down)
             try:
                 from app.services.supabase_storage_service import save_transcription, save_url_cache
                 # Save transcription to user's records
-                save_transcription(user_id=getattr(self.request, 'user_id', 'unknown'), task_id=task_id, data={
+                save_transcription(user_id=user_id, task_id=task_id, data={
                     "source_type": "url",
                     "source_name": source_name,
                     "source_url": video_url,
                     "transcript": transcript,
                     "summary": "",  # Summary generated on-demand
-                    "duration_seconds": round(duration, 2),
+                    "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
                     "content_type": "video"
                 })
@@ -397,7 +355,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 save_url_cache(source_url=video_url, data={
                     "transcript": transcript,
                     "summary": "",  # Summary generated on-demand
-                    "duration_seconds": round(duration, 2),
+                    "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
                     "source_name": source_name,
                     "content_type": "video"
@@ -410,8 +368,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 task_id,
                 "completed",
                 transcript=transcript,
-                output_folder=folder_path,
-                duration_seconds=round(duration, 2),
+                duration_seconds=int(duration),
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
             )
@@ -425,12 +382,11 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 "task_id": task_id,
                 "status": "completed",
                 "transcript": transcript,
-                "output_folder": folder_path,
-                "duration_seconds": round(duration, 2),
+                "duration_seconds": int(duration),
                 "groq_tokens": task_groq_tokens,
             }
 
-        except (DownloaderError, GroqWhisperError, OutputManagerError) as e:
+        except (DownloaderError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
             raise

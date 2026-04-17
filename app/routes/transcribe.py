@@ -17,8 +17,7 @@ from app.models import (
 from app.services.transcription_service import (
     transcribe_file as service_transcribe_file,
     transcribe_url as service_transcribe_url,
-    process_transcript as service_process_transcript,
-    list_outputs as service_list_outputs
+    process_transcript as service_process_transcript
 )
 from app.middleware.auth import require_auth
 
@@ -72,7 +71,7 @@ def _validate_url_format(url: str) -> None:
         500: {"detail": "Processing error"},
     }
 )
-async def transcribe_file(
+def transcribe_file(
     request: Request,
     file: UploadFile = File(...),
     source_name: Optional[str] = Form(None),
@@ -96,7 +95,7 @@ async def transcribe_file(
         _validate_file_extension(file.filename or "")
 
         # Read file content
-        content = await file.read()
+        content = file.file.read()
 
         # Get client IP
         client_ip = request.client.host if request.client else "Unknown"
@@ -108,7 +107,7 @@ async def transcribe_file(
         safe_source_name = _sanitize_source_name(source_name)
 
         # Process file through service
-        result = await service_transcribe_file(
+        result = service_transcribe_file(
             content=content,
             filename=file.filename or "upload",
             source_name=safe_source_name,
@@ -140,7 +139,7 @@ async def transcribe_file(
         500: {"detail": "Processing error"},
     }
 )
-async def transcribe_url(
+def transcribe_url(
     api_request: VideoURLRequest,
     request: Request,
     user = Depends(require_auth),
@@ -196,7 +195,7 @@ async def transcribe_url(
         500: {"detail": "Processing error"},
     }
 )
-async def process_transcript(request: ProcessRequest, user = Depends(require_auth)):
+def process_transcript(request: ProcessRequest, user = Depends(require_auth)):
     """Process a transcript with various actions using Ollama.
 
     Accepts a transcript and an action to perform on it:
@@ -228,20 +227,4 @@ async def process_transcript(request: ProcessRequest, user = Depends(require_aut
 
 
 # Separate router for outputs to keep paths clean
-outputs_router = APIRouter(prefix="", tags=["outputs"])
 
-
-@outputs_router.get(
-    "/outputs",
-    response_model=list,
-)
-async def list_outputs():
-    """List all output folders.
-
-    Returns a list of all output folders in the outputs directory,
-    with their date and source information.
-    """
-    try:
-        return service_list_outputs()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))

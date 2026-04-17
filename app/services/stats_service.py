@@ -11,7 +11,7 @@ from app.services.redis_service import get_redis_client
 logger = logging.getLogger(__name__)
 
 
-def get_dashboard_stats() -> Dict[str, Any]:
+def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
     """Get current active tasks and last transcription stats.
 
     Returns:
@@ -47,6 +47,9 @@ def get_dashboard_stats() -> Dict[str, Any]:
                         task[k_str] = None if v_str == "" or v_str == "None" else v_str
             except redis.ResponseError:
                 # Key is not a hash (e.g., Celery result string key) — skip
+                continue
+
+            if user_id and task.get("user_id") != user_id:
                 continue
 
             status_val = task.get("status")
@@ -125,98 +128,66 @@ def get_queue_status() -> Dict[str, int]:
     return counts
 
 
-def get_recent_transcriptions(limit: int = 10, skip: int = 0) -> Dict[str, List[Dict[str, Any]]]:
+def get_recent_transcriptions(user_id: str, limit: int = 10, skip: int = 0) -> Dict[str, List[Dict[str, Any]]]:
     """Get the most recent completed transcription tasks.
 
     Args:
+        user_id: The authenticated user's ID
         limit: Maximum number of tasks to return
         skip: Number of tasks to skip for pagination
 
     Returns:
         Dictionary with tasks list
     """
-    tasks = []
-
     try:
-        redis_client = get_redis_client()
-        all_tasks = []
+        from app.services.supabase_client import get_supabase_client
+        supabase = get_supabase_client()
 
-        # Scan for all task keys (exclude Celery result keys with @ in them)
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            if "@" in key_str:
-                continue
+        # Query Supabase for transcriptions
+        response = supabase.table('transcriptions') \
+            .select('id, task_id, title, source_type, source_name, duration_seconds, status, created_at, completed_at, groq_tokens, transcript') \
+            .eq('user_id', user_id) \
+            .in_('status', ['completed', 'failed']) \
+            .order('created_at', desc=True) \
+            .range(skip, skip + limit - 1) \
+            .execute()
 
-            # Safely read hash — skip non-hash keys (e.g., Celery result string keys)
-            task = {}
-            try:
-                raw_data = redis_client.hgetall(key)
-                if raw_data:
-                    for k, v in raw_data.items():
-                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                        task[k_str] = v_str
-            except redis.ResponseError:
-                continue
-
-            status_val = task.get("status")
-            if status_val in ("completed", "failed"):
-                completed_at = task.get("completed_at")
-                created_at = task.get("created_at")
-                try:
-                    sort_ts = float(completed_at) if completed_at else (float(created_at) if created_at else 0)
-                except (ValueError, TypeError):
-                    sort_ts = 0
-                all_tasks.append((sort_ts, key_str, task))
-
-        # Sort by timestamp descending
-        all_tasks.sort(key=lambda x: x[0], reverse=True)
-
-        end_idx = skip + limit
-        for _, key_str, task in all_tasks[skip:end_idx]:
-            status_val = task.get("status")
-            completed_at = task.get("completed_at")
-            created_at = task.get("created_at")
-            duration = task.get("duration_seconds")
-            groq_tokens = task.get("groq_tokens")
-            ollama_tokens = task.get("ollama_tokens")
-            source_name = task.get("source_name") or "Audio Upload"
-            worker = task.get("worker") or ""
-
-            # Determine type
-            output_folder = task.get("output_folder") or ""
-            if output_folder:
-                type_label = "File" if "/uploads/" not in output_folder else "URL"
-            else:
-                type_label = "--"
-
-            # Format duration
+        tasks = []
+        for row in response.data:
+            # Map Supabase result payload to match frontend expected format
+            task_data = {
+                "id": row.get('id'),
+                "task_id": row.get('task_id') or row.get('id'),
+                "status": row.get('status'),
+                "source_name": row.get('source_name') or "Audio Upload",
+                "source_type": row.get('source_type'),
+                "duration_seconds": row.get('duration_seconds'),
+                "created_at": row.get('created_at'),
+                "completed_at": row.get('completed_at'),
+                "time": row.get('created_at'),
+                "transcript": row.get('transcript'),
+                "title": row.get('title'),
+                "groq_tokens": row.get('groq_tokens') or 0,
+            }
+            # Calculate duration string for frontend mapping backward compatibility
             duration_str = "--"
-            if duration:
+            if task_data["duration_seconds"]:
                 try:
-                    secs = float(duration)
+                    secs = float(task_data["duration_seconds"])
                     m = int(secs // 60)
                     s = int(secs % 60)
                     duration_str = f"{m}m {s}s" if m > 0 else f"{s}s"
                 except (ValueError, TypeError):
-                    duration_str = "--"
+                    pass
+            task_data["duration"] = duration_str
 
-            tasks.append({
-                "id": key_str.replace("task:", ""),
-                "source_name": source_name,
-                "type": type_label,
-                "duration": duration_str,
-                "groq_tokens": int(groq_tokens) if groq_tokens and groq_tokens != "None" else 0,
-                "ollama_tokens": int(ollama_tokens) if ollama_tokens and ollama_tokens != "None" else 0,
-                "worker": worker,
-                "status": status_val,
-                "time": completed_at,  # Return Unix timestamp for timeAgo()
-            })
+            tasks.append(task_data)
+
+        return {"tasks": tasks}
 
     except Exception as e:
-        logger.error(f"Failed to get recent transcriptions: {e}")
-
-    return {"tasks": tasks}
+        logger.error(f"Failed to fetch recent transcriptions from Supabase: {e}")
+        return {"tasks": []}
 
 
 def get_error_rate() -> Dict[str, Dict[str, Any]]:

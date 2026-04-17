@@ -54,7 +54,7 @@ class CustomGenerationResponse(BaseModel):
 
 # IMPORTANT: Specific routes MUST be defined before /{task_id} to avoid route conflicts
 @router.post("/analyze/{task_id}", response_model=AnalysisResult)
-async def analyze_transcript(task_id: str):
+def analyze_transcript(task_id: str):
     """Analyze a transcript to detect content type and suggest relevant actions.
 
     Retrieves the transcript from Redis, sends it to Ollama for analysis,
@@ -72,7 +72,7 @@ async def analyze_transcript(task_id: str):
 
 
 @router.get("/analyze/{task_id}", response_model=AnalysisResult)
-async def get_analysis(task_id: str):
+def get_analysis(task_id: str):
     """Retrieve previously stored analysis result for a task."""
     from app.services.generation_service import get_analysis as service_get_analysis
 
@@ -86,20 +86,20 @@ async def get_analysis(task_id: str):
 
 
 @router.get("/detect-type/{task_id}", response_model=ContentTypeDetectionResponse)
-async def detect_content_type(task_id: str, user=Depends(require_auth)):
+def detect_content_type(task_id: str, user=Depends(require_auth)):
     """Detect content type and return relevant card definitions.
 
     Require auth and get transcript from Redis or Supabase by task_id.
     Call detect_content_type(transcript) and return cards for that type.
     """
-    from app.services.synthesis_service import detect_content_type, _get_task_transcript, get_cards_for_content_type
+    from app.services.synthesis_service import detect_content_type as detect_content_type_svc, _get_task_transcript, get_cards_for_content_type
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
         raise HTTPException(status_code=404, detail="Transcript not found")
 
     try:
-        detection_result = await detect_content_type(transcript)
+        detection_result = detect_content_type_svc(transcript)
         content_type = detection_result["type"]
         confidence = detection_result["confidence"]
 
@@ -116,7 +116,7 @@ async def detect_content_type(task_id: str, user=Depends(require_auth)):
 
 
 @router.get("/card/{task_id}/{card_id}", response_model=CardGenerationResponse)
-async def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_auth)):
+def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_auth)):
     """Generate a specific synthesis card for a task.
 
     Require auth and get transcript from Redis or Supabase.
@@ -141,7 +141,7 @@ async def generate_synthesis_card(task_id: str, card_id: str, user=Depends(requi
     # Detect content type to get card definitions
     try:
         from app.services.synthesis_service import detect_content_type
-        detection_result = await detect_content_type(transcript)
+        detection_result = detect_content_type(transcript)
         content_type = detection_result["type"]
     except Exception:
         content_type = "generic"
@@ -151,7 +151,7 @@ async def generate_synthesis_card(task_id: str, card_id: str, user=Depends(requi
     card_label = next((card["label"] for card in cards if card["id"] == card_id), card_id)
 
     try:
-        content = await generate_card(
+        content = generate_card(
             task_id=task_id,
             card_id=card_id,
             card_label=card_label,
@@ -170,7 +170,7 @@ async def generate_synthesis_card(task_id: str, card_id: str, user=Depends(requi
 
 
 @router.post("/custom/{task_id}", response_model=CustomGenerationResponse)
-async def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, user=Depends(require_auth)):
+def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, user=Depends(require_auth)):
     """Generate custom content based on user prompt.
 
     Require auth, get transcript from Redis or Supabase, and call generate_custom().
@@ -192,7 +192,7 @@ async def generate_custom_synthesis(task_id: str, request: CustomGenerationReque
         raise HTTPException(status_code=400, detail="User ID not found in task")
 
     try:
-        content = await generate_custom(
+        content = generate_custom(
             task_id=task_id,
             user_prompt=request.prompt,
             transcript=transcript,
@@ -206,7 +206,7 @@ async def generate_custom_synthesis(task_id: str, request: CustomGenerationReque
 
 # WILDCARD ROUTES — must be LAST to avoid capturing specific routes above
 @router.post("/{task_id}/action")
-async def generate_action_content(task_id: str, request: dict):
+def generate_action_content(task_id: str, request: dict):
     """Execute a specific content generation action by action ID."""
     action_id = request.get("action_id")
     if not action_id:
@@ -229,7 +229,7 @@ async def generate_action_content(task_id: str, request: dict):
 
 
 @router.get("/{task_id}/{action_type}", response_model=GenerationResponse)
-async def get_generated_content(task_id: str, action_type: str):
+def get_generated_content(task_id: str, action_type: str):
     """Retrieve previously generated content for a task."""
     from app.services.generation_service import get_generated_content as service_get_generated_content
 
@@ -250,7 +250,7 @@ async def get_generated_content(task_id: str, action_type: str):
 
 
 @router.post("/{task_id}", response_model=GenerationResponse)
-async def generate_content(task_id: str, request: GenerationRequest):
+def generate_content(task_id: str, request: GenerationRequest):
     """Generate content from a completed transcription.
 
     Retrieves the transcript from Redis, processes it through Ollama
