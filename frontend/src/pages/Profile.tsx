@@ -88,10 +88,44 @@ export default function Profile() {
               {user?.email}
             </div>
             <div className="inline-flex items-center gap-1 mt-4 px-3 py-1 bg-green-bg text-green border border-green-border rounded-full text-xs font-bold uppercase ring-1 ring-green/20">
-              Pro Tier
+              {user?.subscription_tier === 'free' ? 'Free Tier' : user?.subscription_tier || 'Free Tier'}
             </div>
           </SaaSCard>
 
+          {/* Credit Breakdown Card */}
+          <SaaSCard className="p-6">
+            <h3 className="text-sm font-bold text-on-surface-variant uppercase tracking-wider mb-4 flex items-center gap-2">
+              <span>⚡</span> Credit Balance
+            </h3>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-on-surface-variant flex items-center gap-2">🟢 Free Credits</span>
+                <span className="text-sm font-bold text-on-surface">{user?.free_credits ?? 0}</span>
+              </div>
+              <div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
+                <div className="h-full bg-green rounded-full transition-all" style={{width: `${Math.min(((user?.free_credits ?? 0) / 5) * 100, 100)}%`}}></div>
+              </div>
+
+              <div className="flex items-center justify-between mt-2">
+                <span className="text-sm font-medium text-on-surface-variant flex items-center gap-2">🔵 Basic Credits</span>
+                <span className="text-sm font-bold text-on-surface">{user?.basic_credits ?? 0}</span>
+              </div>
+              <div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
+                <div className="h-full bg-blue-500 rounded-full transition-all" style={{width: `${Math.min(((user?.basic_credits ?? 0) / 100) * 100, 100)}%`}}></div>
+              </div>
+
+              <div className="flex items-center justify-between mt-2">
+                <span className="text-sm font-medium text-on-surface-variant flex items-center gap-2">⭐ Pro Credits</span>
+                <span className="text-sm font-bold text-on-surface">{user?.pro_credits ?? 0}</span>
+              </div>
+              <div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
+                <div className="h-full bg-amber-500 rounded-full transition-all" style={{width: `${Math.min(((user?.pro_credits ?? 0) / 250) * 100, 100)}%`}}></div>
+              </div>
+            </div>
+            <p className="text-xs text-on-surface-variant mt-4 pt-3 border-t border-outline/30">
+              Credits are consumed in order: Free → Basic → Pro. Free credits reset daily at 12 AM GST.
+            </p>
+          </SaaSCard>
 
         </div>
 

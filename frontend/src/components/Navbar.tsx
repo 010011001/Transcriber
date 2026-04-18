@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { History, LogOut } from 'lucide-react';
+import { History, LogOut, FileText, User, Zap } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function Navbar() {
@@ -16,32 +16,48 @@ export default function Navbar() {
       <div className="w-full max-w-[1200px] flex items-center justify-between">
         
         {/* Brand */}
-        <Link to="/" className="flex items-center gap-3 no-underline">
-          <div className="w-10 h-10 rounded-xl bg-surface-container-low border border-outline flex items-center justify-center text-primary shadow-sm hover:-translate-y-0.5 transition-transform">
-            <History size={24} className="stroke-2" />
+        <Link to="/" className="flex items-center gap-2 sm:gap-3 no-underline shrink-0">
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-surface-container-low border border-outline flex items-center justify-center text-primary shadow-sm hover:-translate-y-0.5 transition-transform">
+            <History className="w-5 h-5 sm:w-6 sm:h-6 stroke-2" />
           </div>
-          <span className="text-xl font-bold font-display text-on-surface tracking-tight">SoundInk</span>
+          <span className="text-lg sm:text-xl font-bold font-display text-on-surface tracking-tight hidden sm:block">SoundInk</span>
         </Link>
 
         {/* User / Auth Controls */}
         <div className="flex items-center gap-4">
           {user ? (
             <>
-              <Link to="/transcripts" className="text-sm font-semibold text-on-surface hover:text-primary transition-colors">
-                Transcripts
+              <div className="flex items-center gap-2 sm:gap-4">
+                <Link to="/transcripts" title="Transcripts" className="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center p-1.5 sm:p-0 rounded-full hover:bg-surface-container sm:hover:bg-transparent group">
+                  <span className="hidden sm:inline text-sm font-semibold text-on-surface group-hover:text-primary transition-colors">Transcripts</span>
+                  <FileText className="sm:hidden w-5 h-5" />
+                </Link>
+                <Link to="/profile" title="Profile" className="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center p-1.5 sm:p-0 rounded-full hover:bg-surface-container sm:hover:bg-transparent group">
+                  <span className="hidden sm:inline text-sm font-semibold text-on-surface group-hover:text-primary transition-colors">Profile</span>
+                  <User className="sm:hidden w-5 h-5" />
+                </Link>
+                <div className="h-4 w-px bg-outline mx-1 hidden sm:block"></div>
+              </div>
+              
+              <Link to="/pricing" title="Credits Balance" className="relative group flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 hover:shadow-glow transition-all rounded-full font-bold text-sm shrink-0">
+                <Zap size={14} className="fill-current" />
+                <span>{((user.free_credits ?? 0) + (user.basic_credits ?? 0) + (user.pro_credits ?? 0))} credits</span>
+                {/* Hover breakdown tooltip */}
+                <div className="pointer-events-none absolute top-full mt-2 right-0 w-48 bg-surface border border-outline rounded-xl shadow-ambient p-3 opacity-0 group-hover:opacity-100 transition-opacity z-50 text-xs font-medium text-on-surface-variant">
+                  <div className="flex justify-between mb-1"><span>🟢 Free</span><span className="text-on-surface">{user.free_credits ?? 0}</span></div>
+                  <div className="flex justify-between mb-1"><span>🔵 Basic</span><span className="text-on-surface">{user.basic_credits ?? 0}</span></div>
+                  <div className="flex justify-between"><span>⭐ Pro</span><span className="text-on-surface">{user.pro_credits ?? 0}</span></div>
+                </div>
               </Link>
-              <Link to="/profile" className="text-sm font-semibold text-on-surface hover:text-primary transition-colors">
-                Profile
-              </Link>
-              <div className="h-4 w-px bg-outline mx-1"></div>
-              <div className="flex items-center gap-3">
+              
+              <div className="flex items-center gap-2 sm:gap-3 ml-2">
                 <div className="hidden md:block">
                   <div className="text-sm font-semibold text-on-surface leading-tight">Welcome back</div>
                   <div className="text-xs text-on-surface-variant max-w-[150px] truncate">{user.full_name || user.email}</div>
                 </div>
                 <button 
                   onClick={handleLogout}
-                  className="p-2 rounded-full border border-outline text-on-surface-variant hover:text-error hover:border-error hover:bg-red-bg transition-colors"
+                  className="p-1.5 sm:p-2 rounded-full border border-outline text-on-surface-variant hover:text-error hover:border-error hover:bg-red-bg transition-colors"
                   title="Sign out"
                 >
                   <LogOut size={16} />

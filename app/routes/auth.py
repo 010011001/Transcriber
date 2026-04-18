@@ -45,6 +45,11 @@ class ProfileResponse(BaseModel):
     avatar_url: str | None = None
     birthdate: str | None = None
     gender: str | None = None
+    subscription_tier: str | None = None
+    free_credits: float | None = None
+    basic_credits: float | None = None
+    pro_credits: float | None = None
+    last_reset_date: str | None = None
 
 
 def _user_to_dict(user):
@@ -93,19 +98,23 @@ async def register(body: RegisterRequest):
             detail="Email already exists",
         )
 
-    # Update profile row with additional fields
+    # The trigger fires synchronously inside Postgres, so the profile row exists immediately.
     user_id = result.user.id
+    supabase = get_supabase_client()
     try:
-        get_supabase_client().from_("profiles").update(
+        supabase.from_("profiles").update(
             {
                 "full_name": body.full_name,
                 "birthdate": body.birthdate,
                 "gender": body.gender,
+                "subscription_tier": "free",
+                "free_credits": 5.0,
+                "basic_credits": 0.0,
+                "pro_credits": 0.0,
             }
         ).eq("id", user_id).execute()
     except Exception as e:
-        print(f"[auth] Profile update error: {e}")
-        pass
+        import sys; sys.stderr.write(f"[auth] Profile patch error: {e}\n"); sys.stderr.flush()
 
     return AuthResponse(
         user=_user_to_dict(result.user),

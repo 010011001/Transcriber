@@ -40,6 +40,8 @@ export default function Home() {
       console.error("Upload error", err);
       if (err.response?.status === 401) {
         navigate('/login');
+      } else if (err.response?.status === 402) {
+        navigate('/pricing');
       } else {
         setError(err.response?.data?.detail || "Upload failed. Please try again.");
       }
@@ -60,6 +62,8 @@ export default function Home() {
       console.error("Upload error", err);
       if (err.response?.status === 401) {
         navigate('/login');
+      } else if (err.response?.status === 402) {
+        navigate('/pricing');
       } else {
         setError(err.response?.data?.detail || "Failed to submit link. Please try again.");
       }
@@ -92,10 +96,10 @@ export default function Home() {
         <div className="inline-flex items-center gap-2 px-4 py-1 mb-6 text-sm font-bold text-primary bg-primary-fixed border border-primary-fixed-dim rounded-full">
           <Sparkles size={16} /> SoundInk Intelligence
         </div>
-        <h1 className="text-5xl md:text-6xl font-extrabold text-on-surface tracking-tight leading-tight mb-4 font-display">
+        <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold text-on-surface tracking-tight leading-tight mb-4 font-display">
           The Architectural Editor
         </h1>
-        <p className="text-lg text-on-surface-variant max-w-2xl mx-auto">
+        <p className="text-base sm:text-lg text-on-surface-variant max-w-2xl mx-auto px-2">
           Transform your audio into authoritative archives. Experience crystal-clear diarization and instantaneous synthesis powered by neural engines.
         </p>
       </header>
@@ -124,7 +128,7 @@ export default function Home() {
             <h3 className="text-xl font-bold text-on-surface mb-2">
               {isUploading ? "Uploading..." : "Drag and drop audio or video"}
             </h3>
-            <p className="text-sm font-medium text-on-surface-variant uppercase tracking-wider">
+            <p className="text-xs sm:text-sm font-medium text-on-surface-variant uppercase tracking-wider">
               MP3, WAV, MP4, OR MOV UP TO 500MB
             </p>
             {error && <p className="mt-4 text-sm text-error">{error}</p>}
@@ -137,23 +141,25 @@ export default function Home() {
           <div className="h-px bg-outline flex-1"></div>
         </div>
 
-        <form onSubmit={processUrl} className="relative flex items-center bg-surface border border-outline rounded-xl p-2 shadow-ambient focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-all">
-          <div className="pl-3 pr-2 text-on-surface-variant flex-shrink-0">
-            <LinkIcon size={20} />
+        <form onSubmit={processUrl} className="relative flex flex-col sm:flex-row items-stretch sm:items-center bg-transparent sm:bg-surface sm:border sm:border-outline rounded-xl sm:p-2 sm:shadow-ambient sm:focus-within:border-primary sm:focus-within:ring-2 sm:focus-within:ring-primary/20 transition-all gap-2 sm:gap-0">
+          <div className="relative flex items-center bg-surface border border-outline sm:border-none rounded-xl sm:rounded-none p-2 sm:p-0 flex-1 shadow-ambient sm:shadow-none focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 sm:focus-within:ring-0 sm:focus-within:border-transparent transition-all">
+            <div className="pl-3 pr-2 text-on-surface-variant flex-shrink-0">
+              <LinkIcon size={20} />
+            </div>
+            <input 
+              type="url" 
+              placeholder="Paste YouTube or media URL here..." 
+              value={youtubeUrl}
+              onChange={(e) => setYoutubeUrl(e.target.value)}
+              className="flex-1 min-w-0 bg-transparent border-none outline-none text-on-surface placeholder-on-surface-variant px-2 py-2" 
+              required
+              disabled={isUploading}
+            />
           </div>
-          <input 
-            type="url" 
-            placeholder="Paste YouTube or media URL here..." 
-            value={youtubeUrl}
-            onChange={(e) => setYoutubeUrl(e.target.value)}
-            className="flex-1 bg-transparent border-none outline-none text-on-surface placeholder-on-surface-variant px-2 py-2" 
-            required
-            disabled={isUploading}
-          />
           <button 
             type="submit" 
             disabled={isUploading || !youtubeUrl}
-            className="ml-2 px-6 py-2.5 bg-primary text-on-primary rounded-lg font-bold shadow-sm hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            className="w-full sm:w-auto sm:ml-2 px-6 py-4 sm:py-2.5 bg-primary text-on-primary rounded-xl sm:rounded-lg font-bold shadow-glow hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed transition-all shrink-0"
           >
             {isUploading ? "Processing..." : "Transcribe"}
           </button>

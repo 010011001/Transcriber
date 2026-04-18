@@ -10,6 +10,10 @@ interface User {
   birthdate?: string;
   gender?: string;
   phone?: string;
+  subscription_tier?: string;
+  free_credits?: number;
+  basic_credits?: number;
+  pro_credits?: number;
 }
 
 interface AuthContextType {
@@ -19,6 +23,7 @@ interface AuthContextType {
   register: (payload: any) => Promise<any>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
+  refreshUser: () => Promise<void>;
   updateProfile: (data: any) => Promise<any>;
 }
 
@@ -47,6 +52,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         avatar_url: userData.avatar_url,
         birthdate: userData.birthdate,
         gender: userData.gender,
+        subscription_tier: userData.subscription_tier || 'free',
+        free_credits: userData.free_credits ?? 5,
+        basic_credits: userData.basic_credits ?? 0,
+        pro_credits: userData.pro_credits ?? 0,
       });
     } catch (error) {
       localStorage.removeItem('soundink_token');
@@ -101,7 +110,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth, updateProfile }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth, refreshUser: checkAuth, updateProfile }}>
       {children}
     </AuthContext.Provider>
   );

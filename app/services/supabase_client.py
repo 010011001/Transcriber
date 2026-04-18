@@ -4,14 +4,13 @@ from supabase import ClientOptions, create_client
 
 from app.config import settings
 
-_client = None
-
+import threading
+_local = threading.local()
 
 def get_supabase_client():
-    """Return the reusable Supabase client instance."""
-    global _client
-    if _client is None:
-        _client = create_client(
+    """Return a thread-local Supabase client instance to avoid thread contention across concurrent requests."""
+    if not hasattr(_local, "client"):
+        _local.client = create_client(
             settings.SUPABASE_URL,
             settings.SUPABASE_SERVICE_ROLE_KEY,
             options=ClientOptions(
@@ -20,11 +19,10 @@ def get_supabase_client():
                 storage_client_timeout=30,
             ),
         )
-    return _client
-
+    return _local.client
 
 def get_supabase():
-    """Return the lazily-initialized Supabase client (for auth routes)."""
+    """Return the thread-local lazily-initialized Supabase client (for auth routes)."""
     return get_supabase_client()
 
 

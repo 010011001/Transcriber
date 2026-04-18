@@ -32,8 +32,8 @@ logger = logging.getLogger(__name__)
 
 # Queue size limits
 MAX_CONCURRENT_TASKS = 8   # 8 workers × concurrency 1
-QUEUE_BUFFER_SIZE = 8       # Additional jobs that can wait
-MAX_QUEUE_SIZE = MAX_CONCURRENT_TASKS + QUEUE_BUFFER_SIZE  # 8 + 8 = 16 total
+QUEUE_BUFFER_SIZE = 50      # Additional jobs that can wait (increased for stress testing)
+MAX_QUEUE_SIZE = MAX_CONCURRENT_TASKS + QUEUE_BUFFER_SIZE  # 8 + 50 = 58 total
 STALE_TASK_TIMEOUT_SECONDS = 15 * 60  # 15 minutes
 
 # Create Celery application
