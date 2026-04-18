@@ -51,20 +51,33 @@ class GroqWhisperService:
         logger.info(f"Transcribing via Groq cloud Whisper: {audio_path.name}")
 
         try:
+            import time
+            max_retries = 3
+            base_delay = 2.0
             client = Groq(api_key=self.api_key)
 
-            with open(audio_path, "rb") as audio_file:
-                response = client.audio.transcriptions.create(
-                    file=(audio_path.name, audio_file.read()),
-                    model=self.MODEL,
-                    response_format="text",
-                    language=None,  # Auto-detect language
-                )
+            for attempt in range(max_retries):
+                try:
+                    with open(audio_path, "rb") as audio_file:
+                        response = client.audio.transcriptions.create(
+                            file=(audio_path.name, audio_file.read()),
+                            model=self.MODEL,
+                            response_format="text",
+                            language=None,  # Auto-detect language
+                        )
 
-            # response is a plain string when response_format="text"
-            transcript = response.strip() if isinstance(response, str) else response.text.strip()
-            logger.info(f"Groq transcription complete. Length: {len(transcript)} characters")
-            return transcript
+                    # response is a plain string when response_format="text"
+                    transcript = response.strip() if isinstance(response, str) else response.text.strip()
+                    logger.info(f"Groq transcription complete. Length: {len(transcript)} characters")
+                    return transcript
+                except Exception as e:
+                    error_str = str(e).lower()
+                    if attempt < max_retries - 1 and any(err in error_str for err in ["429", "server error", "timeout", "rate limit", "temporarily"]):
+                        delay = base_delay * (2 ** attempt)
+                        logger.warning(f"Groq API error on attempt {attempt+1}/{max_retries}: {e}. Retrying in {delay}s...")
+                        time.sleep(delay)
+                    else:
+                        raise e
 
         except Exception as e:
             logger.error(f"Groq transcription error: {e}")

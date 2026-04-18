@@ -312,7 +312,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
 
             # Download audio and get video title
             update_task_status(task_id, "processing", step="downloading", worker=worker_name)
-            audio_path, video_title = downloader.download_audio_from_url(video_url)
+            audio_path, video_title = downloader.download_audio_from_url(video_url, task_id=task_id)
 
             # Use video title as source_name if not provided
             if not source_name:

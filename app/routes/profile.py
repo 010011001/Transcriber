@@ -67,6 +67,11 @@ class ProfileResponse(BaseModel):
     birthdate: str | None = None
     gender: str | None = None
     avatar_url: str | None = None
+    subscription_tier: str | None = None
+    free_credits: float | None = None
+    basic_credits: float | None = None
+    pro_credits: float | None = None
+    last_reset_date: str | None = None
 
 
 @router.get("/me", response_model=ProfileResponse)

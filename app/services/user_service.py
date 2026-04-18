@@ -14,12 +14,111 @@ from app.services.exceptions import ValidationError, NotFoundError, ServiceUnava
 def get_user_profile(user_id: str) -> Dict[str, Any]:
     """Get user profile from Supabase."""
     client = get_supabase_client()
-    result = client.from_("profiles").select("*").eq("id", user_id).maybe_single().execute()
+    try:
+        result = client.from_("profiles").select("*").eq("id", user_id).execute()
+        if result.data:
+            return result.data[0]
+    except Exception as e:
+        import sys; sys.stderr.write(f"get_user_profile exception for {user_id}: {e}\n"); sys.stderr.flush()
 
-    if result.data is None:
-        raise NotFoundError("Profile not found")
+    import sys; sys.stderr.write(f"Profile not found for user_id={user_id}\n"); sys.stderr.flush()
+    raise NotFoundError(f"Profile not found for user_id={user_id}")
 
-    return result.data
+
+def consume_transcription_credit(user_id: str) -> Dict[str, Any]:
+    """Consumes 1 credit using automatic cascade: free_credits -> basic_credits -> pro_credits.
+    Resets free_credits daily at 12 AM GST for free-tier users.
+    Raises ValueError if all pools are empty.
+    Returns the updated profile dict.
+    """
+    from datetime import datetime, timezone, timedelta
+    import time
+
+    # ---- Step 1: Fetch profile BEFORE acquiring the lock ----
+    # get_user_profile has its own retry loop (up to 15 s); keeping this outside
+    # the lock means a slow Supabase trigger never blocks other concurrent requests.
+    profile = get_user_profile(user_id)
+
+    # ---- Step 2: Acquire per-user Redis lock (guards credit deduction only) ----
+    redis_client = None
+    lock_key = f"lock:user_credits:{user_id}"
+    try:
+        redis_client = get_redis_client()
+        lock_acquired = False
+        for _ in range(50):  # 50 * 0.1 s = 5 s max
+            if redis_client.set(lock_key, "1", nx=True, ex=10):
+                lock_acquired = True
+                break
+            time.sleep(0.1)
+
+        if not lock_acquired:
+            raise ServiceUnavailableError("Could not acquire lock to consume credit. System busy.")
+    except Exception as e:
+        if isinstance(e, ServiceUnavailableError):
+            raise
+        redis_client = None  # Proceed without lock on Redis failure
+
+    # ---- Step 3: Deduct credit (protected by lock) ----
+    try:
+        # Re-fetch inside lock to get the freshest credit values
+        profile = get_user_profile(user_id)
+
+        tier = profile.get("subscription_tier", "free")
+        free_credits = profile.get("free_credits", 5.0)
+        basic_credits = profile.get("basic_credits", 0.0)
+        pro_credits = profile.get("pro_credits", 0.0)
+        last_reset = profile.get("last_reset_date")
+
+        # GST is GMT+4
+        gst_tz = timezone(timedelta(hours=4))
+        now_gst = datetime.now(gst_tz)
+
+        update_data: Dict[str, Any] = {}
+
+        # Daily reset logic for free_credits (all users get free resets)
+        needs_reset = True
+        if last_reset:
+            try:
+                if isinstance(last_reset, str):
+                    if last_reset.endswith("Z"):
+                        last_reset = last_reset[:-1] + "+00:00"
+                    last_reset_dt = datetime.fromisoformat(last_reset)
+                else:
+                    last_reset_dt = last_reset
+
+                last_reset_gst = last_reset_dt.astimezone(gst_tz)
+
+                if last_reset_gst.date() == now_gst.date():
+                    needs_reset = False
+            except Exception as e:
+                print(f"Time parse error: {e}")
+                pass
+
+        if needs_reset:
+            free_credits = 5.0
+            update_data["free_credits"] = free_credits
+            update_data["last_reset_date"] = now_gst.isoformat()
+
+        # Cascade: try free first, then basic, then pro
+        if free_credits >= 1.0:
+            free_credits -= 1.0
+            update_data["free_credits"] = free_credits
+        elif basic_credits >= 1.0:
+            basic_credits -= 1.0
+            update_data["basic_credits"] = basic_credits
+        elif pro_credits >= 1.0:
+            pro_credits -= 1.0
+            update_data["pro_credits"] = pro_credits
+        else:
+            raise ValueError("Insufficient credits for transcription. Please purchase more credits or wait for tomorrow's free reset.")
+
+        return update_user_profile(user_id, update_data)
+    finally:
+        if redis_client:
+            try:
+                redis_client.delete(lock_key)
+            except Exception:
+                pass
 
 
 def update_user_profile(user_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:

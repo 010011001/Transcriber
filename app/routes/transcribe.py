@@ -19,6 +19,8 @@ from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
     process_transcript as service_process_transcript
 )
+from app.services.user_service import consume_transcription_credit
+from app.services.exceptions import NotFoundError, ServiceUnavailableError
 from app.middleware.auth import require_auth
 
 logger = logging.getLogger(__name__)
@@ -94,9 +96,6 @@ def transcribe_file(
         # Validate file extension
         _validate_file_extension(file.filename or "")
 
-        # Read file content
-        content = file.file.read()
-
         # Get client IP
         client_ip = request.client.host if request.client else "Unknown"
 
@@ -106,10 +105,15 @@ def transcribe_file(
         # Sanitize source_name
         safe_source_name = _sanitize_source_name(source_name)
 
-        # Process file through service
+        # Check tokens and consume
+        try:
+            consume_transcription_credit(user_id)
+        except ValueError as point_err:
+            raise HTTPException(status_code=402, detail=str(point_err))
+
+        # Process file through service (streaming to disk instead of full memory read)
         result = service_transcribe_file(
-            content=content,
-            filename=file.filename or "upload",
+            upload_file=file,
             source_name=safe_source_name,
             client_ip=client_ip,
             user_id=user_id
@@ -118,12 +122,15 @@ def transcribe_file(
         return TranscriptionResponse(**result)
 
     except ValueError as e:
-        if "File size exceeds" in str(e):
-            raise HTTPException(status_code=413, detail=str(e))
-        elif "capacity" in str(e):
-            raise HTTPException(status_code=503, detail=str(e))
+        err_str = str(e)
+        if "Insufficient credits" in err_str:
+            raise HTTPException(status_code=402, detail=err_str)
+        elif "File size exceeds" in err_str:
+            raise HTTPException(status_code=413, detail=err_str)
+        elif "capacity" in err_str:
+            raise HTTPException(status_code=503, detail=err_str)
         else:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise HTTPException(status_code=400, detail=err_str)
     except Exception as e:
         err_msg = str(e)
         # Map known validation errors to 400
@@ -168,6 +175,12 @@ def transcribe_url(
 
         # Sanitize source_name
         safe_source_name = _sanitize_source_name(api_request.source_name)
+        
+        # Credit Check & Deduction
+        try:
+            consume_transcription_credit(user_id)
+        except ValueError as point_err:
+            raise HTTPException(status_code=402, detail=str(point_err))
 
         # Process URL through service
         result = service_transcribe_url(
@@ -179,12 +192,22 @@ def transcribe_url(
 
         return TranscriptionResponse(**result)
 
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ServiceUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except ValueError as e:
-        if "busy" in str(e) or "capacity" in str(e):
-            raise HTTPException(status_code=503, detail=str(e))
+        err_str = str(e)
+        if "Insufficient credits" in err_str:
+            raise HTTPException(status_code=402, detail=err_str)
+        elif "busy" in err_str or "capacity" in err_str:
+            raise HTTPException(status_code=503, detail=err_str)
         else:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise HTTPException(status_code=400, detail=err_str)
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.exception("Unexpected error in /transcribe/url")
         raise HTTPException(status_code=500, detail=str(e))
 
 

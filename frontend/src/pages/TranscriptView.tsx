@@ -1,14 +1,21 @@
 import { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { FileText, ArrowLeft, Loader2, Sparkles, CheckSquare, Wand2, Download, Copy, Code, FileDown } from 'lucide-react';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { FileText, ArrowLeft, Loader2, Sparkles, CheckSquare, Wand2, Download, Copy, Code, FileDown, Lock, Zap } from 'lucide-react';
 import { api } from '../lib/api';
 import SaaSCard from '../components/SaaSCard';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function TranscriptView() {
   const { id } = useParams<{ id: string }>();
   const [task, setTask] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  
+  // Mobile Tab State
+  const [mobileTab, setMobileTab] = useState<'transcript' | 'studio'>('transcript');
   
   // Ollama Synthesis States
   const [processingAction, setProcessingAction] = useState<string | null>(null);
@@ -159,10 +166,28 @@ export default function TranscriptView() {
         </div>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-6 flex-1 min-h-0">
+      {/* Mobile Tabs */}
+      <div className="flex lg:hidden bg-surface-container rounded-lg p-1 shrink-0 mb-4 border border-outline/30">
+        <button
+          onClick={() => setMobileTab('transcript')}
+          className={`flex-1 py-2 text-sm font-bold rounded-md transition-all ${mobileTab === 'transcript' ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}
+        >
+          Raw Transcript
+        </button>
+        <button
+          onClick={() => setMobileTab('studio')}
+          className={`flex-1 py-2 text-sm font-bold rounded-md transition-all ${mobileTab === 'studio' ? 'bg-secondary text-on-secondary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}
+        >
+           <div className="flex items-center justify-center gap-2">
+              <Sparkles size={14} /> Studio AI
+           </div>
+        </button>
+      </div>
+
+      <div className="flex flex-col lg:flex-row gap-6 flex-1 min-h-0 relative">
         
         {/* Left Column: Raw Transcript */}
-        <div className="flex-1 flex flex-col bg-surface rounded-xl border border-outline shadow-sm overflow-hidden min-h-0 relative">
+        <div className={`flex-1 flex col flex-col bg-surface rounded-xl border border-outline shadow-sm overflow-hidden min-h-0 relative ${mobileTab !== 'transcript' ? 'hidden lg:flex' : 'flex'}`}>
           
           {videoId && (
              <div className="w-full aspect-video border-b border-outline bg-black shrink-0 relative z-10">
@@ -216,12 +241,28 @@ export default function TranscriptView() {
         </div>
 
         {/* Right Column: AI Cards */}
-        <div className="w-full lg:w-[450px] flex flex-col gap-4 overflow-y-auto shrink-0 pr-1 pb-4 relative">
+        <div className={`w-full lg:w-[450px] flex col flex-col gap-4 overflow-y-auto shrink-0 pr-1 pb-4 relative ${mobileTab !== 'studio' ? 'hidden lg:flex' : 'flex'}`}>
            
            {/* Ambient AI Background Glow */}
            <div className="absolute inset-0 bg-gradient-to-b from-primary/5 via-secondary/5 to-transparent pointer-events-none rounded-xl blur-3xl z-0" />
            
            <div className="relative z-10 w-full flex flex-col gap-4">
+             {user?.subscription_tier === 'free' && (
+                 <div className="absolute inset-0 z-50 bg-background/60 backdrop-blur-[2px] rounded-xl flex flex-col items-center justify-center p-6 text-center border px-4 py-8 pointer-events-auto shadow-2xl mt-8">
+                    <div className="bg-primary text-on-primary w-12 h-12 rounded-full flex items-center justify-center mb-4 shadow-glow">
+                      <Lock size={24} />
+                    </div>
+                    <h3 className="text-xl font-bold font-display text-on-surface mb-2">Studio AI Locked</h3>
+                    <p className="text-sm text-on-surface-variant mb-6 hidden sm:block">
+                      Free tier includes daily transcriptions only. Upgrade to any Pack to unlock permanent access to neural summarization, polishing, and Q&A.
+                    </p>
+                    <button onClick={() => navigate('/pricing')} className="px-6 py-3 bg-primary text-on-primary rounded-xl font-bold hover:brightness-110 transition-all flex items-center gap-2">
+                       <Zap size={18} /> View Packs
+                    </button>
+                 </div>
+             )}
+             
+             <div className={`relative flex flex-col gap-4 transition-all ${user?.subscription_tier === 'free' ? 'opacity-30 pointer-events-none select-none blur-[1px]' : ''}`}>
              {!synthesisResult ? (
                <>
                   <h3 className="text-lg font-bold font-display text-on-surface mb-2">SoundInk Studio AI</h3>
@@ -332,7 +373,8 @@ export default function TranscriptView() {
                  </div>
                </div>
              </div>
-           )}
+            )}
+            </div>
            </div>
 
         </div>

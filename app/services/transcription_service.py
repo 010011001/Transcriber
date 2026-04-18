@@ -111,18 +111,18 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
     except Exception as e:
         logger.error(f"Error in simulated processing delay for {task_id}: {e}")
 
+from fastapi import UploadFile
+
 def transcribe_file(
-    content: bytes,
-    filename: str,
+    upload_file: UploadFile,
     source_name: Optional[str] = None,
     client_ip: str = "Unknown",
     user_id: Optional[str] = None
 ) -> Dict[str, Any]:
-    """Transcribe an uploaded audio or video file.
+    """Transcribe an uploaded audio or video file via streaming to avoid memory bloat.
 
     Args:
-        content: File content as bytes
-        filename: Original filename
+        upload_file: UploadFile object
         source_name: Optional custom name for the output folder
         client_ip: Client IP address
         user_id: User ID from authentication
@@ -130,8 +130,13 @@ def transcribe_file(
     Returns:
         Dictionary with task_id and status
     """
-    # Validate file size
-    file_size = len(content)
+    # Validate file size via seek
+    try:
+        upload_file.file.seek(0, 2)
+        file_size = upload_file.file.tell()
+        upload_file.file.seek(0)
+    except Exception:
+        file_size = 0
 
     if file_size > settings.MAX_FILE_SIZE_BYTES:
         raise ValidationError(f"File size exceeds maximum allowed size of {settings.MAX_FILE_SIZE_MB}MB")
@@ -147,13 +152,14 @@ def transcribe_file(
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, source_name, user_id)
 
-    # Save uploaded file temporarily
-    original_filename = filename or "upload"
+    # Save uploaded file temporarily using streaming
+    import shutil
+    original_filename = upload_file.filename or "upload"
     temp_file_path = settings.UPLOAD_DIR / f"{task_id}_{original_filename}"
 
     try:
         with open(temp_file_path, 'wb') as f:
-            f.write(content)
+            shutil.copyfileobj(upload_file.file, f)
 
         # Submit to Celery queue
         from app.worker.tasks import process_file_task

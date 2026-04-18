@@ -17,6 +17,7 @@ from app.routes import transcribe, status as status_routes
 from app.routes.auth import router as auth_router
 from app.routes.generate import router as generate_router
 from app.routes.profile import router as profile_router
+from app.routes.payments import router as payments_router
 from app.middleware.auth import require_auth
 
 # Configure logging
@@ -81,9 +82,9 @@ if static_dir.exists():
 app.include_router(auth_router, prefix="/auth")
 app.include_router(profile_router, prefix="/profile")
 app.include_router(transcribe.router)
-
 app.include_router(status_routes.router)
 app.include_router(generate_router)
+app.include_router(payments_router, prefix="/payments")
 
 
 @app.get("/", include_in_schema=False)

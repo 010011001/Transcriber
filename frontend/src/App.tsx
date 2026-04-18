@@ -8,6 +8,7 @@ import Transcripts from './pages/Transcripts';
 import TranscriptView from './pages/TranscriptView';
 import Processing from './pages/Processing';
 import Profile from './pages/Profile';
+import Pricing from './pages/Pricing';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
@@ -39,6 +40,9 @@ export default function App() {
             <ProtectedRoute>
               <Layout><Transcripts /></Layout>
             </ProtectedRoute>
+          } />
+          <Route path="/pricing" element={
+            <Layout><Pricing /></Layout>
           } />
           
           <Route path="/transcript/:id" element={

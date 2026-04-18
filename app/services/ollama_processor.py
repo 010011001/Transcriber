@@ -17,7 +17,7 @@ class OllamaProcessor:
 
     MODEL = "minimax-m2.7:cloud"
     SYNTHESIS_MODEL = settings.OLLAMA_SYNTHESIS_MODEL
-    TIMEOUT_SECONDS = 120  # 2 minutes per attempt
+    TIMEOUT_SECONDS = 600  # 10 minutes to allow for queueing across multiple users
     MAX_ATTEMPTS = 3
 
     def __init__(self, host: Optional[str] = None):
@@ -59,14 +59,14 @@ class OllamaProcessor:
             thread = threading.Thread(
                 target=self._generate_impl,
                 args=(prompt, system, options, result_holder),
+                daemon=True
             )
             thread.start()
             thread.join(timeout=self.TIMEOUT_SECONDS)
 
             if thread.is_alive():
-                # Timed out — the call is hung, raise immediately without retry
+                # Timed out — the call is hung. Since it's daemon=True, we can safely abandon it.
                 logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
-                thread.join()  # ensure thread terminates
                 if attempt >= self.MAX_ATTEMPTS:
                     raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
                 logger.warning(f"Timeout detected. Retrying in {backoff}s...")
