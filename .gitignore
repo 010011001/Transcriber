@@ -99,3 +99,6 @@ outputs/
 
 # Custom Local Logs
 transcription_logs.txt
+
+# Frontend build output
+static/

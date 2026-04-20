@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles, Check, Zap } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import Navbar from '../components/Navbar';
+import { Navbar } from '../components';
 
 export default function Pricing() {
   const { user, refreshUser } = useAuth();

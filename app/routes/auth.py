@@ -86,16 +86,30 @@ async def register(body: RegisterRequest):
             }
         )
     except Exception as e:
-        print(f"[auth] Registration error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
+        error_msg = str(e)
+        print(f"[auth] Registration error: {error_msg}")
+        
+        err_lower = error_msg.lower()
+        if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower or "network" in err_lower:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Registration service temporarily unavailable"
+            )
+        elif any(c in error_msg for c in ["400", "401", "403", "422"]) or "invalid" in err_lower or "already" in err_lower:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email already exists or invalid registration data"
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="An unexpected error occurred. Please try again."
+            )
 
     if result.user is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email already exists",
+            detail="Email already exists or invalid registration data",
         )
 
     # The trigger fires synchronously inside Postgres, so the profile row exists immediately.
@@ -131,19 +145,43 @@ async def login(body: LoginRequest):
             {"email": body.email, "password": body.password}
         )
     except Exception as e:
-        print(f"[auth] Login error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
-        )
+        error_msg = str(e)
+        print(f"[auth] Login error: {error_msg}")
+        
+        err_lower = error_msg.lower()
+        if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower or "network" in err_lower:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service is temporarily unavailable. \n    Please try again in a moment.",
+            )
+        elif any(c in error_msg for c in ["400", "401", "403", "422"]) or "invalid" in err_lower or "credential" in err_lower:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="An unexpected error occurred. Please try again.",
+            )
 
     if result.user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
+            detail="Invalid email or password",
         )
 
     session_dict = _session_to_dict(result.session)
+
+    # Update last_login_at timestamp in profiles
+    try:
+        from datetime import datetime, timezone
+        get_supabase_client().from_("profiles").update(
+            {"last_login_at": datetime.now(timezone.utc).isoformat()}
+        ).eq("id", str(result.user.id)).execute()
+    except Exception as e:
+        print(f"[auth] Failed to update last_login_at: {e}")
+
     return AuthResponse(
         user=_user_to_dict(result.user),
         session=session_dict,

@@ -86,6 +86,10 @@ app.include_router(status_routes.router)
 app.include_router(generate_router)
 app.include_router(payments_router, prefix="/payments")
 
+# Include admin router
+from app.routes.admin import router as admin_router
+app.include_router(admin_router)
+
 
 @app.get("/", include_in_schema=False)
 async def root():
@@ -98,6 +102,14 @@ async def health_check():
     return {
         "status": "healthy",
     }
+
+
+@app.get("/api/groq-pool/status", tags=["monitoring"])
+async def groq_pool_status(user=Depends(require_auth)):
+    """Get Groq API key pool status — key counts, RPM, RPD, cooling state."""
+    from app.services.groq_key_pool import GroqKeyPool
+    pool = GroqKeyPool()
+    return {"groq_pool": pool.get_pool_status()}
 
 
 @app.get("/dashboard-stats", tags=["monitoring"])

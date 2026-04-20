@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { User, Settings, Database, HardDrive, Edit3 } from 'lucide-react';
-import SaaSCard from '../components/SaaSCard';
+import { User, Settings, HardDrive, Edit3 } from 'lucide-react';
+import { SaaSCard } from '../components';
 
 export default function Profile() {
   const { user, updateProfile } = useAuth();
@@ -43,24 +43,7 @@ export default function Profile() {
     }
   };
 
-  const formatBirthdate = (dateString?: string) => {
-    if (!dateString) return 'Not specified';
-    try {
-      const match = dateString.match(/^(\d{4})-(\d{2})-(\d{2})/);
-      if (match) {
-        const [_, year, month, day] = match;
-        const date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-        return new Intl.DateTimeFormat('en-US', {
-          month: 'long',
-          day: 'numeric',
-          year: 'numeric'
-        }).format(date);
-      }
-      return dateString;
-    } catch {
-      return dateString;
-    }
-  };
+
 
   return (
     <div className="w-full max-w-[1000px] mx-auto px-6 py-8 flex flex-col gap-6">

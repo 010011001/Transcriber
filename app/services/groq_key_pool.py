@@ -1,0 +1,187 @@
+"""Thread-safe Groq API key pool with round-robin rotation, rate limiting, and 429 cooldown.
+
+Each key tracks per-minute and per-day request counts against Groq's limits
+(20 RPM, 2000 RPD). On a 429 response, the key enters a 60-second cooldown
+and the pool immediately fails over to the next available key.
+"""
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+# Safety buffers below Groq hard limits
+MAX_RPM = 18   # Groq limit = 20
+MAX_RPD = 1900  # Groq limit = 2000
+
+
+@dataclass
+class KeyState:
+    """Per-key tracking state."""
+    key: str
+    label: str  # e.g. "key_1", "key_legacy"
+    requests_this_minute: int = 0
+    requests_today: int = 0
+    total_lifetime_requests: int = 0
+    is_cooling: bool = False
+    cooldown_until: float = 0.0
+    minute_window_start: float = field(default_factory=time.time)
+    day_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+
+
+class GroqKeyPool:
+    """Thread-safe round-robin pool of Groq API keys with rate limiting."""
+
+    _instance: Optional["GroqKeyPool"] = None
+    _instance_lock = threading.Lock()
+
+    def __new__(cls) -> "GroqKeyPool":
+        """Singleton — one pool per process (safe for Celery fork workers)."""
+        with cls._instance_lock:
+            if cls._instance is None:
+                cls._instance = super().__new__(cls)
+                cls._instance._initialized = False
+            return cls._instance
+
+    def __init__(self):
+        if self._initialized:
+            return
+        self._lock = threading.Lock()
+        self._keys: List[KeyState] = []
+        self._index = 0
+        self._load_keys()
+        self._initialized = True
+
+    def _load_keys(self):
+        """Load GROQ_API_KEY_1..16 from env, falling back to legacy GROQ_API_KEY."""
+        seen = set()
+
+        for i in range(1, 17):
+            key = os.getenv(f"GROQ_API_KEY_{i}", "").strip()
+            if key and key not in seen:
+                self._keys.append(KeyState(key=key, label=f"key_{i}"))
+                seen.add(key)
+
+        # Legacy fallback
+        legacy = os.getenv("GROQ_API_KEY", "").strip()
+        if legacy and legacy not in seen:
+            self._keys.append(KeyState(key=legacy, label="key_legacy"))
+            seen.add(legacy)
+
+        logger.info(f"GroqKeyPool loaded {len(self._keys)} unique API keys")
+
+    # --------------------------------------------------------------------- #
+    #  Public API                                                            #
+    # --------------------------------------------------------------------- #
+
+    def acquire_key(self, max_wait: float = 120.0) -> str:
+        """Get the next available API key, waiting if all are cooling.
+
+        Args:
+            max_wait: Maximum seconds to wait for a key to become available.
+
+        Returns:
+            A Groq API key string.
+
+        Raises:
+            RuntimeError: If no keys are configured or all keys exhausted after waiting.
+        """
+        if not self._keys:
+            raise RuntimeError("No Groq API keys configured")
+
+        deadline = time.time() + max_wait
+
+        while True:
+            with self._lock:
+                now = time.time()
+
+                # Try every key starting from current index
+                for _ in range(len(self._keys)):
+                    ks = self._keys[self._index % len(self._keys)]
+                    self._index += 1
+
+                    self._maybe_reset_windows(ks, now)
+
+                    if ks.is_cooling and now >= ks.cooldown_until:
+                        ks.is_cooling = False
+                        logger.info(f"[GroqPool] {ks.label} cooldown expired, back in rotation")
+
+                    if ks.is_cooling:
+                        continue
+                    if ks.requests_this_minute >= MAX_RPM:
+                        continue
+                    if ks.requests_today >= MAX_RPD:
+                        continue
+
+                    # Good to use
+                    ks.requests_this_minute += 1
+                    ks.requests_today += 1
+                    ks.total_lifetime_requests += 1
+                    return ks.key
+
+            # All keys busy — wait and retry
+            if time.time() >= deadline:
+                raise RuntimeError("All Groq API keys are rate-limited or cooling. Try again later.")
+
+            time.sleep(1.0)
+
+    def report_429(self, api_key: str, cooldown_seconds: float = 60.0):
+        """Mark a key as cooling after a 429 response."""
+        with self._lock:
+            for ks in self._keys:
+                if ks.key == api_key:
+                    ks.is_cooling = True
+                    ks.cooldown_until = time.time() + cooldown_seconds
+                    logger.warning(
+                        f"[GroqPool] {ks.label} hit 429 — cooling for {cooldown_seconds}s "
+                        f"(until {datetime.fromtimestamp(ks.cooldown_until, tz=timezone.utc).isoformat()})"
+                    )
+                    break
+
+    def get_pool_status(self) -> Dict:
+        """Return pool status for the monitoring endpoint."""
+        with self._lock:
+            now = time.time()
+            total = len(self._keys)
+            cooling = 0
+            rpm_map = {}
+            rpd_map = {}
+
+            for ks in self._keys:
+                self._maybe_reset_windows(ks, now)
+                if ks.is_cooling and now < ks.cooldown_until:
+                    cooling += 1
+                elif ks.is_cooling:
+                    ks.is_cooling = False
+
+                rpm_map[ks.label] = ks.requests_this_minute
+                rpd_map[ks.label] = ks.requests_today
+
+            return {
+                "total_keys": total,
+                "available_keys": total - cooling,
+                "cooling_keys": cooling,
+                "requests_this_minute": rpm_map,
+                "requests_today": rpd_map,
+            }
+
+    # --------------------------------------------------------------------- #
+    #  Internal                                                              #
+    # --------------------------------------------------------------------- #
+
+    def _maybe_reset_windows(self, ks: KeyState, now: float):
+        """Reset minute and day counters if their windows have elapsed."""
+        # Reset per-minute counter
+        if now - ks.minute_window_start >= 60:
+            ks.requests_this_minute = 0
+            ks.minute_window_start = now
+
+        # Reset per-day counter
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if ks.day_start != today:
+            ks.requests_today = 0
+            ks.day_start = today
