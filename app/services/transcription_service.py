@@ -50,7 +50,7 @@ def extract_video_id(url: str) -> str:
 
 def get_ollama_processor() -> OllamaProcessor:
     """Get Ollama processor instance."""
-    return OllamaProcessor(host=settings.OLLAMA_HOST)
+    return OllamaProcessor()
 
 
 def create_task_in_redis(task_id: str, source_name: Optional[str] = None, user_id: Optional[str] = None) -> None:

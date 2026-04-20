@@ -1,0 +1,223 @@
+"""Thread-safe Ollama cloud API key pool with round-robin rotation, rate limiting, and 429 cooldown.
+
+Each key tracks per-minute and per-day request counts against Ollama cloud limits.
+On a 429 response, the key enters a 60-second cooldown and the pool immediately
+fails over to the next available key.
+
+Mirrors the GroqKeyPool pattern (groq_key_pool.py) for consistency.
+"""
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+import ollama
+
+logger = logging.getLogger(__name__)
+
+# Rate limits — loaded from env with safe defaults
+MAX_RPM = int(os.getenv("OLLAMA_RPM_LIMIT", "10"))
+MAX_RPD = int(os.getenv("OLLAMA_RPD_LIMIT", "1000"))
+
+# Fixed host for all Ollama cloud clients
+OLLAMA_CLOUD_HOST = "https://ollama.com"
+
+
+@dataclass
+class KeyState:
+    """Per-key tracking state."""
+    key: str
+    label: str  # e.g. "key_1", "key_legacy"
+    requests_this_minute: int = 0
+    requests_today: int = 0
+    total_lifetime_requests: int = 0
+    is_cooling: bool = False
+    cooldown_until: float = 0.0
+    minute_window_start: float = field(default_factory=time.time)
+    day_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+
+
+class OllamaKeyPool:
+    """Thread-safe round-robin pool of Ollama cloud API keys with rate limiting."""
+
+    _instance: Optional["OllamaKeyPool"] = None
+    _instance_lock = threading.Lock()
+
+    def __new__(cls) -> "OllamaKeyPool":
+        """Singleton — one pool per process (safe for Celery fork workers)."""
+        with cls._instance_lock:
+            if cls._instance is None:
+                cls._instance = super().__new__(cls)
+                cls._instance._initialized = False
+            return cls._instance
+
+    def __init__(self):
+        if self._initialized:
+            return
+        self._lock = threading.Lock()
+        self._keys: List[KeyState] = []
+        self._index = 0
+        self._last_used_index = 0
+        self._load_keys()
+        self._initialized = True
+
+    def _load_keys(self):
+        """Load OLLAMA_KEY_1..15 from env, falling back to legacy OLLAMA_API_KEY."""
+        seen = set()
+
+        for i in range(1, 16):
+            key = os.getenv(f"OLLAMA_KEY_{i}", "").strip()
+            if key and key not in seen:
+                self._keys.append(KeyState(key=key, label=f"key_{i}"))
+                seen.add(key)
+
+        # Legacy fallback
+        legacy = os.getenv("OLLAMA_API_KEY", "").strip()
+        if legacy and legacy not in seen:
+            self._keys.append(KeyState(key=legacy, label="key_legacy"))
+            seen.add(legacy)
+
+        logger.info(f"OllamaKeyPool loaded {len(self._keys)} unique API keys")
+
+    # --------------------------------------------------------------------- #
+    #  Public API                                                            #
+    # --------------------------------------------------------------------- #
+
+    def get_client(self, max_wait: float = 120.0) -> ollama.Client:
+        """Get the next available Ollama client with a rotating API key.
+
+        Creates an ollama.Client configured with the Ollama cloud host
+        and Bearer token authorization header for the selected key.
+
+        Args:
+            max_wait: Maximum seconds to wait for a key to become available.
+
+        Returns:
+            A configured ollama.Client instance.
+
+        Raises:
+            RuntimeError: If no keys are configured or all keys exhausted after waiting.
+        """
+        if not self._keys:
+            raise RuntimeError("No Ollama API keys configured")
+
+        deadline = time.time() + max_wait
+
+        while True:
+            with self._lock:
+                now = time.time()
+
+                # Try every key starting from current index
+                for _ in range(len(self._keys)):
+                    ks = self._keys[self._index % len(self._keys)]
+                    current_index = self._index % len(self._keys)
+                    self._index += 1
+
+                    self._maybe_reset_windows(ks, now)
+
+                    if ks.is_cooling and now >= ks.cooldown_until:
+                        ks.is_cooling = False
+                        logger.info(f"[OllamaPool] {ks.label} cooldown expired, back in rotation")
+
+                    if ks.is_cooling:
+                        continue
+                    if ks.requests_this_minute >= MAX_RPM:
+                        continue
+                    if ks.requests_today >= MAX_RPD:
+                        continue
+
+                    # Good to use
+                    ks.requests_this_minute += 1
+                    ks.requests_today += 1
+                    ks.total_lifetime_requests += 1
+                    self._last_used_index = current_index
+
+                    # Create client with Bearer auth header
+                    client = ollama.Client(
+                        host=OLLAMA_CLOUD_HOST,
+                        headers={"Authorization": f"Bearer {ks.key}"},
+                    )
+                    return client
+
+            # All keys busy — wait and retry
+            if time.time() >= deadline:
+                raise RuntimeError("All Ollama API keys are rate-limited or cooling. Try again later.")
+
+            time.sleep(1.0)
+
+    def get_current_key_index(self) -> int:
+        """Return the index of the key used in the last get_client() call.
+
+        Used by OllamaProcessor to report 429 errors back to the pool.
+        """
+        with self._lock:
+            return self._last_used_index
+
+    def report_rate_limited(self, key_index: int, cooldown_seconds: float = 60.0):
+        """Mark a key as cooling after a 429 response.
+
+        Args:
+            key_index: Index of the key to put on cooldown.
+            cooldown_seconds: How long to cool down (default 60s).
+        """
+        with self._lock:
+            if 0 <= key_index < len(self._keys):
+                ks = self._keys[key_index]
+                ks.is_cooling = True
+                ks.cooldown_until = time.time() + cooldown_seconds
+                logger.warning(
+                    f"[OllamaPool] {ks.label} hit 429 — cooling for {cooldown_seconds}s "
+                    f"(until {datetime.fromtimestamp(ks.cooldown_until, tz=timezone.utc).isoformat()})"
+                )
+
+    def get_stats(self) -> Dict:
+        """Return pool status for monitoring endpoints."""
+        with self._lock:
+            now = time.time()
+            total = len(self._keys)
+            cooling = 0
+            rpm_map = {}
+            rpd_map = {}
+
+            for ks in self._keys:
+                self._maybe_reset_windows(ks, now)
+                if ks.is_cooling and now < ks.cooldown_until:
+                    cooling += 1
+                elif ks.is_cooling:
+                    ks.is_cooling = False
+
+                rpm_map[ks.label] = ks.requests_this_minute
+                rpd_map[ks.label] = ks.requests_today
+
+            return {
+                "total_keys": total,
+                "available_keys": total - cooling,
+                "cooling_keys": cooling,
+                "requests_this_minute": rpm_map,
+                "requests_today": rpd_map,
+            }
+
+    # --------------------------------------------------------------------- #
+    #  Internal                                                              #
+    # --------------------------------------------------------------------- #
+
+    def _maybe_reset_windows(self, ks: KeyState, now: float):
+        """Reset minute and day counters if their windows have elapsed."""
+        # Reset per-minute counter
+        if now - ks.minute_window_start >= 60:
+            ks.requests_this_minute = 0
+            ks.minute_window_start = now
+
+        # Reset per-day counter
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if ks.day_start != today:
+            ks.requests_today = 0
+            ks.day_start = today
+
+
+def get_ollama_key_pool() -> OllamaKeyPool:
+    """Get the singleton OllamaKeyPool instance."""
+    return OllamaKeyPool()

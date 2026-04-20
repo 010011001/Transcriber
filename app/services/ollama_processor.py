@@ -8,15 +8,19 @@ import ollama
 
 from app.config import settings
 from app.services.exceptions import OllamaProcessorError
+from app.services.ollama_key_pool import get_ollama_key_pool
 
 logger = logging.getLogger(__name__)
+
+# Limit concurrent Ollama calls to prevent rate limiting
+_ollama_semaphore = threading.Semaphore(4)
 
 
 class OllamaProcessor:
     """Service for processing transcripts using Ollama LLM."""
 
-    MODEL = "minimax-m2.7:cloud"
-    SYNTHESIS_MODEL = settings.OLLAMA_SYNTHESIS_MODEL
+    MODEL = settings.OLLAMA_MODEL
+    SYNTHESIS_MODEL = settings.OLLAMA_MODEL
     TIMEOUT_SECONDS = 600  # 10 minutes to allow for queueing across multiple users
     MAX_ATTEMPTS = 3
 
@@ -24,10 +28,9 @@ class OllamaProcessor:
         """Initialize the Ollama processor.
 
         Args:
-            host: Ollama host URL. Defaults to OLLAMA_HOST env var.
+            host: Deprecated. Kept for backwards compatibility. Ignored.
         """
-        self.host = host or os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")  # Docker: routes to host machine where Ollama runs
-        self.client = ollama.Client(host=self.host)
+        self._pool = get_ollama_key_pool()
 
     def _generate(self, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:
         """Generate text using Ollama with thread-based timeout and retry logic.
@@ -50,65 +53,66 @@ class OllamaProcessor:
         attempt = 0
         last_error = None
 
-        while attempt < self.MAX_ATTEMPTS:
-            attempt += 1
-            backoff = 2 ** (attempt - 1)  # 2s, 4s, 8s
+        with _ollama_semaphore:
+            while attempt < self.MAX_ATTEMPTS:
+                attempt += 1
+                backoff = 2 ** (attempt - 1)  # 2s, 4s, 8s
 
-            # Thread-based timeout wrapper
-            result_holder = [None]  # [response] or [exception]
-            thread = threading.Thread(
-                target=self._generate_impl,
-                args=(prompt, system, options, result_holder),
-                daemon=True
-            )
-            thread.start()
-            thread.join(timeout=self.TIMEOUT_SECONDS)
-
-            if thread.is_alive():
-                # Timed out — the call is hung. Since it's daemon=True, we can safely abandon it.
-                logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
-                if attempt >= self.MAX_ATTEMPTS:
-                    raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
-                logger.warning(f"Timeout detected. Retrying in {backoff}s...")
-                import time as time_module
-                time_module.sleep(backoff)
-                continue
-
-            # Thread finished — check for exception
-            if isinstance(result_holder[0], Exception):
-                error = result_holder[0]
-                last_error = error
-                error_str = str(error).lower()
-
-                # Non-retryable errors — raise immediately without retry
-                non_retryable = (
-                    isinstance(error, TypeError)  # unsupported keyword arg, bad argument, etc.
-                    or "unsupported keyword" in error_str
-                    or "invalid_request" in error_str
-                    or "bad request" in error_str
-                    or "unprocessable" in error_str
-                    or (isinstance(error, ValueError) and "invalid" in error_str)
+                # Thread-based timeout wrapper
+                result_holder = [None]  # [response] or [exception]
+                thread = threading.Thread(
+                    target=self._generate_impl,
+                    args=(prompt, system, options, result_holder),
+                    daemon=True
                 )
+                thread.start()
+                thread.join(timeout=self.TIMEOUT_SECONDS)
 
-                if non_retryable:
-                    logger.error(f"Ollama generation error (non-retryable): {error}")
-                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+                if thread.is_alive():
+                    # Timed out — the call is hung. Since it's daemon=True, we can safely abandon it.
+                    logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
+                    if attempt >= self.MAX_ATTEMPTS:
+                        raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
+                    logger.warning(f"Timeout detected. Retrying in {backoff}s...")
+                    import time as time_module
+                    time_module.sleep(backoff)
+                    continue
 
-                # Retryable: connection, network, timeout-related
-                if attempt >= self.MAX_ATTEMPTS:
-                    logger.error(f"Ollama generation failed after {self.MAX_ATTEMPTS} attempts: {error}")
-                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+                # Thread finished — check for exception
+                if isinstance(result_holder[0], Exception):
+                    error = result_holder[0]
+                    last_error = error
+                    error_str = str(error).lower()
 
-                logger.warning(f"Ollama generation error (attempt {attempt}/{self.MAX_ATTEMPTS}): {error}. Retrying in {backoff}s...")
-                import time as time_module
-                time_module.sleep(backoff)
-                continue
+                    # Non-retryable errors — raise immediately without retry
+                    non_retryable = (
+                        isinstance(error, TypeError)  # unsupported keyword arg, bad argument, etc.
+                        or "unsupported keyword" in error_str
+                        or "invalid_request" in error_str
+                        or "bad request" in error_str
+                        or "unprocessable" in error_str
+                        or (isinstance(error, ValueError) and "invalid" in error_str)
+                    )
 
-            # Success
-            return result_holder[0]
+                    if non_retryable:
+                        logger.error(f"Ollama generation error (non-retryable): {error}")
+                        raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
 
-        # Should not reach here
-        raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
+                    # Retryable: connection, network, timeout-related
+                    if attempt >= self.MAX_ATTEMPTS:
+                        logger.error(f"Ollama generation failed after {self.MAX_ATTEMPTS} attempts: {error}")
+                        raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+
+                    logger.warning(f"Ollama generation error (attempt {attempt}/{self.MAX_ATTEMPTS}): {error}. Retrying in {backoff}s...")
+                    import time as time_module
+                    time_module.sleep(backoff)
+                    continue
+
+                # Success
+                return result_holder[0]
+
+            # Should not reach here
+            raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
 
     def _generate_impl(self, prompt: str, system: Optional[str], options: dict, result_holder: list):
         """Run the actual Ollama generate call inside a thread, store result or exception.
@@ -120,15 +124,16 @@ class OllamaProcessor:
             result_holder: Single-element list to store result (response tuple) or Exception.
         """
         try:
+            client = self._pool.get_client()
             if system:
-                response = self.client.generate(
+                response = client.generate(
                     model=self.MODEL,
                     prompt=prompt,
                     system=system,
                     options=options,
                 )
             else:
-                response = self.client.generate(
+                response = client.generate(
                     model=self.MODEL,
                     prompt=prompt,
                     options=options,
@@ -140,6 +145,15 @@ class OllamaProcessor:
             result_holder[0] = (response["response"].strip(), prompt_tokens, eval_tokens)
 
         except Exception as e:
+            # Detect 429 rate limit and report to pool for cooldown
+            error_str = str(e).lower()
+            if "429" in error_str or "too many" in error_str or "rate limit" in error_str:
+                try:
+                    idx = self._pool.get_current_key_index()
+                    self._pool.report_rate_limited(idx)
+                    logger.warning(f"Ollama 429 rate limit hit — key {idx} put on cooldown")
+                except Exception:
+                    pass
             result_holder[0] = e
 
     def _generate_with_model(self, model: str, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:
@@ -164,65 +178,66 @@ class OllamaProcessor:
         attempt = 0
         last_error = None
 
-        while attempt < self.MAX_ATTEMPTS:
-            attempt += 1
-            backoff = 2 ** (attempt - 1)  # 2s, 4s, 8s
+        with _ollama_semaphore:
+            while attempt < self.MAX_ATTEMPTS:
+                attempt += 1
+                backoff = 2 ** (attempt - 1)  # 2s, 4s, 8s
 
-            # Thread-based timeout wrapper
-            result_holder = [None]  # [response] or [exception]
-            thread = threading.Thread(
-                target=self._generate_impl,
-                args=(prompt, system, options, result_holder),
-            )
-            thread.start()
-            thread.join(timeout=self.TIMEOUT_SECONDS)
-
-            if thread.is_alive():
-                # Timed out — the call is hung, raise immediately without retry
-                logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
-                thread.join()  # ensure thread terminates
-                if attempt >= self.MAX_ATTEMPTS:
-                    raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
-                logger.warning(f"Timeout detected. Retrying in {backoff}s...")
-                import time as time_module
-                time_module.sleep(backoff)
-                continue
-
-            # Thread finished — check for exception
-            if isinstance(result_holder[0], Exception):
-                error = result_holder[0]
-                last_error = error
-                error_str = str(error).lower()
-
-                # Non-retryable errors — raise immediately without retry
-                non_retryable = (
-                    isinstance(error, TypeError)  # unsupported keyword arg, bad argument, etc.
-                    or "unsupported keyword" in error_str
-                    or "invalid_request" in error_str
-                    or "bad request" in error_str
-                    or "unprocessable" in error_str
-                    or (isinstance(error, ValueError) and "invalid" in error_str)
+                # Thread-based timeout wrapper
+                result_holder = [None]  # [response] or [exception]
+                thread = threading.Thread(
+                    target=self._generate_impl,
+                    args=(prompt, system, options, result_holder),
                 )
+                thread.start()
+                thread.join(timeout=self.TIMEOUT_SECONDS)
 
-                if non_retryable:
-                    logger.error(f"Ollama generation error (non-retryable): {error}")
-                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+                if thread.is_alive():
+                    # Timed out — the call is hung, raise immediately without retry
+                    logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
+                    thread.join()  # ensure thread terminates
+                    if attempt >= self.MAX_ATTEMPTS:
+                        raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
+                    logger.warning(f"Timeout detected. Retrying in {backoff}s...")
+                    import time as time_module
+                    time_module.sleep(backoff)
+                    continue
 
-                # Retryable: connection, network, timeout-related
-                if attempt >= self.MAX_ATTEMPTS:
-                    logger.error(f"Ollama generation failed after {self.MAX_ATTEMPTS} attempts: {error}")
-                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+                # Thread finished — check for exception
+                if isinstance(result_holder[0], Exception):
+                    error = result_holder[0]
+                    last_error = error
+                    error_str = str(error).lower()
 
-                logger.warning(f"Ollama generation error (attempt {attempt}/{self.MAX_ATTEMPTS}): {error}. Retrying in {backoff}s...")
-                import time as time_module
-                time_module.sleep(backoff)
-                continue
+                    # Non-retryable errors — raise immediately without retry
+                    non_retryable = (
+                        isinstance(error, TypeError)  # unsupported keyword arg, bad argument, etc.
+                        or "unsupported keyword" in error_str
+                        or "invalid_request" in error_str
+                        or "bad request" in error_str
+                        or "unprocessable" in error_str
+                        or (isinstance(error, ValueError) and "invalid" in error_str)
+                    )
 
-            # Success
-            return result_holder[0]
+                    if non_retryable:
+                        logger.error(f"Ollama generation error (non-retryable): {error}")
+                        raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
 
-        # Should not reach here
-        raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
+                    # Retryable: connection, network, timeout-related
+                    if attempt >= self.MAX_ATTEMPTS:
+                        logger.error(f"Ollama generation failed after {self.MAX_ATTEMPTS} attempts: {error}")
+                        raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+
+                    logger.warning(f"Ollama generation error (attempt {attempt}/{self.MAX_ATTEMPTS}): {error}. Retrying in {backoff}s...")
+                    import time as time_module
+                    time_module.sleep(backoff)
+                    continue
+
+                # Success
+                return result_holder[0]
+
+            # Should not reach here
+            raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
 
     def summarise(self, transcript: str) -> Tuple[str, int, int]:
         """Generate a comprehensive summary of the transcript.

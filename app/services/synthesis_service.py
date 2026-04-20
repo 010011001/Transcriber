@@ -106,7 +106,7 @@ def detect_content_type(transcript: str) -> dict:
     If parsing fails or confidence < 0.6, return {"type": "generic"}
     """
     try:
-        processor = OllamaProcessor(host=settings.OLLAMA_HOST)
+        processor = OllamaProcessor()
         result = processor.detect_content_type(transcript)
         
         # Validate confidence threshold
@@ -161,7 +161,7 @@ def generate_card(
         
         # 2. Generate new content
         logger.info(f"Generating new content for card {card_id}")
-        processor = OllamaProcessor(host=settings.OLLAMA_HOST)
+        processor = OllamaProcessor()
         content = processor.generate_synthesis_card(card_id, card_label, content_type, transcript)
         
         # 3. Save to cache (non-fatal — don't block returning content on DB errors)
@@ -205,7 +205,7 @@ def generate_custom(
     Return content directly.
     """
     try:
-        processor = OllamaProcessor(host=settings.OLLAMA_HOST)
+        processor = OllamaProcessor()
         content = processor.generate_custom_synthesis(user_prompt, transcript)
         return content
     except Exception as e:
