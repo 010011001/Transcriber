@@ -1,0 +1,155 @@
+{
+  "run_at": "2026-04-20T00:29:02.458130+00:00",
+  "contexts": {
+    "admin_dashboard": {
+      "steps": [
+        {
+          "name": "login_user",
+          "status": "failed",
+          "error": "Page.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[type=\\\"email\\\"], input[name=\\\"email\\\"]\")\n"
+        },
+        {
+          "name": "admin_login",
+          "status": "failed",
+          "error": "Locator.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[name=\\\"username\\\"], input[placeholder*=\\\"username\\\" i], input[type=\\\"text\\\"]\").first\n"
+        },
+        {
+          "name": "wait_for_jobs",
+          "status": "passed"
+        },
+        {
+          "name": "refresh_overview",
+          "status": "passed"
+        },
+        {
+          "name": "admin_users",
+          "status": "warning",
+          "note": "Test accounts not found in visible content"
+        },
+        {
+          "name": "admin_transcriptions",
+          "status": "passed"
+        },
+        {
+          "name": "admin_system",
+          "status": "passed"
+        }
+      ],
+      "assertions_passed": 3,
+      "assertions_failed": 2,
+      "screenshots": [
+        "/mnt/external/Projects/Transcriber/tests/screenshots/11_admin_overview.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/12_admin_overview_live.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/13_admin_users.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/14_admin_transcriptions.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/15_admin_system.png"
+      ],
+      "errors": [
+        "Admin login failed: Locator.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[name=\\\"username\\\"], input[placeholder*=\\\"username\\\" i], input[type=\\\"text\\\"]\").first\n"
+      ]
+    },
+    "file_upload": {
+      "steps": [
+        {
+          "name": "login",
+          "status": "failed",
+          "error": "Page.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[type=\\\"email\\\"], input[name=\\\"email\\\"]\")\n"
+        },
+        {
+          "name": "home_credits",
+          "status": "passed"
+        },
+        {
+          "name": "file_upload",
+          "status": "failed",
+          "error": "Locator.set_input_files: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[type=\\\"file\\\"]\").first\n"
+        },
+        {
+          "name": "wait_completion",
+          "status": "timeout"
+        },
+        {
+          "name": "credits_after",
+          "status": "passed"
+        }
+      ],
+      "assertions_passed": 2,
+      "assertions_failed": 3,
+      "screenshots": [
+        "/mnt/external/Projects/Transcriber/tests/screenshots/08_file_login.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/08_file_upload_processing.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/09_file_complete.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/10_file_credits_after.png"
+      ],
+      "errors": [
+        "Login failed: Page.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[type=\\\"email\\\"], input[name=\\\"email\\\"]\")\n",
+        "File upload failed: Locator.set_input_files: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[type=\\\"file\\\"]\").first\n"
+      ]
+    },
+    "user_flow": {
+      "steps": [
+        {
+          "name": "login",
+          "status": "failed",
+          "error": "Page.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[type=\\\"email\\\"], input[name=\\\"email\\\"]\")\n"
+        },
+        {
+          "name": "check_credits",
+          "status": "warning",
+          "note": "Credit balance text not clearly found"
+        },
+        {
+          "name": "submit_url_transcription",
+          "status": "failed",
+          "error": "Locator.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[placeholder*=\\\"youtube\\\" i], input[placeholder*=\\\"url\\\" i], input[placeholder*=\\\"paste\\\" i], input[type=\\\"url\\\"]\").first\n"
+        },
+        {
+          "name": "wait_processing",
+          "status": "timeout"
+        },
+        {
+          "name": "check_credits_after",
+          "status": "passed"
+        },
+        {
+          "name": "view_transcripts",
+          "status": "warning"
+        }
+      ],
+      "assertions_passed": 1,
+      "assertions_failed": 3,
+      "screenshots": [
+        "/mnt/external/Projects/Transcriber/tests/screenshots/01_login_success.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/02_home_credits.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/03_processing_started.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_5s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_30s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_35s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_60s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_65s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_90s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_95s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_120s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_125s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_150s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_155s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_180s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_185s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_210s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_215s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_240s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_245s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_270s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_275s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/04_processing_300s.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/05_transcript_complete.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/06_credits_after.png",
+        "/mnt/external/Projects/Transcriber/tests/screenshots/07_transcript_list.png"
+      ],
+      "errors": [
+        "Login failed: Page.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[type=\\\"email\\\"], input[name=\\\"email\\\"]\")\n",
+        "URL submit failed: Locator.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[placeholder*=\\\"youtube\\\" i], input[placeholder*=\\\"url\\\" i], input[placeholder*=\\\"paste\\\" i], input[type=\\\"url\\\"]\").first\n"
+      ]
+    }
+  }
+}

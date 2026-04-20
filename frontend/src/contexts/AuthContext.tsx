@@ -1,31 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { api } from '../lib/api';
-
-interface User {
-  id: string;
-  email: string;
-  full_name?: string;
-  initials?: string;
-  avatar_url?: string;
-  birthdate?: string;
-  gender?: string;
-  phone?: string;
-  subscription_tier?: string;
-  free_credits?: number;
-  basic_credits?: number;
-  pro_credits?: number;
-}
-
-interface AuthContextType {
-  user: User | null;
-  loading: boolean;
-  login: (email: string, password: string) => Promise<any>;
-  register: (payload: any) => Promise<any>;
-  logout: () => Promise<void>;
-  checkAuth: () => Promise<void>;
-  refreshUser: () => Promise<void>;
-  updateProfile: (data: any) => Promise<any>;
-}
+import { User, AuthContextType } from '../types';
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
@@ -109,8 +84,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return response.data;
   };
 
+  const updateCredits = (credits: { free_credits: number, basic_credits: number, pro_credits: number }) => {
+    setUser(prev => prev ? ({
+      ...prev,
+      free_credits: credits.free_credits,
+      basic_credits: credits.basic_credits,
+      pro_credits: credits.pro_credits,
+    }) : null);
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth, refreshUser: checkAuth, updateProfile }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth, refreshUser: checkAuth, updateProfile, updateCredits }}>
       {children}
     </AuthContext.Provider>
   );

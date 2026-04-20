@@ -19,7 +19,7 @@ from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
     process_transcript as service_process_transcript
 )
-from app.services.user_service import consume_transcription_credit
+from app.services.user_service import get_available_credits
 from app.services.exceptions import NotFoundError, ServiceUnavailableError
 from app.middleware.auth import require_auth
 
@@ -105,11 +105,43 @@ def transcribe_file(
         # Sanitize source_name
         safe_source_name = _sanitize_source_name(source_name)
 
-        # Check tokens and consume
+        # Pre-flight Credit Check
+        import math
+        from fastapi.responses import JSONResponse
+        
+        # Calculate file size quickly
+        file.file.seek(0, 2)
+        file_size_bytes = file.file.tell()
+        file.file.seek(0)
+        
+        ext = file.filename.split('.')[-1].lower() if file.filename else ""
+        if ext == "wav":
+            estimated_wav_bytes = file_size_bytes * 1.0
+        elif ext in ["mp4", "mov", "avi"]:
+            estimated_wav_bytes = file_size_bytes * 1.3
+        elif ext in ["mp3", "m4a", "aac"]:
+            estimated_wav_bytes = file_size_bytes * 1.8
+        else:
+            estimated_wav_bytes = file_size_bytes * 1.5
+            
+        chunks = math.ceil(estimated_wav_bytes / (23 * 1024 * 1024))
+        if chunks < 1:
+            chunks = 1
+            
         try:
-            consume_transcription_credit(user_id)
-        except ValueError as point_err:
-            raise HTTPException(status_code=402, detail=str(point_err))
+            balance = get_available_credits(user_id)
+            if balance < chunks:
+                return JSONResponse(status_code=402, content={
+                    "error": "insufficient_credits",
+                    "message": f"This file requires approximately {chunks} credits but you only have {balance}. Please top up and try again.",
+                    "credits_required": chunks,
+                    "credits_available": balance
+                })
+        except Exception as e:
+            if isinstance(e, JSONResponse):
+                return e
+            # Log error but proceed to let worker do safe final check
+            logger.error(f"Failed to check balance in pre-flight: {e}")
 
         # Process file through service (streaming to disk instead of full memory read)
         result = service_transcribe_file(
@@ -176,11 +208,53 @@ def transcribe_url(
         # Sanitize source_name
         safe_source_name = _sanitize_source_name(api_request.source_name)
         
-        # Credit Check & Deduction
+        # Pre-flight Credit Check
+        import math
+        import subprocess
+        from fastapi.responses import JSONResponse
+
         try:
-            consume_transcription_credit(user_id)
-        except ValueError as point_err:
-            raise HTTPException(status_code=402, detail=str(point_err))
+            balance = get_available_credits(user_id)
+            duration_seconds = 0
+            
+            try:
+                res = subprocess.run(
+                    ["yt-dlp", "--print", "duration", api_request.video_url],
+                    capture_output=True, text=True, timeout=3.0
+                )
+                if res.returncode == 0 and res.stdout.strip().isdigit():
+                    duration_seconds = int(res.stdout.strip())
+            except Exception:
+                pass # Skip if timeout or error
+                
+            if duration_seconds > 0:
+                estimated_wav_bytes = duration_seconds * 32000 * 1.1
+                chunks = math.ceil(estimated_wav_bytes / (23 * 1024 * 1024))
+                if chunks < 1:
+                    chunks = 1
+                    
+                if balance < chunks:
+                    return JSONResponse(status_code=402, content={
+                        "error": "insufficient_credits",
+                        "message": f"This video is approximately {duration_seconds}s and requires {chunks} credits but you only have {balance}. Please top up and try again.",
+                        "credits_required": chunks,
+                        "credits_available": balance,
+                        "estimated_duration_seconds": duration_seconds
+                    })
+            else:
+                # Fallback if duration couldn't be fetched
+                if balance < 1.0:
+                    return JSONResponse(status_code=402, content={
+                         "error": "insufficient_credits",
+                         "message": "Insufficient credits to process video.",
+                         "credits_required": 1,
+                         "credits_available": balance
+                    })
+
+        except Exception as e:
+            if isinstance(e, JSONResponse):
+                return e
+            logger.error(f"Failed to check balance in pre-flight: {e}")
 
         # Process URL through service
         result = service_transcribe_url(

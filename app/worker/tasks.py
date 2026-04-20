@@ -1,8 +1,8 @@
 """Celery tasks for transcription processing.
 
 This module contains the Celery tasks that workers execute for
-file and URL transcription. Each worker uses its own GROQ_API_KEY
-from the environment.
+file and URL transcription. Workers utilize the GroqKeyPool service
+for distributed rate-limit management.
 
 Task Flow:
 1. Worker picks up task from Redis queue
@@ -20,6 +20,7 @@ Stale Task Handling:
 import logging
 import os
 import time
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
@@ -63,6 +64,7 @@ def update_task_status(
     ollama_tokens: Optional[int] = None,
     worker: Optional[str] = None,
     source_name: Optional[str] = None,
+    updated_balance: Optional[dict] = None,
 ) -> None:
     """Update task status in Redis.
 
@@ -102,6 +104,9 @@ def update_task_status(
 
         if source_name is not None:
             update_data["source_name"] = source_name
+            
+        if updated_balance is not None:
+            update_data["updated_balance"] = json.dumps(updated_balance)
 
         if status == "completed":
             update_data["completed_at"] = str(time.time())
@@ -183,18 +188,13 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
         # Get worker name from request hostname (available via self)
         worker_name = self.request.hostname if hasattr(self, 'request') else os.getenv("WORKER_NAME", "unknown")
 
-        # Use API key from environment (each worker has its own)
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
-            raise GroqWhisperError("GROQ_API_KEY is not set")
-
         try:
             update_task_status(task_id, "processing", step="uploading", worker=worker_name)
             logger.info(f"Processing file transcription for task {task_id} on {worker_name}")
 
-            # Initialize services
+            # Initialize services (GroqWhisperService uses GroqKeyPool internally)
             audio_extractor = AudioExtractor(settings.UPLOAD_DIR)
-            whisper_service = GroqWhisperService(api_key=api_key)
+            whisper_service = GroqWhisperService()
 
             # Generate output path for WAV
             audio_path = str(settings.UPLOAD_DIR / f"{task_id}.wav")
@@ -203,21 +203,64 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             update_task_status(task_id, "processing", step="extracting")
             extracted_path = audio_extractor.extract_audio_from_file(file_path, audio_path)
 
-            # Transcribe via Groq cloud
-            update_task_status(task_id, "processing", step="transcribing")
-            transcript = whisper_service.transcribe_audio(extracted_path)
-            # Track tokens (Groq doesn't return token count in same way, use char count as proxy)
-            task_groq_tokens = len(transcript) // 4  # rough token estimate
+            from app.services.audio_chunker import process_audio_to_chunks
+            from app.services.transcript_stitcher import stitch_transcripts
+            from app.services.user_service import get_available_credits, consume_transcription_credit
+
+            # Pre-Process & Chunk
+            update_task_status(task_id, "processing", step="chunking")
+            chunks = process_audio_to_chunks(extracted_path, task_id, settings.UPLOAD_DIR)
+            total_chunks = len(chunks)
+
+            if get_available_credits(user_id) < total_chunks:
+                # Cleanup chunks
+                for c in chunks:
+                    try:
+                        if os.path.exists(c["file"]):
+                            os.remove(c["file"])
+                    except OSError:
+                        pass
+                raise ValueError(f"Insufficient credits. This operation requires {total_chunks} credits.")
+
+            transcripts = []
+            
+            # Loop and process
+            for index, chunk in enumerate(chunks, 1):
+                update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
+                logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
+                chunk_transcript = whisper_service.transcribe_audio(chunk["file"])
+                transcripts.append(chunk_transcript)
+                task_groq_tokens += len(chunk_transcript) // 4
+
+            # Stitch chunks
+            update_task_status(task_id, "processing", step="stitching")
+            transcript = stitch_transcripts(transcripts)
+
+            # Deduct Credits Atomic
+            updated_profile = consume_transcription_credit(user_id, amount=total_chunks)
+            updated_balance = {
+                "free_credits": float(updated_profile.get("free_credits", 0)),
+                "basic_credits": float(updated_profile.get("basic_credits", 0)),
+                "pro_credits": float(updated_profile.get("pro_credits", 0)),
+                "total_credits": float(updated_profile.get("free_credits", 0)) + 
+                                 float(updated_profile.get("basic_credits", 0)) + 
+                                 float(updated_profile.get("pro_credits", 0))
+            }
 
             # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
             if not source_name:
                 source_name = Path(file_path).stem
 
-            # Clean up audio file
+            # Clean up audio chunks and original download file
             try:
-                os.remove(extracted_path)
-                os.remove(file_path)
+                for c in chunks:
+                    if os.path.exists(c["file"]):
+                        os.remove(c["file"])
+                if extracted_path and os.path.exists(extracted_path):
+                    os.remove(extracted_path)
+                if file_path and os.path.exists(file_path):
+                    os.remove(file_path)
             except OSError:
                 pass
 
@@ -231,7 +274,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     "source_type": "file",
                     "source_name": source_name,
                     "transcript": transcript,
-                    "summary": "",  # Summary generated on-demand
                     "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
                     "content_type": "audio"
@@ -247,6 +289,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 duration_seconds=int(duration),
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
+                updated_balance=updated_balance,
             )
 
             logger.info(
@@ -260,6 +303,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 "transcript": transcript,
                 "duration_seconds": int(duration),
                 "groq_tokens": task_groq_tokens,
+                "updated_balance": updated_balance,
             }
 
         except (AudioExtractorError, GroqWhisperError) as e:
@@ -285,7 +329,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
 class ProcessURLTranscriptionTask(TranscriptionTask):
     """Celery task for processing URL transcription."""
 
-    def run(self, task_id: str, video_url: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
+    def run(self, task_id: str, video_url: str, canonical_id: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
         """Execute URL transcription.
 
         With bind=True, 'self' is automatically passed as the first argument by Celery.
@@ -297,18 +341,13 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
         # Get worker name from request hostname (available via self)
         worker_name = self.request.hostname if hasattr(self, 'request') else os.getenv("WORKER_NAME", "unknown")
 
-        # Use API key from environment (each worker has its own)
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
-            raise GroqWhisperError("GROQ_API_KEY is not set")
-
         try:
             update_task_status(task_id, "processing", step="uploading", worker=worker_name)
             logger.info(f"Processing URL transcription for task {task_id} on {worker_name}: {video_url}")
 
-            # Initialize services
+            # Initialize services (GroqWhisperService uses GroqKeyPool internally)
             downloader = Downloader(settings.UPLOAD_DIR)
-            whisper_service = GroqWhisperService(api_key=api_key)
+            whisper_service = GroqWhisperService()
 
             # Download audio and get video title
             update_task_status(task_id, "processing", step="downloading", worker=worker_name)
@@ -318,17 +357,58 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             if not source_name:
                 source_name = video_title
 
-            # Transcribe via Groq cloud
-            update_task_status(task_id, "processing", step="transcribing")
-            transcript = whisper_service.transcribe_audio(audio_path)
-            # Track tokens (Groq doesn't return token count in same way, use char count as proxy)
-            task_groq_tokens = len(transcript) // 4  # rough token estimate
+            from app.services.audio_chunker import process_audio_to_chunks
+            from app.services.transcript_stitcher import stitch_transcripts
+            from app.services.user_service import get_available_credits, consume_transcription_credit
+
+            # Pre-Process & Chunk
+            update_task_status(task_id, "processing", step="chunking")
+            chunks = process_audio_to_chunks(audio_path, task_id, settings.UPLOAD_DIR)
+            total_chunks = len(chunks)
+
+            if get_available_credits(user_id) < total_chunks:
+                # Cleanup chunks
+                for c in chunks:
+                    try:
+                        if os.path.exists(c["file"]):
+                            os.remove(c["file"])
+                    except OSError:
+                        pass
+                raise ValueError(f"Insufficient credits. This operation requires {total_chunks} credits.")
+
+            transcripts = []
+            
+            # Loop and process
+            for index, chunk in enumerate(chunks, 1):
+                update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
+                logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
+                chunk_transcript = whisper_service.transcribe_audio(chunk["file"])
+                transcripts.append(chunk_transcript)
+                task_groq_tokens += len(chunk_transcript) // 4
+
+            # Stitch chunks
+            update_task_status(task_id, "processing", step="stitching")
+            transcript = stitch_transcripts(transcripts)
+
+            # Deduct Credits Atomic
+            updated_profile = consume_transcription_credit(user_id, amount=total_chunks)
+            updated_balance = {
+                "free_credits": float(updated_profile.get("free_credits", 0)),
+                "basic_credits": float(updated_profile.get("basic_credits", 0)),
+                "pro_credits": float(updated_profile.get("pro_credits", 0)),
+                "total_credits": float(updated_profile.get("free_credits", 0)) + 
+                                 float(updated_profile.get("basic_credits", 0)) + 
+                                 float(updated_profile.get("pro_credits", 0))
+            }
 
             # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
 
-            # Clean up audio file
+            # Clean up audio chunks and original download file
             try:
+                for c in chunks:
+                    if os.path.exists(c["file"]):
+                        os.remove(c["file"])
                 if audio_path and os.path.exists(audio_path):
                     os.remove(audio_path)
             except OSError:
@@ -346,15 +426,13 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     "source_name": source_name,
                     "source_url": video_url,
                     "transcript": transcript,
-                    "summary": "",  # Summary generated on-demand
                     "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
                     "content_type": "video"
                 })
-                # Also save to URL cache for future reuse
-                save_url_cache(source_url=video_url, data={
+                # Also save to URL cache for future reuse caching against the canonical ID
+                save_url_cache(source_url=canonical_id, data={
                     "transcript": transcript,
-                    "summary": "",  # Summary generated on-demand
                     "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
                     "source_name": source_name,
@@ -371,6 +449,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 duration_seconds=int(duration),
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
+                updated_balance=updated_balance,
             )
 
             logger.info(
@@ -384,6 +463,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 "transcript": transcript,
                 "duration_seconds": int(duration),
                 "groq_tokens": task_groq_tokens,
+                "updated_balance": updated_balance,
             }
 
         except (DownloaderError, GroqWhisperError) as e:

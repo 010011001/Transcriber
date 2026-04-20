@@ -22,8 +22,30 @@ from app.services.exceptions import (
     StorageError,
     ConfigurationError
 )
+import subprocess
+import hashlib
 
 logger = logging.getLogger(__name__)
+
+def extract_video_id(url: str) -> str:
+    """Use yt-dlp to extract precisely the core video ID before interacting with the cache."""
+    try:
+        result = subprocess.run(
+            ["yt-dlp", "--print", "id", "--quiet", "--no-warnings", url],
+            capture_output=True, text=True, check=True
+        )
+        extracted_id = result.stdout.strip()
+        if extracted_id:
+            logger.info(f"Extracted clean video ID: {extracted_id} for {url}")
+            return extracted_id
+    except Exception as e:
+        logger.warning(f"Failed to extract video ID with yt-dlp for {url}: {e}")
+
+    # Fallback to SHA256 hash of the normalized URL
+    normalized_url = url.strip().lower()
+    url_hash = hashlib.sha256(normalized_url.encode()).hexdigest()
+    logger.info(f"SHA256 fallback used for {url}: {url_hash}")
+    return url_hash
 
 
 def get_ollama_processor() -> OllamaProcessor:
@@ -91,7 +113,7 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
             "source_name": source_name or cached_data.get("source_name", ""),
             "source_url": video_url,
             "transcript": cached_data.get("transcript", ""),
-            "summary": cached_data.get("summary", ""),
+            "from_cache": True,
             "duration_seconds": cached_data.get("duration_seconds", 0),
             "groq_tokens": cached_data.get("groq_tokens", 0),
             "content_type": cached_data.get("content_type", "video")
@@ -212,22 +234,26 @@ def transcribe_url(
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, source_name, user_id)
 
+    # Extract Video ID to standardize cache hitting
+    canonical_id = extract_video_id(video_url)
+
     # Check URL cache first
     from app.services.supabase_storage_service import check_url_cache, save_transcription, increment_url_cache_hit
     from app.services.redis_service import update_task
     from datetime import datetime
 
-    cached_data = check_url_cache(video_url)
+    cached_data = check_url_cache(canonical_id)
     if cached_data:
-        logger.info(f"CACHE HIT in API for {video_url}. Bypassing Celery and simulating delay.")
-        threading.Thread(target=simulate_processing_delay_sync, args=(task_id, video_url, cached_data, user_id, source_name), daemon=True).start()
+        logger.info(f"CACHE HIT in API for {canonical_id} (from {video_url}). Bypassing Celery and simulating delay.")
+        threading.Thread(target=simulate_processing_delay_sync, args=(task_id, canonical_id, cached_data, user_id, source_name), daemon=True).start()
     else:
         # Submit to Celery queue if no cache
-        logger.info(f"SUBMIT URL TASK: task_id={task_id}, video_url={video_url}, source_name={source_name}")
+        logger.info(f"SUBMIT URL TASK: task_id={task_id}, canonical_id={canonical_id}, video_url={video_url}, source_name={source_name}")
         from app.worker.tasks import process_url_task
         process_url_task.delay(
             task_id,
             video_url,
+            canonical_id,
             source_name,
             client_ip,
             user_id

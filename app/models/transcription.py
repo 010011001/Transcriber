@@ -1,7 +1,8 @@
-"""Pydantic models for request/response schemas."""
+"""Transcription-related Pydantic models."""
 from enum import Enum
 from typing import Optional, List
 from pydantic import BaseModel, Field
+from app.models.user import CreditBalance
 
 
 class TaskStatus(str, Enum):
@@ -155,6 +156,7 @@ class OutputFolder(BaseModel):
 
 
 class TaskStatusResponse(BaseModel):
+
     """Response model for task status check."""
     task_id: str = Field(..., description="Unique identifier for the transcription task")
     status: TaskStatus = Field(..., description="Current status of the task")
@@ -173,8 +175,4 @@ class TaskStatusResponse(BaseModel):
     groq_tokens: Optional[int] = Field(None, description="Tokens representing the Groq transcript length")
     ollama_tokens: Optional[int] = Field(None, description="Tokens used by Ollama")
     queue_position: Optional[int] = Field(None, description="Queue position for pending tasks (1 = next to run)")
-
-
-class ErrorResponse(BaseModel):
-    """Response model for errors."""
-    detail: str = Field(..., description="Error message")
+    updated_balance: Optional[CreditBalance] = Field(None, description="Updated credit balance after completion")

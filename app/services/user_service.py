@@ -25,8 +25,40 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
     raise NotFoundError(f"Profile not found for user_id={user_id}")
 
 
-def consume_transcription_credit(user_id: str) -> Dict[str, Any]:
-    """Consumes 1 credit using automatic cascade: free_credits -> basic_credits -> pro_credits.
+def get_available_credits(user_id: str) -> float:
+    """Returns the total number of credits a user currently has available."""
+    from datetime import datetime, timezone, timedelta
+    profile = get_user_profile(user_id)
+    
+    tier = profile.get("tier", "free")
+    free_credits = float(profile.get("free_credits", 0.0))
+    basic_credits = float(profile.get("basic_credits", 0.0))
+    pro_credits = float(profile.get("pro_credits", 0.0))
+    last_reset_str = profile.get("last_reset_date")
+
+    now_gst = datetime.now(timezone(timedelta(hours=4)))
+
+    # Simulate free credit reset if necessary just for the count
+    if tier == "free":
+        needs_reset = False
+        if not last_reset_str:
+            needs_reset = True
+        else:
+            try:
+                last_reset_date = datetime.fromisoformat(last_reset_str)
+                if last_reset_date.date() < now_gst.date():
+                    needs_reset = True
+            except ValueError:
+                pass
+
+        if needs_reset:
+            free_credits = float(profile.get("max_free_credits", 5.0))
+
+    return free_credits + basic_credits + pro_credits
+
+
+def consume_transcription_credit(user_id: str, amount: int = 1) -> Dict[str, Any]:
+    """Consumes [amount] credits using automatic cascade: free_credits -> basic_credits -> pro_credits.
     Resets free_credits daily at 12 AM GST for free-tier users.
     Raises ValueError if all pools are empty.
     Returns the updated profile dict.
@@ -100,17 +132,26 @@ def consume_transcription_credit(user_id: str) -> Dict[str, Any]:
             update_data["last_reset_date"] = now_gst.isoformat()
 
         # Cascade: try free first, then basic, then pro
-        if free_credits >= 1.0:
-            free_credits -= 1.0
-            update_data["free_credits"] = free_credits
-        elif basic_credits >= 1.0:
-            basic_credits -= 1.0
-            update_data["basic_credits"] = basic_credits
-        elif pro_credits >= 1.0:
-            pro_credits -= 1.0
-            update_data["pro_credits"] = pro_credits
-        else:
-            raise ValueError("Insufficient credits for transcription. Please purchase more credits or wait for tomorrow's free reset.")
+        remaining_to_deduct = float(amount)
+        
+        while remaining_to_deduct > 0:
+            if free_credits >= 1.0:
+                deduct = min(free_credits, remaining_to_deduct)
+                free_credits -= deduct
+                remaining_to_deduct -= deduct
+                update_data["free_credits"] = free_credits
+            elif basic_credits >= 1.0:
+                deduct = min(basic_credits, remaining_to_deduct)
+                basic_credits -= deduct
+                remaining_to_deduct -= deduct
+                update_data["basic_credits"] = basic_credits
+            elif pro_credits >= 1.0:
+                deduct = min(pro_credits, remaining_to_deduct)
+                pro_credits -= deduct
+                remaining_to_deduct -= deduct
+                update_data["pro_credits"] = pro_credits
+            else:
+                raise ValueError(f"Insufficient credits for transcription. Needed {amount}, but ran out. Please purchase more credits or wait for tomorrow's free reset.")
 
         return update_user_profile(user_id, update_data)
     finally:

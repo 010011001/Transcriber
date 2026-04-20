@@ -1,54 +1,25 @@
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { api } from '../lib/api';
-import { Loader2, AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu } from 'lucide-react';
-import SaaSCard from '../components/SaaSCard';
+import { useAuth } from '../contexts/AuthContext';
+import { AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu } from 'lucide-react';
+import { SaaSCard } from '../components';
+import { useTaskPolling } from '../hooks';
 
 export default function Processing() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [task, setTask] = useState<any>(null);
-  const [error, setError] = useState('');
-  
-  useEffect(() => {
-    let isMounted = true;
-    
-    const pollStatus = async () => {
-      try {
-        const response = await api.get(`/status/${id}`);
-        if (!isMounted) return;
-        
-        setTask(response.data);
-        
-        if (response.data.status === 'completed') {
-          // Add a tiny delay to show the 100% Complete state before redirect
-          setTimeout(() => navigate(`/transcript/${id}`), 1000);
-        } else if (response.data.status === 'failed') {
-          setError(response.data.error || 'Transcription failed.');
-        }
-      } catch (err: any) {
-        if (isMounted) {
-            // Ignore 404s on first poll, sometimes redis is a bit slow
-            if (err.response?.status !== 404) {
-               setError(err.response?.data?.detail || 'Failed to fetch status.');
-            }
-        }
-      }
-    };
+  const { updateCredits } = useAuth();
+  const { task, error } = useTaskPolling(id);
 
-    if (id) {
-       pollStatus();
-       const interval = setInterval(() => {
-         if (task?.status !== 'completed' && task?.status !== 'failed' && !error) {
-           pollStatus();
-         }
-       }, 2000); 
-       return () => {
-           isMounted = false;
-           clearInterval(interval);
-       };
+  // Page-specific side effects on completion
+  useEffect(() => {
+    if (task?.status === 'completed') {
+      if (task.updated_balance) {
+        updateCredits(task.updated_balance);
+      }
+      setTimeout(() => navigate(`/transcript/${id}`), 1000);
     }
-  }, [id, task?.status, error, navigate]);
+  }, [task?.status]);
 
   // Derive Progress Mapping
   let progress = 5;

@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UploadCloud, Sparkles, Mic, FileText, Layers, Link as LinkIcon } from 'lucide-react';
-import SaaSCard from '../components/SaaSCard';
+import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 
 export default function Home() {

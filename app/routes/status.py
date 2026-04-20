@@ -57,6 +57,16 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
     if status == TaskStatus.PENDING:
         queue_position = get_queue_position(task_id)
 
+    # Parse updated balance if present
+    import json
+    updated_balance_raw = task.get("updated_balance")
+    updated_balance = None
+    if updated_balance_raw:
+        try:
+            updated_balance = json.loads(updated_balance_raw)
+        except Exception as e:
+            logger.error(f"Failed to parse updated_balance for task {task_id}: {e}")
+
     return TaskStatusResponse(
         task_id=task_id,
         status=status,
@@ -75,4 +85,5 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
         groq_tokens=task.get("groq_tokens"),
         ollama_tokens=task.get("ollama_tokens"),
         queue_position=queue_position,
+        updated_balance=updated_balance,
     )

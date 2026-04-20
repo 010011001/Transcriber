@@ -62,7 +62,12 @@
       "Bash(find /mnt/external/Projects/Transcriber -name \"*.py\" -exec grep -l \"Exception\\\\|exception\" {} \\\\;)",
       "Bash(find /mnt/external/Projects/Transcriber -name \"*.py\" -exec grep -l \"@app\\\\.exception_handler\" {} \\\\;)",
       "Bash(find /mnt/external/Projects/Transcriber -name \"*.py\" -exec grep -l \"add_exception_handler\" {} \\\\;)",
-      "Bash(find /mnt/external/Projects/Transcriber -name \"*.py\" -exec grep -l \"404.*content\\\\|content.*404\" {} \\\\;)"
+      "Bash(find /mnt/external/Projects/Transcriber -name \"*.py\" -exec grep -l \"404.*content\\\\|content.*404\" {} \\\\;)",
+      "Bash(git add *)",
+      "Bash(docker-compose ps *)",
+      "Bash(docker-compose restart *)",
+      "Bash(docker-compose logs *)",
+      "Bash(docker-compose exec *)"
     ]
   }
 }

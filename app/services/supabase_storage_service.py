@@ -30,9 +30,9 @@ def save_transcription(user_id: str, task_id: str, data: Dict[str, Any]) -> Opti
             "source_type": data.get("source_type", "unknown"),
             "source_url": data.get("source_url", ""),
             "transcript": data.get("transcript", ""),
-            "summary": data.get("summary", ""),
             "content_type": data.get("content_type", "audio"),
             "status": "completed",
+            "from_cache": data.get("from_cache", False),
             "duration_seconds": data.get("duration_seconds", 0),
             "groq_tokens": data.get("groq_tokens", 0),
             "source_name": data.get("source_name", ""),
@@ -75,7 +75,6 @@ def check_url_cache(source_url: str) -> Optional[Dict[str, Any]]:
             logger.info(f"Cache hit for URL: {source_url}")
             return {
                 "transcript": cached_data.get("transcript", ""),
-                "summary": cached_data.get("summary", ""),
                 "groq_tokens": cached_data.get("groq_tokens", 0),
                 "duration_seconds": cached_data.get("duration_seconds", 0),
                 "source_name": cached_data.get("source_name", ""),
@@ -94,12 +93,22 @@ def save_url_cache(source_url: str, data: Dict[str, Any]) -> bool:
     """Save URL and transcription data to cache.
     
     Args:
-        source_url: The URL to cache
+        source_url: The video ID to cache (must be <= 20 chars, no http/slashes)
         data: Dictionary containing transcription data
         
     Returns:
         True if successful, False otherwise
     """
+    # Pre-validate against DB constraint chk_url_cache_video_id_only
+    if len(source_url) > 100 or 'http' in source_url or '/' in source_url:
+        logger.error(
+            f"URL cache constraint violation BLOCKED — "
+            f"source_url='{source_url}' (len={len(source_url)}) "
+            f"contains_http={'http' in source_url} contains_slash={'/' in source_url}. "
+            f"Expected a bare video ID (<= 100 chars, no http, no slashes)."
+        )
+        return False
+
     try:
         client = get_supabase_client()
         
@@ -107,9 +116,7 @@ def save_url_cache(source_url: str, data: Dict[str, Any]) -> bool:
         cache_data = {
             "source_url": source_url,
             "transcript": data.get("transcript", ""),
-            "summary": data.get("summary", ""),
             "groq_tokens": data.get("groq_tokens", 0),
-            "duration_seconds": data.get("duration_seconds", 0),
             "source_name": data.get("source_name", ""),
             "content_type": data.get("content_type", "video"),
             "hit_count": 0
@@ -119,14 +126,14 @@ def save_url_cache(source_url: str, data: Dict[str, Any]) -> bool:
         response = client.from_("url_cache").insert(cache_data).execute()
         
         if response.data:
-            logger.info(f"Saved URL cache entry for: {source_url}")
+            logger.info(f"Saved URL cache entry for video_id: {source_url}")
             return True
         else:
-            logger.error("Failed to save URL cache: No data returned")
+            logger.error(f"Failed to save URL cache for video_id '{source_url}': No data returned")
             return False
             
     except Exception as e:
-        logger.error(f"Error saving URL cache: {e}")
+        logger.error(f"Error saving URL cache for video_id '{source_url}': {e}")
         return False
 
 
@@ -142,11 +149,11 @@ def increment_url_cache_hit(source_url: str) -> bool:
     try:
         client = get_supabase_client()
         
-        # Update hit_count and last_used_at
-        response = client.from_("url_cache").update({
-            "hit_count": "hit_count + 1",
-            "last_used_at": datetime.now().isoformat()
-        }).eq("source_url", source_url).execute()
+        # Update hit_count and last_used_at via RPC
+        client.rpc(
+            "increment_cache_hit", 
+            {"cache_url": source_url}
+        ).execute()
         
         logger.info(f"Incremented cache hit for URL: {source_url}")
         return True

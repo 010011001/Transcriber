@@ -1,15 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { FileText, ArrowLeft, Loader2, Sparkles, CheckSquare, Wand2, Download, Copy, Code, FileDown, Lock, Zap } from 'lucide-react';
 import { api } from '../lib/api';
-import SaaSCard from '../components/SaaSCard';
 import { useAuth } from '../contexts/AuthContext';
+import { useTaskPolling } from '../hooks';
 
 export default function TranscriptView() {
   const { id } = useParams<{ id: string }>();
-  const [task, setTask] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { task, loading, error } = useTaskPolling(id, { pollInterval: 0 });
   
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -54,25 +52,11 @@ export default function TranscriptView() {
 
   const videoId = task?.source_name ? getYoutubeVideoId(task.source_name) : null;
 
-  useEffect(() => {
-    const fetchTranscript = async () => {
-      try {
-        const response = await api.get(`/status/${id}`);
-        setTask(response.data);
-      } catch (err: any) {
-        setError(err.response?.data?.detail || 'Failed to load transcript');
-      } finally {
-        setLoading(false);
-      }
-    };
-    if (id) fetchTranscript();
-  }, [id]);
-
   const handleAction = async (action: string, question?: string) => {
     if (!task?.transcript) return;
     setProcessingAction(action);
     try {
-      const payload: any = {
+      const payload: { transcript: string; action: string; question?: string } = {
         transcript: task.transcript,
         action: action
       };
@@ -89,8 +73,9 @@ export default function TranscriptView() {
       if (action === 'qna') {
         setCustomQuestion('');
       }
-    } catch (err: any) {
-      alert("Failed to process with Ollama: " + (err.response?.data?.detail || "Unknown error"));
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { detail?: string } } };
+      alert("Failed to process with Ollama: " + (axiosErr.response?.data?.detail || "Unknown error"));
     } finally {
       setProcessingAction(null);
     }
@@ -208,12 +193,12 @@ export default function TranscriptView() {
             {task.transcript && (
               <div className="flex items-center gap-4">
                 <button 
-                  onClick={() => copyToClipboard(task.transcript)}
+                  onClick={() => copyToClipboard(task.transcript!)}
                   className="flex items-center gap-2 text-sm font-semibold text-on-surface-variant hover:text-primary transition-colors">
                   <Copy size={16} /> <span>Copy</span>
                 </button>
                 <button 
-                  onClick={() => downloadFile(task.transcript, 'txt', 'text/plain')}
+                  onClick={() => downloadFile(task.transcript!, 'txt', 'text/plain')}
                   className="flex items-center gap-2 text-sm font-semibold text-on-surface-variant hover:text-primary transition-colors">
                   <Download size={16} /> <span>TXT</span>
                 </button>

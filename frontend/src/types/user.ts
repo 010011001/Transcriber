@@ -1,0 +1,40 @@
+/** User, auth, and profile-related types. */
+
+export interface User {
+  id: string;
+  email: string;
+  full_name?: string;
+  initials?: string;
+  avatar_url?: string;
+  birthdate?: string;
+  gender?: string;
+  phone?: string;
+  subscription_tier?: string;
+  free_credits?: number;
+  basic_credits?: number;
+  pro_credits?: number;
+}
+
+export interface AuthContextType {
+  user: User | null;
+  loading: boolean;
+  login: (email: string, password: string) => Promise<any>;
+  register: (payload: any) => Promise<any>;
+  logout: () => Promise<void>;
+  checkAuth: () => Promise<void>;
+  refreshUser: () => Promise<void>;
+  updateProfile: (data: any) => Promise<any>;
+  updateCredits: (credits: { free_credits: number, basic_credits: number, pro_credits: number }) => void;
+}
+
+export interface AdminUser {
+  email: string;
+}
+
+export interface AdminContextType {
+  adminUser: AdminUser | null;
+  adminLoading: boolean;
+  adminLogin: (username: string, password: string) => Promise<any>;
+  adminLogout: () => void;
+  isAdminAuthenticated: boolean;
+}

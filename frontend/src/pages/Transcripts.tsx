@@ -1,70 +1,20 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Layers, FileText, Trash2, Search, Loader2, Activity } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
-import SaaSCard from '../components/SaaSCard';
-
-interface Task {
-  id: string;
-  status: string;
-}
+import { SaaSCard } from '../components';
+import { RecentTask } from '../types';
+import { useTranscripts } from '../hooks';
 
 export default function Transcripts() {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [recentTasks, setRecentTasks] = useState<any[]>([]);
+  const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask } = useTranscripts();
   const [searchQuery, setSearchQuery] = useState('');
-  
-  // Pagination
-  const [skip, setSkip] = useState(0);
-  const limit = 25;
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-
-  const fetchStatus = async (isLoadMore = false, currentSkip = 0) => {
-    try {
-      if (isLoadMore) setLoadingMore(true);
-      
-      const requests = [api.get(`/api/recent?limit=${limit}&skip=${currentSkip}`)];
-      if (!isLoadMore) requests.push(api.get('/dashboard-stats'));
-      
-      const [recentRes, statsRes] = await Promise.all(requests);
-      
-      if (recentRes.data.tasks) {
-        if (isLoadMore) {
-          setRecentTasks(prev => [...prev, ...recentRes.data.tasks]);
-        } else {
-          setRecentTasks(recentRes.data.tasks);
-        }
-        setHasMore(recentRes.data.tasks.length === limit);
-      }
-      
-      if (statsRes?.data?.active_tasks) {
-        setTasks(statsRes.data.active_tasks);
-      }
-    } catch (e) {
-      console.error("Transcripts poll failed", e);
-    } finally {
-      if (isLoadMore) setLoadingMore(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchStatus(false, 0);
-    const interval = setInterval(() => fetchStatus(false, 0), 5000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleLoadMore = () => {
-    const nextSkip = skip + limit;
-    setSkip(nextSkip);
-    fetchStatus(true, nextSkip);
-  };
 
   const handleDelete = async (id: string) => {
     if (!window.confirm("Are you sure you want to delete this transcript? This cannot be undone.")) return;
     try {
       await api.delete(`/api/transcripts/${id}`);
-      setRecentTasks(prev => prev.filter(t => (t.task_id || t.id) !== id));
+      removeTask(id);
     } catch (err) {
       alert("Failed to delete transcript");
     }
@@ -119,11 +69,11 @@ export default function Transcripts() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="col-span-2 flex flex-col gap-8">
           
-          {tasks.length > 0 && (
+          {activeTasks.length > 0 && (
             <SaaSCard>
               <h3 className="text-lg font-bold font-display text-on-surface mb-4">Actively Transcribing</h3>
               <div className="flex flex-col gap-3">
-                {tasks.map(task => (
+                {activeTasks.map(task => (
                   <div key={task.id} className="p-4 border border-outline rounded-lg flex items-center justify-between">
                     <div className="font-mono text-sm text-on-surface">{task.id?.substring(0,8) || 'Task'}...</div>
                     <div className="flex items-center gap-2">
@@ -162,7 +112,7 @@ export default function Transcripts() {
               </div>
             ) : (
               <div className="flex flex-col gap-3 max-h-[600px] overflow-y-auto pr-2">
-                {filteredTasks.map((task: any) => {
+                {filteredTasks.map((task: RecentTask) => {
                   const taskId = task.task_id || task.id;
                   return (
                     <div key={taskId} className="group p-4 border border-outline rounded-lg flex items-center justify-between hover:border-primary/30 transition-colors shrink-0">
@@ -171,7 +121,7 @@ export default function Transcripts() {
                           <div className="text-xs text-on-surface-variant mt-1 flex items-center gap-2">
                              <span>Time: {task.duration || '--'}</span>
                              <span>•</span>
-                             <span>{timeAgo(task.time)}</span>
+                             <span>{timeAgo(task.time || '--')}</span>
                              {task.status === 'failed' && (
                                <>
                                  <span>•</span>
@@ -187,7 +137,7 @@ export default function Transcripts() {
                             </Link>
                           )}
                           <button 
-                            onClick={() => handleDelete(taskId)}
+                            onClick={() => handleDelete(taskId!)}
                             className="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 rounded-md transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
                             title="Delete Transcript">
                              <Trash2 size={16} />
@@ -199,7 +149,7 @@ export default function Transcripts() {
                 
                 {hasMore && !searchQuery && (
                   <button 
-                    onClick={handleLoadMore}
+                    onClick={loadMore}
                     disabled={loadingMore}
                     className="w-full py-3 mt-2 border border-outline border-dashed rounded-lg text-sm font-semibold text-on-surface-variant hover:text-primary hover:border-primary/50 transition-colors flex items-center justify-center gap-2"
                   >
