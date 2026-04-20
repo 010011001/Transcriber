@@ -19,11 +19,15 @@ class Settings:
     CELERY_BROKER_URL: str = os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0")
     CELERY_RESULT_BACKEND: str = os.getenv("CELERY_RESULT_BACKEND", "redis://127.0.0.1:6379/0")
 
-    # Ollama host configuration
-    OLLAMA_HOST: str = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
+    # OLLAMA_HOST: str = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
+    # Migrated to Ollama cloud key pool (ollama_key_pool.py)
 
-    # Ollama model for document synthesis
-    OLLAMA_SYNTHESIS_MODEL: str = os.getenv("OLLAMA_SYNTHESIS_MODEL", "qwen3.5:cloud")
+    # Ollama model (used for all processing: summarise, synthesis cards, chat, etc.)
+    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
+
+    # Ollama cloud key pool rate limits
+    OLLAMA_RPM_LIMIT: int = int(os.getenv("OLLAMA_RPM_LIMIT", "10"))
+    OLLAMA_RPD_LIMIT: int = int(os.getenv("OLLAMA_RPD_LIMIT", "1000"))
 
     # Upload configuration
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))

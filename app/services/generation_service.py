@@ -797,7 +797,7 @@ def analyze_transcript(task_id: str) -> Dict[str, Any]:
         raise NotFoundError(f"Transcript not found for task {task_id}")
 
     try:
-        processor = OllamaProcessor(host=settings.OLLAMA_HOST)
+        processor = OllamaProcessor()
         analysis_data, _, _ = processor.analyze_transcript(transcript)
 
         content_type = analysis_data.get("content_type", "unknown")
@@ -884,7 +884,7 @@ def generate_action_content(task_id: str, action_id: str) -> Dict[str, Any]:
         raise NotFoundError(f"Transcript not found for task {task_id}")
 
     try:
-        processor = OllamaProcessor(host=settings.OLLAMA_HOST)
+        processor = OllamaProcessor()
         action_config = ACTION_PROMPTS[action_id]
         method = action_config["method"]
         prompt_template = action_config["template"]
@@ -966,7 +966,7 @@ def generate_content(task_id: str, action_type: GenerationType) -> Dict[str, Any
         raise NotFoundError(f"Transcript not found for task {task_id}")
 
     try:
-        processor = OllamaProcessor(host=settings.OLLAMA_HOST)
+        processor = OllamaProcessor()
 
         if action_type == GenerationType.SUMMARY:
             result_text, _, _ = processor.generate_summary(transcript)
