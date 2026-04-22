@@ -21,7 +21,27 @@ export default defineConfig({
         target: 'http://127.0.0.1:8002',
         changeOrigin: true,
       },
-      '/profile': {
+      '/profile/me': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/profile/avatar': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/profile/update': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/profile/stats': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/profile/transcriptions': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/profile/change-password': {
         target: 'http://127.0.0.1:8002',
         changeOrigin: true,
       },
@@ -37,7 +57,27 @@ export default defineConfig({
         target: 'http://127.0.0.1:8002',
         changeOrigin: true,
       },
-      '/admin': {
+      '/admin/auth': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/admin/stats': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/admin/groq-pool': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/admin/ollama-pool': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/admin/users': {
+        target: 'http://127.0.0.1:8002',
+        changeOrigin: true,
+      },
+      '/usage-stats': {
         target: 'http://127.0.0.1:8002',
         changeOrigin: true,
       },

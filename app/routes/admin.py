@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from pydantic import BaseModel, EmailStr
 
 from app.middleware.auth import require_auth  # User authentication
@@ -13,6 +13,7 @@ from app.middleware.admin_auth import require_admin_auth  # Admin authentication
 from app.services.supabase_client import get_supabase_client
 from app.services.redis_service import get_redis_client
 from app.services.groq_key_pool import GroqKeyPool
+from app.services.ollama_key_pool import OllamaKeyPool
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -51,21 +52,25 @@ def create_admin_token(email: str) -> str:
     }
     return jwt.encode(payload, settings.ADMIN_JWT_SECRET, algorithm="HS256")
 
-def get_client_ip(request: dict) -> str:
+def get_client_ip(request: Request) -> str:
     """Extract client IP from request."""
     # Try various headers for IP detection
-    if "x-forwarded-for" in request:
-        return request["x-forwarded-for"].split(",")[0].strip()
-    if "x-real-ip" in request:
-        return request["x-real-ip"]
-    return request.get("client", "unknown")
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip
+    if request.client:
+        return request.client.host
+    return "unknown"
 
 # Admin auth endpoints
 @router.post("/auth/login", response_model=AdminAuthResponse)
 async def admin_login(
+    request: Request,
     body: AdminLoginRequest,
     user_payload: dict = Depends(require_auth),  # First layer: user auth
-    request: dict = None
 ):
     """Admin login with two-factor authentication."""
     client_ip = get_client_ip(request)
@@ -171,12 +176,10 @@ async def get_overview_stats(admin_payload: dict = Depends(require_admin_auth)):
             detail="Service temporarily unavailable"
         )
 
-    # Time calculations
-    gst_offset = timedelta(hours=4)
+    # Time calculations (UTC)
     utc_now = datetime.now(timezone.utc)
-    gst_now = utc_now + gst_offset
-    today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    week_start = gst_now - timedelta(days=7)
+    today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = utc_now - timedelta(days=7)
     today_start_ts = today_start.timestamp()
     week_start_ts = week_start.timestamp()
 
@@ -723,10 +726,8 @@ async def get_cache_stats(admin_payload: dict = Depends(require_admin_auth)):
         # Get today's hits from Redis (if available)
         try:
             redis_client = get_redis_client()
-            gst_offset = timedelta(hours=4)
             utc_now = datetime.now(timezone.utc)
-            gst_now = utc_now + gst_offset
-            today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0)
+            today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
             today_start_ts = today_start.timestamp()
 
             for key in redis_client.scan_iter("task:*"):
@@ -804,11 +805,10 @@ async def get_revenue_stats(admin_payload: dict = Depends(require_admin_auth)):
 
     try:
         # Time calculations
-        gst_offset = timedelta(hours=4)
+        # Time calculations (UTC)
         utc_now = datetime.now(timezone.utc)
-        gst_now = utc_now + gst_offset
-        today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0)
-        month_start = gst_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        month_start = utc_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         today_start_ts = today_start.timestamp()
         month_start_ts = month_start.timestamp()
 
@@ -911,19 +911,22 @@ async def get_system_stats(admin_payload: dict = Depends(require_admin_auth)):
         # Redis queue size
         queue_size = 0
         active_tasks = 0
+        total_tasks = 0
         try:
             for key in redis_client.scan_iter("task:*"):
                 key_str = key.decode('utf-8') if isinstance(key, bytes) else key
                 if "@" in key_str:
                     continue
-                queue_size += 1
+                total_tasks += 1
 
-                # Check if task is active (processing)
-                status = redis_client.hget(key, "status")
-                if status:
-                    s = status.decode('utf-8') if isinstance(status, bytes) else status
+                # Check task status
+                task_status = redis_client.hget(key, "status")
+                if task_status:
+                    s = task_status.decode('utf-8') if isinstance(task_status, bytes) else task_status
                     if s == "processing":
                         active_tasks += 1
+                    elif s in ("pending", "queued", "uploading"):
+                        queue_size += 1
         except Exception as e:
             logger.error(f"Failed to get Redis queue stats: {e}")
 
@@ -973,10 +976,11 @@ async def get_system_stats(admin_payload: dict = Depends(require_admin_auth)):
             "supabase_status": "error"
         }
 
-# Update existing Groq pool endpoint to use admin auth
+# ─── Groq Pool ─────────────────────────────────────────
+
 @router.get("/groq-pool/status")
-async def groq_pool_status_updated(admin_payload: dict = Depends(require_admin_auth)):
-    """Get Groq API key pool status - key counts, RPM, RPD, cooling state."""
+async def groq_pool_status(admin_payload: dict = Depends(require_admin_auth)):
+    """Get Groq API key pool status — per-key RPM, RPD, cooling, ban state."""
     try:
         pool = GroqKeyPool()
         return {"groq_pool": pool.get_pool_status()}
@@ -985,4 +989,47 @@ async def groq_pool_status_updated(admin_payload: dict = Depends(require_admin_a
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve Groq pool status"
+        )
+
+@router.post("/groq-pool/health-check")
+async def groq_pool_health_check(admin_payload: dict = Depends(require_admin_auth)):
+    """Run a health check on all Groq API keys to detect bans."""
+    try:
+        pool = GroqKeyPool()
+        results = pool.check_all_keys_health()
+        return {"results": results}
+    except Exception as e:
+        logger.error(f"Groq health check failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Health check failed"
+        )
+
+# ─── Ollama Pool ───────────────────────────────────────
+
+@router.get("/ollama-pool/status")
+async def ollama_pool_status(admin_payload: dict = Depends(require_admin_auth)):
+    """Get Ollama API key pool status — per-key RPM, RPD, cooling, ban state."""
+    try:
+        pool = OllamaKeyPool()
+        return {"ollama_pool": pool.get_stats()}
+    except Exception as e:
+        logger.error(f"Failed to get Ollama pool status: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve Ollama pool status"
+        )
+
+@router.post("/ollama-pool/health-check")
+async def ollama_pool_health_check(admin_payload: dict = Depends(require_admin_auth)):
+    """Run a health check on all Ollama API keys to detect bans."""
+    try:
+        pool = OllamaKeyPool()
+        results = pool.check_all_keys_health()
+        return {"results": results}
+    except Exception as e:
+        logger.error(f"Ollama health check failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Health check failed"
         )

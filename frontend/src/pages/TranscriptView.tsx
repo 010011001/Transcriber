@@ -250,7 +250,7 @@ export default function TranscriptView() {
              <div className={`relative flex flex-col gap-4 transition-all ${user?.subscription_tier === 'free' ? 'opacity-30 pointer-events-none select-none blur-[1px]' : ''}`}>
              {!synthesisResult ? (
                <>
-                  <h3 className="text-lg font-bold font-display text-on-surface mb-2">SoundInk Studio AI</h3>
+                  <h3 className="text-lg font-bold font-display text-on-surface mb-2">SoundInked Studio AI</h3>
                   
                   <button 
                     onClick={() => handleAction('summarise')}

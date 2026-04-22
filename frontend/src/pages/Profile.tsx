@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { User, Settings, HardDrive, Edit3 } from 'lucide-react';
 import { SaaSCard } from '../components';
+import { api } from '../lib/api';
+import AvatarCropModal from '../components/AvatarCropModal';
 
 export default function Profile() {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, refreshUser } = useAuth();
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -13,7 +15,10 @@ export default function Profile() {
     phone: ''
   });
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cropFile, setCropFile] = useState<File | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -28,6 +33,54 @@ export default function Profile() {
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleAvatarClick = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Validate client-side
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setMessage({ type: 'error', text: 'Only JPEG, PNG, or WebP images are allowed.' });
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setMessage({ type: 'error', text: 'Image must be under 2MB.' });
+      return;
+    }
+
+    // Open crop modal
+    setCropFile(file);
+    // Reset file input so the same file can be re-selected later
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleCroppedUpload = async (croppedBlob: Blob) => {
+    setCropFile(null);
+    try {
+      setIsUploading(true);
+      setMessage({ type: '', text: '' });
+
+      const formPayload = new FormData();
+      formPayload.append('file', croppedBlob, 'avatar.png');
+
+      await api.post('/profile/avatar', formPayload, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      // Refresh user data to get the new avatar_url
+      if (refreshUser) await refreshUser();
+      setMessage({ type: 'success', text: 'Avatar updated!' });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.response?.data?.detail || 'Failed to upload avatar.' });
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const handleProfileUpdate = async () => {
@@ -57,13 +110,28 @@ export default function Profile() {
         {/* Left Column */}
         <div className="col-span-1 flex flex-col gap-6">
           <SaaSCard className="flex flex-col items-center text-center p-8">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={handleFileSelected}
+            />
             <div 
-              className="w-24 h-24 rounded-full bg-signature-gradient flex items-center justify-center text-on-primary text-3xl font-bold shadow-glow mb-4 relative group cursor-pointer transition-transform hover:scale-105 hover:ring-4 hover:ring-primary/20"
-              onClick={() => alert("Avatar uploading will be supported in a future update.")}
+              className={`w-24 h-24 rounded-full bg-signature-gradient flex items-center justify-center text-on-primary text-3xl font-bold shadow-glow mb-4 relative group cursor-pointer transition-transform hover:scale-105 hover:ring-4 hover:ring-primary/20 overflow-hidden ${isUploading ? 'opacity-60 pointer-events-none' : ''}`}
+              onClick={handleAvatarClick}
             >
-              {user?.initials || 'U'}
+              {user?.avatar_url ? (
+                <img src={user.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
+              ) : (
+                user?.initials || 'U'
+              )}
               <div className="absolute inset-0 bg-black/40 rounded-full opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                <Edit3 size={20} className="text-white" />
+                {isUploading ? (
+                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                ) : (
+                  <Edit3 size={20} className="text-white" />
+                )}
               </div>
             </div>
             <h2 className="text-xl font-bold text-on-surface">{user?.full_name || user?.email || 'User'}</h2>
@@ -106,7 +174,7 @@ export default function Profile() {
               </div>
             </div>
             <p className="text-xs text-on-surface-variant mt-4 pt-3 border-t border-outline/30">
-              Credits are consumed in order: Free → Basic → Pro. Free credits reset daily at 12 AM GST.
+              Credits are consumed in order: Free → Basic → Pro. Free credits reset daily at 12 AM UTC.
             </p>
           </SaaSCard>
 
@@ -181,6 +249,14 @@ export default function Profile() {
         </div>
 
       </div>
+      {/* Avatar Crop Modal */}
+      {cropFile && (
+        <AvatarCropModal
+          imageFile={cropFile}
+          onCrop={handleCroppedUpload}
+          onCancel={() => setCropFile(null)}
+        />
+      )}
     </div>
   );
 }

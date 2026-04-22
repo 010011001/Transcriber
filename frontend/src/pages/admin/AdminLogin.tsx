@@ -1,14 +1,39 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../contexts/AuthContext';
 import { useAdmin } from '../../contexts/AdminContext';
+
+// Only this email can access admin routes
+const ADMIN_EMAIL = 'reymark.fallorina@gmail.com';
 
 const AdminLogin: React.FC = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [allowed, setAllowed] = useState(false);
   const navigate = useNavigate();
-  const { adminLogin } = useAdmin();
+  const { user, loading: userLoading } = useAuth();
+  const { adminLogin, isAdminAuthenticated } = useAdmin();
+
+  useEffect(() => {
+    if (userLoading) return;
+
+    // Not logged in or wrong email → go home silently
+    if (!user || user.email !== ADMIN_EMAIL) {
+      navigate('/', { replace: true });
+      return;
+    }
+
+    // Already authenticated as admin → go to dashboard
+    if (isAdminAuthenticated) {
+      navigate('/admin/overview', { replace: true });
+      return;
+    }
+
+    // Correct email, show the login form
+    setAllowed(true);
+  }, [user, userLoading, isAdminAuthenticated, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -19,7 +44,6 @@ const AdminLogin: React.FC = () => {
       const result = await adminLogin(username, password);
 
       if (result.success) {
-        // Redirect to admin overview
         navigate('/admin/overview');
       } else {
         setError(result.error);
@@ -30,6 +54,15 @@ const AdminLogin: React.FC = () => {
       setIsLoading(false);
     }
   };
+
+  // Don't render anything while checking or if not allowed
+  if (userLoading || !allowed) {
+    return (
+      <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">
+        Loading...
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-4">

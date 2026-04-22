@@ -195,7 +195,7 @@ export default function Transcripts() {
             <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-on-primary shadow-glow mb-4">
               <FileText size={24} />
             </div>
-            <h3 className="text-lg font-bold text-on-surface mb-2">SoundInk Studio</h3>
+            <h3 className="text-lg font-bold text-on-surface mb-2">SoundInked Studio</h3>
             <p className="text-sm text-on-surface-variant mb-4">
               Click on a completed transcript to open the studio. From there, you can view the text and use On-Demand AI cards to generate summaries, extract action items, or clean the translation.
             </p>

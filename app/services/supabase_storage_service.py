@@ -1,7 +1,7 @@
 """Supabase storage service for transcription data."""
 import logging
 from typing import Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.services.supabase_client import get_supabase_client
 
@@ -36,7 +36,7 @@ def save_transcription(user_id: str, task_id: str, data: Dict[str, Any]) -> Opti
             "duration_seconds": data.get("duration_seconds", 0),
             "groq_tokens": data.get("groq_tokens", 0),
             "source_name": data.get("source_name", ""),
-            "completed_at": datetime.now().isoformat()
+            "completed_at": datetime.now(timezone.utc).isoformat()
         }
         
         # Insert into transcriptions table

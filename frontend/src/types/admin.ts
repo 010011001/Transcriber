@@ -54,6 +54,30 @@ export interface TranscriptionsResponse {
   pages: number;
 }
 
+// ─── Shared Pool Key Detail ──────────────────────────
+
+export interface PoolKeyDetail {
+  label: string;
+  requests_this_minute: number;
+  requests_today: number;
+  total_lifetime_requests: number;
+  is_cooling: boolean;
+  cooldown_until: number;
+  banned: boolean;
+  ban_reason: string;
+  last_health_check: number;
+}
+
+export interface PoolStatus {
+  total_keys: number;
+  available_keys: number;
+  cooling_keys: number;
+  banned_keys: number;
+  keys: PoolKeyDetail[];
+}
+
+// ─── Groq Pool ───────────────────────────────────────
+
 export interface GroqKeyStatus {
   label: string;
   requests_this_minute: number;
@@ -63,14 +87,29 @@ export interface GroqKeyStatus {
 }
 
 export interface GroqPoolResponse {
-  groq_pool: {
-    total_keys: number;
-    available_keys: number;
-    cooling_keys: number;
-    requests_this_minute: { [key: string]: number };
-    requests_today: { [key: string]: number };
-  };
+  groq_pool: PoolStatus;
 }
+
+// ─── Ollama Pool ─────────────────────────────────────
+
+export interface OllamaPoolResponse {
+  ollama_pool: PoolStatus;
+}
+
+// ─── Health Check ────────────────────────────────────
+
+export interface HealthCheckResult {
+  label: string;
+  status: string;
+  banned: boolean;
+  ban_reason: string;
+}
+
+export interface HealthCheckResponse {
+  results: HealthCheckResult[];
+}
+
+// ─── Other Stats ─────────────────────────────────────
 
 export interface CacheStats {
   total_cached_videos: number;

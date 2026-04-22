@@ -32,7 +32,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
     { name: 'Overview', path: '/admin/overview' },
     { name: 'Users', path: '/admin/users' },
     { name: 'Transcriptions', path: '/admin/transcriptions' },
-    { name: 'Groq Pool', path: '/admin/groq-pool' },
+    { name: 'API Pools', path: '/admin/api-pools' },
     { name: 'Cache', path: '/admin/cache' },
     { name: 'Revenue', path: '/admin/revenue' },
     { name: 'System Health', path: '/admin/system' },

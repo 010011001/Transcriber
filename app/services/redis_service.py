@@ -180,7 +180,7 @@ def initialize_task(task_id: str, source_name: Optional[str] = None) -> bool:
         True if successful, False otherwise
     """
     import time
-    from datetime import datetime
+    from datetime import datetime, timezone
     from app.models import TaskStatus
 
     try:
@@ -194,7 +194,7 @@ def initialize_task(task_id: str, source_name: Optional[str] = None) -> bool:
             "summary": "",
             "output_folder": "",
             "error": "",
-            "created_at": str(datetime.now().timestamp()),
+            "created_at": str(datetime.now(timezone.utc).timestamp()),
             "completed_at": "",
             "duration_seconds": "",
             "groq_tokens": "0",

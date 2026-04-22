@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
-import { Navbar, AdminRoute } from './components';
+import { Navbar, Footer, AdminRoute } from './components';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -18,7 +18,7 @@ import AdminLayout from './pages/admin/AdminLayout';
 import Overview from './pages/admin/Overview';
 import Users from './pages/admin/Users';
 import Transcriptions from './pages/admin/Transcriptions';
-import GroqPool from './pages/admin/GroqPool';
+import ApiPools from './pages/admin/ApiPools';
 import Cache from './pages/admin/Cache';
 import Revenue from './pages/admin/Revenue';
 import SystemHealth from './pages/admin/SystemHealth';
@@ -37,6 +37,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => (
     <main className="flex-1 pt-16 flex flex-col">
       {children}
     </main>
+    <Footer />
   </div>
 );
 
@@ -87,7 +88,7 @@ export default function App() {
                     <Route path="/overview" element={<Overview />} />
                     <Route path="/users" element={<Users />} />
                     <Route path="/transcriptions" element={<Transcriptions />} />
-                    <Route path="/groq-pool" element={<GroqPool />} />
+                    <Route path="/api-pools" element={<ApiPools />} />
                     <Route path="/cache" element={<Cache />} />
                     <Route path="/revenue" element={<Revenue />} />
                     <Route path="/system" element={<SystemHealth />} />
