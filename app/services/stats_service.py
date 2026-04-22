@@ -196,15 +196,12 @@ def get_error_rate() -> Dict[str, Dict[str, Any]]:
     Returns:
         Dictionary with today and last_7_days error rate statistics
     """
-    gst_offset = timedelta(hours=4)
     utc_now = datetime.now(timezone.utc)
-    gst_now = utc_now + gst_offset
-    now_ts = gst_now.timestamp()
 
-    # GST today start (midnight UTC+4)
-    gst_today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    today_start_ts = gst_today_start.timestamp()
-    week_start_ts = (gst_now - timedelta(days=7)).timestamp()
+    # UTC today start (midnight UTC)
+    today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start_ts = today_start.timestamp()
+    week_start_ts = (utc_now - timedelta(days=7)).timestamp()
 
     today_total = 0
     today_failed = 0
@@ -258,15 +255,14 @@ def get_error_rate() -> Dict[str, Dict[str, Any]]:
 
 
 def get_usage_stats() -> Dict[str, Dict[str, Any]]:
-    """Calculate and return daily (GST) and weekly usage statistics from Redis.
+    """Calculate and return daily (UTC) and weekly usage statistics from Redis.
 
     Returns:
         Dictionary with daily and weekly usage statistics
     """
-    gst = timezone(timedelta(hours=4))
-    gst_now = datetime.now(gst)
-    today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    week_start = (gst_now - timedelta(days=7)).timestamp()
+    utc_now = datetime.now(timezone.utc)
+    today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    week_start = (utc_now - timedelta(days=7)).timestamp()
 
     daily = {"duration_seconds": 0.0, "groq_tokens": 0, "ollama_tokens": 0}
     week = {"duration_seconds": 0.0, "groq_tokens": 0, "ollama_tokens": 0}

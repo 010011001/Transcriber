@@ -1,4 +1,5 @@
 """FastAPI application entry point."""
+import asyncio
 import logging
 from fastapi import Depends
 import time
@@ -28,6 +29,46 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+async def daily_credit_reset_loop():
+    """Background loop that resets free credits at 12 AM UTC daily."""
+    while True:
+        try:
+            utc_now = datetime.now(timezone.utc)
+
+            # Calculate next midnight UTC
+            next_midnight = (utc_now + timedelta(days=1)).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            # If it's exactly midnight or before (shouldn't happen but safety)
+            today_midnight = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+            if utc_now < today_midnight:
+                next_midnight = today_midnight
+
+            wait_seconds = (next_midnight - utc_now).total_seconds()
+
+            if wait_seconds > 0:
+                logger.info(
+                    f"[DailyReset] Next credit reset in {wait_seconds:.0f}s "
+                    f"(at {next_midnight.isoformat()} UTC)"
+                )
+                await asyncio.sleep(wait_seconds)
+
+            # Run the reset
+            from app.services.user_service import reset_all_free_credits
+            count = reset_all_free_credits()
+            logger.info(f"[DailyReset] Completed — {count} users reset at {datetime.now(timezone.utc).isoformat()}")
+
+            # Sleep briefly to avoid double-trigger
+            await asyncio.sleep(60)
+
+        except asyncio.CancelledError:
+            logger.info("[DailyReset] Scheduler cancelled")
+            break
+        except Exception as e:
+            logger.error(f"[DailyReset] Error in scheduler: {e}")
+            await asyncio.sleep(300)  # Retry in 5 minutes on error
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup and shutdown events."""
@@ -44,9 +85,17 @@ async def lifespan(app: FastAPI):
     from app.services.queue_monitor import start_cleanup_thread
     start_cleanup_thread(interval_seconds=60)
 
+    # Start daily credit reset scheduler
+    reset_task = asyncio.create_task(daily_credit_reset_loop())
+
     yield
 
     # Shutdown
+    reset_task.cancel()
+    try:
+        await reset_task
+    except asyncio.CancelledError:
+        pass
     logger.info("Shutting down Audio/Video Transcriber API")
 
 
@@ -173,12 +222,10 @@ async def workers_health(user=Depends(require_auth)):
         import redis
         redis_client = redis.from_url(settings.REDIS_URL)
 
-        # GST today start (midnight UTC+4)
-        gst_offset = timedelta(hours=4)
+        # UTC today start (midnight UTC)
         utc_now = datetime.now(timezone.utc)
-        gst_now = utc_now + gst_offset
-        gst_today_start = gst_now.replace(hour=0, minute=0, second=0, microsecond=0)
-        today_start_ts = gst_today_start.timestamp()
+        today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start_ts = today_start.timestamp()
 
         # Track workers with active (processing) tasks
         workers_with_active_tasks = set()
@@ -311,7 +358,7 @@ async def recent_tasks(limit: int = 10, user=Depends(require_auth)):
 
 @app.get("/usage-stats", tags=["monitoring"])
 async def usage_stats(user=Depends(require_auth)):
-    """Calculate and return daily (GST) and weekly usage statistics from Redis."""
+    """Calculate and return daily (UTC) and weekly usage statistics from Redis."""
     from app.services.stats_service import get_usage_stats
     return get_usage_stats()
 

@@ -52,7 +52,7 @@ export default function Register() {
             <History size={32} className="stroke-2" />
           </div>
           <h1 className="text-2xl font-bold text-on-surface mb-1 font-display">Create Account</h1>
-          <p className="text-sm text-on-surface-variant">Join SoundInk today</p>
+          <p className="text-sm text-on-surface-variant">Join SoundInked today</p>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">

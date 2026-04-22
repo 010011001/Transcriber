@@ -8,7 +8,7 @@ import aiofiles
 import redis
 import asyncio
 import random
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.config import settings
 from app.models import TaskStatus, ProcessAction
@@ -69,7 +69,7 @@ def create_task_in_redis(task_id: str, source_name: Optional[str] = None, user_i
         "summary": "",
         "output_folder": "",
         "error": "",
-        "created_at": str(datetime.now().timestamp()),
+        "created_at": str(datetime.now(timezone.utc).timestamp()),
         "completed_at": "",
         "duration_seconds": "",
         "groq_tokens": "0",
@@ -88,7 +88,7 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
     """Simulate a realistic processing delay for cached URL requests."""
     from app.services.supabase_storage_service import save_transcription, increment_url_cache_hit
     from app.services.redis_service import update_task
-    from datetime import datetime
+    from datetime import datetime, timezone
     
     try:
         # Step 1: Uploading ~ 0.5s to 1s
@@ -127,7 +127,7 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
             transcript=cached_data.get("transcript", ""),
             duration_seconds=cached_data.get("duration_seconds", 0),
             groq_tokens=cached_data.get("groq_tokens", 0),
-            completed_at=datetime.now().timestamp(),
+            completed_at=datetime.now(timezone.utc).timestamp(),
             source_name=source_name or cached_data.get("source_name", "")
         )
     except Exception as e:

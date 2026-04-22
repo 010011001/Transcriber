@@ -20,7 +20,7 @@ export default function Navbar() {
           <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-surface-container-low border border-outline flex items-center justify-center text-primary shadow-sm hover:-translate-y-0.5 transition-transform">
             <History className="w-5 h-5 sm:w-6 sm:h-6 stroke-2" />
           </div>
-          <span className="text-lg sm:text-xl font-bold font-display text-on-surface tracking-tight hidden sm:block">SoundInk</span>
+          <span className="text-lg sm:text-xl font-bold font-display text-on-surface tracking-tight hidden sm:block">SoundInked</span>
         </Link>
 
         {/* User / Auth Controls */}

@@ -12,11 +12,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
+import httpx
+
 logger = logging.getLogger(__name__)
 
 # Safety buffers below Groq hard limits
 MAX_RPM = 18   # Groq limit = 20
 MAX_RPD = 1900  # Groq limit = 2000
+
+GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 
 
 @dataclass
@@ -31,6 +35,10 @@ class KeyState:
     cooldown_until: float = 0.0
     minute_window_start: float = field(default_factory=time.time)
     day_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    # Health / ban status
+    banned: bool = False
+    ban_reason: str = ""
+    last_health_check: float = 0.0
 
 
 class GroqKeyPool:
@@ -106,6 +114,8 @@ class GroqKeyPool:
 
                     self._maybe_reset_windows(ks, now)
 
+                    if ks.banned:
+                        continue
                     if ks.is_cooling and now >= ks.cooldown_until:
                         ks.is_cooling = False
                         logger.info(f"[GroqPool] {ks.label} cooldown expired, back in rotation")
@@ -142,31 +152,91 @@ class GroqKeyPool:
                     )
                     break
 
+    def check_key_health(self, ks: KeyState) -> Dict:
+        """Probe a single key against the Groq API to check if it's valid/banned.
+
+        Returns a dict with 'status', 'banned', 'ban_reason'.
+        """
+        try:
+            resp = httpx.get(
+                GROQ_MODELS_URL,
+                headers={"Authorization": f"Bearer {ks.key}"},
+                timeout=10,
+            )
+            ks.last_health_check = time.time()
+
+            if resp.status_code == 200:
+                ks.banned = False
+                ks.ban_reason = ""
+                return {"status": "healthy", "banned": False, "ban_reason": ""}
+            elif resp.status_code in (401, 403):
+                detail = ""
+                try:
+                    body = resp.json()
+                    detail = body.get("error", {}).get("message", resp.text[:200])
+                except Exception:
+                    detail = resp.text[:200]
+                ks.banned = True
+                ks.ban_reason = detail
+                return {"status": "banned", "banned": True, "ban_reason": detail}
+            elif resp.status_code == 429:
+                ks.banned = False
+                ks.ban_reason = ""
+                return {"status": "rate_limited", "banned": False, "ban_reason": ""}
+            else:
+                return {"status": f"error_{resp.status_code}", "banned": False, "ban_reason": ""}
+        except Exception as e:
+            logger.error(f"[GroqPool] Health check failed for {ks.label}: {e}")
+            return {"status": "error", "banned": False, "ban_reason": str(e)}
+
+    def check_all_keys_health(self) -> List[Dict]:
+        """Run health checks on all keys. Returns list of per-key results."""
+        results = []
+        for ks in self._keys:
+            result = self.check_key_health(ks)
+            result["label"] = ks.label
+            results.append(result)
+        return results
+
     def get_pool_status(self) -> Dict:
         """Return pool status for the monitoring endpoint."""
         with self._lock:
             now = time.time()
             total = len(self._keys)
             cooling = 0
-            rpm_map = {}
-            rpd_map = {}
+            banned_count = 0
+            keys_detail = []
 
             for ks in self._keys:
                 self._maybe_reset_windows(ks, now)
+                key_is_cooling = False
                 if ks.is_cooling and now < ks.cooldown_until:
                     cooling += 1
+                    key_is_cooling = True
                 elif ks.is_cooling:
                     ks.is_cooling = False
 
-                rpm_map[ks.label] = ks.requests_this_minute
-                rpd_map[ks.label] = ks.requests_today
+                if ks.banned:
+                    banned_count += 1
+
+                keys_detail.append({
+                    "label": ks.label,
+                    "requests_this_minute": ks.requests_this_minute,
+                    "requests_today": ks.requests_today,
+                    "total_lifetime_requests": ks.total_lifetime_requests,
+                    "is_cooling": key_is_cooling,
+                    "cooldown_until": ks.cooldown_until if key_is_cooling else 0,
+                    "banned": ks.banned,
+                    "ban_reason": ks.ban_reason,
+                    "last_health_check": ks.last_health_check,
+                })
 
             return {
                 "total_keys": total,
-                "available_keys": total - cooling,
+                "available_keys": total - cooling - banned_count,
                 "cooling_keys": cooling,
-                "requests_this_minute": rpm_map,
-                "requests_today": rpd_map,
+                "banned_keys": banned_count,
+                "keys": keys_detail,
             }
 
     # --------------------------------------------------------------------- #

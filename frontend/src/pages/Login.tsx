@@ -37,7 +37,7 @@ export default function Login() {
             <History size={32} className="stroke-2" />
           </div>
           <h1 className="text-2xl font-bold text-on-surface mb-1 font-display">Welcome Back</h1>
-          <p className="text-sm text-on-surface-variant">Sign in to your SoundInk account</p>
+          <p className="text-sm text-on-surface-variant">Sign in to your SoundInked account</p>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5">

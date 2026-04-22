@@ -27,7 +27,7 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
 
 def get_available_credits(user_id: str) -> float:
     """Returns the total number of credits a user currently has available."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timezone
     profile = get_user_profile(user_id)
     
     tier = profile.get("tier", "free")
@@ -36,7 +36,7 @@ def get_available_credits(user_id: str) -> float:
     pro_credits = float(profile.get("pro_credits", 0.0))
     last_reset_str = profile.get("last_reset_date")
 
-    now_gst = datetime.now(timezone(timedelta(hours=4)))
+    now_utc = datetime.now(timezone.utc)
 
     # Simulate free credit reset if necessary just for the count
     if tier == "free":
@@ -46,7 +46,7 @@ def get_available_credits(user_id: str) -> float:
         else:
             try:
                 last_reset_date = datetime.fromisoformat(last_reset_str)
-                if last_reset_date.date() < now_gst.date():
+                if last_reset_date.date() < now_utc.date():
                     needs_reset = True
             except ValueError:
                 pass
@@ -59,11 +59,11 @@ def get_available_credits(user_id: str) -> float:
 
 def consume_transcription_credit(user_id: str, amount: int = 1) -> Dict[str, Any]:
     """Consumes [amount] credits using automatic cascade: free_credits -> basic_credits -> pro_credits.
-    Resets free_credits daily at 12 AM GST for free-tier users.
+    Resets free_credits daily at 12 AM UTC for all users.
     Raises ValueError if all pools are empty.
     Returns the updated profile dict.
     """
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timezone
     import time
 
     # ---- Step 1: Fetch profile BEFORE acquiring the lock ----
@@ -101,9 +101,7 @@ def consume_transcription_credit(user_id: str, amount: int = 1) -> Dict[str, Any
         pro_credits = profile.get("pro_credits", 0.0)
         last_reset = profile.get("last_reset_date")
 
-        # GST is GMT+4
-        gst_tz = timezone(timedelta(hours=4))
-        now_gst = datetime.now(gst_tz)
+        now_utc = datetime.now(timezone.utc)
 
         update_data: Dict[str, Any] = {}
 
@@ -118,9 +116,9 @@ def consume_transcription_credit(user_id: str, amount: int = 1) -> Dict[str, Any
                 else:
                     last_reset_dt = last_reset
 
-                last_reset_gst = last_reset_dt.astimezone(gst_tz)
+                last_reset_utc = last_reset_dt.astimezone(timezone.utc)
 
-                if last_reset_gst.date() == now_gst.date():
+                if last_reset_utc.date() == now_utc.date():
                     needs_reset = False
             except Exception as e:
                 print(f"Time parse error: {e}")
@@ -129,7 +127,7 @@ def consume_transcription_credit(user_id: str, amount: int = 1) -> Dict[str, Any
         if needs_reset:
             free_credits = 5.0
             update_data["free_credits"] = free_credits
-            update_data["last_reset_date"] = now_gst.isoformat()
+            update_data["last_reset_date"] = now_utc.isoformat()
 
         # Cascade: try free first, then basic, then pro
         remaining_to_deduct = float(amount)
@@ -195,22 +193,42 @@ def upload_user_avatar(user_id: str, content: bytes, content_type: str, filename
 
     storage_path = f"{user_id}/avatar.{ext}"
 
-    client = get_supabase_client()
+    import logging
+    import httpx
+    from app.config import settings
+    logger = logging.getLogger(__name__)
+    logger.info(f"[AvatarUpload] user={user_id}, path={storage_path}, content_type={content_type}, size={len(content)} bytes")
 
-    # Upload to Supabase Storage
+    # Upload via direct REST API (bypasses supabase-py RLS issues)
+    supabase_url = settings.SUPABASE_URL
+    service_key = settings.SUPABASE_SERVICE_ROLE_KEY
+
     try:
-        client.storage.from_(AVATAR_BUCKET).upload(
-            storage_path,
-            content,
-            {"content-type": content_type},
+        upload_url = f"{supabase_url}/storage/v1/object/avatars/{storage_path}"
+        response = httpx.post(
+            upload_url,
+            content=content,
+            headers={
+                "Authorization": f"Bearer {service_key}",
+                "apikey": service_key,
+                "Content-Type": content_type,
+                "x-upsert": "true",
+            },
+            timeout=30,
         )
+        if response.status_code not in (200, 201):
+            raise StorageError(f"Storage returned {response.status_code}: {response.text}")
+        logger.info(f"[AvatarUpload] Upload succeeded for {storage_path}")
+    except StorageError:
+        raise
     except Exception as e:
+        logger.error(f"[AvatarUpload] Upload FAILED: {type(e).__name__}: {e}")
         raise StorageError(f"Upload failed: {e}")
 
-    # Get public URL
-    public_url = client.storage.from_(AVATAR_BUCKET).get_public_url(storage_path)
+    # Build public URL
+    public_url = f"{supabase_url}/storage/v1/object/public/avatars/{storage_path}"
 
-    # Add cache-busting query param to force refresh
+    # Add cache-busting query param to force browser refresh
     avatar_url = f"{public_url}?t={int(time.time())}"
 
     # Update profile record
@@ -427,3 +445,46 @@ def _total_output_size(output_dir: Path) -> int:
             except OSError:
                 pass
     return total
+
+
+def reset_all_free_credits() -> int:
+    """Reset free_credits to 5.0 for all users whose last_reset_date is before today (UTC).
+
+    Called by the daily scheduler at 12 AM UTC. Returns the number of users reset.
+    """
+    from datetime import timedelta
+    import logging
+
+    logger = logging.getLogger(__name__)
+    client = get_supabase_client()
+
+    now_utc = datetime.now(timezone.utc)
+    today_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    try:
+        # Reset users whose last_reset_date is before today OR is null
+        # Supabase doesn't support complex OR in update, so do two passes
+
+        # Pass 1: Users with last_reset_date before today
+        result1 = client.from_("profiles").update({
+            "free_credits": 5.0,
+            "last_reset_date": now_utc.isoformat(),
+        }).lt("last_reset_date", today_start_utc.isoformat()).execute()
+
+        count1 = len(result1.data) if result1.data else 0
+
+        # Pass 2: Users with null last_reset_date
+        result2 = client.from_("profiles").update({
+            "free_credits": 5.0,
+            "last_reset_date": now_utc.isoformat(),
+        }).is_("last_reset_date", "null").execute()
+
+        count2 = len(result2.data) if result2.data else 0
+
+        total = count1 + count2
+        logger.info(f"[DailyReset] Reset free_credits for {total} users ({count1} stale + {count2} null)")
+        return total
+
+    except Exception as e:
+        logger.error(f"[DailyReset] Failed to reset free credits: {e}")
+        return 0

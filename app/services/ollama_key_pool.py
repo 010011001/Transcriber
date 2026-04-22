@@ -38,6 +38,10 @@ class KeyState:
     cooldown_until: float = 0.0
     minute_window_start: float = field(default_factory=time.time)
     day_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    # Health status
+    banned: bool = False
+    ban_reason: str = ""
+    last_health_check: float = 0.0
 
 
 class OllamaKeyPool:
@@ -118,6 +122,8 @@ class OllamaKeyPool:
 
                     self._maybe_reset_windows(ks, now)
 
+                    if ks.banned:
+                        continue
                     if ks.is_cooling and now >= ks.cooldown_until:
                         ks.is_cooling = False
                         logger.info(f"[OllamaPool] {ks.label} cooldown expired, back in rotation")
@@ -173,31 +179,84 @@ class OllamaKeyPool:
                     f"(until {datetime.fromtimestamp(ks.cooldown_until, tz=timezone.utc).isoformat()})"
                 )
 
+    def check_key_health(self, ks: KeyState) -> Dict:
+        """Probe a single key by attempting a lightweight API call.
+
+        Returns a dict with 'status', 'banned', 'ban_reason'.
+        """
+        try:
+            client = ollama.Client(
+                host=OLLAMA_CLOUD_HOST,
+                headers={"Authorization": f"Bearer {ks.key}"},
+            )
+            # Lightweight call — list models
+            client.list()
+            ks.last_health_check = time.time()
+            ks.banned = False
+            ks.ban_reason = ""
+            return {"status": "healthy", "banned": False, "ban_reason": ""}
+        except Exception as e:
+            ks.last_health_check = time.time()
+            err_str = str(e).lower()
+            if "401" in err_str or "403" in err_str or "unauthorized" in err_str or "forbidden" in err_str:
+                ks.banned = True
+                ks.ban_reason = str(e)[:200]
+                return {"status": "banned", "banned": True, "ban_reason": str(e)[:200]}
+            elif "429" in err_str:
+                ks.banned = False
+                ks.ban_reason = ""
+                return {"status": "rate_limited", "banned": False, "ban_reason": ""}
+            else:
+                return {"status": "error", "banned": False, "ban_reason": str(e)[:200]}
+
+    def check_all_keys_health(self) -> List[Dict]:
+        """Run health checks on all keys."""
+        results = []
+        for ks in self._keys:
+            result = self.check_key_health(ks)
+            result["label"] = ks.label
+            results.append(result)
+        return results
+
     def get_stats(self) -> Dict:
         """Return pool status for monitoring endpoints."""
         with self._lock:
             now = time.time()
             total = len(self._keys)
             cooling = 0
-            rpm_map = {}
-            rpd_map = {}
+            banned_count = 0
+            keys_detail = []
 
             for ks in self._keys:
                 self._maybe_reset_windows(ks, now)
+                key_is_cooling = False
                 if ks.is_cooling and now < ks.cooldown_until:
                     cooling += 1
+                    key_is_cooling = True
                 elif ks.is_cooling:
                     ks.is_cooling = False
 
-                rpm_map[ks.label] = ks.requests_this_minute
-                rpd_map[ks.label] = ks.requests_today
+                if ks.banned:
+                    banned_count += 1
+
+                keys_detail.append({
+                    "label": ks.label,
+                    "requests_this_minute": ks.requests_this_minute,
+                    "requests_today": ks.requests_today,
+                    "total_lifetime_requests": ks.total_lifetime_requests,
+                    "is_cooling": key_is_cooling,
+                    "cooldown_until": ks.cooldown_until if key_is_cooling else 0,
+                    "banned": ks.banned,
+                    "ban_reason": ks.ban_reason,
+                    "last_health_check": ks.last_health_check,
+                })
 
             return {
                 "total_keys": total,
-                "available_keys": total - cooling,
+                "available_keys": total - cooling - banned_count,
                 "cooling_keys": cooling,
-                "requests_this_minute": rpm_map,
-                "requests_today": rpd_map,
+                "banned_keys": banned_count,
+                "keys": keys_detail,
             }
 
     # --------------------------------------------------------------------- #
