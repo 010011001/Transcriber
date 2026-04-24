@@ -39,9 +39,9 @@ export default function Navbar() {
                 <span>{((user.free_credits ?? 0) + (user.basic_credits ?? 0) + (user.pro_credits ?? 0))} credits</span>
                 {/* Hover breakdown tooltip */}
                 <div className="pointer-events-none absolute top-full mt-2 right-0 w-48 bg-surface border border-outline rounded-xl shadow-ambient p-3 opacity-0 group-hover:opacity-100 transition-opacity z-50 text-xs font-medium text-on-surface-variant">
-                  <div className="flex justify-between mb-1"><span>🟢 Free</span><span className="text-on-surface">{user.free_credits ?? 0}</span></div>
-                  <div className="flex justify-between mb-1"><span>🔵 Basic</span><span className="text-on-surface">{user.basic_credits ?? 0}</span></div>
-                  <div className="flex justify-between"><span>⭐ Pro</span><span className="text-on-surface">{user.pro_credits ?? 0}</span></div>
+                  <div className="flex justify-between mb-1"><span>🟢 Free Plan</span><span className="text-on-surface">{user.free_credits ?? 0}</span></div>
+                  <div className="flex justify-between mb-1"><span>🔵 Basic Plan</span><span className="text-on-surface">{user.basic_credits ?? 0}</span></div>
+                  <div className="flex justify-between"><span>⭐ Pro Plan</span><span className="text-on-surface">{user.pro_credits ?? 0}</span></div>
                 </div>
               </Link>
               

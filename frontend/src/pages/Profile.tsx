@@ -135,7 +135,7 @@ export default function Profile() {
               {user?.email || 'reymark.fallorina@gmail.com'}
             </div>
             <div className="mt-3 bg-primary/10 text-primary border border-primary/20 rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1">
-              ★ Pro plan
+              ★ Pro Plan
             </div>
             <p className="text-[11px] text-on-surface-variant mt-3">
               Member since March 2025
@@ -146,7 +146,7 @@ export default function Profile() {
           <SaaSCard className="p-5 flex flex-col gap-4">
             <div className="flex items-center justify-between">
               <div>
-                <div className="font-bold text-[15px] text-on-surface">Pro plan</div>
+                <div className="font-bold text-[15px] text-on-surface">Pro Plan</div>
                 <div className="text-[11px] text-on-surface-variant mt-0.5">Renews in 12 days</div>
               </div>
               <button className="px-3 py-1.5 border border-outline rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">
@@ -182,7 +182,7 @@ export default function Profile() {
                 </div>
               </div>
               <p className="text-[10px] text-on-surface-variant mt-4 leading-relaxed">
-                Credits used in order: Free &rarr; Starter &rarr; Pro. Free credits reset daily at 12 AM UTC.
+                Credits used in order: Free Plan &rarr; Basic Plan &rarr; Pro Plan. Free Plan credits reset daily at 12 AM UTC.
               </p>
             </div>
           </SaaSCard>
