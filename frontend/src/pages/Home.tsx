@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UploadCloud, Sparkles, Link as LinkIcon, Check } from 'lucide-react';
-import { api } from '../lib/api';
+import { Check, AlignLeft, Clock, User, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { ProcessingFeature } from '../components';
 
 const mockData = {
   'Podcast': {
@@ -145,10 +145,6 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<TabType>('Podcast');
   const [isAutoPlaying, setIsAutoPlaying] = useState(true);
   const [animState, setAnimState] = useState<'entered' | 'exiting' | 'entering'>('entered');
-  const [isDragging, setIsDragging] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
 
   const currentMockData = mockData[activeTab];
@@ -188,160 +184,14 @@ export default function Home() {
     changeTab(tab);
   };
 
-  const [youtubeUrl, setYoutubeUrl] = useState('');
-
-  const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setIsDragging(true);
-    } else if (e.type === 'dragleave') {
-      setIsDragging(false);
-    }
-  };
-
-  const processFile = async (file: File) => {
-    if (!file) return;
-    setIsUploading(true);
-    setError(null);
-
-    const formData = new FormData();
-    formData.append('file', file);
-
-    try {
-      const response = await api.post('/transcribe/file', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-      navigate(`/processing/${response.data.task_id}`);
-    } catch (err: any) {
-      console.error("Upload error", err);
-      if (err.response?.status === 401) {
-        navigate('/login');
-      } else if (err.response?.status === 402) {
-        navigate('/pricing');
-      } else {
-        setError(err.response?.data?.detail || "Upload failed. Please try again.");
-      }
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const processUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!youtubeUrl) return;
-    setIsUploading(true);
-    setError(null);
-    try {
-      const response = await api.post('/transcribe/url', { video_url: youtubeUrl });
-      navigate(`/processing/${response.data.task_id}`);
-    } catch (err: any) {
-      console.error("Upload error", err);
-      if (err.response?.status === 401) {
-        navigate('/login');
-      } else if (err.response?.status === 402) {
-        navigate('/pricing');
-      } else {
-        setError(err.response?.data?.detail || "Failed to submit link. Please try again.");
-      }
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      processFile(e.dataTransfer.files[0]);
-    }
-  };
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    e.preventDefault();
-    if (e.target.files && e.target.files[0]) {
-      processFile(e.target.files[0]);
-    }
-  };
 
   return (
-    <div className="w-full max-w-[1200px] mx-auto px-6 py-12 flex flex-col items-center">
+    <div className="w-full flex flex-col items-center">
+      <div className="w-full max-w-[1200px] mx-auto px-6 py-12 flex flex-col items-center">
 
-      {/* Hero Header */}
-      <header className="text-center mb-12">
-        <div className="inline-flex items-center gap-2 px-4 py-1 mb-6 text-sm font-bold text-primary bg-primary-fixed border border-primary-fixed-dim rounded-full">
-          <Sparkles size={16} /> SoundInked Intelligence
-        </div>
-        <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold text-on-surface tracking-tight leading-tight mb-4 font-display">
-          Turn speech into structured text
-        </h1>
-        <p className="text-base sm:text-lg text-on-surface-variant max-w-2xl mx-auto px-2">
-          SoundInked converts audio and video into accurate transcripts, summaries, and searchable notes in seconds.
-        </p>
-      </header>
 
-      {/* Upload Zone */}
-      <div className="w-full max-w-2xl mb-16">
-        <form id="file-form" onSubmit={(e) => e.preventDefault()} className="relative">
-          <div
-            className={`flex flex-col items-center justify-center p-12 text-center border-2 border-dashed rounded-2xl cursor-pointer transition-all ${isDragging ? 'bg-primary-fixed border-primary' : 'bg-transparent border-outline hover:bg-surface-container'}`}
-            onDragEnter={handleDrag}
-            onDragLeave={handleDrag}
-            onDragOver={handleDrag}
-            onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <input
-              type="file"
-              ref={fileInputRef}
-              className="hidden"
-              accept="audio/*,video/*"
-              onChange={handleChange}
-            />
-            <div className="w-16 h-16 mb-6 rounded-xl bg-surface flex items-center justify-center shadow-ambient text-primary">
-              {isUploading ? <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full"></div> : <UploadCloud size={32} />}
-            </div>
-            <h3 className="text-xl font-bold text-on-surface mb-2">
-              {isUploading ? "Uploading..." : "Drag and drop audio or video"}
-            </h3>
-            <p className="text-xs sm:text-sm font-medium text-on-surface-variant uppercase tracking-wider">
-              MP3, WAV, MP4, OR MOV UP TO 500MB
-            </p>
-            {error && <p className="mt-4 text-sm text-error">{error}</p>}
-          </div>
-        </form>
 
-        <div className="flex items-center gap-4 my-8">
-          <div className="h-px bg-outline flex-1"></div>
-          <span className="text-sm font-semibold text-on-surface-variant uppercase tracking-wider">or paste link</span>
-          <div className="h-px bg-outline flex-1"></div>
-        </div>
-
-        <form onSubmit={processUrl} className="relative flex flex-col sm:flex-row items-stretch sm:items-center bg-transparent sm:bg-surface sm:border sm:border-outline rounded-xl sm:p-2 sm:shadow-ambient sm:focus-within:border-primary sm:focus-within:ring-2 sm:focus-within:ring-primary/20 transition-all gap-2 sm:gap-0">
-          <div className="relative flex items-center bg-surface border border-outline sm:border-none rounded-xl sm:rounded-none p-2 sm:p-0 flex-1 shadow-ambient sm:shadow-none focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 sm:focus-within:ring-0 sm:focus-within:border-transparent transition-all">
-            <div className="pl-3 pr-2 text-on-surface-variant flex-shrink-0">
-              <LinkIcon size={20} />
-            </div>
-            <input
-              type="url"
-              placeholder="Paste YouTube or media URL here..."
-              value={youtubeUrl}
-              onChange={(e) => setYoutubeUrl(e.target.value)}
-              className="flex-1 min-w-0 bg-transparent border-none outline-none text-on-surface placeholder-on-surface-variant px-2 py-2"
-              required
-              disabled={isUploading}
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={isUploading || !youtubeUrl}
-            className="w-full sm:w-auto sm:ml-2 px-6 py-4 sm:py-2.5 bg-primary text-on-primary rounded-xl sm:rounded-lg font-bold shadow-glow hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed transition-all shrink-0"
-          >
-            {isUploading ? "Processing..." : "Transcribe"}
-          </button>
-        </form>
-      </div>
+      <ProcessingFeature />
 
       {/* What You Get Section */}
       <section className="w-full max-w-4xl py-10 flex flex-col items-center">
@@ -391,7 +241,7 @@ export default function Home() {
                 <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-4">SoundInked AI Results</p>
                 <div className="space-y-4">
                   {currentMockData.results.map((result, i) => (
-                    <div key={i} className="bg-surface-container border border-outline/20 rounded-xl p-4">
+                    <div key={i} className="bg-surface-container border border-outline/20 rounded-xl p-4 transition-all duration-300 hover:-translate-y-1 hover:shadow-md hover:border-primary/30">
                       <div className="flex items-center gap-2 mb-3">
                         {result.badge && (
                           <span className="px-2 py-0.5 text-[10px] font-bold text-primary bg-primary-fixed rounded-full uppercase tracking-wider">
@@ -432,157 +282,290 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Why People Use SoundInked Section */}
-      <section className="w-full max-w-4xl py-12 text-center">
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-on-surface font-display mb-2 tracking-tight">
-          Why people use SoundInked
+      {/* WHY SOUNDINKED Comparison Section */}
+      </div>
+
+      <section className="w-full bg-[#f5f3ff] py-24 px-6 flex flex-col items-center">
+        <div className="w-full max-w-4xl">
+          <p className="text-[10px] font-bold text-[#818cf8] uppercase tracking-widest text-center mb-4">
+            Why SoundInked
+          </p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#111827] font-display text-center mb-3 tracking-tight">
+            Not just transcription. Structured intelligence.
+          </h2>
+          <p className="text-[15px] text-[#4b5563] text-center mb-12">
+            Most tools stop at a wall of text. SoundInked turns audio into decisions.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+            {/* Other tools */}
+            <div className="bg-white rounded-2xl p-8 flex flex-col border border-[#fecdd3] shadow-sm">
+              <div className="inline-block self-start mb-8">
+                <span className="text-[13px] font-bold text-[#b91c1c] bg-[#fee2e2] px-4 py-2 rounded-full">
+                  Other transcription tools
+                </span>
+              </div>
+              <ul className="space-y-5">
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>Raw text dump — you do all the work</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>No speaker detection out of the box</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>Copy-paste into another AI tool for summaries</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>Expensive per-minute pricing</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>Cloud-only, privacy concerns</span>
+                </li>
+              </ul>
+            </div>
+
+            {/* SoundInked */}
+            <div className="bg-white rounded-2xl p-8 flex flex-col border border-[#a7f3d0] shadow-sm">
+              <div className="inline-block self-start mb-8">
+                <span className="text-[13px] font-bold text-[#047857] bg-[#d1fae5] px-4 py-2 rounded-full">
+                  SoundInked
+                </span>
+              </div>
+              <ul className="space-y-5">
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
+                  <span>Transcript + summary + action items in one click</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
+                  <span>Automatic speaker detection and labeling</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
+                  <span>AI analysis built-in — no extra tools needed</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
+                  <span>Credit-based — pay only for what you use</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
+                  <span>Encrypted, purged after export</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="w-full max-w-[1200px] mx-auto px-6 flex flex-col items-center">
+
+      {/* Testimonials Section */}
+      <section className="w-full max-w-5xl py-20 text-center">
+        <p className="text-[10px] font-bold text-[#818cf8] uppercase tracking-widest mb-4">
+          Real results
+        </p>
+        <h2 className="text-3xl sm:text-4xl font-extrabold text-[#111827] font-display mb-3 tracking-tight">
+          People who stopped re-listening
         </h2>
-        <p className="text-sm text-on-surface-variant mb-10">
-          From a 2-hour podcast to a 30-second voice note — stop re-listening, start working.
+        <p className="text-[15px] text-[#4b5563] mb-12">
+          From solo researchers to startup teams — here's what they say.
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
           {/* Card 1 */}
-          <div className="bg-surface-container-low border border-outline/30 rounded-2xl p-6 flex flex-col gap-2">
-            <div className="text-xl mb-1">⏱️</div>
-            <h4 className="text-sm font-bold text-on-surface">Save hours every week</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              What takes you 2 hours to re-listen to takes SoundInked seconds. Get the text, move on.
+          <div className="bg-[#fcfcfd] border border-[#e0e7ff] rounded-2xl p-8 flex flex-col gap-6 shadow-sm transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+            <div className="flex gap-1 text-[#5a55d1] text-sm">
+              ★★★★★
+            </div>
+            <p className="text-[15px] text-[#374151] leading-relaxed italic font-medium flex-1">
+              "I record every client call. SoundInked turns them into CRM notes in under a minute. I've saved at least 5 hours a week since switching."
             </p>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#eef2ff] text-[#5a55d1] flex items-center justify-center font-bold text-sm">
+                JK
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[14px] font-bold text-[#111827]">Jordan Kim</span>
+                <span className="text-[12px] text-[#6b7280]">Sales Lead, Vercel</span>
+              </div>
+            </div>
+            <div className="mt-2">
+              <span className="inline-block text-[11px] font-semibold text-[#5a55d1] bg-[#eef2ff] px-3 py-1.5 rounded-full">
+                Saves 5 hrs/week
+              </span>
+            </div>
           </div>
 
           {/* Card 2 */}
-          <div className="bg-surface-container-low border border-outline/30 rounded-2xl p-6 flex flex-col gap-2">
-            <div className="text-xl mb-1">🔍</div>
-            <h4 className="text-sm font-bold text-on-surface">Make audio searchable</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              Find any moment in any recording instantly. No more scrubbing through audio to find that one quote.
+          <div className="bg-[#fcfcfd] border border-[#e0e7ff] rounded-2xl p-8 flex flex-col gap-6 shadow-sm transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+            <div className="flex gap-1 text-[#5a55d1] text-sm">
+              ★★★★★
+            </div>
+            <p className="text-[15px] text-[#374151] leading-relaxed italic font-medium flex-1">
+              "We process 30+ podcast episodes a month. The speaker labels alone are worth the price — I used to spend hours on that manually."
             </p>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#ecfdf5] text-[#059669] flex items-center justify-center font-bold text-sm">
+                MR
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[14px] font-bold text-[#111827]">Maya Reyes</span>
+                <span className="text-[12px] text-[#6b7280]">Podcast Producer</span>
+              </div>
+            </div>
+            <div className="mt-2">
+              <span className="inline-block text-[11px] font-semibold text-[#5a55d1] bg-[#eef2ff] px-3 py-1.5 rounded-full">
+                30+ eps/month processed
+              </span>
+            </div>
           </div>
 
           {/* Card 3 */}
-          <div className="bg-surface-container-low border border-outline/30 rounded-2xl p-6 flex flex-col gap-2">
-            <div className="text-xl mb-1">📋</div>
-            <h4 className="text-sm font-bold text-on-surface">Share-ready outputs</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              Get clean summaries and action items you can drop straight into an email, doc, or Slack — no editing.
-            </p>
-          </div>
-
-          {/* Card 4 */}
-          <div className="bg-surface-container-low border border-outline/30 rounded-2xl p-6 flex flex-col gap-2">
-            <div className="text-xl mb-1">🌍</div>
-            <h4 className="text-sm font-bold text-on-surface">Works in any language</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              Transcribe content in 40+ languages accurately — great for international teams and multilingual content.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Features Section */}
-      <section className="w-full max-w-3xl py-10">
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-on-surface font-display text-center mb-2 tracking-tight">
-          Everything you need from spoken content
-        </h2>
-        <p className="text-sm text-on-surface-variant text-center mb-10">
-          Transcribe anything — then unlock deeper insights with SoundInked AI.
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Accurate transcription */}
-          <div className="bg-surface border border-outline/30 rounded-2xl px-6 py-6 flex flex-col gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-500/10 flex items-center justify-center text-lg">🎙️</div>
-            <h4 className="text-sm font-bold text-on-surface">Accurate transcription</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              Clean, readable text with punctuation — works on podcasts, lectures, interviews, voice notes, and more.
-            </p>
-            <div className="mt-auto pt-2">
-              <span className="inline-block text-xs text-on-surface-variant bg-surface-container-high px-3 py-1 rounded-full">
-                Avg. 97% accuracy across 40+ languages
-              </span>
+          <div className="bg-[#fcfcfd] border border-[#e0e7ff] rounded-2xl p-8 flex flex-col gap-6 shadow-sm transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+            <div className="flex gap-1 text-[#5a55d1] text-sm">
+              ★★★★★
             </div>
-          </div>
-
-          {/* Export anywhere */}
-          <div className="bg-surface border border-outline/30 rounded-2xl px-6 py-6 flex flex-col gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-lg">📤</div>
-            <h4 className="text-sm font-bold text-on-surface">Export anywhere</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              Download as PDF, TXT, or SRT — or copy directly into Notion, Docs, or wherever you work.
+            <p className="text-[15px] text-[#374151] leading-relaxed italic font-medium flex-1">
+              "My PhD interviews used to take days to transcribe and code. SoundInked does it in minutes with accuracy better than anything I've tried."
             </p>
-            <div className="mt-auto pt-2">
-              <span className="inline-block text-xs text-on-surface-variant bg-surface-container-high px-3 py-1 rounded-full">
-                All formats included on paid plans
-              </span>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#f3e8ff] text-[#7e22ce] flex items-center justify-center font-bold text-sm">
+                AT
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[14px] font-bold text-[#111827]">Alex Torres</span>
+                <span className="text-[12px] text-[#6b7280]">PhD Researcher, UCL</span>
+              </div>
             </div>
-          </div>
-
-          {/* AI summaries */}
-          <div className="bg-surface border border-outline/30 rounded-2xl px-6 py-6 flex flex-col gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-lg">✏️</div>
-            <h4 className="text-sm font-bold text-on-surface">AI summaries</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              Instant key points, action items, and structured insights — generated on demand from your transcript.
-            </p>
-            <div className="mt-auto pt-2 flex flex-wrap gap-2">
-              <span className="inline-block text-xs text-on-surface-variant bg-surface-container-high px-3 py-1 rounded-full">
-                Great for meetings, interviews &amp; podcasts
-              </span>
-              <span className="inline-block text-xs font-semibold text-primary bg-primary-fixed px-3 py-1 rounded-full">
-                ⚡ SoundInked AI
-              </span>
-            </div>
-          </div>
-
-          {/* Speaker detection */}
-          <div className="bg-surface border border-outline/30 rounded-2xl px-6 py-6 flex flex-col gap-3">
-            <div className="w-10 h-10 rounded-xl bg-green-500/10 flex items-center justify-center text-lg">👥</div>
-            <h4 className="text-sm font-bold text-on-surface">Speaker detection</h4>
-            <p className="text-sm text-on-surface-variant leading-relaxed">
-              Identify and label speakers in your transcript — just tell SoundInked AI who the speakers are.
-            </p>
-            <div className="mt-auto pt-2 flex flex-wrap gap-2">
-              <span className="inline-block text-xs text-on-surface-variant bg-surface-container-high px-3 py-1 rounded-full italic">
-                "Label the host and guest in this podcast"
-              </span>
-              <span className="inline-block text-xs font-semibold text-primary bg-primary-fixed px-3 py-1 rounded-full">
-                ⚡ SoundInked AI
+            <div className="mt-2">
+              <span className="inline-block text-[11px] font-semibold text-[#5a55d1] bg-[#eef2ff] px-3 py-1.5 rounded-full">
+                Days &rarr; minutes
               </span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Works For Section */}
-      <section className="w-full max-w-3xl pb-10">
-        <p className="text-xs font-semibold text-on-surface-variant uppercase tracking-widest mb-4">Works for</p>
-        <div className="flex flex-wrap gap-2">
-          {['Podcast episodes', 'Meeting recordings', 'YouTube videos', 'Lectures & courses', 'Voice memos', 'Interviews', 'Webinars'].map((tag) => (
-            <span key={tag} className="px-4 py-1.5 text-sm text-on-surface-variant border border-outline/40 rounded-full bg-surface hover:border-primary/30 transition-colors">
-              {tag}
-            </span>
-          ))}
+      </div>
+      
+      {/* Full width Features Section */}
+      <section className="w-full bg-[#f5f3ff] py-24 px-6 flex flex-col items-center">
+        <div className="w-full max-w-[1000px]">
+          <p className="text-[10px] font-bold text-[#818cf8] uppercase tracking-widest text-center mb-4">
+            Everything you need
+          </p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#111827] font-display text-center mb-12 tracking-tight">
+            Built for people who can't afford to miss a thing
+          </h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            {/* Accurate transcription */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#e0e7ff] text-[#6366f1] flex items-center justify-center mb-1">
+                <AlignLeft size={18} strokeWidth={2.5} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">Accurate transcription</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                Clean, readable text with punctuation across 40+ languages. Works on podcasts, lectures, interviews, and voice notes.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#6366f1] bg-[#eef2ff] px-3 py-1 rounded-full">
+                  Avg. 98.4% accuracy
+                </span>
+              </div>
+            </div>
+
+            {/* Export anywhere */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#dcfce7] text-[#16a34a] flex items-center justify-center mb-1">
+                <Check size={20} strokeWidth={3} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">Export anywhere</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                PDF, TXT, SRT, or copy directly to Notion, Docs, or Slack. Your workflow, your format.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#16a34a] bg-[#ecfdf5] px-3 py-1 rounded-full">
+                  All formats on paid plans
+                </span>
+              </div>
+            </div>
+
+            {/* AI summaries + action items */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#e0e7ff] text-[#6366f1] flex items-center justify-center mb-1">
+                <Clock size={18} strokeWidth={2.5} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">AI summaries + action items</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                Instant key points and next steps generated on demand. No prompt engineering needed.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#6366f1] bg-[#eef2ff] px-3 py-1 rounded-full">
+                  SoundInked AI
+                </span>
+              </div>
+            </div>
+
+            {/* Speaker detection */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#e0e7ff] text-[#6366f1] flex items-center justify-center mb-1">
+                <User size={18} strokeWidth={2.5} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">Speaker detection</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                Automatically identifies and labels who said what — no manual tagging, no guessing.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#6366f1] bg-[#eef2ff] px-3 py-1 rounded-full">
+                  SoundInked AI
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Works For Section */}
+          <div className="mt-14 w-full">
+            <p className="text-[11px] font-bold text-[#64748b] uppercase tracking-widest mb-5">
+              Works for
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {['Podcast episodes', 'Meeting recordings', 'YouTube videos', 'Lectures & courses', 'Voice memos', 'Interviews', 'Webinars'].map((tag) => (
+                <span key={tag} className="px-5 py-2 text-[13px] font-medium text-[#64748b] border border-[#e2e8f0] rounded-full bg-white hover:border-[#cbd5e1] transition-colors cursor-default">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
+      
+      <div className="w-full max-w-[1200px] mx-auto px-6 py-12 flex flex-col items-center">
 
       {/* Pricing Section — hidden for logged-in users */}
-      {!user && <section className="w-full max-w-4xl py-12">
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-on-surface font-display text-center mb-2 tracking-tight">
-          Simple pricing
+      {!user && <section className="w-full max-w-4xl py-24">
+        <p className="text-[10px] font-bold text-primary uppercase tracking-widest text-center mb-4">Pricing</p>
+        <h2 className="text-3xl sm:text-4xl font-extrabold text-on-surface font-display text-center mb-3 tracking-tight">
+          Simple, credit-based pricing
         </h2>
-        <p className="text-sm text-on-surface-variant text-center mb-10">
-          1 credit = 1 hour of audio. No hidden fees.
+        <p className="text-sm text-on-surface-variant text-center mb-12 max-w-sm mx-auto">
+          1 credit = 1 hour of audio. No subscriptions trapping you. No hidden fees.
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {/* Free */}
-          <div className="bg-surface border border-outline/30 rounded-2xl px-6 py-6 flex flex-col">
-            <h4 className="text-sm font-bold text-on-surface mb-1">Free</h4>
-            <div className="text-3xl font-extrabold text-on-surface tracking-tight">$0</div>
-            <p className="text-xs text-on-surface-variant mt-0.5 mb-4">forever</p>
-            <p className="text-xs text-primary font-semibold mb-5">5 credits / month</p>
-            <div className="space-y-2.5 mb-6 flex-1">
+          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+            <h4 className="text-sm font-bold text-on-surface mb-2">Free</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$0</div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">6 credits / month</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">Perfect for trying it out</p>
+            <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> Transcription
               </div>
@@ -598,87 +581,95 @@ export default function Home() {
             </div>
             <button
               onClick={() => navigate('/register')}
-              className="w-full py-2.5 text-sm font-semibold text-on-surface border border-outline rounded-lg hover:bg-surface-container transition-colors"
+              className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-transparent border border-[#c7d2fe] rounded-lg hover:bg-[#e0e7ff] transition-colors"
             >
-              Get started
+              Get started free
             </button>
           </div>
 
           {/* Basic */}
-          <div className="relative bg-surface border-2 border-primary rounded-2xl px-6 py-6 flex flex-col">
-            <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-primary text-on-primary text-[10px] font-bold uppercase tracking-wider py-1 px-3 rounded-full whitespace-nowrap">
+          <div className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
+            <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
               Most popular
             </div>
-            <h4 className="text-sm font-bold text-on-surface mb-1">Basic</h4>
-            <div className="text-3xl font-extrabold text-on-surface tracking-tight">$4.99</div>
-            <p className="text-xs text-on-surface-variant mt-0.5 mb-4">per month</p>
-            <p className="text-xs text-primary font-semibold mb-5">100 credits / month</p>
-            <div className="space-y-2.5 mb-6 flex-1">
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Transcription
+            <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic</h4>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$4.99</div>
+            <p className="text-xs text-white/70 font-medium mb-1">140 credits / month</p>
+            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & freelancers</p>
+            <div className="space-y-3 mb-8 flex-1">
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Transcription
               </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> All export formats
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> All export formats
               </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> SoundInked AI
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> SoundInked AI
               </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Speaker labels
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Speaker labels
               </div>
             </div>
             <button
               onClick={() => navigate('/pricing')}
-              className="w-full py-2.5 text-sm font-semibold text-on-primary bg-primary rounded-lg hover:brightness-110 transition-all"
+              className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm"
             >
-              Upgrade
+              Upgrade to Basic
             </button>
           </div>
 
           {/* Pro */}
-          <div className="bg-surface border border-outline/30 rounded-2xl px-6 py-6 flex flex-col">
-            <h4 className="text-sm font-bold text-on-surface mb-1">Pro</h4>
-            <div className="text-3xl font-extrabold text-on-surface tracking-tight">$9.99</div>
-            <p className="text-xs text-on-surface-variant mt-0.5 mb-4">per month</p>
-            <p className="text-xs text-primary font-semibold mb-5">250 credits + priority</p>
-            <div className="space-y-2.5 mb-6 flex-1">
+          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+            <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99</div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">200 credits + priority</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
+            <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Everything in Basic
+                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Priority processing
+                <span className="text-[#5a55d1] text-xs">✓</span> Priority processing
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Studio AI unlock
+                <span className="text-[#5a55d1] text-xs">✓</span> Studio AI voices
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> API access
+                <span className="text-[#5a55d1] text-xs">✓</span> API access
               </div>
             </div>
             <button
               onClick={() => navigate('/pricing')}
-              className="w-full py-2.5 text-sm font-semibold text-on-surface border border-outline rounded-lg hover:bg-surface-container transition-colors"
+              className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors"
             >
-              Upgrade
+              Upgrade to Pro
             </button>
           </div>
         </div>
       </section>}
+      </div>
 
       {/* CTA Footer */}
-      <section className="w-full max-w-4xl rounded-2xl bg-surface-container px-8 py-14 text-center mb-8">
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-on-surface font-display tracking-tight mb-3">
+      <section className="w-full bg-[#5a55d1] py-20 px-6 text-center text-white">
+        <h2 className="text-3xl sm:text-4xl font-extrabold font-display tracking-tight mb-4 text-white">
           Stop re-listening. Start working.
         </h2>
-        <p className="text-sm text-on-surface-variant max-w-lg mx-auto leading-relaxed mb-8">
-          Join thousands of researchers, consultants, and creators who've reclaimed hours every week.
+        <p className="text-[15px] text-white/90 max-w-xl mx-auto leading-relaxed mb-3">
+          Join 50,000+ researchers, consultants, and creators who've reclaimed hours every week.
         </p>
+        <div className="flex items-center justify-center gap-1 mb-8 text-xs text-[#c7d2fe]">
+          <span className="text-[#fbbf24]">★★★★★</span>
+          <span>4.9 rating - No credit card required - Results in under 60 seconds</span>
+        </div>
         <button
           onClick={() => navigate(user ? '/' : '/register')}
-          className="px-8 py-3 text-sm font-semibold text-on-primary bg-primary rounded-lg hover:brightness-110 transition-all border border-primary/50"
+          className="px-8 py-3 text-sm font-semibold text-white bg-transparent border border-white/40 rounded-lg hover:bg-white/10 transition-all mb-4"
         >
-          Try free — no credit card needed
+          Upload your first recording — it's free &rarr;
         </button>
+        <p className="text-xs text-[#a5b4fc]">
+          Takes 30 seconds to sign up. Cancel anytime.
+        </p>
       </section>
     </div>
   );

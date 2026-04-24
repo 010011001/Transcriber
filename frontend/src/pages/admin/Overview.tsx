@@ -87,7 +87,7 @@ const Overview: React.FC = () => {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         {statCards.map((card, index) => (
-          <div key={index} className="bg-surface rounded-lg shadow p-6">
+          <div key={index} className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-on-surface-variant">{card.title}</p>
@@ -99,7 +99,7 @@ const Overview: React.FC = () => {
         ))}
       </div>
 
-      <div className="bg-surface rounded-lg shadow p-6">
+      <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
         <h2 className="text-xl font-semibold mb-4">System Information</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="p-4 bg-surface-variant rounded">

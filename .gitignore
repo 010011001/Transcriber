@@ -102,3 +102,19 @@ transcription_logs.txt
 
 # Frontend build output
 static/
+
+# Build artifacts
+/static/assets/
+/static/index.html
+
+# Backup files
+*.backup
+*.bak
+
+# Python debug/test scripts in app root
+app/test_*.py
+app/check_db_*.py
+
+# Vite
+frontend/dist/
+frontend/node_modules/

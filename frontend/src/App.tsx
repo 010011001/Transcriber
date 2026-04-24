@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
-import { Navbar, Footer, AdminRoute } from './components';
+import { Navbar, Footer, AdminRoute, AppLayout } from './components';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -26,7 +26,14 @@ import SystemHealth from './pages/admin/SystemHealth';
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
   if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/" replace />;
+  return <>{children}</>;
+};
+
+const PublicRoute = ({ children }: { children: React.ReactNode }) => {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
+  if (user) return <Navigate to="/transcripts" replace />;
   return <>{children}</>;
 };
 
@@ -47,13 +54,13 @@ export default function App() {
       <AdminProvider>
         <BrowserRouter>
           <Routes>
-            <Route path="/" element={<Layout><Home /></Layout>} />
-            <Route path="/login" element={<Layout><Login /></Layout>} />
-            <Route path="/register" element={<Layout><Register /></Layout>} />
+            <Route path="/" element={<PublicRoute><Layout><Home /></Layout></PublicRoute>} />
+            <Route path="/login" element={<PublicRoute><Layout><Login /></Layout></PublicRoute>} />
+            <Route path="/register" element={<PublicRoute><Layout><Register /></Layout></PublicRoute>} />
 
             <Route path="/transcripts" element={
               <ProtectedRoute>
-                <Layout><Transcripts /></Layout>
+                <AppLayout><Transcripts /></AppLayout>
               </ProtectedRoute>
             } />
             <Route path="/pricing" element={
@@ -62,19 +69,19 @@ export default function App() {
 
             <Route path="/transcript/:id" element={
               <ProtectedRoute>
-                <Layout><TranscriptView /></Layout>
+                <AppLayout><TranscriptView /></AppLayout>
               </ProtectedRoute>
             } />
 
             <Route path="/processing/:id" element={
               <ProtectedRoute>
-                <Layout><Processing /></Layout>
+                <AppLayout><Processing /></AppLayout>
               </ProtectedRoute>
             } />
 
             <Route path="/profile" element={
               <ProtectedRoute>
-                <Layout><Profile /></Layout>
+                <AppLayout><Profile /></AppLayout>
               </ProtectedRoute>
             } />
 

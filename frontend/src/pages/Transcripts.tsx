@@ -1,207 +1,336 @@
-import { useState } from 'react';
-import { Layers, FileText, Trash2, Search, Loader2, Activity } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import React, { useState, useRef } from 'react';
+import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
-import { SaaSCard } from '../components';
-import { RecentTask } from '../types';
+import type { RecentTask } from '../types';
 import { useTranscripts } from '../hooks';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function Transcripts() {
-  const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask } = useTranscripts();
+  const { activeTasks, recentTasks, loadingMore, hasMore, loadMore } = useTranscripts();
+  const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
+  
+  // Upload State
+  const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm("Are you sure you want to delete this transcript? This cannot be undone.")) return;
-    try {
-      await api.delete(`/api/transcripts/${id}`);
-      removeTask(id);
-    } catch (err) {
-      alert("Failed to delete transcript");
+  // Upload Logic
+  const handleDrag = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dragenter' || e.type === 'dragover') {
+      setIsDragging(true);
+    } else if (e.type === 'dragleave') {
+      setIsDragging(false);
     }
   };
 
-  const timeAgo = (val: string | number) => {
+  const processFile = async (file: File) => {
+    if (!file) return;
+    setIsUploading(true);
+    setError(null);
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const response = await api.post('/transcribe/file', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      navigate(`/processing/${response.data.task_id}`);
+    } catch (err: any) {
+      console.error("Upload error", err);
+      if (err.response?.status === 401) {
+        navigate('/login');
+      } else if (err.response?.status === 402) {
+        navigate('/pricing');
+      } else {
+        setError(err.response?.data?.detail || "Upload failed. Please try again.");
+      }
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const processUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!youtubeUrl) return;
+    setIsUploading(true);
+    setError(null);
+    try {
+      const response = await api.post('/transcribe/url', { video_url: youtubeUrl });
+      navigate(`/processing/${response.data.task_id}`);
+    } catch (err: any) {
+      console.error("Upload error", err);
+      if (err.response?.status === 401) {
+        navigate('/login');
+      } else if (err.response?.status === 402) {
+        setError("You do not have enough credits to transcribe this URL. Please upgrade your plan.");
+      } else {
+        setError(err.response?.data?.detail || "Failed to submit link. Please try again.");
+      }
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      processFile(e.dataTransfer.files[0]);
+    }
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    if (e.target.files && e.target.files[0]) {
+      processFile(e.target.files[0]);
+    }
+  };
+
+  // Date Formatting
+  const formatDate = (val: string | number) => {
     if (!val || val === '--') return '--';
     try {
-      const now = new Date();
       let date: Date;
-      
-      // Determine if val is a Unix timestamp (float/int string)
       if (!isNaN(Number(val))) {
         date = new Date(Number(val) * 1000);
       } else {
-        // Parse SQL string like "YYYY-MM-DD HH:MM:SS"
         date = new Date(String(val).replace(' ', 'T'));
       }
-      
-      if (isNaN(date.getTime())) return String(val); // fallback 
-      
-      const secondsObj = Math.floor((now.getTime() - date.getTime()) / 1000);
-      
-      let interval = secondsObj / 31536000;
-      if (interval >= 1) return Math.floor(interval) + " years ago";
-      interval = secondsObj / 2592000;
-      if (interval >= 1) return Math.floor(interval) + " months ago";
-      interval = secondsObj / 86400;
-      if (interval >= 1) return Math.floor(interval) + " days ago";
-      interval = secondsObj / 3600;
-      if (interval >= 1) return Math.floor(interval) + " hours ago";
-      interval = secondsObj / 60;
-      if (interval >= 1) return Math.floor(interval) + " mins ago";
-      return "Just now";
+      if (isNaN(date.getTime())) return String(val);
+      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     } catch {
       return String(val);
     }
   };
 
-  const filteredTasks = recentTasks.filter(task => {
-    const name = task.source_name || task.filename || '';
+  const allTasks = [...activeTasks, ...recentTasks];
+  const filteredTasks = allTasks.filter(task => {
+    const name = task.source_name || task.filename || task.id || '';
     return name.toLowerCase().includes(searchQuery.toLowerCase());
   });
+  
+  const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
+  const firstName = user?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'User';
 
   return (
-    <div className="w-full max-w-[1200px] mx-auto px-6 py-8 flex flex-col">
-      <div className="flex items-center gap-3 mb-8">
-        <Layers className="text-primary" size={28} />
-        <h1 className="text-3xl font-bold font-display text-on-surface">My Transcripts</h1>
+    <div className="w-full max-w-[1000px] mx-auto px-6 py-8 flex flex-col gap-6">
+
+      {/* Header */}
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-on-surface mb-1">Good morning, {firstName}</h1>
+          <p className="text-sm text-on-surface-variant">You have {totalCredits} credits &mdash; each transcription uses 1</p>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="col-span-2 flex flex-col gap-8">
-          
-          {activeTasks.length > 0 && (
-            <SaaSCard>
-              <h3 className="text-lg font-bold font-display text-on-surface mb-4">Actively Transcribing</h3>
-              <div className="flex flex-col gap-3">
-                {activeTasks.map(task => (
-                  <div key={task.id} className="p-4 border border-outline rounded-lg flex items-center justify-between">
-                    <div className="font-mono text-sm text-on-surface">{task.id?.substring(0,8) || 'Task'}...</div>
-                    <div className="flex items-center gap-2">
-                       <span className="relative flex h-3 w-3">
-                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
-                         <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary"></span>
-                       </span>
-                       <div className="px-2 py-1 text-xs font-bold rounded-full bg-secondary-container text-on-secondary-container">
-                         {task.status.toUpperCase()}
-                       </div>
+      {error && (
+        <div className="bg-red-500/10 text-red-500 border border-red-500/20 px-4 py-3 rounded-lg text-sm font-semibold">
+          {error}
+        </div>
+      )}
+
+      {/* Upload Box */}
+      <div className="bg-surface-container-low border border-outline/30 rounded-2xl p-8 flex flex-col md:flex-row items-center gap-8 justify-center shadow-sm">
+        
+        {/* Drag & Drop Area */}
+        <div 
+          className={`flex-1 w-full max-w-sm rounded-2xl border-2 border-dashed flex items-center gap-4 p-5 cursor-pointer transition-colors ${isDragging ? 'border-primary bg-primary/5' : 'border-outline/50 hover:border-outline hover:bg-surface/50'}`}
+          onDragEnter={handleDrag}
+          onDragLeave={handleDrag}
+          onDragOver={handleDrag}
+          onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <input 
+            type="file" 
+            ref={fileInputRef} 
+            onChange={handleChange} 
+            className="hidden" 
+            accept="audio/*,video/*" 
+          />
+          <div className="w-10 h-10 rounded-xl bg-surface border border-outline/50 flex flex-col items-center justify-center shrink-0 shadow-sm text-primary">
+            <UploadCloud size={18} />
+          </div>
+          <div className="flex flex-col">
+            <span className="text-[14px] font-bold text-on-surface leading-snug">Drop audio or video here</span>
+            <span className="text-[11px] text-on-surface-variant mt-0.5 leading-snug">MP3, WAV, MP4, MOV<br/>&mdash; up to 500 MB</span>
+          </div>
+        </div>
+
+        <div className="text-[12px] font-semibold text-on-surface-variant uppercase tracking-wider">or</div>
+
+        {/* URL Input */}
+        <div className="flex-1 w-full max-w-sm">
+          <form onSubmit={processUrl} className="flex flex-col sm:flex-row items-center gap-3 w-full">
+            <div className="relative w-full">
+              <LinkIcon size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+              <input 
+                type="url"
+                placeholder="Paste YouTube or drive link..."
+                value={youtubeUrl}
+                onChange={(e) => setYoutubeUrl(e.target.value)}
+                className="w-full bg-surface border border-outline/50 text-on-surface text-[13px] rounded-xl pl-9 pr-4 py-2.5 focus:outline-none focus:border-primary transition-colors"
+                required
+                disabled={isUploading}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isUploading || !youtubeUrl}
+              className="px-5 py-2.5 bg-surface border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-bold rounded-xl disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0 shadow-sm"
+            >
+              Transcribe
+            </button>
+          </form>
+        </div>
+
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+        <div className="bg-surface-container-low border border-outline/30 rounded-xl p-5 shadow-sm">
+          <div className="text-[12px] font-semibold text-on-surface-variant mb-1">Transcripts made</div>
+          <div className="text-2xl font-bold text-on-surface mb-0.5">{allTasks.length}</div>
+          <div className="text-[11px] text-on-surface-variant">all time</div>
+        </div>
+        <div className="bg-surface-container-low border border-outline/30 rounded-xl p-5 shadow-sm">
+          <div className="text-[12px] font-semibold text-on-surface-variant mb-1">Minutes transcribed</div>
+          <div className="text-2xl font-bold text-on-surface mb-0.5">145</div>
+          <div className="text-[11px] text-on-surface-variant">of 500 min plan limit</div>
+        </div>
+        <div className="bg-surface-container-low border border-outline/30 rounded-xl p-5 shadow-sm">
+          <div className="text-[12px] font-semibold text-on-surface-variant mb-1">AI cards used</div>
+          <div className="text-2xl font-bold text-on-surface mb-0.5">45</div>
+          <div className="text-[11px] text-on-surface-variant">of 200 this cycle</div>
+        </div>
+      </div>
+
+      {/* Recent Transcripts Table */}
+      <div className="w-full bg-surface-container-low border border-outline/30 rounded-xl flex flex-col shadow-sm overflow-hidden">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between p-5 border-b border-outline/30 gap-4">
+          <h3 className="text-[16px] font-bold text-on-surface">Recent transcripts</h3>
+          <div className="relative w-full sm:w-64">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+            <input 
+              type="text" 
+              placeholder="Search..." 
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-9 pr-4 py-2 bg-surface border border-outline/50 text-[13px] rounded-lg focus:outline-none focus:border-primary transition-colors text-on-surface"
+            />
+          </div>
+        </div>
+
+        {/* Column Headers */}
+        <div className="grid grid-cols-12 px-6 py-3 border-b border-outline/30 bg-surface/30 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
+          <div className="col-span-5 sm:col-span-5">FILE</div>
+          <div className="col-span-3 sm:col-span-3 text-left">DATE</div>
+          <div className="col-span-2 sm:col-span-2 text-left">CREDITS</div>
+          <div className="col-span-2 sm:col-span-2 text-right">STATUS</div>
+        </div>
+
+        {/* Rows */}
+        <div className="flex flex-col max-h-[500px] overflow-y-auto">
+          {filteredTasks.length === 0 ? (
+            <div className="py-12 text-center text-[13px] text-on-surface-variant font-medium">
+              {searchQuery ? 'No transcripts match your search.' : 'No recent transcriptions found.'}
+            </div>
+          ) : (
+            filteredTasks.map((task) => {
+              const taskId = task.task_id || task.id;
+              const isProcessing = task.status !== 'completed' && task.status !== 'failed';
+              const isDone = task.status === 'completed';
+              
+              return (
+                <Link 
+                  key={taskId} 
+                  to={isDone ? `/transcript/${taskId}` : `/processing/${taskId}`}
+                  className="grid grid-cols-12 items-center px-6 py-4 border-b border-outline/20 hover:bg-surface/50 transition-colors group cursor-pointer"
+                >
+                  <div className="col-span-5 sm:col-span-5 pr-4">
+                    <span className="text-[13px] font-semibold text-on-surface truncate block group-hover:text-primary transition-colors">
+                      {task.source_name || task.filename || 'Unknown File'}
+                    </span>
+                  </div>
+                  
+                  <div className="col-span-3 sm:col-span-3">
+                    <span className="text-[12px] font-semibold text-on-surface-variant">{formatDate(task.time || '--')}</span>
+                  </div>
+
+                  <div className="col-span-2 sm:col-span-2 flex items-center">
+                    <div className="flex items-center gap-1.5 text-primary">
+                      <div className="w-3 h-3 rounded-full border border-primary flex items-center justify-center shrink-0">
+                        <span className="text-[8px] font-bold">i</span>
+                      </div>
+                      <span className="text-[12px] font-bold">1</span>
                     </div>
                   </div>
-                ))}
-              </div>
-            </SaaSCard>
+
+                  <div className="col-span-2 sm:col-span-2 flex items-center justify-end">
+                    {isDone && (
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-green-500/10 border border-green-500/20 text-green-600 dark:text-green-400 rounded-full">
+                        <Check size={12} strokeWidth={3} />
+                        <span className="text-[11px] font-bold tracking-wide">Done</span>
+                      </div>
+                    )}
+                    {isProcessing && (
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 rounded-full">
+                        <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
+                        <span className="text-[11px] font-bold tracking-wide">Processing</span>
+                      </div>
+                    )}
+                    {task.status === 'failed' && (
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-error/10 border border-error/20 text-error rounded-full">
+                        <span className="w-1.5 h-1.5 rounded-full bg-error"></span>
+                        <span className="text-[11px] font-bold tracking-wide">Failed</span>
+                      </div>
+                    )}
+                  </div>
+                </Link>
+              );
+            })
           )}
 
-          <SaaSCard>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-              <h3 className="text-lg font-bold font-display text-on-surface">Transcription History</h3>
-              <div className="relative">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
-                <input 
-                  type="text" 
-                  placeholder="Search files..." 
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full sm:w-64 pl-9 pr-4 py-2 bg-surface text-sm border border-outline rounded-lg focus:outline-none focus:border-primary transition-colors text-on-surface"
-                />
-              </div>
+          {hasMore && !searchQuery && (
+            <div className="p-4 flex justify-center">
+              <button 
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="px-6 py-2 border border-outline rounded-lg text-[13px] font-bold text-on-surface-variant hover:text-primary hover:border-primary/50 transition-colors flex items-center gap-2"
+              >
+                {loadingMore ? <><Loader2 size={14} className="animate-spin" /> Loading...</> : 'Load More'}
+              </button>
             </div>
-
-            {filteredTasks.length === 0 ? (
-              <div className="py-8 text-center text-on-surface-variant border border-dashed border-outline rounded-lg">
-                {searchQuery ? 'No transcripts match your search.' : 'No recent transcriptions found.'}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3 max-h-[600px] overflow-y-auto pr-2">
-                {filteredTasks.map((task: RecentTask) => {
-                  const taskId = task.task_id || task.id;
-                  return (
-                    <div key={taskId} className="group p-4 border border-outline rounded-lg flex items-center justify-between hover:border-primary/30 transition-colors shrink-0">
-                       <div className="flex-1 min-w-0 pr-4">
-                          <div className="font-semibold text-on-surface truncate">{task.source_name || task.filename || 'Unknown File'}</div>
-                          <div className="text-xs text-on-surface-variant mt-1 flex items-center gap-2">
-                             <span>Time: {task.duration || '--'}</span>
-                             <span>•</span>
-                             <span>{timeAgo(task.time || '--')}</span>
-                             {task.status === 'failed' && (
-                               <>
-                                 <span>•</span>
-                                 <span className="text-error font-bold">FAILED</span>
-                               </>
-                             )}
-                          </div>
-                       </div>
-                       <div className="flex items-center gap-3 shrink-0">
-                          {task.status === 'completed' && (
-                            <Link to={`/transcript/${taskId}`} className="px-3 py-1.5 bg-primary/10 text-primary text-xs font-bold rounded-md hover:bg-primary/20 transition-colors">
-                              View Details
-                            </Link>
-                          )}
-                          <button 
-                            onClick={() => handleDelete(taskId!)}
-                            className="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 rounded-md transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
-                            title="Delete Transcript">
-                             <Trash2 size={16} />
-                          </button>
-                       </div>
-                    </div>
-                  );
-                })}
-                
-                {hasMore && !searchQuery && (
-                  <button 
-                    onClick={loadMore}
-                    disabled={loadingMore}
-                    className="w-full py-3 mt-2 border border-outline border-dashed rounded-lg text-sm font-semibold text-on-surface-variant hover:text-primary hover:border-primary/50 transition-colors flex items-center justify-center gap-2"
-                  >
-                    {loadingMore ? <><Loader2 size={16} className="animate-spin" /> Loading...</> : 'Load More Results'}
-                  </button>
-                )}
-              </div>
-            )}
-          </SaaSCard>
-        </div>
-
-        <div className="col-span-1 flex flex-col gap-6">
-          <SaaSCard>
-             <h3 className="font-bold text-on-surface mb-5 flex items-center gap-2"><Activity size={18} className="text-primary" /> Monthly Usage</h3>
-             
-             <div className="mb-5">
-               <div className="flex justify-between items-end mb-2">
-                 <span className="text-sm font-semibold text-on-surface-variant">Audio Minutes</span>
-                 <span className="text-sm font-bold text-on-surface">145 / 500</span>
-               </div>
-               <div className="w-full h-2 rounded-full bg-surface-container overflow-hidden">
-                 <div className="h-full bg-primary rounded-full transition-all" style={{ width: '29%' }}></div>
-               </div>
-             </div>
-
-             <div className="mb-5">
-               <div className="flex justify-between items-end mb-2">
-                 <span className="text-sm font-semibold text-on-surface-variant">AI Synthesis Actions</span>
-                 <span className="text-sm font-bold text-on-surface">45 / 200</span>
-               </div>
-               <div className="w-full h-2 rounded-full bg-surface-container overflow-hidden">
-                 <div className="h-full bg-secondary rounded-full transition-all" style={{ width: '22%' }}></div>
-               </div>
-             </div>
-             
-             <div className="pt-4 border-t border-outline flex justify-between items-center">
-               <span className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">Pro Tier</span>
-               <span className="text-xs font-semibold text-primary/80">Resets in 12 days</span>
-             </div>
-          </SaaSCard>
-
-          <SaaSCard className="bg-primary/5 border-primary/20">
-            <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-on-primary shadow-glow mb-4">
-              <FileText size={24} />
-            </div>
-            <h3 className="text-lg font-bold text-on-surface mb-2">SoundInked Studio</h3>
-            <p className="text-sm text-on-surface-variant mb-4">
-              Click on a completed transcript to open the studio. From there, you can view the text and use On-Demand AI cards to generate summaries, extract action items, or clean the translation.
-            </p>
-          </SaaSCard>
+          )}
         </div>
       </div>
+
+      {/* SoundInked AI Promo Banner */}
+      <div className="w-full bg-white rounded-xl p-5 flex flex-col sm:flex-row sm:items-center gap-4 shadow-sm">
+        <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-white shrink-0 shadow-md">
+          <Sparkles size={20} className="fill-white" />
+        </div>
+        <div>
+          <h3 className="text-[14px] font-bold text-primary mb-1">SoundInked AI &mdash; open any transcript to unlock</h3>
+          <p className="text-[12px] text-primary/70 font-medium mb-3">Generate speaker breakdowns, summaries, and action items on demand</p>
+          <div className="flex items-center flex-wrap gap-2">
+            <span className="px-3 py-1 text-[11px] font-bold tracking-wide text-primary border border-primary/30 rounded-full">Speakers</span>
+            <span className="px-3 py-1 text-[11px] font-bold tracking-wide text-primary border border-primary/30 rounded-full">Summaries</span>
+            <span className="px-3 py-1 text-[11px] font-bold tracking-wide text-primary border border-primary/30 rounded-full">Action items</span>
+          </div>
+        </div>
+      </div>
+
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { History, LogOut, FileText, User, Zap } from 'lucide-react';
+import { LogOut, FileText, User, Zap } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { Logo } from './Logo';
 
 export default function Navbar() {
   const { user, logout } = useAuth();
@@ -15,13 +16,7 @@ export default function Navbar() {
     <nav className="fixed top-0 left-0 right-0 h-16 bg-surface/80 backdrop-blur-md border-b border-outline/50 z-50 flex items-center justify-center px-6">
       <div className="w-full max-w-[1200px] flex items-center justify-between">
         
-        {/* Brand */}
-        <Link to="/" className="flex items-center gap-2 sm:gap-3 no-underline shrink-0">
-          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-surface-container-low border border-outline flex items-center justify-center text-primary shadow-sm hover:-translate-y-0.5 transition-transform">
-            <History className="w-5 h-5 sm:w-6 sm:h-6 stroke-2" />
-          </div>
-          <span className="text-lg sm:text-xl font-bold font-display text-on-surface tracking-tight hidden sm:block">SoundInked</span>
-        </Link>
+        <Logo hideTextOnMobile={true} className="shrink-0" />
 
         {/* User / Auth Controls */}
         <div className="flex items-center gap-4">

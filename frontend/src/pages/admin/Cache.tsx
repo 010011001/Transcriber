@@ -64,19 +64,19 @@ const Cache: React.FC = () => {
 
       {/* Cache Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Total Cached Videos</h3>
           <p className="text-3xl font-bold text-primary">{cacheStats.total_cached_videos}</p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Cache Hits Today</h3>
           <p className="text-3xl font-bold text-success">{cacheStats.cache_hits_today}</p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Total Cache Hits</h3>
           <p className="text-3xl font-bold text-info">{cacheStats.cache_hits_all_time}</p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Cache Hit Rate</h3>
           <p className="text-3xl font-bold text-warning">{cacheHitRate}%</p>
         </div>
@@ -84,14 +84,14 @@ const Cache: React.FC = () => {
 
       {/* Savings Metrics */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Estimated Tokens Saved</h3>
           <p className="text-2xl font-bold">{cacheStats.estimated_tokens_saved.toLocaleString()}</p>
           <p className="text-sm text-on-surface-variant mt-1">
             Equivalent to {(cacheStats.estimated_tokens_saved / 1000).toFixed(0)}k transcriptions
           </p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Estimated Cost Saved</h3>
           <p className="text-2xl font-bold">${cacheStats.estimated_cost_saved_usd.toFixed(2)}</p>
           <p className="text-sm text-on-surface-variant mt-1">
@@ -137,7 +137,7 @@ const Cache: React.FC = () => {
       </div>
 
       {/* Cache Efficiency Visualization */}
-      <div className="bg-surface rounded-lg shadow p-6">
+      <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
         <h2 className="text-xl font-semibold mb-4">Cache Efficiency</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>

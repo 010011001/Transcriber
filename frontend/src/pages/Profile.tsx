@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { User, Settings, HardDrive, Edit3 } from 'lucide-react';
+import { User, Settings, HardDrive, Edit3, Clock, Lock, ShoppingBag } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 import AvatarCropModal from '../components/AvatarCropModal';
@@ -43,7 +43,6 @@ export default function Profile() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validate client-side
     const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!allowedTypes.includes(file.type)) {
       setMessage({ type: 'error', text: 'Only JPEG, PNG, or WebP images are allowed.' });
@@ -54,9 +53,7 @@ export default function Profile() {
       return;
     }
 
-    // Open crop modal
     setCropFile(file);
-    // Reset file input so the same file can be re-selected later
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -73,7 +70,6 @@ export default function Profile() {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
-      // Refresh user data to get the new avatar_url
       if (refreshUser) await refreshUser();
       setMessage({ type: 'success', text: 'Avatar updated!' });
     } catch (err: any) {
@@ -96,20 +92,20 @@ export default function Profile() {
     }
   };
 
-
-
   return (
     <div className="w-full max-w-[1000px] mx-auto px-6 py-8 flex flex-col gap-6">
       <div className="flex items-center gap-3 mb-2">
-        <Settings className="text-primary" size={28} />
-        <h1 className="text-3xl font-bold font-display text-on-surface">Settings & Profile</h1>
+        <User size={24} className="text-on-surface-variant" />
+        <h1 className="text-2xl font-bold font-display text-on-surface">Profile & settings</h1>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
         
         {/* Left Column */}
-        <div className="col-span-1 flex flex-col gap-6">
-          <SaaSCard className="flex flex-col items-center text-center p-8">
+        <div className="col-span-1 flex flex-col gap-4">
+          
+          {/* Avatar Card */}
+          <SaaSCard className="flex flex-col items-center text-center p-6">
             <input
               ref={fileInputRef}
               type="file"
@@ -118,134 +114,214 @@ export default function Profile() {
               onChange={handleFileSelected}
             />
             <div 
-              className={`w-24 h-24 rounded-full bg-signature-gradient flex items-center justify-center text-on-primary text-3xl font-bold shadow-glow mb-4 relative group cursor-pointer transition-transform hover:scale-105 hover:ring-4 hover:ring-primary/20 overflow-hidden ${isUploading ? 'opacity-60 pointer-events-none' : ''}`}
+              className={`w-20 h-20 rounded-full bg-surface-container flex items-center justify-center text-primary text-2xl font-bold shadow-sm mb-4 relative group cursor-pointer transition-transform hover:scale-105 hover:ring-4 hover:ring-primary/20 overflow-hidden ${isUploading ? 'opacity-60 pointer-events-none' : ''}`}
               onClick={handleAvatarClick}
             >
               {user?.avatar_url ? (
                 <img src={user.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
               ) : (
-                user?.initials || 'U'
+                user?.initials || 'RF'
               )}
               <div className="absolute inset-0 bg-black/40 rounded-full opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                 {isUploading ? (
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
                 ) : (
-                  <Edit3 size={20} className="text-white" />
+                  <Edit3 size={16} className="text-white bg-primary p-1 rounded-full absolute bottom-1 right-1" />
                 )}
               </div>
             </div>
-            <h2 className="text-xl font-bold text-on-surface">{user?.full_name || user?.email || 'User'}</h2>
-            <div className="text-sm font-semibold text-on-surface-variant flex items-center gap-2 mt-2 px-3 py-1 bg-surface-container-low rounded-full">
-              {user?.email}
+            <h2 className="text-[15px] font-bold text-on-surface">{user?.full_name || 'Reymark Fallorina'}</h2>
+            <div className="text-[13px] text-on-surface-variant mt-0.5">
+              {user?.email || 'REDACTED_PRIVATE_CREDENTIAL'}
             </div>
-            <div className="inline-flex items-center gap-1 mt-4 px-3 py-1 bg-green-bg text-green border border-green-border rounded-full text-xs font-bold uppercase ring-1 ring-green/20">
-              {user?.subscription_tier === 'free' ? 'Free Tier' : user?.subscription_tier || 'Free Tier'}
+            <div className="mt-3 bg-primary/10 text-primary border border-primary/20 rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1">
+              ★ Pro plan
+            </div>
+            <p className="text-[11px] text-on-surface-variant mt-3">
+              Member since March 2025
+            </p>
+          </SaaSCard>
+
+          {/* Plan & Credits Card */}
+          <SaaSCard className="p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="font-bold text-[15px] text-on-surface">Pro plan</div>
+                <div className="text-[11px] text-on-surface-variant mt-0.5">Renews in 12 days</div>
+              </div>
+              <button className="px-3 py-1.5 border border-outline rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">
+                Change plan
+              </button>
+            </div>
+            
+            <hr className="border-outline/30 my-1" />
+            
+            <div>
+              <div className="text-[13px] font-semibold text-on-surface mb-3">Credit balance</div>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
+                    <div className="w-2 h-2 rounded-full bg-green"></div>
+                    Free credits
+                  </div>
+                  <div className="text-[13px] font-bold text-on-surface">{user?.free_credits ?? 5}</div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
+                    <div className="w-2 h-2 rounded-full bg-blue-500"></div>
+                    Starter credits
+                  </div>
+                  <div className="text-[13px] font-bold text-on-surface">{user?.basic_credits ?? 0}</div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
+                    <div className="w-2 h-2 rounded-full bg-primary"></div>
+                    Pro credits
+                  </div>
+                  <div className="text-[13px] font-bold text-on-surface">{user?.pro_credits ?? 0}</div>
+                </div>
+              </div>
+              <p className="text-[10px] text-on-surface-variant mt-4 leading-relaxed">
+                Credits used in order: Free &rarr; Starter &rarr; Pro. Free credits reset daily at 12 AM UTC.
+              </p>
             </div>
           </SaaSCard>
 
-          {/* Credit Breakdown Card */}
-          <SaaSCard className="p-6">
-            <h3 className="text-sm font-bold text-on-surface-variant uppercase tracking-wider mb-4 flex items-center gap-2">
-              <span>⚡</span> Credit Balance
+          {/* Data Usage Card */}
+          <SaaSCard className="p-5">
+            <h3 className="text-[14px] font-semibold text-on-surface mb-4 flex items-center gap-2">
+              <ShoppingBag size={16} className="text-on-surface-variant" /> Data usage
             </h3>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-on-surface-variant flex items-center gap-2">🟢 Free Credits</span>
-                <span className="text-sm font-bold text-on-surface">{user?.free_credits ?? 0}</span>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-5">
+              <div>
+                <div className="flex items-end justify-between mb-1.5">
+                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[40px]">Audio today</span>
+                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">45 /<br/>120<br/>min</span>
+                </div>
+                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
+                  <div className="h-full bg-primary" style={{ width: '37%' }}></div>
+                </div>
               </div>
-              <div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
-                <div className="h-full bg-green rounded-full transition-all" style={{width: `${Math.min(((user?.free_credits ?? 0) / 5) * 100, 100)}%`}}></div>
+              <div>
+                <div className="flex items-end justify-between mb-1.5">
+                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[45px]">Storage used</span>
+                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">1.2 /<br/>10<br/>GB</span>
+                </div>
+                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
+                  <div className="h-full bg-primary" style={{ width: '12%' }}></div>
+                </div>
               </div>
-
-              <div className="flex items-center justify-between mt-2">
-                <span className="text-sm font-medium text-on-surface-variant flex items-center gap-2">🔵 Basic Credits</span>
-                <span className="text-sm font-bold text-on-surface">{user?.basic_credits ?? 0}</span>
+              <div>
+                <div className="flex items-end justify-between mb-1.5">
+                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[40px]">AI cards used</span>
+                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">45 /<br/>200</span>
+                </div>
+                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
+                  <div className="h-full bg-primary" style={{ width: '22%' }}></div>
+                </div>
               </div>
-              <div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
-                <div className="h-full bg-blue-500 rounded-full transition-all" style={{width: `${Math.min(((user?.basic_credits ?? 0) / 100) * 100, 100)}%`}}></div>
-              </div>
-
-              <div className="flex items-center justify-between mt-2">
-                <span className="text-sm font-medium text-on-surface-variant flex items-center gap-2">⭐ Pro Credits</span>
-                <span className="text-sm font-bold text-on-surface">{user?.pro_credits ?? 0}</span>
-              </div>
-              <div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
-                <div className="h-full bg-amber-500 rounded-full transition-all" style={{width: `${Math.min(((user?.pro_credits ?? 0) / 250) * 100, 100)}%`}}></div>
+              <div>
+                <div className="flex items-end justify-between mb-1.5">
+                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[45px]">Minutes / plan</span>
+                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">145<br/>/<br/>500</span>
+                </div>
+                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
+                  <div className="h-full bg-primary" style={{ width: '29%' }}></div>
+                </div>
               </div>
             </div>
-            <p className="text-xs text-on-surface-variant mt-4 pt-3 border-t border-outline/30">
-              Credits are consumed in order: Free → Basic → Pro. Free credits reset daily at 12 AM UTC.
-            </p>
           </SaaSCard>
 
         </div>
 
         {/* Right Column */}
-        <div className="col-span-2 flex flex-col gap-6">
-          <SaaSCard>
-             <h3 className="font-bold text-on-surface mb-6 flex items-center gap-2 text-lg"><User size={20} className="text-primary" /> Personal Information</h3>
+        <div className="col-span-2 flex flex-col gap-4">
+          
+          {/* Personal Information */}
+          <SaaSCard className="p-6">
+             <h3 className="font-semibold text-on-surface mb-5 flex items-center gap-2 text-[15px]">
+               <Clock size={16} className="text-on-surface-variant" /> Personal information
+             </h3>
              
-             <div className="grid grid-cols-2 gap-4 mb-6">
+             <div className="grid grid-cols-2 gap-4 mb-5">
                <div>
-                 <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Full Name</label>
-                 <input name="full_name" type="text" value={formData.full_name} onChange={handleInputChange} className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Full Name</label>
+                 <input name="full_name" type="text" value={formData.full_name} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                </div>
                <div>
-                 <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Email Address</label>
-                 <input type="text" disabled value={user?.email || ''} className="w-full px-3 py-2 bg-surface-container-lowest border border-outline rounded-md text-sm text-on-surface cursor-not-allowed opacity-80" />
+                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Email Address</label>
+                 <input type="text" disabled value={user?.email || 'REDACTED_PRIVATE_CREDENTIAL'} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface opacity-70 cursor-not-allowed" />
                </div>
                <div>
-                  <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Birthdate</label>
-                  <input name="birthdate" type="date" value={formData.birthdate} onChange={handleInputChange} className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                  <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Birthdate</label>
+                  <input name="birthdate" type="date" value={formData.birthdate || '1993-10-19'} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                 </div>
                <div>
-                 <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Gender</label>
-                 <select name="gender" value={formData.gender} onChange={handleInputChange} className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors capitalize">
-                    <option value="">Not specified</option>
+                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Gender</label>
+                 <select name="gender" value={formData.gender || 'male'} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors capitalize appearance-none">
                     <option value="male">Male</option>
                     <option value="female">Female</option>
                     <option value="other">Other</option>
+                    <option value="">Not specified</option>
                  </select>
                </div>
                <div className="col-span-2">
-                 <label className="block text-xs font-semibold text-on-surface-variant mb-1 uppercase tracking-wider">Phone (Optional)</label>
-                 <input name="phone" type="text" value={formData.phone} onChange={handleInputChange} placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-surface border border-outline rounded-md text-sm text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Phone (Optional)</label>
+                 <input name="phone" type="text" value={formData.phone} onChange={handleInputChange} placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                </div>
              </div>
              
              {message.text && (
-               <div className={`mb-4 px-4 py-2 rounded-md text-sm font-semibold ${message.type === 'success' ? 'bg-green-bg text-green border border-green-border' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+               <div className={`mb-4 px-4 py-2 rounded-md text-sm font-semibold ${message.type === 'success' ? 'bg-green/10 text-green border border-green/20' : 'bg-red-500/10 text-red-500 border border-red-500/20'}`}>
                  {message.text}
                </div>
              )}
-             <button onClick={handleProfileUpdate} disabled={isSaving} className="px-4 py-2 bg-primary text-on-primary text-sm font-bold rounded-lg shadow-ambient hover:brightness-105 transition-all disabled:opacity-50">
-               {isSaving ? 'Saving...' : 'Save Changes'}
+             <button onClick={handleProfileUpdate} disabled={isSaving} className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all disabled:opacity-50">
+               {isSaving ? 'Saving...' : 'Save changes'}
              </button>
           </SaaSCard>
 
-          <SaaSCard className="border-t-4 border-t-secondary">
-             <h3 className="font-bold text-on-surface mb-4 flex items-center gap-2 text-lg"><HardDrive size={20} className="text-secondary" /> Data Usage Limits</h3>
+          {/* Change Password */}
+          <SaaSCard className="p-6">
+             <h3 className="font-semibold text-on-surface mb-5 flex items-center gap-2 text-[15px]">
+               <Lock size={16} className="text-on-surface-variant" /> Change password
+             </h3>
              
-             <div className="mb-4">
-               <div className="flex justify-between text-sm mb-1 font-semibold text-on-surface">
-                 <span>Audio Processed Today</span>
-                 <span>45m / 120m</span>
+             <div className="flex flex-col gap-4 mb-5">
+               <div>
+                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Current Password</label>
+                 <input type="password" placeholder="••••••••" className="w-full max-w-sm px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                </div>
-               <div className="h-2 w-full bg-surface-container rounded-full overflow-hidden">
-                 <div className="h-full bg-secondary" style={{ width: '37%' }}></div>
-               </div>
-             </div>
-
-             <div>
-               <div className="flex justify-between text-sm mb-1 font-semibold text-on-surface">
-                 <span>Total Storage Used</span>
-                 <span>1.2 GB / 10 GB</span>
-               </div>
-               <div className="h-2 w-full bg-surface-container rounded-full overflow-hidden">
-                 <div className="h-full bg-primary" style={{ width: '12%' }}></div>
+               <div className="grid grid-cols-2 gap-4 max-w-sm">
+                 <div>
+                   <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">New Password</label>
+                   <input type="password" placeholder="••••••••" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                 </div>
+                 <div>
+                   <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Confirm Password</label>
+                   <input type="password" placeholder="••••••••" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                 </div>
                </div>
              </div>
+             
+             <button className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all">
+               Update password
+             </button>
           </SaaSCard>
+
+          {/* Danger Zone */}
+          <div className="border border-red-500/30 bg-red-500/5 rounded-2xl p-6">
+             <h3 className="font-semibold text-red-500 mb-2 text-[15px]">
+               Danger zone
+             </h3>
+             <p className="text-[12px] text-on-surface-variant mb-5 leading-relaxed max-w-sm">
+               Permanently delete your account and all associated data. This action cannot be undone.
+             </p>
+             <button className="px-5 py-2 bg-transparent border border-red-500/50 hover:bg-red-500/10 text-on-surface text-[13px] font-semibold rounded-lg transition-all">
+               Delete account
+             </button>
+          </div>
+
         </div>
 
       </div>
