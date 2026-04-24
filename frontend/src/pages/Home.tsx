@@ -561,7 +561,7 @@ export default function Home() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {/* Free */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Free</h4>
+            <h4 className="text-sm font-bold text-on-surface mb-2">Free Plan</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$0</div>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">6 credits / month</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Perfect for trying it out</p>
@@ -592,7 +592,7 @@ export default function Home() {
             <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
               Most popular
             </div>
-            <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic</h4>
+            <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic Plan</h4>
             <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$4.99</div>
             <p className="text-xs text-white/70 font-medium mb-1">140 credits / month</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & freelancers</p>
@@ -614,19 +614,19 @@ export default function Home() {
               onClick={() => navigate('/pricing')}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm"
             >
-              Upgrade to Basic
+              Upgrade to Basic Plan
             </button>
           </div>
 
           {/* Pro */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
+            <h4 className="text-sm font-bold text-on-surface mb-2">Pro Plan</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99</div>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">200 credits + priority</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic
+                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic Plan
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Priority processing
@@ -642,7 +642,7 @@ export default function Home() {
               onClick={() => navigate('/pricing')}
               className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors"
             >
-              Upgrade to Pro
+              Upgrade to Pro Plan
             </button>
           </div>
         </div>
