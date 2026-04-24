@@ -59,15 +59,15 @@ const Revenue: React.FC = () => {
 
       {/* Revenue Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Revenue Today</h3>
           <p className="text-3xl font-bold text-success">${revenueStats.revenue_today.toFixed(2)}</p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Revenue This Month</h3>
           <p className="text-3xl font-bold text-primary">${revenueStats.revenue_this_month.toFixed(2)}</p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Pack Sales Today</h3>
           <p className="text-3xl font-bold text-info">
             {revenueStats.basic_pack_sales_today + revenueStats.pro_pack_sales_today}
@@ -76,7 +76,7 @@ const Revenue: React.FC = () => {
             Basic: {revenueStats.basic_pack_sales_today}, Pro: {revenueStats.pro_pack_sales_today}
           </p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Credits Consumed Today</h3>
           <p className="text-3xl font-bold text-warning">{revenueStats.credits_consumed_today.toFixed(2)}</p>
         </div>
@@ -84,7 +84,7 @@ const Revenue: React.FC = () => {
 
       {/* Credits Breakdown */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Credits Issued (Free)</h3>
           <p className="text-2xl font-bold">{revenueStats.credits_issued_free_today.toFixed(2)}</p>
           <div className="mt-2 h-2 bg-surface-variant rounded-full">
@@ -96,7 +96,7 @@ const Revenue: React.FC = () => {
             ></div>
           </div>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Credits Purchased Today</h3>
           <p className="text-2xl font-bold">{revenueStats.credits_purchased_today.toFixed(2)}</p>
           <div className="mt-2 h-2 bg-surface-variant rounded-full">
@@ -108,7 +108,7 @@ const Revenue: React.FC = () => {
             ></div>
           </div>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Credits Consumed Today</h3>
           <p className="text-2xl font-bold">{revenueStats.credits_consumed_today.toFixed(2)}</p>
           <div className="mt-2 h-2 bg-surface-variant rounded-full">
@@ -125,7 +125,7 @@ const Revenue: React.FC = () => {
       {/* Revenue Charts Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
         {/* Daily Revenue Chart */}
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-4">Daily Revenue Breakdown</h3>
           <div className="space-y-4">
             <div>
@@ -156,7 +156,7 @@ const Revenue: React.FC = () => {
         </div>
 
         {/* Pack Sales Chart */}
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-4">Pack Sales Today</h3>
           <div className="space-y-4">
             <div>
@@ -188,7 +188,7 @@ const Revenue: React.FC = () => {
       </div>
 
       {/* Financial Summary */}
-      <div className="bg-surface rounded-lg shadow p-6">
+      <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
         <h2 className="text-xl font-semibold mb-4">Financial Summary</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="p-4 bg-surface-variant rounded">

@@ -50,84 +50,105 @@ export default function Pricing() {
       <Navbar />
       
       <main className="flex-1 pt-24 pb-12 px-6 flex flex-col items-center">
-        <header className="text-center mb-16">
-          <div className="inline-flex items-center gap-2 px-4 py-1 mb-6 text-sm font-bold text-primary bg-primary-fixed border border-primary-fixed-dim rounded-full">
-            <Sparkles size={16} /> Upgrade to Pro
-          </div>
+        <header className="text-center mb-16 mt-8">
+          <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
           <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
-            Unlock the power of <span className="text-primary">Studio AI</span>
+            Simple, credit-based pricing
           </h1>
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
-            Get permanent access to our intelligent summarization engine and load up on transcription credits.
+            1 credit = 1 hour of audio. No subscriptions trapping you. No hidden fees.
           </p>
         </header>
 
-        <div className="w-full max-w-4xl grid md:grid-cols-2 gap-8 items-center cursor-default">
+        <div className="w-full max-w-5xl grid md:grid-cols-3 gap-6 items-stretch cursor-default">
           
-          {/* Basic Pack */}
-          <div className="relative flex flex-col bg-surface border border-outline rounded-3xl p-8 shadow-ambient hover:shadow-glow hover:border-primary/50 transition-all">
-            <h3 className="text-2xl font-bold text-on-surface mb-2 font-display">Basic Pack</h3>
-            <div className="flex items-end gap-1 mb-6">
-              <span className="text-4xl font-extrabold text-on-surface">$4.99</span>
+          {/* Free */}
+          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+            <h4 className="text-sm font-bold text-on-surface mb-2">Free</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$0</div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">6 credits / month</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">Perfect for trying it out</p>
+            <div className="space-y-3 mb-8 flex-1">
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> Transcription
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> TXT export
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> SoundInked AI
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> Speaker labels
+              </div>
             </div>
-            
+            <button
+              onClick={() => navigate('/')}
+              className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-transparent border border-[#c7d2fe] rounded-lg hover:bg-[#e0e7ff] transition-colors"
+            >
+              Current plan
+            </button>
+          </div>
+
+          {/* Basic Pack */}
+          <div className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
+            <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
+              Most popular
+            </div>
+            <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic</h4>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$4.99</div>
+            <p className="text-xs text-white/70 font-medium mb-1">140 credits / month</p>
+            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & freelancers</p>
+            <div className="space-y-3 mb-8 flex-1">
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Transcription
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> All export formats
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> SoundInked AI
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Speaker labels
+              </div>
+            </div>
             <button 
               onClick={() => handlePurchase('basic')}
               disabled={isProcessing !== null}
-              className="w-full py-3 px-6 mb-8 bg-surface-container-high hover:bg-primary hover:text-on-primary text-on-surface font-bold rounded-xl transition-colors disabled:opacity-50"
+              className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm disabled:opacity-50"
             >
-              {isProcessing === 'basic' ? "Processing..." : "Buy Basic Pack"}
+              {isProcessing === 'basic' ? "Processing..." : "Upgrade to Basic"}
             </button>
-
-            <div className="space-y-4 flex-1">
-              <div className="flex items-start gap-3">
-                <Check className="text-primary mt-0.5" size={20} />
-                <span className="text-on-surface font-medium">100 Transcription Credits</span>
-              </div>
-              <div className="flex items-start gap-3">
-                <Check className="text-primary mt-0.5" size={20} />
-                <span className="text-on-surface font-medium">Instantly unlocks Studio AI forever</span>
-              </div>
-              <div className="flex items-start gap-3">
-                <Check className="text-primary mt-0.5" size={20} />
-                <span className="text-on-surface text-sm text-on-surface-variant">Summarization perfectly free forever</span>
-              </div>
-            </div>
           </div>
 
           {/* Pro Pack */}
-          <div className="relative flex flex-col bg-gradient-to-b from-primary/10 to-surface border-2 border-primary rounded-3xl p-8 shadow-glow transform md:-translate-y-4">
-            <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-primary text-on-primary text-xs font-bold uppercase tracking-wider py-1 px-4 rounded-full flex items-center gap-1">
-              <Zap size={14} /> Best Value
+          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+            <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99</div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">200 credits + priority</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
+            <div className="space-y-3 mb-8 flex-1">
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> Priority processing
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> Studio AI voices
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> API access
+              </div>
             </div>
-
-            <h3 className="text-2xl font-bold text-on-surface mb-2 font-display">Pro Pack</h3>
-            <div className="flex items-end gap-1 mb-6">
-              <span className="text-4xl font-extrabold text-on-surface">$9.99</span>
-            </div>
-            
             <button 
               onClick={() => handlePurchase('pro')}
               disabled={isProcessing !== null}
-              className="w-full py-3 px-6 mb-8 bg-primary hover:brightness-110 text-on-primary font-bold rounded-xl transition-all shadow-md disabled:opacity-50"
+              className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors disabled:opacity-50"
             >
-              {isProcessing === 'pro' ? "Processing..." : "Buy Pro Pack"}
+              {isProcessing === 'pro' ? "Processing..." : "Upgrade to Pro"}
             </button>
-
-            <div className="space-y-4 flex-1">
-              <div className="flex items-start gap-3">
-                <Check className="text-primary mt-0.5" size={20} />
-                <span className="text-on-surface font-medium">250 Transcription Credits</span>
-              </div>
-              <div className="flex items-start gap-3">
-                <Check className="text-primary mt-0.5" size={20} />
-                <span className="text-on-surface font-medium">Instantly unlocks Studio AI forever</span>
-              </div>
-              <div className="flex items-start gap-3">
-                <Check className="text-primary mt-0.5" size={20} />
-                <span className="text-on-surface font-medium">Priority Queue processing</span>
-              </div>
-            </div>
           </div>
           
         </div>

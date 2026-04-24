@@ -144,7 +144,7 @@ const Users: React.FC = () => {
       </div>
 
       {/* Users Table */}
-      <div className="bg-surface rounded-lg shadow overflow-hidden">
+      <div className="bg-surface rounded-lg shadow overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-outline">
             <thead className="bg-surface-variant">

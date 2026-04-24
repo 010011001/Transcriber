@@ -255,7 +255,7 @@ export default function TranscriptView() {
                   <button 
                     onClick={() => handleAction('summarise')}
                     disabled={!!processingAction || !task.transcript}
-                    className="group relative overflow-hidden bg-primary/10 border border-primary/20 p-5 rounded-xl hover:bg-primary/20 backdrop-blur-md transition-all text-left disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_4px_24px_-4px_rgba(99,102,241,0.1)]">
+                    className="group relative overflow-hidden bg-primary/10 border border-primary/20 p-5 rounded-xl hover:bg-primary/20 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:shadow-lg text-left disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_4px_24px_-4px_rgba(99,102,241,0.1)]">
                     <div className="flex items-start gap-4">
                       <div className="w-10 h-10 rounded-lg bg-primary text-on-primary flex items-center justify-center shadow-glow shrink-0 transition-transform group-hover:scale-110">
                         {processingAction === 'summarise' ? <Loader2 className="animate-spin" size={20} /> : <Sparkles size={20} />}
@@ -270,7 +270,7 @@ export default function TranscriptView() {
                   <button 
                     onClick={() => handleAction('action_items')}
                     disabled={!!processingAction || !task.transcript}
-                    className="group relative overflow-hidden bg-surface-container border border-outline/50 p-5 rounded-xl hover:bg-surface-container-high hover:border-secondary/30 backdrop-blur-md transition-all text-left disabled:opacity-50 disabled:cursor-not-allowed">
+                    className="group relative overflow-hidden bg-surface-container border border-outline/50 p-5 rounded-xl hover:bg-surface-container-high hover:border-secondary/30 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:shadow-lg text-left disabled:opacity-50 disabled:cursor-not-allowed">
                     <div className="flex items-start gap-4">
                       <div className="w-10 h-10 rounded-lg bg-secondary text-on-secondary flex items-center justify-center shrink-0 transition-transform group-hover:scale-110">
                         {processingAction === 'action_items' ? <Loader2 className="animate-spin" size={20} /> : <CheckSquare size={20} />}
@@ -285,7 +285,7 @@ export default function TranscriptView() {
                   <button 
                     onClick={() => handleAction('clean')}
                     disabled={!!processingAction || !task.transcript}
-                    className="group relative overflow-hidden bg-surface-container border border-outline/50 p-5 rounded-xl hover:bg-surface-container-high hover:border-on-surface-variant/30 backdrop-blur-md transition-all text-left disabled:opacity-50 disabled:cursor-not-allowed">
+                    className="group relative overflow-hidden bg-surface-container border border-outline/50 p-5 rounded-xl hover:bg-surface-container-high hover:border-on-surface-variant/30 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:shadow-lg text-left disabled:opacity-50 disabled:cursor-not-allowed">
                     <div className="flex items-start gap-4">
                       <div className="w-10 h-10 rounded-lg bg-on-surface-variant text-surface flex items-center justify-center shrink-0 transition-transform group-hover:scale-110">
                         {processingAction === 'clean' ? <Loader2 className="animate-spin" size={20} /> : <Wand2 size={20} />}
@@ -297,7 +297,7 @@ export default function TranscriptView() {
                     </div>
                   </button>
 
-                  <div className="mt-4 p-5 bg-surface/60 backdrop-blur-xl border border-primary/20 rounded-xl relative overflow-hidden">
+                  <div className="mt-4 p-5 bg-surface/60 backdrop-blur-xl border border-primary/20 rounded-xl relative overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/40">
                     <div className="absolute inset-0 bg-primary/5 pointer-events-none" />
                     
                     <h4 className="relative font-bold text-on-surface text-sm mb-3 text-primary flex items-center gap-2">

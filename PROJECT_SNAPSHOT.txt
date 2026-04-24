@@ -1,0 +1,750 @@
+=== 1. BACKEND FILE TREE ===
+app/celery_app.py
+app/check_db_4.py
+app/check_db_5.py
+app/clear_cache.py
+app/config.py
+app/__init__.py
+app/main.py
+app/middleware/admin_auth.py
+app/middleware/auth.py
+app/models/admin.py
+app/models/auth.py
+app/models/common.py
+app/models/__init__.py
+app/models/transcription.py
+app/models/user.py
+app/routes/admin.py
+app/routes/auth.py
+app/routes/generate.py
+app/routes/__init__.py
+app/routes/payments.py
+app/routes/profile.py
+app/routes/status.py
+app/routes/transcribe.py
+app/services/audio_chunker.py
+app/services/audio_extractor.py
+app/services/downloader.py
+app/services/exceptions.py
+app/services/generation_service.py
+app/services/groq_key_pool.py
+app/services/groq_whisper.py
+app/services/__init__.py
+app/services/ollama_key_pool.py
+app/services/ollama_processor.py
+app/services/queue_monitor.py
+app/services/redis_service.py
+app/services/stats_service.py
+app/services/supabase_client.py
+app/services/supabase_storage_service.py
+app/services/synthesis_service.py
+app/services/transcription_service.py
+app/services/transcript_stitcher.py
+app/services/user_service.py
+app/stress_test.py
+app/test_cache_2.py
+app/test_cache_3.py
+app/test_cache_4.py
+app/test_cache_5.py
+app/test_cache_final.py
+app/test_cache.py
+app/test_chunks_script.py
+app/test_e2e_supabase.py
+app/test_hit.py
+app/test_mixed_tasks.py
+app/test_parallel.py
+app/worker/__init__.py
+app/worker/tasks.py
+
+=== 2. FRONTEND FILE TREE ===
+frontend/src/App.tsx
+frontend/src/components/AvatarCropModal.tsx
+frontend/src/components/common/AppLayout.tsx
+frontend/src/components/common/Footer.tsx
+frontend/src/components/common/Logo.tsx
+frontend/src/components/common/Navbar.tsx
+frontend/src/components/common/ProcessingFeature.tsx
+frontend/src/components/common/SaaSCard.tsx
+frontend/src/components/guards/AdminRoute.tsx
+frontend/src/components/index.ts
+frontend/src/contexts/AdminContext.tsx
+frontend/src/contexts/AuthContext.tsx
+frontend/src/hooks/index.ts
+frontend/src/hooks/useTaskPolling.ts
+frontend/src/hooks/useTranscripts.ts
+frontend/src/index.css
+frontend/src/lib/adminApi.ts
+frontend/src/lib/api.ts
+frontend/src/main.tsx
+frontend/src/pages/admin/AdminLayout.tsx
+frontend/src/pages/admin/AdminLogin.tsx
+frontend/src/pages/admin/ApiPools.tsx
+frontend/src/pages/admin/Cache.tsx
+frontend/src/pages/admin/Overview.tsx
+frontend/src/pages/admin/Revenue.tsx
+frontend/src/pages/admin/SystemHealth.tsx
+frontend/src/pages/admin/Transcriptions.tsx
+frontend/src/pages/admin/Users.tsx
+frontend/src/pages/Home.tsx
+frontend/src/pages/Login.tsx
+frontend/src/pages/Pricing.tsx
+frontend/src/pages/Processing.tsx
+frontend/src/pages/Profile.tsx
+frontend/src/pages/Register.tsx
+frontend/src/pages/Transcripts.tsx
+frontend/src/pages/TranscriptView.tsx
+frontend/src/types/admin.ts
+frontend/src/types/common.ts
+frontend/src/types/index.ts
+frontend/src/types/transcription.ts
+frontend/src/types/user.ts
+frontend/src/vite-env.d.ts
+
+=== 3. APP/ROUTES/ ENDPOINTS ===
+--- app/routes/admin.py ---
+post /auth/login
+post /auth/logout
+get /auth/verify
+get /stats/overview
+get /stats/users
+get /stats/users/{user_id}
+post /users/{user_id}/credits
+post /users/{user_id}/suspend
+get /stats/transcriptions
+get /stats/cache
+get /stats/revenue
+get /stats/system
+get /groq-pool/status
+post /groq-pool/health-check
+get /ollama-pool/status
+post /ollama-pool/health-check
+--- app/routes/auth.py ---
+post /register
+post /login
+post /logout
+get /me
+put /me
+--- app/routes/generate.py ---
+post /analyze/{task_id}
+get /analyze/{task_id}
+get /detect-type/{task_id}
+get /card/{task_id}/{card_id}
+post /custom/{task_id}
+post /{task_id}/action
+get /{task_id}/{action_type}
+post /{task_id}
+--- app/routes/__init__.py ---
+--- app/routes/payments.py ---
+post /checkout
+--- app/routes/profile.py ---
+get /me
+get /stats
+get /transcriptions
+put /update
+post /avatar
+post /change-password
+--- app/routes/status.py ---
+@router.get(
+--- app/routes/transcribe.py ---
+@router.post(
+@router.post(
+@router.post(
+
+=== 4. APP/SERVICES/ ===
+--- app/services/audio_chunker.py ---
+"""Audio chunking service using ffmpeg."""
+def process_audio_to_chunks(input_path: str, task_id: str, output_dir: Path) -> List[Dict]:
+--- app/services/audio_extractor.py ---
+"""Audio extraction service using yt-dlp and ffmpeg."""
+class AudioExtractor:
+--- app/services/downloader.py ---
+"""Downloader service for video/audio URLs using yt-dlp."""
+class Downloader:
+--- app/services/exceptions.py ---
+"""Common exception classes for the Transcriber application."""
+class TranscriberError(Exception):
+--- app/services/generation_service.py ---
+"""Generation service for post-transcription content generation."""
+def _get_redis_client():
+--- app/services/groq_key_pool.py ---
+"""Thread-safe Groq API key pool with round-robin rotation, rate limiting, and 429 cooldown.
+class KeyState:
+--- app/services/groq_whisper.py ---
+"""Groq cloud Whisper API service for audio transcription.
+class GroqWhisperService:
+--- app/services/__init__.py ---
+"""Services package initialization."""
+--- app/services/ollama_key_pool.py ---
+"""Thread-safe Ollama cloud API key pool with round-robin rotation, rate limiting, and 429 cooldown.
+class KeyState:
+--- app/services/ollama_processor.py ---
+"""Ollama processor service for LLM-based transcript processing."""
+class OllamaProcessor:
+--- app/services/queue_monitor.py ---
+"""Queue monitoring service.
+def get_redis_client() -> redis.Redis:
+--- app/services/redis_service.py ---
+"""Redis service for centralized Redis operations."""
+def get_redis_client() -> redis.Redis:
+--- app/services/stats_service.py ---
+"""Statistics service for calculating dashboard and usage statistics."""
+def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
+--- app/services/supabase_client.py ---
+"""Supabase client singleton initialized with service role key."""
+def get_supabase_client():
+--- app/services/supabase_storage_service.py ---
+"""Supabase storage service for transcription data."""
+def save_transcription(user_id: str, task_id: str, data: Dict[str, Any]) -> Optional[str]:
+--- app/services/synthesis_service.py ---
+"""Document synthesis service for context-aware content generation."""
+def _get_task_transcript(task_id: str) -> Optional[str]:
+--- app/services/transcription_service.py ---
+"""Transcription service for handling file and URL transcription requests."""
+def extract_video_id(url: str) -> str:
+--- app/services/transcript_stitcher.py ---
+"""Stitches chunked transcripts together with overlap deduplication."""
+def stitch_transcripts(transcripts: List[str]) -> str:
+--- app/services/user_service.py ---
+"""User service for profile-related operations."""
+def get_user_profile(user_id: str) -> Dict[str, Any]:
+
+=== 5. APP/MODELS/ STRUCTURE ===
+--- app/models/admin.py ---
+--- app/models/auth.py ---
+--- app/models/common.py ---
+class ErrorResponse(BaseModel)
+--- app/models/__init__.py ---
+--- app/models/transcription.py ---
+class TaskStatus(str, Enum)
+class ProcessAction(str, Enum)
+class GenerationType(str, Enum)
+class ActionType(str, Enum)
+class SuggestedAction(BaseModel)
+class AnalysisResult(BaseModel)
+class VideoURLRequest(BaseModel)
+class FileTranscribeRequest(BaseModel)
+class UploadResponse(BaseModel)
+class TranscriptionResponse(BaseModel)
+class ProcessRequest(BaseModel)
+class ProcessResponse(BaseModel)
+class GenerationRequest(BaseModel)
+class GenerationResponse(BaseModel)
+class OutputFolder(BaseModel)
+class TaskStatusResponse(BaseModel)
+--- app/models/user.py ---
+class CreditBalance(BaseModel)
+
+=== 6. FRONTEND/SRC/TYPES/ ===
+--- frontend/src/types/admin.ts ---
+export interface OverviewStats {
+export interface AdminUserRecord {
+export interface UsersResponse {
+export interface Transcription {
+export interface TranscriptionsResponse {
+export interface PoolKeyDetail {
+export interface PoolStatus {
+export interface GroqKeyStatus {
+export interface GroqPoolResponse {
+export interface OllamaPoolResponse {
+export interface HealthCheckResult {
+export interface HealthCheckResponse {
+export interface CacheStats {
+export interface RevenueStats {
+export interface SystemStats {
+--- frontend/src/types/common.ts ---
+--- frontend/src/types/index.ts ---
+--- frontend/src/types/transcription.ts ---
+export interface Task {
+export interface TaskStatus {
+export interface RecentTask {
+--- frontend/src/types/user.ts ---
+export interface User {
+export interface AuthContextType {
+export interface AdminUser {
+export interface AdminContextType {
+
+=== 7. FRONTEND/SRC/HOOKS/ ===
+--- frontend/src/hooks/index.ts ---
+--- frontend/src/hooks/useTaskPolling.ts ---
+export function useTaskPolling(
+--- frontend/src/hooks/useTranscripts.ts ---
+export function useTranscripts(
+
+=== 8. FRONTEND/SRC/LIB/ ===
+--- frontend/src/lib/adminApi.ts ---
+export async function getOverviewStats(): Promise<OverviewStats> {
+export async function getUsers(
+export async function updateUserCredits(
+export async function suspendUser(
+export async function getTranscriptions(
+export async function getGroqPoolStatus(): Promise<GroqPoolResponse> {
+export async function runGroqHealthCheck(): Promise<HealthCheckResponse> {
+export async function getOllamaPoolStatus(): Promise<OllamaPoolResponse> {
+export async function runOllamaHealthCheck(): Promise<HealthCheckResponse> {
+export async function getCacheStats(): Promise<CacheStats> {
+export async function getRevenueStats(): Promise<RevenueStats> {
+export async function getSystemHealth(): Promise<SystemStats> {
+export async function verifyAdminToken(): Promise<AdminVerifyResponse> {
+export const adminApi = {
+--- frontend/src/lib/api.ts ---
+export const api = axios.create({
+
+=== 9. DOCKER-COMPOSE SERVICES ===
+services:
+  # ---------------------------------------------------------------------------
+  # FastAPI Gateway — receives tasks and publishes to Redis queue
+  # ---------------------------------------------------------------------------
+  api:
+    build: .
+    container_name: transcriber_api
+    image: transcriber:latest
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    ports:
+      - "8002:8002"
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - HOST=0.0.0.0
+      - PORT=8002
+      # Redis URL for dashboard stats endpoint
+      - REDIS_URL=redis://redis:6379/0
+      # Celery configuration — connects to Redis
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # Supabase configuration
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - SUPABASE_DB_URL=${SUPABASE_DB_URL}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+      - ./static:/app/static:ro
+      # Pass AMD GPU devices for ROCm (if using local Whisper fallback)
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - 44
+      - 992
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    stop_grace_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Redis — Celery message broker and result backend
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: transcriber_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - /mnt/external/docker-data/redis:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    init: true
+
+  # ---------------------------------------------------------------------------
+  # Celery Workers — process transcription tasks from Redis queue
+  # Each worker has its own unique Groq API key for rate limit distribution
+  # ---------------------------------------------------------------------------
+
+  worker-1:
+    build: .
+    container_name: transcriber_worker_1
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_1}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-1
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-1", "--concurrency=1"]
+
+  worker-2:
+    build: .
+    container_name: transcriber_worker_2
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_2}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-2
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-2", "--concurrency=1"]
+
+  worker-3:
+    build: .
+    container_name: transcriber_worker_3
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_3}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-3
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-3", "--concurrency=1"]
+
+  worker-4:
+    build: .
+    container_name: transcriber_worker_4
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_4}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-4
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-4", "--concurrency=1"]
+
+  worker-5:
+    build: .
+    container_name: transcriber_worker_5
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_5}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-5
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-5", "--concurrency=1"]
+
+  worker-6:
+    build: .
+    container_name: transcriber_worker_6
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_6}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-6
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-6", "--concurrency=1"]
+
+  worker-7:
+    build: .
+    container_name: transcriber_worker_7
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_7}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-7
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-7", "--concurrency=1"]
+
+  worker-8:
+    build: .
+    container_name: transcriber_worker_8
+    env_file:
+      - /mnt/external/Projects/Transcriber/.env
+    environment:
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - GROQ_API_KEY=${GROQ_API_KEY_8}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - WORKER_NAME=worker-8
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
+    volumes:
+      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      - ./app:/app/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--hostname=worker-8", "--concurrency=1"]
+
+# ---------------------------------------------------------------------------
+# Named Volumes
+# ---------------------------------------------------------------------------
+
+=== 10. GIT LOG & DIFF ===
+99dd863 changes on the home page
+998b2c1 change ollama to cloud
+1c10147 refractor the codebase
+67fed00 fix issues
+1fae7c6 fix bugs and added features
+d2a657b migrated UI from vanilla js to react
+f2c9830 before UI changes
+2cf7eed added profile.html
+3eb3c27 Fix mobile view
+42d25f6 change mobile view
+f349b4e Phase 1
+bd0918f Fix multi user and added error pop up
+967de70 version 0
+b7676de Initial commit: Privacy-first offline Transcriber
+.claude/settings.local.json
+.env.example
+.gitignore
+app/celery_app.py
+app/check_db_4.py
+app/check_db_5.py
+app/clear_cache.py
+app/config.py
+app/main.py
+app/middleware/admin_auth.py
+app/models/__init__.py
+app/models/admin.py
+app/models/auth.py
+app/models/common.py
+app/models/transcription.py
+app/models/user.py
+app/routes/admin.py
+app/routes/auth.py
+app/routes/generate.py
+app/routes/generate.py.backup
+app/routes/generate.py.bak
+app/routes/payments.py
+app/routes/profile.py
+app/routes/status.py
+app/routes/transcribe.py
+app/services/audio_chunker.py
+app/services/file_service.py
+app/services/generation_service.py
+app/services/groq_key_pool.py
+app/services/groq_whisper.py
+app/services/ollama_key_pool.py
+app/services/ollama_processor.py
+app/services/output_manager.py
+app/services/redis_service.py
+app/services/stats_service.py
+app/services/supabase_client.py
+app/services/supabase_storage_service.py
+app/services/synthesis_service.py
+app/services/transcript_stitcher.py
+app/services/transcription_service.py
+app/services/user_service.py
+app/stress_test.py
+app/test_cache.py
+app/test_cache_2.py
+app/test_cache_3.py
+app/test_cache_4.py
+app/test_cache_5.py
+app/test_cache_final.py
+app/test_chunks_script.py
+app/test_e2e_supabase.py
+app/test_hit.py
+app/test_mixed_tasks.py
+app/test_parallel.py
+app/test_url.txt
+app/worker/tasks.py
+apply_constraint.py
+docker-compose.yml
+frontend/.env.example
+frontend/index.html
+frontend/src/App.css
+frontend/src/App.tsx
+frontend/src/assets/hero.png
+frontend/src/assets/react.svg
+frontend/src/assets/vite.svg
+frontend/src/components/AvatarCropModal.tsx
+frontend/src/components/Navbar.tsx
+frontend/src/components/common/Footer.tsx
+frontend/src/components/common/Navbar.tsx
+frontend/src/components/common/SaaSCard.tsx
+frontend/src/components/guards/AdminRoute.tsx
+frontend/src/components/index.ts
+frontend/src/contexts/AdminContext.tsx
+frontend/src/contexts/AuthContext.tsx
+frontend/src/hooks/index.ts
+frontend/src/hooks/useTaskPolling.ts
+frontend/src/hooks/useTranscripts.ts
+frontend/src/main.tsx
+frontend/src/pages/Home.tsx
+frontend/src/pages/Login.tsx
+frontend/src/pages/Pricing.tsx
+frontend/src/pages/Processing.tsx
+frontend/src/pages/Profile.tsx
+frontend/src/pages/Register.tsx
+frontend/src/pages/TranscriptView.tsx
+frontend/src/pages/Transcripts.tsx
+frontend/src/pages/admin/AdminLayout.tsx
+frontend/src/pages/admin/AdminLogin.tsx
+frontend/src/pages/admin/ApiPools.tsx
+frontend/src/pages/admin/Cache.tsx
+frontend/src/pages/admin/Overview.tsx
+frontend/src/pages/admin/Revenue.tsx
+frontend/src/pages/admin/SystemHealth.tsx
+frontend/src/pages/admin/Transcriptions.tsx
+frontend/src/pages/admin/Users.tsx
+frontend/src/types/admin.ts
+frontend/src/types/common.ts
+frontend/src/types/index.ts
+frontend/src/types/transcription.ts
+frontend/src/types/user.ts
+frontend/src/vite-env.d.ts
+frontend/tsconfig.json
+frontend/vite.config.ts
+migration_01.sql
+run_migration.py
+static/assets/index-BsoLjb0B.css
+static/assets/index-Xw62aGda.js
+static/index.html
+supabase_schema.sql
+tests/accounts.json
+tests/backend_stress.py
+tests/cleanup.py
+tests/docker_stats.jsonl
+tests/frontend_results.json
+tests/frontend_stress.py
+tests/run_stress_test.py
+tests/screenshots/01_login_success.png
+tests/screenshots/02_home_credits.png
+tests/screenshots/03_processing_started.png
+tests/screenshots/04_processing_120s.png
+tests/screenshots/04_processing_125s.png
+tests/screenshots/04_processing_150s.png
+tests/screenshots/04_processing_155s.png
+tests/screenshots/04_processing_180s.png
+tests/screenshots/04_processing_185s.png
+tests/screenshots/04_processing_210s.png
+tests/screenshots/04_processing_215s.png
+tests/screenshots/04_processing_240s.png
+tests/screenshots/04_processing_245s.png
+tests/screenshots/04_processing_270s.png
+tests/screenshots/04_processing_275s.png
+tests/screenshots/04_processing_300s.png
+tests/screenshots/04_processing_30s.png
+tests/screenshots/04_processing_35s.png
+tests/screenshots/04_processing_5s.png
+tests/screenshots/04_processing_60s.png
+tests/screenshots/04_processing_65s.png
+tests/screenshots/04_processing_90s.png
+tests/screenshots/04_processing_95s.png
+tests/screenshots/05_transcript_complete.png
+tests/screenshots/06_credits_after.png
+tests/screenshots/07_transcript_list.png
+tests/screenshots/08_file_login.png
+tests/screenshots/08_file_upload_processing.png
+tests/screenshots/09_file_complete.png
+tests/screenshots/10_file_credits_after.png
+tests/screenshots/11_admin_overview.png
+tests/screenshots/12_admin_overview_live.png
+tests/screenshots/13_admin_users.png
+tests/screenshots/14_admin_transcriptions.png
+tests/screenshots/15_admin_system.png
+tests/stress_report.txt
+tests/stress_results.json

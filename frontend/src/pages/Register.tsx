@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { History } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { SaaSCard } from '../components';
+import { SaaSCard, LogoIcon } from '../components';
 
 export default function Register() {
   const [email, setEmail] = useState('');
@@ -49,7 +48,7 @@ export default function Register() {
       <SaaSCard className="w-full max-w-[500px] p-10">
         <div className="text-center mb-8">
           <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-surface-container border border-outline flex items-center justify-center text-primary shadow-sm">
-            <History size={32} className="stroke-2" />
+            <LogoIcon className="w-8 h-8" />
           </div>
           <h1 className="text-2xl font-bold text-on-surface mb-1 font-display">Create Account</h1>
           <p className="text-sm text-on-surface-variant">Join SoundInked today</p>

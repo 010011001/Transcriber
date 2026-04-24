@@ -86,7 +86,7 @@ const SystemHealth: React.FC = () => {
 
       {/* System Status Overview */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">API Status</h3>
           <p className="text-2xl font-bold">
             <span className={`px-3 py-1 rounded-full text-sm ${getStatusColor(systemStats.api_status)}`}>
@@ -94,7 +94,7 @@ const SystemHealth: React.FC = () => {
             </span>
           </p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Supabase Status</h3>
           <p className="text-2xl font-bold">
             <span className={`px-3 py-1 rounded-full text-sm ${getStatusColor(systemStats.supabase_status)}`}>
@@ -102,11 +102,11 @@ const SystemHealth: React.FC = () => {
             </span>
           </p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Active Workers</h3>
           <p className="text-3xl font-bold text-primary">{systemStats.worker_count}</p>
         </div>
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-2">Active Tasks</h3>
           <p className="text-3xl font-bold text-info">{systemStats.active_tasks}</p>
         </div>
@@ -115,7 +115,7 @@ const SystemHealth: React.FC = () => {
       {/* Queue and Disk Status */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
         {/* Redis Queue */}
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-4">Redis Queue</h3>
           <div className="space-y-4">
             <div>
@@ -146,7 +146,7 @@ const SystemHealth: React.FC = () => {
         </div>
 
         {/* Disk Usage */}
-        <div className="bg-surface rounded-lg shadow p-6">
+        <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
           <h3 className="text-lg font-medium mb-4">Disk Usage</h3>
           <div className="space-y-4">
             <div>
@@ -242,7 +242,7 @@ const SystemHealth: React.FC = () => {
       </div>
 
       {/* System Health Recommendations */}
-      <div className="bg-surface rounded-lg shadow p-6">
+      <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
         <h2 className="text-xl font-semibold mb-4">System Health Recommendations</h2>
         <div className="space-y-3">
           {systemStats.disk_percent_used > 80 && (

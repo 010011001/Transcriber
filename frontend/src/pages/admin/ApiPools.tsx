@@ -139,19 +139,19 @@ const ApiPools: React.FC = () => {
         <>
           {/* Pool Summary */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-            <div className="bg-surface rounded-lg shadow p-5">
+            <div className="bg-surface rounded-lg shadow p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
               <h3 className="text-sm font-medium text-on-surface-variant mb-1">Total Keys</h3>
               <p className="text-3xl font-bold text-primary">{pool.total_keys}</p>
             </div>
-            <div className="bg-surface rounded-lg shadow p-5">
+            <div className="bg-surface rounded-lg shadow p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
               <h3 className="text-sm font-medium text-on-surface-variant mb-1">Available</h3>
               <p className="text-3xl font-bold text-success">{pool.available_keys}</p>
             </div>
-            <div className="bg-surface rounded-lg shadow p-5">
+            <div className="bg-surface rounded-lg shadow p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
               <h3 className="text-sm font-medium text-on-surface-variant mb-1">Cooling</h3>
               <p className="text-3xl font-bold text-warning">{pool.cooling_keys}</p>
             </div>
-            <div className="bg-surface rounded-lg shadow p-5">
+            <div className="bg-surface rounded-lg shadow p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
               <h3 className="text-sm font-medium text-on-surface-variant mb-1">Banned</h3>
               <p className={`text-3xl font-bold ${pool.banned_keys > 0 ? 'text-error' : 'text-success'}`}>
                 {pool.banned_keys}
