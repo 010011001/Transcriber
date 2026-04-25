@@ -840,6 +840,65 @@ Transcript: {transcript}"""
         result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, system)
         return result_text.strip()
 
+    def identify_speakers(self, transcript: str) -> Tuple[str, int, int]:
+        """Identify real speaker names from a transcript using contextual clues.
+
+        Analyzes self-introductions, name mentions, titles, and other signals
+        to map generic speaker labels (Speaker 1, etc.) to real names.
+
+        Args:
+            transcript: The transcript text with speaker labels.
+
+        Returns:
+            Tuple of (JSON string mapping speaker IDs to names, prompt_tokens, eval_tokens).
+
+        Raises:
+            OllamaProcessorError: If identification fails.
+        """
+        logger.info("Identifying speakers with Ollama")
+
+        system = """You are a transcript speaker identification assistant. You will be given a raw transcript with speaker labels (Speaker 1, Speaker 2, Speaker 3, etc.).
+
+Your job is to analyze the transcript content and attempt to identify the real name of each speaker by looking for contextual clues such as:
+- Direct name mentions (e.g. "Good morning, I'm Tina Kanglibanjere reporting live...")
+- Someone being addressed by name (e.g. "Thank you Tina, back to you...")
+- Self-introductions (e.g. "This is Mel Emil Vicky for 24 Oras...")
+- On-screen text references or chyron mentions written in the transcript
+- Role or title mentions tied to a specific voice
+
+Rules:
+1. If you can confidently identify a speaker's real name from the transcript content, use that name.
+2. If you can identify a role or title but not a full name (e.g. "Congressman", "Reporter", "Anchor"), use that as the label.
+3. If you cannot identify the speaker at all, label them as "Speaker 1", "Speaker 2", etc.
+4. Never guess or hallucinate a name. Only use names explicitly found in the transcript.
+5. Return your result as a JSON object mapping each detected speaker ID to their identified name.
+
+Return format (JSON only, no explanation, no markdown, no code blocks):
+{"speaker_1": "Real Name", "speaker_2": "Speaker 2"}"""
+
+        prompt = f"""Analyze this transcript and identify the real names of each speaker. Return ONLY a JSON object with the speaker ID mappings.
+
+Transcript:
+{transcript}
+
+JSON:"""
+
+        result_text, prompt_tokens, eval_tokens = self._generate(prompt, system)
+
+        # Sanitize — strip markdown fences if present
+        import re as _re
+        json_str = result_text.strip()
+        if json_str.startswith("```"):
+            json_str = _re.sub(r"```(?:json)?", "", json_str).strip().rstrip("```").strip()
+        # Extract JSON object if there's surrounding text
+        if not json_str.startswith("{"):
+            start = json_str.find("{")
+            end = json_str.rfind("}") + 1
+            if start != -1 and end > 0:
+                json_str = json_str[start:end]
+
+        return json_str, prompt_tokens, eval_tokens
+
     def ask(self, transcript: str, question: str) -> Tuple[str, int, int]:
         """Answer a custom question based strictly on the transcript.
 

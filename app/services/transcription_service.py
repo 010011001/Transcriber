@@ -301,6 +301,8 @@ def process_transcript(
             if not question:
                 raise ValidationError("Question parameter is required for ask action")
             result_text, _, _ = ollama_processor.ask(transcript, question)
+        elif action == ProcessAction.IDENTIFY_SPEAKERS:
+            result_text, _, _ = ollama_processor.identify_speakers(transcript)
         else:
             raise ValidationError(f"Unknown action: {action}")
 
