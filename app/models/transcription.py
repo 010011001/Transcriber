@@ -20,6 +20,7 @@ class ProcessAction(str, Enum):
     ACTION_ITEMS = "action_items"
     TRANSLATE = "translate"
     QNA = "qna"
+    IDENTIFY_SPEAKERS = "identify_speakers"
 
 
 class GenerationType(str, Enum):
