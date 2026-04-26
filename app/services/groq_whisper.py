@@ -5,7 +5,7 @@ Uses GroqKeyPool for round-robin key rotation with automatic 429 failover.
 import logging
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List, Dict
 
 from app.services.exceptions import ProcessingError
 from app.services.groq_key_pool import GroqKeyPool
@@ -30,17 +30,18 @@ class GroqWhisperService:
         """
         self._pool = GroqKeyPool()
 
-    def transcribe_audio(self, audio_path: str) -> str:
-        """Transcribe audio file using Groq's cloud Whisper API.
+    def transcribe_audio(self, audio_path: str, time_offset: float = 0.0) -> List[Dict]:
+        """Transcribe audio file using Groq's cloud Whisper API (verbose_json).
 
-        Acquires a key from the pool, calls Groq, and on 429 marks the key
-        as cooling and retries with another key.
+        Returns timed segments so callers can build a timeline across chunks.
 
         Args:
             audio_path: Path to the audio file.
+            time_offset: Seconds to add to each segment's start/end times.
+                         Used when stitching chunks of a longer recording.
 
         Returns:
-            Transcribed text.
+            List of segment dicts: [{"start": float, "end": float, "text": str}, ...]
 
         Raises:
             ProcessingError: If transcription fails.
@@ -51,7 +52,7 @@ class GroqWhisperService:
         if not audio_path.exists():
             raise ProcessingError(f"Audio file not found: {audio_path}")
 
-        logger.info(f"Transcribing via Groq cloud Whisper: {audio_path.name}")
+        logger.info(f"Transcribing via Groq cloud Whisper (verbose_json): {audio_path.name}")
 
         max_retries = 5
         base_delay = 2.0
@@ -66,14 +67,37 @@ class GroqWhisperService:
                     response = client.audio.transcriptions.create(
                         file=(audio_path.name, audio_file.read()),
                         model=self.MODEL,
-                        response_format="text",
+                        response_format="verbose_json",
+                        timestamp_granularities=["segment"],
                         language=None,  # Auto-detect language
                     )
 
-                # response is a plain string when response_format="text"
-                transcript = response.strip() if isinstance(response, str) else response.text.strip()
-                logger.info(f"Groq transcription complete. Length: {len(transcript)} characters")
-                return transcript
+                # response is an object with .segments (list of segment objects)
+                segments: List[Dict] = []
+                raw_segments = getattr(response, "segments", None) or []
+                for seg in raw_segments:
+                    # seg may be a dict or an object with attributes
+                    if isinstance(seg, dict):
+                        start = float(seg.get("start", 0))
+                        end = float(seg.get("end", 0))
+                        text = str(seg.get("text", "")).strip()
+                    else:
+                        start = float(getattr(seg, "start", 0))
+                        end = float(getattr(seg, "end", 0))
+                        text = str(getattr(seg, "text", "")).strip()
+
+                    if text:
+                        segments.append({
+                            "start": round(start + time_offset, 2),
+                            "end": round(end + time_offset, 2),
+                            "text": text,
+                        })
+
+                logger.info(
+                    f"Groq transcription complete. "
+                    f"Segments: {len(segments)}, offset: {time_offset}s"
+                )
+                return segments
 
             except Exception as e:
                 error_str = str(e).lower()
@@ -86,7 +110,6 @@ class GroqWhisperService:
                         f"Groq 429 on attempt {attempt + 1}/{max_retries}: "
                         f"key marked cooling, retrying with next key..."
                     )
-                    # Immediate retry with next key — no sleep needed
                     continue
 
                 if is_transient and attempt < max_retries - 1:

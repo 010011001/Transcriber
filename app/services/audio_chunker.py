@@ -20,8 +20,8 @@ def process_audio_to_chunks(input_path: str, task_id: str, output_dir: Path) -> 
         output_dir: Directory where chunks should be saved.
         
     Returns:
-        A list of dictionaries containing chunk details:
-        [{'file': path, 'index': int, 'total': int}]
+        A list of dicts:
+        [{'file': path, 'index': int, 'total': int, 'start_offset_sec': float}]
     """
     normalized_wav = str(output_dir / f"{task_id}_normalized.wav")
     
@@ -51,7 +51,7 @@ def process_audio_to_chunks(input_path: str, task_id: str, output_dir: Path) -> 
         logger.info(f"Audio file is {file_size_mb:.2f}MB. No chunking required.")
         chunk_file = str(output_dir / f"{task_id}_chunk_1_of_1.wav")
         os.rename(normalized_wav, chunk_file)
-        return [{"file": chunk_file, "index": 1, "total": 1}]
+        return [{"file": chunk_file, "index": 1, "total": 1, "start_offset_sec": 0.0}]
         
     step = CHUNK_DURATION_SEC - OVERLAP_SEC
     total_chunks = math.ceil((total_duration - OVERLAP_SEC) / step)
@@ -77,7 +77,8 @@ def process_audio_to_chunks(input_path: str, task_id: str, output_dir: Path) -> 
         chunks.append({
             "file": chunk_file,
             "index": i + 1,
-            "total": total_chunks
+            "total": total_chunks,
+            "start_offset_sec": float(start),
         })
         
     try:

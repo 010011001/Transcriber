@@ -11,13 +11,10 @@
 # ---------------------------------------------------------------------------
 x-worker-base: &worker-base
   build: .
-  # CHANGE 3: Differentiate worker image tag from api image tag
   image: transcriber-worker:latest
-  # CHANGE 1: Use relative path — works on any machine, not just this one
   env_file:
     - .env
   environment:
-    - OLLAMA_HOST=http://host.docker.internal:11434
     - REDIS_URL=redis://redis:6379/0
     - CELERY_BROKER_URL=redis://redis:6379/0
     - CELERY_RESULT_BACKEND=redis://redis:6379/0
@@ -30,14 +27,10 @@ x-worker-base: &worker-base
     redis:
       condition: service_healthy
   restart: unless-stopped
-  extra_hosts:
-    - "host.docker.internal:host-gateway"
   init: true
-  # CHANGE 4: Worker healthcheck — without this Docker never knows if a
-  # worker silently dies and stops consuming tasks from the queue.
   healthcheck:
     test: ["CMD", "python", "-m", "celery", "-A", "app.celery_app",
-           "inspect", "ping", "-d", "celery@${WORKER_NAME}", "--timeout", "5"]
+           "inspect", "ping", "-d", "celery@$${WORKER_NAME}", "--timeout", "5"]
     interval: 60s
     timeout: 10s
     retries: 3
@@ -50,26 +43,19 @@ services:
   api:
     build: .
     container_name: transcriber_api
-    # CHANGE 3: Renamed image tag from transcriber:latest → transcriber-api:latest
-    # to differentiate the API image from the worker image
     image: transcriber-api:latest
-    # CHANGE 1: Use relative path — works on any machine, not just this one
     env_file:
       - .env
     ports:
       - "8002:8002"
     environment:
-      - OLLAMA_HOST=http://host.docker.internal:11434
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - HOST=0.0.0.0
       - PORT=8002
-      # Redis URL for dashboard stats endpoint
       - REDIS_URL=redis://redis:6379/0
-      # Celery configuration — connects to Redis
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      # Supabase configuration
       - SUPABASE_URL=${SUPABASE_URL}
       - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
@@ -78,15 +64,6 @@ services:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
       - ./app:/app/app
       - ./static:/app/static:ro
-      # Pass AMD GPU devices for ROCm (if using local Whisper fallback)
-      - /dev/kfd:/dev/kfd
-      - /dev/dri:/dev/dri
-    devices:
-      - /dev/kfd:/dev/kfd
-      - /dev/dri:/dev/dri
-    group_add:
-      - 44
-      - 992
     depends_on:
       redis:
         condition: service_healthy
@@ -97,8 +74,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     init: true
     stop_grace_period: 30s
 
@@ -131,6 +106,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_1
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_1}
       - WORKER_NAME=worker-1
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
@@ -140,6 +120,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_2
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_2}
       - WORKER_NAME=worker-2
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
@@ -149,6 +134,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_3
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_3}
       - WORKER_NAME=worker-3
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
@@ -158,6 +148,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_4
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_4}
       - WORKER_NAME=worker-4
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
@@ -167,6 +162,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_5
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_5}
       - WORKER_NAME=worker-5
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
@@ -176,6 +176,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_6
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_6}
       - WORKER_NAME=worker-6
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
@@ -185,6 +190,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_7
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_7}
       - WORKER_NAME=worker-7
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
@@ -194,6 +204,11 @@ services:
     <<: *worker-base
     container_name: transcriber_worker_8
     environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - GROQ_API_KEY=${GROQ_API_KEY_8}
       - WORKER_NAME=worker-8
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",

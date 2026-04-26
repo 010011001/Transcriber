@@ -228,9 +228,14 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             for index, chunk in enumerate(chunks, 1):
                 update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
                 logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
-                chunk_transcript = whisper_service.transcribe_audio(chunk["file"])
-                transcripts.append(chunk_transcript)
-                task_groq_tokens += len(chunk_transcript) // 4
+                chunk_segments = whisper_service.transcribe_audio(
+                    chunk["file"],
+                    time_offset=chunk.get("start_offset_sec", 0.0)
+                )
+                transcripts.append(chunk_segments)
+                # Token estimate based on total text length across segments
+                chunk_text = " ".join(s["text"] for s in chunk_segments)
+                task_groq_tokens += len(chunk_text) // 4
 
             # Stitch chunks
             update_task_status(task_id, "processing", step="stitching")
@@ -382,9 +387,13 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             for index, chunk in enumerate(chunks, 1):
                 update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
                 logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
-                chunk_transcript = whisper_service.transcribe_audio(chunk["file"])
-                transcripts.append(chunk_transcript)
-                task_groq_tokens += len(chunk_transcript) // 4
+                chunk_segments = whisper_service.transcribe_audio(
+                    chunk["file"],
+                    time_offset=chunk.get("start_offset_sec", 0.0)
+                )
+                transcripts.append(chunk_segments)
+                chunk_text = " ".join(s["text"] for s in chunk_segments)
+                task_groq_tokens += len(chunk_text) // 4
 
             # Stitch chunks
             update_task_status(task_id, "processing", step="stitching")

@@ -287,22 +287,25 @@ def process_transcript(
     ollama_processor = get_ollama_processor()
 
     try:
+        from app.services.transcript_stitcher import segments_to_plain_text
+        plain_transcript = segments_to_plain_text(transcript)
+
         if action == ProcessAction.SUMMARISE:
-            result_text, _, _ = ollama_processor.summarise(transcript)
+            result_text, _, _ = ollama_processor.summarise(plain_transcript)
         elif action == ProcessAction.CLEAN:
-            result_text, _, _ = ollama_processor.clean_transcript(transcript)
+            result_text, _, _ = ollama_processor.clean_transcript(plain_transcript)
         elif action == ProcessAction.ACTION_ITEMS:
-            result_text, _, _ = ollama_processor.extract_action_items(transcript)
+            result_text, _, _ = ollama_processor.extract_action_items(plain_transcript)
         elif action == ProcessAction.TRANSLATE:
             if not language:
                 raise ValidationError("Language parameter is required for translate action")
-            result_text, _, _ = ollama_processor.translate(transcript, language)
+            result_text, _, _ = ollama_processor.translate(plain_transcript, language)
         elif action == ProcessAction.QNA:
             if not question:
                 raise ValidationError("Question parameter is required for ask action")
-            result_text, _, _ = ollama_processor.ask(transcript, question)
+            result_text, _, _ = ollama_processor.ask(plain_transcript, question)
         elif action == ProcessAction.IDENTIFY_SPEAKERS:
-            result_text, _, _ = ollama_processor.identify_speakers(transcript)
+            result_text, _, _ = ollama_processor.identify_speakers(plain_transcript)
         else:
             raise ValidationError(f"Unknown action: {action}")
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2, Sparkles, CheckSquare, FileDown, Lock, Clock, Users, ChevronDown, ChevronUp, Plus, Star, Copy } from 'lucide-react';
+import { ArrowLeft, Loader2, Sparkles, CheckSquare, FileDown, Lock, Clock, ChevronDown, ChevronUp, Plus, Star, Copy } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTaskPolling } from '../hooks';
@@ -20,13 +20,8 @@ export default function TranscriptView() {
   const [results, setResults] = useState<Record<string, string>>({});
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({
     'summarise': true,
-    'speakers': true,
     'action_items': true
   });
-
-  // Speaker identification map: { "speaker_1": "Real Name", ... }
-  const [speakerMap, setSpeakerMap] = useState<Record<string, string>>({});
-  const [identifyingspeakers, setIdentifyingSpeakers] = useState(false);
   
   const toggleCard = (card: string) => {
     setExpandedCards(prev => ({ ...prev, [card]: !prev[card] }));
@@ -43,54 +38,101 @@ export default function TranscriptView() {
     return null;
   };
 
-  const chunkTranscript = (text: string) => {
-    if (!text) return [];
-    const blocks = text.split('\n').filter(b => b.trim());
-    const chunks: string[] = [];
-    
-    blocks.forEach(block => {
-       const sentences = block.match(/[^.!?]+[.!?]+/g) || [block];
-       let currentChunk = '';
-       sentences.forEach((sentence, i) => {
-          currentChunk += sentence.trim() + ' ';
-          if ((i + 1) % 4 === 0 || i === sentences.length - 1) {
-             chunks.push(currentChunk.trim());
-             currentChunk = '';
-          }
-       });
+  type Segment = { start: number; end: number; text: string };
+
+  /**
+   * Parse the transcript field.
+   * New format: JSON array of {start, end, text} segments.
+   * Legacy format: plain text — split into pseudo-segments.
+   */
+  const parseTranscript = (raw: string): Segment[] => {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0 && 'text' in parsed[0]) {
+        return parsed as Segment[];
+      }
+    } catch {}
+    // Legacy plain-text fallback: split into ~4-sentence pseudo-segments
+    const sentences = raw.match(/[^.!?]+[.!?]+/g) || [raw];
+    const segments: Segment[] = [];
+    let chunk = '';
+    sentences.forEach((s, i) => {
+      chunk += s.trim() + ' ';
+      if ((i + 1) % 4 === 0 || i === sentences.length - 1) {
+        segments.push({ start: 0, end: 0, text: chunk.trim() });
+        chunk = '';
+      }
     });
-    return chunks;
+    return segments;
+  };
+
+  /**
+   * Group segments into paragraphs using gap-based clustering.
+   * - Calculate all gaps between consecutive segments
+   * - Find the median gap
+   * - threshold = clamp(median * 2.5, min=2, max=largestGap * 0.6)
+   * - Group consecutive segments where gap < threshold
+   */
+  const groupIntoParagraphs = (segments: Segment[]): string[] => {
+    if (segments.length === 0) return [];
+    if (segments.length === 1) return [segments[0].text];
+
+    // Calculate gaps between consecutive segments
+    const gaps: number[] = [];
+    for (let i = 1; i < segments.length; i++) {
+      gaps.push(Math.max(0, segments[i].start - segments[i - 1].end));
+    }
+
+    // If no meaningful timestamps (all zeros), just group every ~5 segments
+    const hasTimestamps = segments.some(s => s.start > 0 || s.end > 0);
+    if (!hasTimestamps) {
+      const paragraphs: string[] = [];
+      let group: string[] = [];
+      segments.forEach((seg, i) => {
+        group.push(seg.text);
+        if ((i + 1) % 5 === 0 || i === segments.length - 1) {
+          paragraphs.push(group.join(' '));
+          group = [];
+        }
+      });
+      return paragraphs;
+    }
+
+    // Find median gap
+    const sorted = [...gaps].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 === 0
+      ? (sorted[mid - 1] + sorted[mid]) / 2
+      : sorted[mid];
+
+    // Largest gap
+    const largestGap = sorted[sorted.length - 1] || 1;
+
+    // Threshold = clamp(median * 2.5, 2, largestGap * 0.6)
+    const threshold = Math.max(2, Math.min(median * 2.5, largestGap * 0.6));
+
+    // Group segments
+    const paragraphs: string[] = [];
+    let currentGroup: string[] = [segments[0].text];
+
+    for (let i = 1; i < segments.length; i++) {
+      const gap = gaps[i - 1];
+      if (gap < threshold) {
+        currentGroup.push(segments[i].text);
+      } else {
+        paragraphs.push(currentGroup.join(' '));
+        currentGroup = [segments[i].text];
+      }
+    }
+    if (currentGroup.length > 0) {
+      paragraphs.push(currentGroup.join(' '));
+    }
+
+    return paragraphs;
   };
 
   const videoId = task?.source_name ? getYoutubeVideoId(task.source_name) : null;
-
-  // Auto-run speaker identification when transcript is ready
-  useEffect(() => {
-    if (!task?.transcript || identifyingspeakers) return;
-    if (Object.keys(speakerMap).length > 0) return; // already identified
-    runIdentifySpeakers(task.transcript);
-  }, [task?.transcript]);
-
-  const runIdentifySpeakers = async (transcript: string) => {
-    if (!transcript) return;
-    setIdentifyingSpeakers(true);
-    try {
-      const res = await api.post('/transcribe/process', {
-        transcript,
-        action: 'identify_speakers',
-      });
-      const raw = res.data.result as string;
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        setSpeakerMap(parsed);
-      }
-    } catch (err) {
-      // Silently fail — fall back to "Speaker N" labels
-      console.warn('Speaker identification failed:', err);
-    } finally {
-      setIdentifyingSpeakers(false);
-    }
-  };
 
   const handleAction = async (action: string, question?: string) => {
     if (!task?.transcript) return;
@@ -152,59 +194,6 @@ export default function TranscriptView() {
     );
   }
 
-  // Palette of colors for speaker avatars
-  const SPEAKER_COLORS = [
-    { bg: 'bg-primary/20', text: 'text-primary', bar: 'bg-primary' },
-    { bg: 'bg-green/20', text: 'text-green', bar: 'bg-green' },
-    { bg: 'bg-secondary/20', text: 'text-secondary', bar: 'bg-secondary' },
-    { bg: 'bg-[#f59e0b]/20', text: 'text-[#f59e0b]', bar: 'bg-[#f59e0b]' },
-    { bg: 'bg-[#ec4899]/20', text: 'text-[#ec4899]', bar: 'bg-[#ec4899]' },
-  ];
-
-  /**
-   * Parse a single transcript chunk/line to extract speaker label and text.
-   * Handles formats like:
-   *   "Speaker 1: Hello there"
-   *   "[Speaker 2] Good morning"
-   *   No label — return raw text with an index-based speaker
-   */
-  const parseSpeakerChunk = (chunk: string, fallbackIdx: number) => {
-    // Match "Speaker N:" or "[Speaker N]" at start
-    const match = chunk.match(/^(?:\[?)(Speaker\s*(\d+))(?:\]?):?\s*/i);
-    if (match) {
-      const rawKey = match[1].toLowerCase().replace(/\s+/, '_'); // "speaker_1"
-      const speakerNum = parseInt(match[2], 10) - 1; // 0-indexed
-      const resolvedName = speakerMap[rawKey] || match[1]; // "Real Name" or "Speaker 1"
-      const text = chunk.slice(match[0].length).trim();
-      const palette = SPEAKER_COLORS[speakerNum % SPEAKER_COLORS.length];
-      const initials = resolvedName
-        .split(' ')
-        .slice(0, 2)
-        .map((w: string) => w[0]?.toUpperCase() ?? '')
-        .join('');
-      return { speakerKey: rawKey, name: resolvedName, initials, text, palette };
-    }
-    // No speaker prefix — assign by alternating index
-    const speakerIdx = fallbackIdx % SPEAKER_COLORS.length;
-    const palette = SPEAKER_COLORS[speakerIdx];
-    const rawKey = `speaker_${speakerIdx + 1}`;
-    const resolvedName = speakerMap[rawKey] || `Speaker ${speakerIdx + 1}`;
-    const initials = resolvedName
-      .split(' ')
-      .slice(0, 2)
-      .map((w: string) => w[0]?.toUpperCase() ?? '')
-      .join('');
-    return { speakerKey: rawKey, name: resolvedName, initials, text: chunk, palette };
-  };
-
-  // Derive a deduplicated list of identified speakers for the Speakers card
-  const identifiedSpeakers = Object.entries(speakerMap).map(([key, name], i) => ({
-    key,
-    name,
-    initials: name.split(' ').slice(0, 2).map((w: string) => w[0]?.toUpperCase() ?? '').join(''),
-    palette: SPEAKER_COLORS[i % SPEAKER_COLORS.length],
-  }));
-
   return (
     <div className="w-full h-full flex flex-col lg:flex-row bg-background">
       
@@ -237,7 +226,7 @@ export default function TranscriptView() {
            </Link>
            
            <h1 className="text-2xl font-bold font-display text-on-surface mb-4 truncate">
-             {task.source_name || 'Call center agent, Jinowa SI TL!'}
+             {task.source_name || 'Untitled Transcript'}
            </h1>
            
            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -247,10 +236,7 @@ export default function TranscriptView() {
                  <CheckSquare size={12} /> Done
                </span>
                <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-on-surface-variant border border-outline/30">
-                 <Clock size={12} /> {task.duration || '24 min'}
-               </span>
-               <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-on-surface-variant border border-outline/30">
-                 <Users size={12} /> 3 speakers
+                 <Clock size={12} /> {task.duration || '—'}
                </span>
              </div>
              
@@ -268,9 +254,6 @@ export default function TranscriptView() {
                 >
                   <FileDown size={14} /> Export
                 </button>
-                <button className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-outline/30 transition-colors">
-                  <Sparkles size={14} /> Timestamps
-                </button>
              </div>
            </div>
         </div>
@@ -286,28 +269,19 @@ export default function TranscriptView() {
            </div>
         )}
 
-        {/* Chat Bubbles Container */}
+        {/* Transcript Text */}
         <div className="flex-1 overflow-y-auto px-6 lg:px-10 py-8 bg-surface relative scroll-smooth">
            {task.transcript ? (
-             <div className="max-w-4xl flex flex-col gap-8">
-               {chunkTranscript(task.transcript).map((chunk: string, idx: number) => {
-                  const { name, initials, text, palette } = parseSpeakerChunk(chunk, idx);
-                  return (
-                    <div key={idx} className="flex items-start gap-4">
-                      <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${palette.bg} ${palette.text}`}>
-                         {initials}
-                      </div>
-                      <div className="flex flex-col gap-1.5 flex-1 pt-1">
-                        <div className="flex items-center gap-2 mb-1">
-                           <span className={`text-[15px] font-bold ${palette.text}`}>{name}</span>
-                        </div>
-                        <p className="text-[15px] text-on-surface leading-relaxed whitespace-pre-wrap">
-                          {text}
-                        </p>
-                      </div>
-                    </div>
-                  );
-               })}
+             <div className="max-w-4xl flex flex-col gap-6">
+               {(() => {
+                  const segments = parseTranscript(task.transcript);
+                  const paragraphs = groupIntoParagraphs(segments);
+                  return paragraphs.map((para: string, idx: number) => (
+                    <p key={idx} className="text-[15px] text-on-surface leading-[1.8]">
+                      {para}
+                    </p>
+                  ));
+               })()}
              </div>
            ) : (
              <div className="h-full flex flex-col items-center justify-center text-on-surface-variant gap-4">
@@ -365,47 +339,6 @@ export default function TranscriptView() {
                     <div className="mt-2 text-on-surface-variant">
                        {results['summarise'] || <span className="italic text-on-surface-variant/60">Click "Generate all cards" to produce a summary.</span>}
                     </div>
-                 </div>
-               )}
-            </div>
-
-            {/* Speakers Card */}
-            <div className="bg-surface border border-outline/40 rounded-xl overflow-hidden shadow-sm">
-               <button 
-                 onClick={() => toggleCard('speakers')}
-                 className="w-full flex items-center justify-between p-4 hover:bg-surface-container-low transition-colors"
-               >
-                  <div className="flex items-center gap-3">
-                     <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-secondary">
-                        <Users size={16} />
-                     </div>
-                     <span className="font-bold text-[15px] text-on-surface">Speakers</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {identifyingspeakers && <Loader2 size={14} className="animate-spin text-on-surface-variant" />}
-                    {expandedCards['speakers'] ? <ChevronUp size={16} className="text-on-surface-variant" /> : <ChevronDown size={16} className="text-on-surface-variant" />}
-                  </div>
-               </button>
-               {expandedCards['speakers'] && (
-                 <div className="p-4 pt-0 border-t border-outline/10 flex flex-col gap-4">
-                    {identifiedSpeakers.length > 0 ? (
-                      identifiedSpeakers.map((sp, i) => (
-                        <div key={sp.key} className="flex items-center justify-between gap-4 mt-2">
-                           <div className="flex items-center gap-3">
-                             <div className={`w-8 h-8 rounded-full ${sp.palette.bg} ${sp.palette.text} flex items-center justify-center font-bold text-xs`}>
-                               {sp.initials}
-                             </div>
-                             <div className="flex flex-col">
-                               <span className="text-[13px] font-bold text-on-surface">{sp.name}</span>
-                             </div>
-                           </div>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-[13px] text-on-surface-variant mt-2 italic">
-                        {identifyingspeakers ? 'Identifying speakers...' : 'No speakers identified yet.'}
-                      </p>
-                    )}
                  </div>
                )}
             </div>
