@@ -19,9 +19,7 @@ class Settings:
     CELERY_BROKER_URL: str = os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0")
     CELERY_RESULT_BACKEND: str = os.getenv("CELERY_RESULT_BACKEND", "redis://127.0.0.1:6379/0")
 
-    # OLLAMA_HOST: str = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
-    # Migrated to Ollama cloud key pool (ollama_key_pool.py)
-
+    # Ollama cloud API (key pool managed by ollama_key_pool.py)
     # Ollama model (used for all processing: summarise, synthesis cards, chat, etc.)
     OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
 
@@ -34,9 +32,6 @@ class Settings:
     OUTPUT_DIR: Path = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
     MAX_FILE_SIZE_MB: int = int(os.getenv("MAX_FILE_SIZE_MB", "500"))
     MAX_FILE_SIZE_BYTES: int = MAX_FILE_SIZE_MB * 1024 * 1024
-
-    # Whisper model configuration (legacy local whisper fallback)
-    WHISPER_MODEL: str = os.getenv("WHISPER_MODEL", "base")
 
     # Groq API key for cloud Whisper transcription
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
