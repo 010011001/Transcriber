@@ -32,6 +32,13 @@ class OllamaProcessor:
         """
         self._pool = get_ollama_key_pool()
 
+    def _strip_think_tags(self, text: str) -> str:
+        """Strip <think>...</think> blocks from Qwen3.5 thinking output."""
+        import re
+        # Remove think blocks entirely
+        text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
+        return text.strip()
+
     def _generate(self, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:
         """Generate text using Ollama with thread-based timeout and retry logic.
 
@@ -142,7 +149,8 @@ class OllamaProcessor:
             prompt_tokens = response.get("prompt_eval_count", 0)
             eval_tokens = response.get("eval_count", 0)
             logger.info(f"Ollama generation complete. Tokens: prompt={prompt_tokens}, response={eval_tokens}")
-            result_holder[0] = (response["response"].strip(), prompt_tokens, eval_tokens)
+            cleaned = self._strip_think_tags(response["response"])
+            result_holder[0] = (cleaned, prompt_tokens, eval_tokens)
 
         except Exception as e:
             # Detect 429 rate limit and report to pool for cooldown
@@ -757,85 +765,526 @@ Transcript: {excerpt}"""
             logger.error(f"Content type detection failed: {e}")
             return {"type": "generic", "confidence": 0.0}
 
-    def generate_synthesis_card(self, card_id: str, card_label: str, content_type: str, transcript: str) -> str:
-        """Generate a synthesis card using Ollama.
-
-        Args:
-            card_id: The ID of the card to generate.
-            card_label: The label of the card.
-            content_type: The detected content type.
-            transcript: The full transcript.
-
-        Returns:
-            Generated content for the card.
-        """
+    def generate_synthesis_card(
+        self,
+        card_id: str,
+        card_label: str,
+        content_type: str,
+        transcript: str
+    ) -> str:
+        """Generate a synthesis card using Ollama with content-type-aware prompts."""
         logger.info(f"Generating synthesis card '{card_id}' with Ollama")
 
-        # Define card-specific prompts
-        prompts = {
-            # Summary cards
-            "summary": "Provide a concise summary of this transcript in 3-5 sentences.",
-            "news_summary": "Provide a concise summary of this transcript in 3-5 sentences.",
-            "meeting_summary": "Provide a concise summary of this transcript in 3-5 sentences.",
-            "episode_summary": "Provide a concise summary of this transcript in 3-5 sentences.",
-            "project_overview": "Provide a concise summary of this transcript in 3-5 sentences.",
+        # ── Card-specific prompts ─────────────────────────────────────────
+        CARD_PROMPTS = {
 
-            # Key points/cards
-            "key_facts": "Extract 5-7 key facts or points from this transcript as bullet points.",
-            "key_points": "Extract 5-7 key facts or points from this transcript as bullet points.",
-            "key_takeaways": "Extract 5-7 key facts or points from this transcript as bullet points.",
-            "main_topics": "Extract 5-7 key facts or points from this transcript as bullet points.",
+            # ── SUMMARY VARIANTS ──────────────────────────────────────────
+            "summary": """Summarize this transcript clearly and thoroughly.
+Structure your response as:
+**Overview** (2-3 sentences on what this is about)
+**Key Points** (5-7 bullet points of the most important content)
+**Conclusion** (1-2 sentences on the outcome or takeaway)
+Be specific — use names, numbers, and details from the transcript.""",
 
-            # Analysis cards
-            "opinion_analysis": "Analyze the opinions and viewpoints expressed. What positions are taken?",
-            "action_items": "List all action items, tasks, or follow-ups mentioned as bullet points.",
-            "decisions": "List all decisions that were made during this meeting.",
-            "next_steps": "What are the next steps or future plans mentioned?",
-            "timeline": "Extract any dates, deadlines, or chronological events mentioned.",
-            "phases": "Break down the project phases or stages mentioned.",
-            "risks": "Identify risks, concerns, or challenges mentioned.",
-            "client_needs": "Summarize the client's requirements and needs expressed.",
-            "proposal_points": "List key points that should be included in a proposal.",
-            "cost_estimate": "Extract any budget figures, cost ranges, or financial indicators mentioned.",
-            "key_steps": "Extract the key steps from this tutorial transcript as bullet points.",
-            "prerequisites": "Extract the prerequisites from this tutorial transcript as bullet points.",
-            "tips": "Extract the tips & warnings from this tutorial transcript as bullet points.",
-            "key_quotes": "Extract 3-5 memorable or important quotes from this transcript.",
-            "conclusions": "Summarize the main conclusions or outcomes from this interview.",
-            "guest_insights": "Summarize the key insights shared by the guest(s).",
-            "topics": "List all topics covered in this podcast episode.",
-            "notable_quotes": "Extract 3 notable quotes from this transcript.",
+            "meeting_summary": """Summarize this meeting transcript.
+Structure your response as:
+**Purpose** (why this meeting was held)
+**What Was Discussed** (3-5 bullet points of main discussion topics)
+**Decisions Made** (any conclusions or agreements reached)
+**Outcome** (what was resolved or left unresolved)
+Be specific — use names and details from the transcript.""",
+
+            "episode_summary": """Summarize this podcast episode.
+Structure your response as:
+**Episode Topic** (what this episode is about in 1-2 sentences)
+**Main Discussion** (4-6 bullet points of what was covered)
+**Key Insights** (2-3 most valuable ideas from the episode)
+**Closing Thoughts** (how the episode concluded)
+Capture the tone and energy of the conversation.""",
+
+            "blog_summary": """Summarize this blog post or article.
+Structure your response as:
+**Article Topic** (what this piece is about)
+**Main Argument** (the central thesis or claim)
+**Key Points** (4-6 supporting points made by the author)
+**Conclusion** (what the author concludes or recommends)
+Preserve the author's voice and perspective.""",
+
+            "news_summary": """Summarize this news content.
+Structure your response as:
+**Headline** (one sentence capturing the main story)
+**What Happened** (who, what, when, where in 2-3 sentences)
+**Key Details** (4-5 bullet points of important facts)
+**Context** (why this matters or what it means)
+Be factual and objective.""",
+
+            "pitch_summary": """Summarize this sales pitch or presentation.
+Structure your response as:
+**What Is Being Pitched** (product/service/idea in 1-2 sentences)
+**Problem Being Solved** (the pain point addressed)
+**The Solution** (what is being offered)
+**Key Selling Points** (3-5 bullet points)
+**Call To Action** (what the audience is being asked to do)""",
+
+            "document_summary": """Summarize this legal or financial document.
+Structure your response as:
+**Document Type** (what kind of document this is)
+**Purpose** (what this document is for)
+**Key Terms** (4-6 most important provisions or figures)
+**Obligations** (what each party must do)
+**Critical Dates or Deadlines** (if any)
+Use precise, formal language.""",
+
+            "session_summary": """Summarize this coaching or therapy session.
+Structure your response as:
+**Session Focus** (main theme or goal of this session)
+**Key Discussion Points** (what was explored)
+**Insights Identified** (realizations or breakthroughs)
+**Progress Made** (movement toward goals)
+Maintain sensitivity and confidentiality.""",
+
+            "message_summary": """Summarize this sermon or motivational talk.
+Structure your response as:
+**Core Message** (the central theme in 1-2 sentences)
+**Scripture or Foundation** (key references if mentioned)
+**Main Points** (3-5 points the speaker made)
+**Application** (what the audience is called to do or reflect on)
+Capture the spiritual or motivational tone.""",
+
+            "overview": """Provide a comprehensive overview of this content.
+Structure your response as:
+**What This Is** (type and topic in 1-2 sentences)
+**Main Content** (4-6 bullet points of what is covered)
+**Notable Elements** (anything particularly significant)
+**Summary** (overall takeaway in 1-2 sentences)""",
+
+            "study_notes": """Create detailed study notes from this lecture transcript.
+Structure your response as:
+**Topic** (subject being taught)
+**Core Concepts** (numbered list of main ideas explained)
+**Key Definitions** (important terms and their meanings)
+**Examples Given** (specific examples the lecturer used)
+**Summary** (what a student should remember)
+Format for easy review and memorization.""",
+
+            # ── KEY POINTS VARIANTS ───────────────────────────────────────
+            "key_facts": """Extract the most important facts from this transcript.
+Return exactly 6-8 bullet points.
+Each bullet must:
+- Start with a specific fact (not vague observations)
+- Include names, numbers, dates, or specifics where available
+- Be a complete, standalone statement
+- Be ordered by importance (most important first)""",
+
+            "key_points": """Extract the most important points from this transcript.
+Return exactly 6-8 bullet points.
+Each bullet must:
+- Capture one distinct, meaningful point
+- Be specific — include details, not generalizations
+- Be a complete, standalone statement
+- Be ordered by importance (most important first)""",
+
+            "key_takeaways": """Extract the key takeaways from this transcript.
+Return exactly 5-7 bullet points.
+Each takeaway must:
+- Be actionable or insightful
+- Be something a reader could apply or remember
+- Be specific to this content (not generic)
+- Be written as a complete, clear statement""",
+
+            "key_concepts": """Extract the key concepts from this lecture or educational content.
+Return exactly 5-8 concepts.
+For each concept provide:
+**Concept Name**
+Brief explanation (2-3 sentences) of what it is and why it matters.
+Order from foundational to advanced.""",
+
+            "key_moments": """Identify the key moments from this content.
+Return 5-7 moments.
+For each moment provide:
+**Moment Title** — brief label
+Description: what happened and why it matters (2-3 sentences)
+Order chronologically.""",
+
+            "key_clauses": """Extract the key clauses from this legal or financial document.
+Return the 5-8 most important clauses.
+For each clause provide:
+**Clause Name**
+Plain language explanation (2-3 sentences) of what it means and its significance.
+Flag any clauses that carry significant risk or obligation.""",
+
+            "key_steps": """Extract the key steps from this tutorial or instructional content.
+Return a numbered list of steps.
+For each step:
+- Use a clear action verb to start ("Install", "Configure", "Run")
+- Include any specific commands, values, or settings mentioned
+- Note any warnings or prerequisites for that step
+Order exactly as presented in the transcript.""",
+
+            # ── ACTION & TASK VARIANTS ────────────────────────────────────
+            "action_items": """Extract all action items from this transcript.
+For each action item provide:
+**Task**: what needs to be done (specific and actionable)
+**Owner**: who is responsible (if mentioned, otherwise "Unassigned")
+**Deadline**: when it needs to be done (if mentioned, otherwise "Not specified")
+**Context**: why this action is needed (one sentence)
+
+If no action items exist, say: "No action items were identified in this transcript."
+Order by priority or sequence mentioned.""",
+
+            "decisions": """List all decisions made in this transcript.
+For each decision provide:
+**Decision**: what was decided (clear and specific)
+**Rationale**: why this decision was made (if discussed)
+**Impact**: what this decision affects
+
+If no decisions were made, say: "No formal decisions were identified in this transcript."
+Order chronologically.""",
+
+            "next_steps": """Extract all next steps and future plans from this transcript.
+For each next step provide:
+**Step**: what needs to happen
+**Who**: responsible party (if mentioned)
+**When**: timeframe (if mentioned)
+
+Group into:
+**Immediate** (within days/this week)
+**Short-term** (within weeks/this month)
+**Long-term** (beyond that)
+
+If timeframes are not mentioned, just list all steps clearly.""",
+
+            "action_plan": """Create an action plan from this coaching or session transcript.
+Structure as:
+**Goal** (what the person is working toward)
+**Committed Actions** (specific steps they agreed to take)
+**Timeline** (when each action should be completed)
+**Accountability** (how progress will be tracked)
+**Potential Obstacles** (challenges identified and how to address them)""",
+
+            "application": """Extract the practical applications from this sermon or talk.
+Structure as:
+**This Week's Challenge** (one specific action to take)
+**Reflection Questions** (3-4 questions for personal reflection)
+**Life Applications** (3-5 ways to apply the message practically)
+**Prayer or Intention** (if applicable, what to focus on)
+Make this immediately actionable.""",
+
+            # ── ANALYSIS VARIANTS ─────────────────────────────────────────
+            "opinion_analysis": """Analyze the opinions and perspectives expressed in this transcript.
+Structure as:
+**Main Positions** (what viewpoints are being expressed)
+**Supporting Arguments** (evidence or reasoning given)
+**Bias or Perspective** (any noticeable slant or framing)
+**Counterpoints Acknowledged** (opposing views mentioned, if any)
+**Overall Tone** (objective, persuasive, critical, balanced, etc.)
+Be analytical and objective in your assessment.""",
+
+            "key_quotes": """Extract the most impactful quotes from this transcript.
+Return exactly 4-6 quotes.
+For each quote:
+"[Exact quote from the transcript]"
+**Speaker**: (if identifiable)
+**Why It Matters**: one sentence on the significance of this quote
+Select quotes that are insightful, memorable, or capture a key idea.""",
+
+            "notable_quotes": """Extract the most notable quotes from this transcript.
+Return exactly 3-5 quotes.
+For each quote:
+"[Exact quote from the transcript]"
+**Context**: one sentence explaining when/why this was said
+Select the most memorable or significant statements.""",
+
+            "reactor_opinions": """Summarize the reactor's opinions and reactions in this video.
+Structure as:
+**Overall Reaction** (positive, negative, mixed — and why)
+**Strongest Reactions** (moments that got the biggest response)
+**Key Opinions Expressed** (4-5 specific viewpoints shared)
+**Final Verdict** (their overall conclusion)
+Capture the reactor's authentic voice and energy.""",
+
+            "verdict": """Summarize the final verdict or conclusion of this reaction or review.
+Structure as:
+**Final Rating or Verdict** (if given)
+**What They Loved** (positives highlighted)
+**What They Criticized** (negatives mentioned)
+**Would They Recommend?** (if addressed)
+**One-Line Summary** (the reactor's bottom line in their own words)""",
+
+            # ── CREATIVE & CONTENT VARIANTS ───────────────────────────────
+            "social_posts": """Create social media posts based on this transcript.
+Generate:
+**Twitter/X Post** (max 280 characters — punchy, engaging, includes 2-3 relevant hashtags)
+**LinkedIn Post** (150-200 words — professional tone, insight-driven, ends with a question or CTA)
+**Instagram Caption** (conversational, 100-150 words, ends with 5-8 relevant hashtags)
+Each post should stand alone and capture the essence of the content.""",
+
+            "seo_keywords": """Extract SEO keywords and topics from this transcript.
+Structure as:
+**Primary Keywords** (3-5 main search terms this content targets)
+**Secondary Keywords** (8-12 related terms and phrases)
+**Long-tail Keywords** (5-7 specific phrases someone might search)
+**Content Tags** (10-15 short tags for categorization)
+**Suggested Title Tags** (2-3 SEO-optimized title options)
+Focus on terms that reflect search intent.""",
+
+            "show_notes": """Create podcast show notes from this transcript.
+Structure as:
+**Episode Title** (engaging, SEO-friendly title)
+**Episode Description** (150-200 words summarizing the episode for listeners)
+**Guest Bio** (if a guest is featured — 2-3 sentences)
+**Topics Covered** (bullet list of main discussion points)
+**Key Quotes** (2-3 standout quotes)
+**Resources Mentioned** (any links, books, tools referenced)
+Format ready to publish.""",
+
+            "further_reading": """Suggest further reading and resources based on this content.
+Structure as:
+**Related Topics to Explore** (5-7 topics this content connects to)
+**Suggested Reading** (types of books or articles that would complement this)
+**Key Figures to Research** (people mentioned worth learning more about)
+**Organizations or Movements** (relevant groups mentioned)
+**Questions This Raises** (3-4 thought-provoking questions for deeper exploration)
+Note: suggest categories and types, not specific URLs.""",
+
+            # ── RESEARCH & ANALYSIS VARIANTS ──────────────────────────────
+            "key_themes": """Identify the key themes in this documentary or content.
+Return 4-6 themes.
+For each theme:
+**Theme Name**
+Explanation (2-3 sentences) of how this theme manifests in the content and why it matters.
+Include specific examples from the transcript.""",
+
+            "main_topics": """List all topics covered in this transcript.
+Return a structured topic list:
+**Primary Topics** (2-3 main subjects)
+For each primary topic list 3-4 subtopics covered under it.
+Order by time spent or importance.""",
+
+            "topics": """List all topics covered in this podcast episode.
+Structure as:
+**Main Topic** (the central theme)
+**Subtopics Discussed** (bullet list of everything covered)
+**Tangents or Side Discussions** (interesting diversions from the main topic)
+**Recurring Themes** (ideas that came up multiple times)""",
+
+            # ── PROFESSIONAL CONTENT VARIANTS ─────────────────────────────
+            "follow_up_email": """Draft a professional follow-up email based on this meeting transcript.
+Structure as:
+**Subject Line**: [specific subject line]
+**Email Body**:
+Opening (reference the meeting and thank participants)
+Summary of key discussion points (3-4 bullet points)
+Action items with owners and deadlines
+Next steps
+Professional closing
+
+Use a professional but warm tone.""",
+
+            "guest_insights": """Summarize the key insights shared by the guest(s) in this transcript.
+Structure as:
+**Guest Background** (brief context on who they are, if mentioned)
+**Core Insights** (4-6 most valuable ideas they shared)
+**Unique Perspectives** (views that stand out as distinctive or surprising)
+**Advice or Recommendations** (specific guidance they gave)
+**Most Memorable Moment** (the highlight of their contribution)""",
+
+            "bio_draft": """Draft a professional bio based on information in this transcript.
+Structure as:
+**Short Bio** (50-75 words — for social media or introductions)
+**Full Bio** (150-200 words — for websites or press kits)
+Include: name, role/title, key achievements, areas of expertise.
+Use third person.""",
+
+            # ── BUSINESS VARIANTS ─────────────────────────────────────────
+            "client_needs": """Extract the client's needs and requirements from this discovery call.
+Structure as:
+**Primary Need** (the main problem they want solved)
+**Secondary Needs** (additional requirements mentioned)
+**Pain Points** (frustrations or challenges they expressed)
+**Desired Outcomes** (what success looks like for them)
+**Budget Indicators** (any financial signals mentioned)
+**Timeline Expectations** (when they need this done)
+**Decision Factors** (what matters most to them)""",
+
+            "proposal_points": """Extract key points for a proposal based on this discovery call.
+Structure as:
+**Client Profile** (who they are and what they do)
+**Problem to Solve** (the core challenge)
+**Proposed Approach** (recommended solution based on discussion)
+**Value Proposition** (why your solution fits their needs)
+**Key Deliverables** (what you would provide)
+**Pricing Signals** (budget indicators from the call)
+**Objections to Address** (concerns raised that need to be handled)""",
+
+            "cost_estimate": """Extract budget and financial indicators from this transcript.
+Structure as:
+**Stated Budget** (any explicit numbers mentioned)
+**Budget Range Signals** (implied financial capacity)
+**Cost Drivers** (factors that will influence pricing)
+**Pricing Expectations** (what the client/parties seem to expect)
+**Financial Constraints** (any budget limitations mentioned)
+If no financial information was discussed, state that clearly.""",
+
+            "feature_list": """Extract the product or service features mentioned in this pitch.
+Structure as:
+**Core Features** (the main capabilities highlighted)
+**Secondary Features** (additional capabilities mentioned)
+**Integrations or Compatibility** (systems or tools it works with)
+**Unique Differentiators** (what makes this stand out from alternatives)
+Format as a clean feature list suitable for a product page.""",
+
+            "objection_handler": """Extract sales objections and responses from this pitch transcript.
+Structure as:
+For each objection:
+**Objection**: [the concern raised or anticipated]
+**Response**: [how it was addressed or how to address it]
+**Strength of Response**: (Strong / Needs Work)
+
+Also include:
+**Unaddressed Objections** (concerns that came up but weren't handled well)
+**Recommended Talking Points** (suggested responses for weak areas)""",
+
+            "competitor_analysis": """Extract competitive intelligence from this pitch or sales transcript.
+Structure as:
+**Competitors Mentioned** (companies or alternatives referenced)
+**Competitive Positioning** (how the product positions against alternatives)
+**Stated Advantages** (claimed superiority over competitors)
+**Potential Weaknesses** (areas where competitors might be stronger)
+**Market Context** (industry dynamics mentioned)
+If no competitors were discussed, note that.""",
+
+            # ── LEGAL/FINANCIAL VARIANTS ──────────────────────────────────
+            "risk_points": """Identify risk points in this legal or financial document.
+Structure as:
+**High Risk** (items requiring immediate attention or legal review)
+**Medium Risk** (items to monitor or negotiate)
+**Low Risk** (standard terms that are acceptable)
+For each risk:
+**Issue**: what the risk is
+**Implication**: what could go wrong
+**Recommendation**: suggested action
+Use plain language. Flag anything unusual or one-sided.""",
+
+            "action_required": """List all actions required based on this legal or financial document.
+Structure as:
+**Immediate Actions** (must be done before signing or within days)
+**Short-term Obligations** (due within 30-90 days)
+**Ongoing Obligations** (recurring responsibilities)
+**Deadlines & Dates** (all time-sensitive items)
+**Parties Responsible** (who must do what)
+Be specific and use plain language.""",
+
+            # ── COACHING VARIANTS ─────────────────────────────────────────
+            "key_insights": """Extract the key insights from this coaching or session transcript.
+Structure as:
+**Breakthrough Moments** (realizations or shifts in thinking)
+**Patterns Identified** (recurring themes or behaviors discussed)
+**Root Causes** (underlying issues uncovered)
+**Strengths Recognized** (positive attributes identified)
+**Growth Areas** (areas for development highlighted)
+Be thoughtful and non-judgmental in tone.""",
+
+            "reflection_prompts": """Create reflection prompts based on this coaching session.
+Generate 6-8 powerful reflection questions that:
+- Connect directly to themes discussed in the session
+- Encourage deeper self-examination
+- Are open-ended (cannot be answered with yes/no)
+- Build on insights or challenges mentioned
+- Are compassionate and growth-oriented
+Format each as a numbered question.""",
+
+            # ── EDUCATIONAL VARIANTS ──────────────────────────────────────
+            "quiz_questions": """Create quiz questions based on this lecture or educational transcript.
+Generate 8-10 questions covering the key content.
+For each question provide:
+**Q[number]**: [the question]
+**A**: [the correct answer]
+**Type**: [Multiple Choice / True/False / Short Answer]
+For multiple choice, include 4 options (A, B, C, D) with the correct one marked.
+Cover a range of difficulty: 30% recall, 40% understanding, 30% application.""",
+
+            "prerequisites": """Extract the prerequisites mentioned in this tutorial or lecture.
+Structure as:
+**Required Knowledge** (what you need to know before starting)
+**Required Tools or Software** (what needs to be installed or available)
+**Required Access or Accounts** (permissions or accounts needed)
+**Recommended Experience Level** (beginner/intermediate/advanced signals)
+**Optional but Helpful** (nice-to-have background knowledge)
+If no prerequisites are mentioned, note that the content appears self-contained.""",
+
+            "tips": """Extract tips, warnings, and best practices from this tutorial transcript.
+Structure as:
+**Pro Tips** (expert advice shared)
+**Common Mistakes to Avoid** (warnings given)
+**Best Practices** (recommended approaches mentioned)
+**Time-saving Shortcuts** (efficiency tips if mentioned)
+**Troubleshooting Notes** (solutions to problems mentioned)
+Format as clear, actionable bullet points.""",
+
+            # ── SERMON/MOTIVATIONAL VARIANTS ──────────────────────────────
+            "core_scriptures": """Extract scripture references and spiritual foundations from this sermon.
+Structure as:
+**Primary Scripture** (the main text or passage referenced)
+**Supporting Scriptures** (other references mentioned)
+**Key Verses** (specific verses quoted or paraphrased)
+**Theological Themes** (spiritual concepts explored)
+**Spiritual Application** (how these scriptures were applied to life)
+If this is a non-religious motivational talk, extract the foundational principles and key quotes used instead.""",
+
         }
 
-        # Get the appropriate prompt for this card
-        prompt_template = prompts.get(card_id, "Provide relevant information based on the transcript.")
+        # ── System prompt ─────────────────────────────────────────────────
+        SYSTEM_PROMPT = f"""You are an expert analyst creating high-quality content from transcripts.
+Content type detected: {content_type}
+Card being generated: {card_label}
 
-        prompt = f"""{prompt_template}
+Rules:
+- Be specific — use actual names, numbers, quotes, and details from the transcript
+- Do not fabricate information not present in the transcript
+- Use markdown formatting (bold headers, bullet points) for clarity
+- Be thorough but focused — quality over quantity
+- If the transcript does not contain enough information for a section, say so briefly rather than padding
+- Write in clear, professional English"""
 
-Transcript: {transcript}"""
+        # ── Get prompt ────────────────────────────────────────────────────
+        card_prompt = CARD_PROMPTS.get(
+            card_id,
+            f"""Analyze this transcript and provide relevant {card_label} content.
+Be specific, use details from the transcript, and format clearly with markdown."""
+        )
 
-        system = """You are an expert analyst creating concise, relevant content based on transcripts."""
+        prompt = f"""{card_prompt}
 
-        result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, system)
+Transcript:
+{transcript}"""
+
+        result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, SYSTEM_PROMPT)
         return result_text.strip()
 
     def generate_custom_synthesis(self, user_prompt: str, transcript: str) -> str:
-        """Generate custom synthesis content based on user prompt.
-
-        Args:
-            user_prompt: The user's custom prompt.
-            transcript: The full transcript.
-
-        Returns:
-            Generated content based on the user prompt.
-        """
+        """Generate custom synthesis content based on user prompt."""
         logger.info("Generating custom synthesis with Ollama")
 
-        prompt = f"""Based on the following transcript, {user_prompt}
+        prompt = f"""A user has asked the following question about a transcript:
 
-Transcript: {transcript}"""
+"{user_prompt}"
 
-        system = """You are an expert analyst creating concise, relevant content based on transcripts."""
+Answer the question thoroughly using only information found in the transcript.
+If the answer cannot be found in the transcript, say so clearly.
+Use markdown formatting where it aids clarity.
+Be specific — include names, quotes, numbers, and details from the transcript.
+
+Transcript:
+{transcript}"""
+
+        system = """You are an expert analyst answering specific questions about transcript content.
+Rules:
+- Only use information present in the transcript
+- Be specific and detailed in your answer
+- Use markdown formatting for clarity
+- If the answer is not in the transcript, say clearly: "This information was not covered in the transcript"
+- Do not speculate or add information beyond what was said"""
 
         result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, system)
         return result_text.strip()

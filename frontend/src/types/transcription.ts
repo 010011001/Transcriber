@@ -12,6 +12,7 @@ export interface TaskStatus {
   source_name?: string;
   transcript?: string;
   duration?: string;
+  completed_at?: number;
   error?: string;
   updated_balance?: {
     free_credits: number;

@@ -32,14 +32,21 @@ class ContentTypeDetectionResponse(BaseModel):
     """Response model for content type detection."""
     content_type: str
     confidence: float
+    cached: bool = False
     cards: List[CardDefinition]
 
+
+class CardVersionItem(BaseModel):
+    version: int
+    content: str
 
 class CardGenerationResponse(BaseModel):
     """Response model for card generation."""
     card_id: str
     label: str
-    content: str
+    versions: List[CardVersionItem]
+    user_last_version: int
+    new_version_generated: bool
 
 
 class CustomGenerationRequest(BaseModel):
@@ -89,30 +96,122 @@ def get_analysis(task_id: str):
 def detect_content_type(task_id: str, user=Depends(require_auth)):
     """Detect content type and return relevant card definitions.
 
-    Require auth and get transcript from Redis or Supabase by task_id.
-    Call detect_content_type(transcript) and return cards for that type.
+    Two-layer caching strategy:
+      Layer 1 — DB cache: if content_type is already stored in the
+                transcriptions table, return it immediately (cached=True).
+      Layer 2 — Live Ollama detection: runs only when DB has no cached
+                result. Saves to DB if confidence >= 0.6.
     """
-    from app.services.synthesis_service import detect_content_type as detect_content_type_svc, _get_task_transcript, get_cards_for_content_type
+def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetectionResponse:
+    from app.services.supabase_client import get_supabase_client
+    from app.services.synthesis_service import (
+        detect_content_type as detect_content_type_svc,
+        get_transcription_db_id,
+        get_cards_for_content_type,
+        _save_content_type_to_db,
+    )
+    
+    _VALID_DETECTED_TYPES = {
+        "meeting", "podcast", "interview", "lecture", "tutorial",
+        "blog", "news", "documentary", "sales_pitch", "client_discovery",
+        "legal_financial", "coaching", "reaction", "sermon", "generic",
+    }
+    
+    # ── Layer 1: DB cache ─────────────────────────────────────────────
+    try:
+        supabase = get_supabase_client()
+        db_id = get_transcription_db_id(task_id)
+        
+        db_row = (
+            supabase.table("transcriptions")
+            .select("content_type, content_type_confidence")
+            .eq("id", db_id)
+            .limit(1)
+            .execute()
+        )
+        if db_row.data and db_row.data[0].get("content_type") in _VALID_DETECTED_TYPES:
+            cached_type = db_row.data[0]["content_type"]
+            cached_confidence = float(db_row.data[0].get("content_type_confidence") or 0.0)
+            cards = get_cards_for_content_type(cached_type)
+            return ContentTypeDetectionResponse(
+                content_type=cached_type,
+                confidence=cached_confidence,
+                cached=True,
+                cards=[CardDefinition(id=c["id"], label=c["label"]) for c in cards],
+            )
+    except Exception as cache_err:
+        logger.warning(f"DB cache lookup failed for task {task_id}: {cache_err}")
+
+    # ── Layer 2: Live detection ───────────────────────────────────────
+    try:
+        detection_result = detect_content_type_svc(transcript)
+        content_type = detection_result.get("type", "generic")
+        confidence = float(detection_result.get("confidence", 0.0))
+
+        # Persist only if confidence is high enough to be meaningful
+        if confidence >= 0.6:
+            _save_content_type_to_db(task_id, content_type, confidence)
+
+        cards = get_cards_for_content_type(content_type)
+        return ContentTypeDetectionResponse(
+            content_type=content_type,
+            confidence=confidence,
+            cached=False,
+            cards=[CardDefinition(id=c["id"], label=c["label"]) for c in cards],
+        )
+    except Exception as e:
+        logger.error(f"Live detection failed: {e}")
+        return ContentTypeDetectionResponse(
+            content_type="generic",
+            confidence=0.0,
+            cached=False,
+            cards=[CardDefinition(id=c["id"], label=c["label"]) for c in get_cards_for_content_type("generic")]
+        )
+
+
+# IMPORTANT: Specific routes MUST be defined before /{task_id} to avoid route conflicts
+@router.post("/analyze/{task_id}", response_model=AnalysisResult)
+def analyze_transcript(task_id: str):
+    """Analyze a transcript to detect content type and suggest relevant actions.
+
+    Retrieves the transcript from Redis, sends it to Ollama for analysis,
+    stores the result in Redis, and returns structured analysis.
+    """
+    from app.services.generation_service import analyze_transcript as service_analyze_transcript
+
+    try:
+        result = service_analyze_transcript(task_id)
+        return AnalysisResult(**result)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/analyze/{task_id}", response_model=AnalysisResult)
+def get_analysis(task_id: str):
+    """Retrieve previously stored analysis result for a task."""
+    from app.services.generation_service import get_analysis as service_get_analysis
+
+    try:
+        result = service_get_analysis(task_id)
+        return AnalysisResult(**result)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/detect-type/{task_id}", response_model=ContentTypeDetectionResponse)
+def detect_content_type(task_id: str, user=Depends(require_auth)):
+    """Detect content type and return relevant card definitions."""
+    from app.services.synthesis_service import _get_task_transcript
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
         raise HTTPException(status_code=404, detail="Transcript not found")
 
-    try:
-        detection_result = detect_content_type_svc(transcript)
-        content_type = detection_result["type"]
-        confidence = detection_result["confidence"]
-
-        # Get card definitions for this content type
-        cards = get_cards_for_content_type(content_type)
-
-        return ContentTypeDetectionResponse(
-            content_type=content_type,
-            confidence=confidence,
-            cards=[CardDefinition(id=card["id"], label=card["label"]) for card in cards]
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return _resolve_content_type(task_id, transcript)
 
 
 @router.get("/card/{task_id}/{card_id}", response_model=CardGenerationResponse)
@@ -132,26 +231,34 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_aut
     # Get task to get user_id and content type
     task_data = get_task(task_id)
     if not task_data:
+        from app.routes.status import _get_task_from_supabase
+        task_data = _get_task_from_supabase(task_id)
+        
+    if not task_data:
         raise HTTPException(status_code=404, detail="Task not found")
 
     user_id = task_data.get("user_id")
     if not user_id:
         raise HTTPException(status_code=400, detail="User ID not found in task")
 
-    # Detect content type to get card definitions
+    # Detect content type to get card definitions (using consistent shared cache)
     try:
-        from app.services.synthesis_service import detect_content_type
-        detection_result = detect_content_type(transcript)
-        content_type = detection_result["type"]
-    except Exception:
+        detection_result = _resolve_content_type(task_id, transcript)
+        content_type = detection_result.content_type
+        cards = detection_result.cards
+    except Exception as e:
+        logger.error(f"Error resolving content type for card endpoint: {e}")
         content_type = "generic"
+        from app.services.synthesis_service import get_cards_for_content_type
+        cards = get_cards_for_content_type("generic")
+        cards = [CardDefinition(id=c["id"], label=c["label"]) for c in cards]
 
     # Find the card label
-    cards = get_cards_for_content_type(content_type)
-    card_label = next((card["label"] for card in cards if card["id"] == card_id), card_id)
+    card_label = next((card.label for card in cards if card.id == card_id), card_id)
 
     try:
-        content = generate_card(
+        from app.services.synthesis_service import get_user_card_preference
+        result = generate_card(
             task_id=task_id,
             card_id=card_id,
             card_label=card_label,
@@ -159,12 +266,107 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_aut
             transcript=transcript,
             user_id=user_id
         )
+        user_last_version = get_user_card_preference(task_id, user.get("sub"), card_id)
 
         return CardGenerationResponse(
             card_id=card_id,
             label=card_label,
-            content=content
+            versions=result["versions"],
+            user_last_version=user_last_version,
+            new_version_generated=result["new_version_generated"]
         )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/card-versions/{task_id}/{card_id}")
+def get_card_versions_endpoint(task_id: str, card_id: str, user=Depends(require_auth)):
+    """
+    Returns all cached versions for a card + user's last viewed version.
+    """
+    from app.services.synthesis_service import (
+        get_card_versions,
+        get_user_card_preference
+    )
+
+    versions = get_card_versions(task_id, card_id)
+    user_last_version = get_user_card_preference(task_id, user.get("sub"), card_id)
+
+    return {
+        "card_id": card_id,
+        "versions": versions,
+        "user_last_version": user_last_version
+    }
+
+class CardPreferenceRequest(BaseModel):
+    version: int
+
+@router.post("/card-preference/{task_id}/{card_id}")
+def save_card_preference(
+    task_id: str,
+    card_id: str,
+    request: CardPreferenceRequest,
+    user=Depends(require_auth)
+):
+    """
+    Saves the user's last viewed version for a card.
+    """
+    from app.services.synthesis_service import save_user_card_preference
+
+    save_user_card_preference(task_id, user.get("sub"), card_id, request.version)
+    return {"saved": True}
+
+class NewVersionResponse(BaseModel):
+    version: int
+    content: str
+
+@router.post("/card/{task_id}/{card_id}/new", response_model=NewVersionResponse)
+def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_auth)):
+    """
+    Forces a new Ollama generation regardless of cache.
+    """
+    from app.services.synthesis_service import (
+        generate_card_new_version,
+        _get_task_transcript,
+        get_cards_for_content_type
+    )
+    from app.services.redis_service import get_task
+    from app.services.synthesis_service import detect_content_type
+
+    transcript = _get_task_transcript(task_id)
+    if not transcript:
+        raise HTTPException(status_code=404, detail="Transcript not found")
+
+    task_data = get_task(task_id)
+    if not task_data:
+        from app.routes.status import _get_task_from_supabase
+        task_data = _get_task_from_supabase(task_id)
+        
+    if not task_data:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    user_id = task_data.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=400, detail="User ID not found in task")
+
+    try:
+        detection_result = detect_content_type(transcript)
+        content_type = detection_result["type"]
+    except Exception:
+        content_type = "generic"
+
+    cards = get_cards_for_content_type(content_type)
+    card_label = next((c["label"] for c in cards if c["id"] == card_id), card_id)
+
+    try:
+        result = generate_card_new_version(
+            task_id=task_id,
+            card_id=card_id,
+            card_label=card_label,
+            content_type=content_type,
+            transcript=transcript,
+            user_id=user_id
+        )
+        return NewVersionResponse(version=result["version"], content=result["content"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -184,6 +386,10 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
 
     # Get task to get user_id
     task_data = get_task(task_id)
+    if not task_data:
+        from app.routes.status import _get_task_from_supabase
+        task_data = _get_task_from_supabase(task_id)
+        
     if not task_data:
         raise HTTPException(status_code=404, detail="Task not found")
 

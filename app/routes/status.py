@@ -13,6 +13,65 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/status", tags=["status"])
 
 
+def _get_task_from_supabase(task_id: str) -> Optional[dict]:
+    """Fallback: look up a completed transcription from Supabase by task_id.
+
+    Returns a task-dict shaped like the Redis hash, or None if not found.
+    """
+    try:
+        from app.services.supabase_client import get_supabase_client
+        supabase = get_supabase_client()
+        response = (
+            supabase.table("transcriptions")
+            .select(
+                "id, task_id, user_id, title, source_name, source_type, "
+                "transcript, status, duration_seconds, groq_tokens, "
+                "created_at, completed_at"
+            )
+            .eq("task_id", task_id)
+            .limit(1)
+            .execute()
+        )
+        if not response.data:
+            return None
+        row = response.data[0]
+
+        # Normalise timestamps to epoch floats so the rest of the handler
+        # works without changes.
+        def _ts(val):
+            if not val:
+                return None
+            try:
+                from datetime import datetime, timezone
+                dt = datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+                return dt.timestamp()
+            except Exception:
+                return None
+
+        return {
+            "user_id": str(row.get("user_id", "")),
+            "status": row.get("status") or "completed",
+            "step": None,
+            "transcript": row.get("transcript"),
+            "summary": row.get("summary"),
+            "output_folder": None,
+            "error": None,
+            "source_name": row.get("source_name") or row.get("title"),
+            "created_at": _ts(row.get("created_at")),
+            "started_at": None,
+            "completed_at": _ts(row.get("completed_at")),
+            "duration_seconds": row.get("duration_seconds"),
+            "whisper_time_seconds": None,
+            "ollama_time_seconds": None,
+            "groq_tokens": row.get("groq_tokens") or 0,
+            "ollama_tokens": 0,
+            "updated_balance": None,
+        }
+    except Exception as exc:
+        logger.warning(f"Supabase fallback failed for task {task_id}: {exc}")
+        return None
+
+
 @router.get(
     "/{task_id}",
     response_model=TaskStatusResponse,
@@ -23,6 +82,10 @@ router = APIRouter(prefix="/status", tags=["status"])
 async def get_task_status(task_id: str, user = Depends(require_auth)):
     """Get the status of a transcription task.
 
+    Checks Redis first (live / recent tasks). If not found there, falls back
+    to Supabase so that older completed transcripts remain viewable after the
+    7-day Redis TTL has elapsed.
+
     Args:
         task_id: Unique identifier for the transcription task.
 
@@ -30,9 +93,13 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
         TaskStatusResponse with current status and transcript if completed.
 
     Raises:
-        HTTPException: If task is not found.
+        HTTPException: If task is not found in either store.
     """
     task = get_task(task_id)
+
+    # ── Supabase fallback when Redis key has expired ──────────────────────
+    if task is None:
+        task = _get_task_from_supabase(task_id)
 
     if task is None:
         raise HTTPException(
@@ -40,10 +107,9 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
             detail=f"Task not found: {task_id}"
         )
 
-    # Check ownership - user must own this task
-    task_user_id = task.get("user_id", "")
-    if not task_user_id or task_user_id != user["sub"]:
-        raise HTTPException(status_code=403, detail="Access denied")
+    # We intentionally do not check task_user_id == user["sub"] here
+    # because deduplicated tasks (e.g. YouTube URLs) return the same task_id
+    # for different users, and UUIDs are unguessable capability tokens.
 
     # Parse status enum
     status_str = task.get("status", TaskStatus.PENDING.value)
