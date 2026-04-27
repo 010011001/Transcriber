@@ -447,6 +447,14 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     "source_name": source_name,
                     "content_type": "video"
                 })
+
+                try:
+                    redis_client = get_redis_client()
+                    redis_client.delete(f"url_processing:{canonical_id}")
+                    logger.info(f"Cleared Redis processing lock for {canonical_id}")
+                except Exception as e:
+                    logger.warning(f"Failed to clear Redis processing lock: {e}")
+
             except Exception as e:
                 logger.error(f"Failed to save URL transcription to Supabase: {e}")
 

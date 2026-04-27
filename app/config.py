@@ -21,7 +21,7 @@ class Settings:
 
     # Ollama cloud API (key pool managed by ollama_key_pool.py)
     # Ollama model (used for all processing: summarise, synthesis cards, chat, etc.)
-    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
+    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen3.5:cloud")
 
     # Ollama cloud key pool rate limits
     OLLAMA_RPM_LIMIT: int = int(os.getenv("OLLAMA_RPM_LIMIT", "10"))

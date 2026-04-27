@@ -1,32 +1,313 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2, Sparkles, CheckSquare, FileDown, Lock, Clock, ChevronDown, ChevronUp, Plus, Star, Copy } from 'lucide-react';
+import {
+  ArrowLeft, Loader2, Sparkles, CheckSquare, FileDown, Lock, Clock,
+  ChevronDown, ChevronUp, Star, Copy, Mail, Share2, User, Target,
+  FileText, MessageSquare,
+} from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTaskPolling } from '../hooks';
 
+const MarkdownContent = ({ content }: { content: string }) => {
+  // Clean up any raw HTML <br> tags the AI might have spit out
+  const cleanedContent = content.replace(/<br\s*\/?>/gi, '\n');
+
+  return (
+    <div className="text-[13px] text-on-surface leading-relaxed">
+      <ReactMarkdown 
+        remarkPlugins={[remarkGfm]}
+        components={{
+          p: ({node, ...props}) => <p className="mb-3 last:mb-0" {...props} />,
+          h1: ({node, ...props}) => <h1 className="text-lg font-bold mb-2 mt-4" {...props} />,
+          h2: ({node, ...props}) => <h2 className="text-base font-bold mb-2 mt-4" {...props} />,
+          h3: ({node, ...props}) => <h3 className="text-sm font-bold mb-2 mt-3" {...props} />,
+          strong: ({node, ...props}) => <strong className="font-bold text-on-surface" {...props} />,
+          ul: ({node, ...props}) => <ul className="list-disc pl-5 mb-3 space-y-1" {...props} />,
+          ol: ({node, ...props}) => <ol className="list-decimal pl-5 mb-3 space-y-1" {...props} />,
+          li: ({node, ...props}) => <li className="" {...props} />,
+          table: ({node, ...props}) => (
+            <div className="overflow-x-auto mb-4 border border-outline/30 rounded-lg">
+              <table className="w-full text-left border-collapse text-sm" {...props} />
+            </div>
+          ),
+          thead: ({node, ...props}) => <thead className="bg-surface-container border-b border-outline/30" {...props} />,
+          th: ({node, ...props}) => <th className="p-2 font-semibold" {...props} />,
+          td: ({node, ...props}) => <td className="p-2 border-b border-outline/10 last:border-0" {...props} />,
+          a: ({node, ...props}) => <a className="text-primary hover:underline" {...props} />,
+        }}
+      >
+        {cleanedContent}
+      </ReactMarkdown>
+    </div>
+  );
+};
+
 export default function TranscriptView() {
   const { id } = useParams<{ id: string }>();
   const { task, loading, error } = useTaskPolling(id, { pollInterval: 0 });
-  
+
   const { user } = useAuth();
   const navigate = useNavigate();
-  
+
   // Mobile Tab State
   const [mobileTab, setMobileTab] = useState<'transcript' | 'studio'>('transcript');
-  
-  // Ollama Synthesis States
-  const [processingAction, setProcessingAction] = useState<string | null>(null);
-  const [results, setResults] = useState<Record<string, string>>({});
-  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({
-    'summarise': true,
-    'action_items': true
-  });
-  
-  const toggleCard = (card: string) => {
-    setExpandedCards(prev => ({ ...prev, [card]: !prev[card] }));
+
+  // ── Studio AI State ────────────────────────────────────────────────
+  type CardVersion = { version: number; content: string };
+
+  type CardState = {
+    versions: CardVersion[];      // all cached versions
+    queue: number[];              // shuffled version numbers not yet shown
+    currentVersion: number;       // version number user is viewing (0 = not loaded)
+    generating: boolean;          // Ollama call in flight for this card
+    expanded: boolean;
   };
 
+  const [detectedType, setDetectedType] = useState<string | null>(null);
+  const [detectionConfidence, setDetectionConfidence] = useState<number>(0);
+  const [cards, setCards] = useState<{ id: string; label: string }[]>([]);
+  const [detecting, setDetecting] = useState(false);
+  const [cardStates, setCardStates] = useState<Record<string, CardState>>({});
+  const [customPrompt, setCustomPrompt] = useState('');
+  const [customResult, setCustomResult] = useState('');
+  const [generatingCustom, setGeneratingCustom] = useState(false);
+
+  // ── HELPER: shuffle array ──────────────────────────
+  const shuffleArray = <T,>(arr: T[]): T[] => {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+
+  // ── HELPER: preference debounce ref ────────────────
+  const prefDebounceRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  // ── Detection useEffect ────────────────────────────────────────────
+  useEffect(() => {
+    if (!task?.transcript || detectedType !== null || !id) return;
+
+    const runDetection = async () => {
+      setDetecting(true);
+      try {
+        const res = await api.get(`/generate/detect-type/${id}`);
+        const data = res.data;
+        setDetectedType(data.content_type);
+        setDetectionConfidence(data.confidence);
+        setCards(data.cards);
+
+        // Initialise cardStates for all cards (collapsed, no versions yet)
+        const initial: Record<string, CardState> = {};
+        data.cards.forEach((c: { id: string }) => {
+          initial[c.id] = {
+            versions: [],
+            queue: [],
+            currentVersion: 0,
+            generating: false,
+            expanded: false,
+          };
+        });
+        setCardStates(initial);
+
+      } catch {
+        setDetectedType('generic');
+        setCards([]);
+      } finally {
+        setDetecting(false);
+      }
+    };
+
+    runDetection();
+  }, [task?.transcript, detectedType, id]);
+
+  // ── LOAD CACHED VERSIONS ON DETECTION COMPLETE ─────
+  useEffect(() => {
+    if (!cards.length || !id) return;
+
+    const loadCachedVersions = async () => {
+      await Promise.all(
+        cards
+          .filter(c => c.id !== 'ask_anything')
+          .map(async (card) => {
+            try {
+              const res = await api.get(`/generate/card-versions/${id}/${card.id}`);
+              const { versions, user_last_version } = res.data;
+
+              if (versions.length === 0) return; // nothing cached yet
+
+              const shuffledQueue = shuffleArray(
+                versions.map((v: CardVersion) => v.version)
+              );
+
+              // If user has a saved preference, start there
+              // Otherwise start at queue[0] (random)
+              const startVersion = user_last_version > 0
+                ? user_last_version
+                : shuffledQueue[0];
+
+              // Remove startVersion from queue (already showing it)
+              const remainingQueue = shuffledQueue.filter(v => v !== startVersion);
+
+              setCardStates(prev => ({
+                ...prev,
+                [card.id]: {
+                  ...(prev[card.id] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
+                  versions,
+                  queue: remainingQueue,
+                  currentVersion: startVersion,
+                  expanded: true,  // auto-expand if content exists
+                } as CardState
+              }));
+            } catch {
+              // Silent fail — card just shows Generate button
+            }
+          })
+      );
+    };
+
+    loadCachedVersions();
+  }, [cards, id]);
+
+  // ── SAVE PREFERENCE (debounced 500ms) ───────────────
+  const savePreference = (cardId: string, version: number) => {
+    if (!id) return;
+    if (prefDebounceRef.current[cardId]) {
+      clearTimeout(prefDebounceRef.current[cardId]);
+    }
+    prefDebounceRef.current[cardId] = setTimeout(async () => {
+      try {
+        await api.post(`/generate/card-preference/${id}/${cardId}`, { version });
+      } catch {
+        // Silent fail
+      }
+    }, 500);
+  };
+
+  // ── GENERATE CARD ───────────────────────────────────
+  const handleGenerateCard = async (cardId: string) => {
+    if (!id) return;
+
+    setCardStates(prev => ({
+      ...prev,
+      [cardId]: { ...prev[cardId], generating: true, expanded: true }
+    }));
+
+    try {
+      const res = await api.get(`/generate/card/${id}/${cardId}`);
+      const { versions, user_last_version, new_version_generated } = res.data;
+
+      const shuffledQueue = shuffleArray(
+        versions.map((v: CardVersion) => v.version)
+      );
+
+      const startVersion = user_last_version > 0 && !new_version_generated
+        ? user_last_version
+        : shuffledQueue[0];
+
+      const remainingQueue = shuffledQueue.filter(v => v !== startVersion);
+
+      setCardStates(prev => ({
+        ...prev,
+        [cardId]: {
+          ...(prev[cardId] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
+          versions,
+          queue: remainingQueue,
+          currentVersion: startVersion,
+          generating: false,
+        } as CardState
+      }));
+    } catch (err) {
+      const axiosErr = err as { response?: { data?: { detail?: string } } };
+      // Show error as a fake version so UI doesn't break
+      setCardStates(prev => ({
+        ...prev,
+        [cardId]: {
+          ...(prev[cardId] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
+          versions: [{ version: -1, content: `Error: ${axiosErr.response?.data?.detail || 'Failed to generate'}` }],
+          currentVersion: -1,
+          generating: false,
+        } as CardState
+      }));
+    }
+  };
+
+  // ── REGENERATE (cycle queue or call Ollama) ─────────
+  const handleRegenerate = async (cardId: string) => {
+    const state = cardStates[cardId];
+    if (!state || !id) return;
+
+    // Queue has remaining unshown versions → show next one (no Ollama)
+    if (state.queue.length > 0) {
+      const nextVersion = state.queue[0];
+      const remainingQueue = state.queue.slice(1);
+
+      setCardStates(prev => ({
+        ...prev,
+        [cardId]: {
+          ...prev[cardId],
+          currentVersion: nextVersion,
+          queue: remainingQueue,
+        }
+      }));
+
+      savePreference(cardId, nextVersion);
+      return;
+    }
+
+    // Queue exhausted → call Ollama for a new version
+    setCardStates(prev => ({
+      ...prev,
+      [cardId]: { ...prev[cardId], generating: true }
+    }));
+
+    try {
+      const res = await api.post(`/generate/card/${id}/${cardId}/new`);
+      const newVersion: CardVersion = res.data;
+
+      setCardStates(prev => {
+        const existing = prev[cardId];
+        return {
+          ...prev,
+          [cardId]: {
+            ...existing,
+            versions: [...existing.versions, newVersion],
+            currentVersion: newVersion.version,
+            queue: [],
+            generating: false,
+          }
+        };
+      });
+
+      savePreference(cardId, newVersion.version);
+    } catch (err) {
+      setCardStates(prev => ({
+        ...prev,
+        [cardId]: { ...prev[cardId], generating: false }
+      }));
+    }
+  };
+
+  // ── CUSTOM PROMPT ───────────────────────────────────
+  const handleCustomGenerate = async () => {
+    if (!id || !customPrompt.trim()) return;
+    setGeneratingCustom(true);
+    try {
+      const res = await api.post(`/generate/custom/${id}`, { prompt: customPrompt });
+      setCustomResult(res.data.content);
+    } catch (err) {
+      const axiosErr = err as { response?: { data?: { detail?: string } } };
+      setCustomResult(`Error: ${axiosErr.response?.data?.detail || 'Failed to generate'}`);
+    } finally {
+      setGeneratingCustom(false);
+    }
+  };
+
+  // ── Helpers (unchanged) ────────────────────────────────────────────
   const getYoutubeVideoId = (url: string) => {
     if (!url) return null;
     try {
@@ -40,11 +321,6 @@ export default function TranscriptView() {
 
   type Segment = { start: number; end: number; text: string };
 
-  /**
-   * Parse the transcript field.
-   * New format: JSON array of {start, end, text} segments.
-   * Legacy format: plain text — split into pseudo-segments.
-   */
   const parseTranscript = (raw: string): Segment[] => {
     if (!raw) return [];
     try {
@@ -53,7 +329,6 @@ export default function TranscriptView() {
         return parsed as Segment[];
       }
     } catch {}
-    // Legacy plain-text fallback: split into ~4-sentence pseudo-segments
     const sentences = raw.match(/[^.!?]+[.!?]+/g) || [raw];
     const segments: Segment[] = [];
     let chunk = '';
@@ -67,24 +342,13 @@ export default function TranscriptView() {
     return segments;
   };
 
-  /**
-   * Group segments into paragraphs using gap-based clustering.
-   * - Calculate all gaps between consecutive segments
-   * - Find the median gap
-   * - threshold = clamp(median * 2.5, min=2, max=largestGap * 0.6)
-   * - Group consecutive segments where gap < threshold
-   */
   const groupIntoParagraphs = (segments: Segment[]): string[] => {
     if (segments.length === 0) return [];
     if (segments.length === 1) return [segments[0].text];
-
-    // Calculate gaps between consecutive segments
     const gaps: number[] = [];
     for (let i = 1; i < segments.length; i++) {
       gaps.push(Math.max(0, segments[i].start - segments[i - 1].end));
     }
-
-    // If no meaningful timestamps (all zeros), just group every ~5 segments
     const hasTimestamps = segments.some(s => s.start > 0 || s.end > 0);
     if (!hasTimestamps) {
       const paragraphs: string[] = [];
@@ -98,24 +362,15 @@ export default function TranscriptView() {
       });
       return paragraphs;
     }
-
-    // Find median gap
     const sorted = [...gaps].sort((a, b) => a - b);
     const mid = Math.floor(sorted.length / 2);
     const median = sorted.length % 2 === 0
       ? (sorted[mid - 1] + sorted[mid]) / 2
       : sorted[mid];
-
-    // Largest gap
     const largestGap = sorted[sorted.length - 1] || 1;
-
-    // Threshold = clamp(median * 2.5, 2, largestGap * 0.6)
     const threshold = Math.max(2, Math.min(median * 2.5, largestGap * 0.6));
-
-    // Group segments
     const paragraphs: string[] = [];
     let currentGroup: string[] = [segments[0].text];
-
     for (let i = 1; i < segments.length; i++) {
       const gap = gaps[i - 1];
       if (gap < threshold) {
@@ -125,43 +380,14 @@ export default function TranscriptView() {
         currentGroup = [segments[i].text];
       }
     }
-    if (currentGroup.length > 0) {
-      paragraphs.push(currentGroup.join(' '));
-    }
-
+    if (currentGroup.length > 0) paragraphs.push(currentGroup.join(' '));
     return paragraphs;
-  };
-
-  const videoId = task?.source_name ? getYoutubeVideoId(task.source_name) : null;
-
-  const handleAction = async (action: string, question?: string) => {
-    if (!task?.transcript) return;
-    setProcessingAction(action);
-    setExpandedCards(prev => ({ ...prev, [action]: true }));
-    try {
-      const payload: { transcript: string; action: string; question?: string } = {
-        transcript: task.transcript,
-        action: action
-      };
-      if (question) {
-        payload.question = question;
-      }
-
-      const res = await api.post('/transcribe/process', payload);
-      setResults(prev => ({ ...prev, [action]: res.data.result }));
-    } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { detail?: string } } };
-      alert("Failed to process with Ollama: " + (axiosErr.response?.data?.detail || "Unknown error"));
-    } finally {
-      setProcessingAction(null);
-    }
   };
 
   const copyToClipboard = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-    } catch (err) {
-      console.error('Failed to copy', err);
+    } catch {
       alert('Failed to copy to clipboard');
     }
   };
@@ -176,6 +402,31 @@ export default function TranscriptView() {
     URL.revokeObjectURL(url);
   };
 
+  // ── Card icon mapping ──────────────────────────────────────────────
+  const getCardIcon = (cardId: string) => {
+    const id = cardId.toLowerCase();
+    if (id.startsWith('summary') || id.startsWith('summarise') || id.startsWith('overview') || id.startsWith('episode') || id.startsWith('message') || id.startsWith('pitch') || id.startsWith('document') || id.startsWith('session') || id.startsWith('news') || id.startsWith('blog') || id.startsWith('interview') || id.startsWith('meeting'))
+      return <Sparkles size={16} />;
+    if (id.startsWith('action') || id.startsWith('tasks') || id.startsWith('steps') || id.startsWith('key_steps') || id.startsWith('decisions') || id.startsWith('action_plan') || id.startsWith('action_required') || id.startsWith('application'))
+      return <CheckSquare size={16} />;
+    if (id.startsWith('email') || id.startsWith('draft') || id.startsWith('followup') || id.startsWith('follow'))
+      return <Mail size={16} />;
+    if (id.startsWith('quote') || id.startsWith('notable') || id.startsWith('key_quotes') || id.startsWith('reactor'))
+      return <MessageSquare size={16} />;
+    if (id.startsWith('key') || id.startsWith('takeaway') || id.startsWith('core') || id.startsWith('verdict') || id.startsWith('key_insights') || id.startsWith('key_themes') || id.startsWith('key_points') || id.startsWith('key_concepts') || id.startsWith('key_facts') || id.startsWith('key_moments') || id.startsWith('key_clauses'))
+      return <Star size={16} />;
+    if (id.startsWith('social') || id.startsWith('seo') || id.startsWith('further') || id.startsWith('show_notes') || id.startsWith('topics'))
+      return <Share2 size={16} />;
+    if (id.startsWith('guest') || id.startsWith('bio') || id.startsWith('profile') || id.startsWith('reflection'))
+      return <User size={16} />;
+    if (id.startsWith('client') || id.startsWith('proposal') || id.startsWith('cost') || id.startsWith('objection') || id.startsWith('competitor') || id.startsWith('risk') || id.startsWith('next'))
+      return <Target size={16} />;
+    if (id.startsWith('timeline') || id.startsWith('prerequisites') || id.startsWith('phases') || id.startsWith('study') || id.startsWith('quiz') || id.startsWith('tips'))
+      return <Clock size={16} />;
+    return <FileText size={16} />;
+  };
+
+  // ── Loading / error states ─────────────────────────────────────────
   if (loading) {
     return (
       <div className="w-full flex-1 flex items-center justify-center">
@@ -194,9 +445,11 @@ export default function TranscriptView() {
     );
   }
 
+  const videoId = task?.source_name ? getYoutubeVideoId(task.source_name) : null;
+
   return (
     <div className="w-full h-full flex flex-col lg:flex-row bg-background">
-      
+
       {/* Mobile Tabs */}
       <div className="flex lg:hidden bg-surface-container p-1 shrink-0 border-b border-outline/30">
         <button
@@ -213,42 +466,53 @@ export default function TranscriptView() {
         </button>
       </div>
 
-      {/* Left Column: Transcript View */}
+      {/* ── LEFT COLUMN: Transcript (untouched) ── */}
       <div className={`flex-1 flex flex-col border-r border-outline/30 relative min-w-0 ${mobileTab !== 'transcript' ? 'hidden lg:flex' : 'flex'}`}>
-        
-        {/* Header inside Transcript Column */}
+
+        {/* Header */}
         <div className="px-6 lg:px-10 pt-8 pb-6 border-b border-outline/30 shrink-0 bg-surface">
-           <Link 
-             to="/transcripts" 
+           <Link
+             to="/transcripts"
              className="text-xs font-semibold text-on-surface-variant hover:text-primary flex items-center gap-1.5 mb-4 w-fit transition-colors"
            >
              <ArrowLeft size={14} /> Transcripts
            </Link>
-           
+
            <h1 className="text-2xl font-bold font-display text-on-surface mb-4 truncate">
              {task.source_name || 'Untitled Transcript'}
            </h1>
-           
+
            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
              {/* Badges */}
              <div className="flex flex-wrap items-center gap-2 lg:gap-3">
                <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-green/10 text-green border border-green/20">
                  <CheckSquare size={12} /> Done
                </span>
-               <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-on-surface-variant border border-outline/30">
-                 <Clock size={12} /> {task.duration || '—'}
-               </span>
+               {task.completed_at && (() => {
+                 const d = new Date(task.completed_at * 1000);
+                 const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+                 return (
+                   <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-on-surface-variant border border-outline/30">
+                     <Clock size={12} /> {label}
+                   </span>
+                 );
+               })()}
+               {!task.completed_at && (
+                 <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-on-surface-variant border border-outline/30">
+                   <Clock size={12} /> {task.duration || '—'}
+                 </span>
+               )}
              </div>
-             
+
              {/* Actions */}
              <div className="flex flex-wrap items-center gap-2">
-                <button 
+                <button
                   onClick={() => task.transcript && copyToClipboard(task.transcript)}
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-outline/30 transition-colors"
                 >
                   <Copy size={14} /> Copy
                 </button>
-                <button 
+                <button
                   onClick={() => task.transcript && downloadFile(task.transcript, 'txt', 'text/plain')}
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-outline/30 transition-colors"
                 >
@@ -260,11 +524,11 @@ export default function TranscriptView() {
 
         {videoId && (
            <div className="w-full aspect-video bg-black shrink-0 border-b border-outline/30 relative z-10">
-             <iframe 
-               src={`https://www.youtube.com/embed/${videoId}?rel=0`} 
-               className="w-full h-full" 
-               allowFullScreen 
-               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
+             <iframe
+               src={`https://www.youtube.com/embed/${videoId}?rel=0`}
+               className="w-full h-full"
+               allowFullScreen
+               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
              />
            </div>
         )}
@@ -292,106 +556,255 @@ export default function TranscriptView() {
         </div>
       </div>
 
-      {/* Right Column: Studio AI */}
-      <div className={`w-full lg:w-[400px] shrink-0 bg-surface-container-low flex flex-col border-l border-outline/30 ${mobileTab !== 'studio' ? 'hidden lg:flex' : 'flex'}`}>
-         
-         <div className="px-6 py-5 border-b border-outline/30 bg-surface-container-low shrink-0">
-            <div className="flex items-center gap-2 text-primary mb-1">
-               <Star size={18} className="fill-primary" />
-               <h2 className="text-lg font-bold font-display text-on-surface">Studio AI</h2>
-            </div>
-            <p className="text-sm text-on-surface-variant">Run AI cards on this transcript</p>
-         </div>
+      {/* ── RIGHT COLUMN: Studio AI (rebuilt) ── */}
+      <div className={`w-full lg:w-[30%] shrink-0 bg-surface-container-low flex flex-col border-l border-outline/30 ${mobileTab !== 'studio' ? 'hidden lg:flex' : 'flex'}`}>
 
-         {user?.subscription_tier === 'free' && (
-             <div className="m-6 p-5 bg-background border border-primary/20 rounded-xl text-center shadow-sm">
-                <div className="bg-primary/10 text-primary w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-3">
-                  <Lock size={18} />
-                </div>
-                <h3 className="text-sm font-bold text-on-surface mb-2">Studio AI Locked</h3>
-                <p className="text-xs text-on-surface-variant mb-4">
-                  Upgrade to any Pack to unlock summarization, action items, and Q&A.
-                </p>
-                <button onClick={() => navigate('/pricing')} className="w-full py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all">
-                   View Packs
+        {/* Studio AI Header */}
+        <div className="px-6 py-5 border-b border-outline/30 bg-surface-container-low shrink-0">
+          <div className="flex items-center gap-2 text-primary mb-1">
+            <Star size={18} className="fill-primary" />
+            <h2 className="text-lg font-bold font-display text-on-surface">Studio AI</h2>
+          </div>
+
+          {/* Detection status row */}
+          {detecting ? (
+            <div className="flex items-center gap-2 text-on-surface-variant text-sm">
+              <Loader2 size={14} className="animate-spin" />
+              Detecting content type...
+            </div>
+          ) : detectedType ? (
+            <div className="flex items-center justify-between">
+              <span className="px-3 py-1 rounded-full text-xs font-bold
+                               bg-primary/10 text-primary border border-primary/20 capitalize">
+                {detectedType.replace('_', ' ')} · {Math.round(detectionConfidence * 100)}%
+              </span>
+              <button
+                onClick={() => {
+                  setDetectedType(null);
+                  setCards([]);
+                  setCardStates({});
+                }}
+                className="text-xs text-on-surface-variant hover:text-primary transition-colors"
+              >
+                Not {detectedType.replace('_', ' ')}? Redetect
+              </button>
+            </div>
+          ) : (
+            <p className="text-sm text-on-surface-variant mt-1">Run AI cards on this transcript</p>
+          )}
+        </div>
+
+        {/* Free tier lock */}
+        {user?.subscription_tier === 'free' && (
+          <div className="m-6 p-5 bg-background border border-primary/20 rounded-xl text-center shadow-sm">
+            <div className="bg-primary/10 text-primary w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-3">
+              <Lock size={18} />
+            </div>
+            <h3 className="text-sm font-bold text-on-surface mb-2">Studio AI Locked</h3>
+            <p className="text-xs text-on-surface-variant mb-4">
+              Upgrade to any Pack to unlock summarization, action items, and Q&A.
+            </p>
+            <button onClick={() => navigate('/pricing')} className="w-full py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all">
+               View Packs
+            </button>
+          </div>
+        )}
+
+        {/* Card list */}
+        <div className={`flex-1 overflow-y-auto p-6 flex flex-col gap-4 ${user?.subscription_tier === 'free' ? 'opacity-40 pointer-events-none select-none blur-[1px]' : ''}`}>
+
+          {/* Skeleton while detecting */}
+          {detecting && (
+            <>
+              <div className="bg-surface border border-outline/40 rounded-xl h-[56px] animate-pulse" />
+              <div className="bg-surface border border-outline/40 rounded-xl h-[56px] animate-pulse" />
+              <div className="bg-surface border border-outline/40 rounded-xl h-[56px] animate-pulse" />
+            </>
+          )}
+
+          {/* Dynamic cards */}
+          {!detecting && cards.map(card => {
+            const state = cardStates[card.id];
+            const currentContent = state?.versions.find(v => v.version === state.currentVersion)?.content;
+            const totalVersions = state?.versions.length ?? 0;
+
+            return (
+              <div key={card.id} className="bg-surface border border-outline/40 rounded-xl overflow-hidden shadow-sm shrink-0">
+                {/* Card header */}
+                <button
+                  onClick={() => setCardStates(prev => ({
+                    ...prev,
+                    [card.id]: { ...prev[card.id], expanded: !prev[card.id]?.expanded }
+                  }))}
+                  className="w-full flex items-center justify-between p-4 hover:bg-surface-container-low transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary shrink-0">
+                      {getCardIcon(card.id)}
+                    </div>
+                    <span className="font-bold text-[15px] text-on-surface text-left">{card.label}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {totalVersions > 0 && (
+                      <span className="text-[11px] text-on-surface-variant/60 font-medium">
+                        v{state.currentVersion}
+                      </span>
+                    )}
+                    {state?.expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </div>
                 </button>
-             </div>
-         )}
 
-         <div className={`flex-1 overflow-y-auto p-6 flex flex-col gap-4 ${user?.subscription_tier === 'free' ? 'opacity-40 pointer-events-none select-none blur-[1px]' : ''}`}>
-            
-            {/* Executive Summary Card */}
-            <div className="bg-surface border border-outline/40 rounded-xl overflow-hidden shadow-sm">
-               <button 
-                 onClick={() => toggleCard('summarise')}
-                 className="w-full flex items-center justify-between p-4 hover:bg-surface-container-low transition-colors"
-               >
-                  <div className="flex items-center gap-3">
-                     <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary">
-                        <Sparkles size={16} />
-                     </div>
-                     <span className="font-bold text-[15px] text-on-surface">Executive Summary</span>
+                {/* Card body */}
+                {state?.expanded && (
+                  <div className="p-4 pt-0 border-t border-outline/10">
+
+                    {/* Generating spinner */}
+                    {state.generating && (
+                      <div className="flex items-center gap-2 text-on-surface-variant py-3">
+                        <Loader2 size={16} className="animate-spin" />
+                        <span className="text-sm">Generating...</span>
+                      </div>
+                    )}
+
+                    {/* No content yet — show Generate button */}
+                    {!state.generating && !currentContent && (
+                      <div className="pt-3">
+                        <button
+                          onClick={() => handleGenerateCard(card.id)}
+                          className="w-full py-2 bg-primary/10 text-primary hover:bg-primary/20
+                                     rounded-lg text-sm font-bold transition-all
+                                     flex items-center justify-center gap-2"
+                        >
+                          <Sparkles size={14} /> Generate
+                        </button>
+                        <p className="text-[11px] text-on-surface-variant/60 text-center mt-1">
+                          1 AI credit
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Content exists */}
+                    {!state.generating && currentContent && (
+                      <div className="mt-3">
+
+                        {/* Content text */}
+                        <div className="text-[14px] text-on-surface leading-relaxed whitespace-pre-wrap">
+                          <MarkdownContent content={currentContent} />
+                        </div>
+
+                        {/* Version navigator + actions */}
+                        <div className="flex items-center justify-between mt-4 pt-3 border-t border-outline/10">
+
+                          {/* Version navigator — only shown if more than 1 version */}
+                          {totalVersions > 1 ? (
+                            <div className="flex items-center gap-2 text-xs text-on-surface-variant">
+                              <span>
+                                {state.versions.findIndex(v => v.version === state.currentVersion) + 1}
+                                {' / '}
+                                {totalVersions}
+                              </span>
+                            </div>
+                          ) : <div />}
+
+                          {/* Action buttons */}
+                          <div className="flex items-center gap-3">
+                            <button
+                              onClick={() => copyToClipboard(currentContent)}
+                              className="flex items-center gap-1 text-xs text-on-surface-variant hover:text-primary transition-colors"
+                            >
+                              <Copy size={12} /> Copy
+                            </button>
+                            <button
+                              onClick={() => handleRegenerate(card.id)}
+                              disabled={state.generating}
+                              className="flex items-center gap-1 text-xs text-on-surface-variant hover:text-primary transition-colors disabled:opacity-40"
+                            >
+                              <Sparkles size={12} />
+                              {state.queue.length > 0
+                                ? `Next version (${state.queue.length} left)`
+                                : 'Regenerate'}
+                            </button>
+                          </div>
+                        </div>
+
+                      </div>
+                    )}
                   </div>
-                  {expandedCards['summarise'] ? <ChevronUp size={16} className="text-on-surface-variant" /> : <ChevronDown size={16} className="text-on-surface-variant" />}
-               </button>
-               {expandedCards['summarise'] && (
-                 <div className="p-4 pt-0 border-t border-outline/10 text-[14px] text-on-surface-variant leading-relaxed">
-                    <div className="mt-2 text-on-surface-variant">
-                       {results['summarise'] || <span className="italic text-on-surface-variant/60">Click "Generate all cards" to produce a summary.</span>}
-                    </div>
-                 </div>
-               )}
-            </div>
+                )}
+              </div>
+            );
+          })}
 
-            {/* Action Items Card */}
-            <div className="bg-surface border border-outline/40 rounded-xl overflow-hidden shadow-sm">
-               <button 
-                 onClick={() => toggleCard('action_items')}
-                 className="w-full flex items-center justify-between p-4 hover:bg-surface-container-low transition-colors"
-               >
-                  <div className="flex items-center gap-3">
-                     <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary">
-                        <CheckSquare size={16} />
-                     </div>
-                     <span className="font-bold text-[15px] text-on-surface">Action items</span>
+          {/* Ask Anything card — always rendered after detected cards */}
+          {!detecting && (
+            <div className="bg-surface border border-outline/40 rounded-xl overflow-hidden shadow-sm shrink-0">
+              <div className="p-4 flex items-center gap-3 border-b border-outline/10">
+                <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary">
+                  <MessageSquare size={16} />
+                </div>
+                <span className="font-bold text-[15px] text-on-surface">Ask anything</span>
+              </div>
+              <div className="p-4">
+                <textarea
+                  value={customPrompt}
+                  onChange={e => setCustomPrompt(e.target.value)}
+                  placeholder="Ask anything about this transcript..."
+                  className="w-full text-sm bg-surface-container rounded-lg p-3
+                             border border-outline/30 focus:outline-none
+                             focus:border-primary resize-none text-on-surface
+                             placeholder:text-on-surface-variant/50"
+                  rows={3}
+                />
+                {customResult && (
+                  <div className="mt-3 text-[14px] text-on-surface leading-relaxed
+                                  whitespace-pre-wrap bg-surface-container rounded-lg p-3">
+                    <MarkdownContent content={customResult} />
+                    <button
+                      onClick={() => copyToClipboard(customResult)}
+                      className="flex items-center gap-1 text-xs text-on-surface-variant
+                                 hover:text-primary transition-colors mt-2"
+                    >
+                      <Copy size={12} /> Copy
+                    </button>
                   </div>
-                  {expandedCards['action_items'] ? <ChevronUp size={16} className="text-on-surface-variant" /> : <ChevronDown size={16} className="text-on-surface-variant" />}
-               </button>
-               {expandedCards['action_items'] && (
-                 <div className="p-4 pt-0 border-t border-outline/10 text-sm">
-                    <div className="flex flex-col gap-4 w-full mt-3">
-                       <label className="flex items-start gap-3 opacity-60">
-                          <input type="checkbox" className="mt-1 rounded border-outline bg-surface" checked readOnly />
-                          <span className="text-[14px] text-on-surface line-through">Customer to verify login is stable after the next session</span>
-                       </label>
-                       <label className="flex items-start gap-3">
-                          <input type="checkbox" className="mt-1 rounded border-outline bg-surface" readOnly />
-                          <span className="text-[14px] text-on-surface">Agent to log the session token issue for engineering review</span>
-                       </label>
-                       <label className="flex items-start gap-3">
-                          <input type="checkbox" className="mt-1 rounded border-outline bg-surface" readOnly />
-                          <span className="text-[14px] text-on-surface">Follow up email to customer confirming resolution</span>
-                       </label>
-                    </div>
-                 </div>
-               )}
+                )}
+                <button
+                  onClick={handleCustomGenerate}
+                  disabled={!customPrompt.trim() || generatingCustom}
+                  className="w-full py-2 mt-2 bg-primary text-white rounded-lg text-sm font-bold
+                             disabled:opacity-50 disabled:cursor-not-allowed
+                             flex items-center justify-center gap-2 transition-all hover:brightness-110"
+                >
+                  {generatingCustom
+                    ? <><Loader2 size={14} className="animate-spin" /> Generating...</>
+                    : <><Sparkles size={14} /> Ask</>}
+                </button>
+              </div>
             </div>
+          )}
+        </div>
 
-            {/* Add AI Card button */}
-            <button className="w-full py-3 mt-2 border border-dashed border-outline/60 rounded-xl text-sm font-bold text-on-surface-variant hover:text-on-surface hover:border-outline hover:bg-surface-container transition-all flex items-center justify-center gap-2">
-               <Plus size={16} /> Add AI card
-            </button>
-
-         </div>
-
-         {/* Bottom Action */}
-         <div className="p-6 border-t border-outline/30 bg-surface-container-low shrink-0 text-center">
-            <button className="w-full py-3 bg-surface border border-outline/50 hover:bg-surface-container rounded-xl text-[15px] font-bold text-on-surface transition-all flex items-center justify-center gap-2 shadow-sm mb-3">
-               <Star size={16} className="fill-on-surface" /> Generate all cards
-            </button>
-            <p className="text-[12px] text-on-surface-variant">Uses 1 AI credit per card</p>
-         </div>
-
+        {/* Bottom bar */}
+        <div className="p-6 border-t border-outline/30 bg-surface-container-low shrink-0">
+          <button
+            onClick={() => Promise.all(
+              cards
+                .filter(c => c.id !== 'ask_anything' && !cardStates[c.id]?.generating)
+                .filter(c => !cardStates[c.id]?.currentVersion)
+                .map(c => handleGenerateCard(c.id))
+            )}
+            disabled={detecting || cards.length === 0}
+            className="w-full py-3 bg-surface border border-outline/50
+                       hover:bg-surface-container rounded-xl text-[15px] font-bold
+                       text-on-surface transition-all flex items-center justify-center
+                       gap-2 shadow-sm mb-3 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Star size={16} className="fill-on-surface" /> Generate all cards
+          </button>
+          <p className="text-[12px] text-on-surface-variant text-center">
+            Uses 1 AI credit per card · {cards.filter(c => c.id !== 'ask_anything').length} cards detected
+          </p>
+        </div>
       </div>
 
     </div>

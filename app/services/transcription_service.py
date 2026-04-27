@@ -230,12 +230,41 @@ def transcribe_url(
     if is_queue_full():
         raise ServiceUnavailableError("Server is busy. Please try again in a few minutes.")
 
+    # Extract Video ID to standardize cache hitting
+    canonical_id = extract_video_id(video_url)
+
+    # We intentionally skip DB deduplication here so that each user gets
+    # their own row in the transcriptions table (for their history).
+    # The url_cache check below handles the actual caching.
+
+    # Check Redis for in-progress transcription of same URL
+    try:
+        from app.services.redis_service import get_redis_client
+        redis_client = get_redis_client()
+        processing_key = f"url_processing:{canonical_id}"
+        existing_task_id = redis_client.get(processing_key)
+        if existing_task_id:
+            existing_task_id = existing_task_id.decode('utf-8') if isinstance(existing_task_id, bytes) else existing_task_id
+            logger.info(f"REDIS DEDUP HIT: {canonical_id} already processing as task {existing_task_id}")
+            return {
+                "task_id": existing_task_id,
+                "status": "processing",
+                "transcript": None,
+                "summary": None,
+                "output_folder": None,
+            }
+    except Exception as e:
+        logger.warning(f"Redis dedup check failed: {e}")
+
     # Generate unique task ID
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, source_name, user_id)
 
-    # Extract Video ID to standardize cache hitting
-    canonical_id = extract_video_id(video_url)
+    # Set Redis processing lock before submitting to Celery or processing cache
+    try:
+        redis_client.setex(f"url_processing:{canonical_id}", 7200, task_id)  # 2hr TTL
+    except Exception as e:
+        logger.warning(f"Failed to set Redis processing lock: {e}")
 
     # Check URL cache first
     from app.services.supabase_storage_service import check_url_cache, save_transcription, increment_url_cache_hit
