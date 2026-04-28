@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Loader2, Sparkles, CheckSquare, FileDown, Lock, Clock,
@@ -74,6 +74,26 @@ export default function TranscriptView() {
   const [customPrompt, setCustomPrompt] = useState('');
   const [customResult, setCustomResult] = useState('');
   const [generatingCustom, setGeneratingCustom] = useState(false);
+  const [forceLocked, setForceLocked] = useState(false);
+
+  // Compute lock state: free tier with no active trial = locked
+  const isLocked = useMemo(() => {
+    if (forceLocked) return true;
+    if (!user) return false;
+    const tier = user.subscription_tier;
+
+    // Paid users always unlocked
+    if (tier === 'basic' || tier === 'pro') return false;
+
+    // Free tier — check trial
+    if (tier === 'free' && user.trial_ends_at) {
+      const trialEnd = new Date(user.trial_ends_at);
+      if (trialEnd > new Date()) return false; // Trial active
+    }
+
+    // No trial or expired
+    return true;
+  }, [user, forceLocked]);
 
   // ── HELPER: shuffle array ──────────────────────────
   const shuffleArray = <T,>(arr: T[]): T[] => {
@@ -114,7 +134,13 @@ export default function TranscriptView() {
         });
         setCardStates(initial);
 
-      } catch {
+      } catch (err) {
+        const axiosErr = err as { response?: { status?: number; data?: { error?: string } } };
+        if (axiosErr.response?.status === 403 &&
+            axiosErr.response?.data?.error === 'free_tier_locked') {
+          setForceLocked(true);
+          return;
+        }
         setDetectedType('generic');
         setCards([]);
       } finally {
@@ -125,53 +151,46 @@ export default function TranscriptView() {
     runDetection();
   }, [task?.transcript, detectedType, id]);
 
-  // ── LOAD CACHED VERSIONS ON DETECTION COMPLETE ─────
-  useEffect(() => {
-    if (!cards.length || !id) return;
+  // ── EXPAND CARD (lazy cache load on first expand) ──
+  // This replaces the old background loadCachedVersions effect.
+  // Content is loaded only when the user actually opens a card.
+  const handleExpandCard = async (cardId: string) => {
+    if (!id) return;
+    const current = cardStates[cardId];
+    const willExpand = !current?.expanded;
 
-    const loadCachedVersions = async () => {
-      await Promise.all(
-        cards
-          .filter(c => c.id !== 'ask_anything')
-          .map(async (card) => {
-            try {
-              const res = await api.get(`/generate/card-versions/${id}/${card.id}`);
-              const { versions, user_last_version } = res.data;
+    // Immediately toggle expanded so the UI responds to the click
+    setCardStates(prev => ({
+      ...prev,
+      [cardId]: { ...(prev[cardId] ?? { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }), expanded: willExpand }
+    }));
 
-              if (versions.length === 0) return; // nothing cached yet
+    // If expanding and no content loaded yet, silently try cache
+    if (willExpand && !current?.currentVersion && !current?.generating) {
+      try {
+        const res = await api.get(`/generate/card-versions/${id}/${cardId}`);
+        const { versions, user_last_version } = res.data;
+        if (versions.length === 0) return; // no cache — Generate button will show
 
-              const shuffledQueue = shuffleArray(
-                versions.map((v: CardVersion) => v.version)
-              );
+        const shuffledQueue = shuffleArray(versions.map((v: CardVersion) => v.version)) as number[];
+        const startVersion = user_last_version > 0 ? user_last_version : shuffledQueue[0];
+        const remainingQueue = shuffledQueue.filter((v: number) => v !== startVersion);
 
-              // If user has a saved preference, start there
-              // Otherwise start at queue[0] (random)
-              const startVersion = user_last_version > 0
-                ? user_last_version
-                : shuffledQueue[0];
-
-              // Remove startVersion from queue (already showing it)
-              const remainingQueue = shuffledQueue.filter(v => v !== startVersion);
-
-              setCardStates(prev => ({
-                ...prev,
-                [card.id]: {
-                  ...(prev[card.id] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
-                  versions,
-                  queue: remainingQueue,
-                  currentVersion: startVersion,
-                  expanded: true,  // auto-expand if content exists
-                } as CardState
-              }));
-            } catch {
-              // Silent fail — card just shows Generate button
-            }
-          })
-      );
-    };
-
-    loadCachedVersions();
-  }, [cards, id]);
+        setCardStates(prev => ({
+          ...prev,
+          [cardId]: {
+            ...(prev[cardId] ?? { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
+            versions,
+            queue: remainingQueue,
+            currentVersion: startVersion,
+            // Do NOT set expanded here — user may have collapsed while loading
+          } as CardState
+        }));
+      } catch {
+        // Silent fail — Generate button will show inside the card
+      }
+    }
+  };
 
   // ── SAVE PREFERENCE (debounced 500ms) ───────────────
   const savePreference = (cardId: string, version: number) => {
@@ -219,6 +238,7 @@ export default function TranscriptView() {
           queue: remainingQueue,
           currentVersion: startVersion,
           generating: false,
+          expanded: true,  // keep expanded after fetch
         } as CardState
       }));
     } catch (err) {
@@ -326,9 +346,11 @@ export default function TranscriptView() {
     try {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0 && 'text' in parsed[0]) {
-        return parsed as Segment[];
+        // Clean each segment's text
+        return parsed.map((s: Segment) => ({ ...s, text: s.text.trim() })) as Segment[];
       }
     } catch {}
+    // Plain text fallback: split into ~4-sentence chunks
     const sentences = raw.match(/[^.!?]+[.!?]+/g) || [raw];
     const segments: Segment[] = [];
     let chunk = '';
@@ -540,11 +562,15 @@ export default function TranscriptView() {
                {(() => {
                   const segments = parseTranscript(task.transcript);
                   const paragraphs = groupIntoParagraphs(segments);
-                  return paragraphs.map((para: string, idx: number) => (
-                    <p key={idx} className="text-[15px] text-on-surface leading-[1.8]">
-                      {para}
-                    </p>
-                  ));
+                  return paragraphs.map((para: string, idx: number) => {
+                    const cleaned = para.trim();
+                    const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+                    return (
+                      <p key={idx} className="text-[15px] text-on-surface leading-[1.85] tracking-[0.01em]">
+                        {display}
+                      </p>
+                    );
+                  });
                })()}
              </div>
            ) : (
@@ -594,24 +620,25 @@ export default function TranscriptView() {
           )}
         </div>
 
-        {/* Free tier lock */}
-        {user?.subscription_tier === 'free' && (
-          <div className="m-6 p-5 bg-background border border-primary/20 rounded-xl text-center shadow-sm">
-            <div className="bg-primary/10 text-primary w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-3">
-              <Lock size={18} />
+        {isLocked ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
+            <div className="w-12 h-12 rounded-full bg-surface-container flex items-center justify-center">
+              <Lock size={20} className="text-on-surface-variant" />
             </div>
-            <h3 className="text-sm font-bold text-on-surface mb-2">Studio AI Locked</h3>
-            <p className="text-xs text-on-surface-variant mb-4">
-              Upgrade to any Pack to unlock summarization, action items, and Q&A.
-            </p>
-            <button onClick={() => navigate('/pricing')} className="w-full py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all">
-               View Packs
+            <div>
+              <p className="font-bold text-on-surface">Studio AI Locked</p>
+              <p className="text-sm text-on-surface-variant mt-1">
+                Upgrade to Basic or Pro to unlock summarization, action items, and Q&A.
+              </p>
+            </div>
+            <button onClick={() => navigate('/pricing')} className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all">
+              View Plans
             </button>
           </div>
-        )}
-
+        ) : (
+          <>
         {/* Card list */}
-        <div className={`flex-1 overflow-y-auto p-6 flex flex-col gap-4 ${user?.subscription_tier === 'free' ? 'opacity-40 pointer-events-none select-none blur-[1px]' : ''}`}>
+        <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-4">
 
           {/* Skeleton while detecting */}
           {detecting && (
@@ -632,10 +659,7 @@ export default function TranscriptView() {
               <div key={card.id} className="bg-surface border border-outline/40 rounded-xl overflow-hidden shadow-sm shrink-0">
                 {/* Card header */}
                 <button
-                  onClick={() => setCardStates(prev => ({
-                    ...prev,
-                    [card.id]: { ...prev[card.id], expanded: !prev[card.id]?.expanded }
-                  }))}
+                  onClick={() => handleExpandCard(card.id)}
                   className="w-full flex items-center justify-between p-4 hover:bg-surface-container-low transition-colors"
                 >
                   <div className="flex items-center gap-3">
@@ -688,7 +712,7 @@ export default function TranscriptView() {
                       <div className="mt-3">
 
                         {/* Content text */}
-                        <div className="text-[14px] text-on-surface leading-relaxed whitespace-pre-wrap">
+                        <div className="text-[14px] text-on-surface leading-relaxed">
                           <MarkdownContent content={currentContent} />
                         </div>
 
@@ -805,6 +829,8 @@ export default function TranscriptView() {
             Uses 1 AI credit per card · {cards.filter(c => c.id !== 'ask_anything').length} cards detected
           </p>
         </div>
+          </>
+        )}
       </div>
 
     </div>

@@ -17,7 +17,7 @@ export default function Footer() {
         </div>
 
         {/* Links Grid */}
-        <div className="flex flex-wrap gap-12 sm:gap-24">
+        <div className="flex justify-between gap-2 sm:gap-12 md:gap-24 w-full md:w-auto">
           {/* Product */}
           <div className="flex flex-col gap-4">
             <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Product</h3>

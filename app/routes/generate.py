@@ -16,10 +16,44 @@ from app.models import (
     TaskStatus,
 )
 from app.middleware.auth import require_auth
+from app.services.user_service import get_user_profile
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/generate", tags=["generation"])
+
+
+def require_paid_tier(user=Depends(require_auth)):
+    """Dependency that blocks free-tier users from Studio AI card endpoints.
+    Free-trial users (trial_ends_at in the future) are allowed through."""
+    from datetime import datetime, timezone
+    profile = get_user_profile(user["sub"])
+    tier = profile.get("subscription_tier", "free")
+
+    # Paid users — always allow
+    if tier in ("basic", "pro"):
+        return user
+
+    # Free tier — check if trial is active
+    trial_ends_at = profile.get("trial_ends_at")
+    if trial_ends_at:
+        try:
+            trial_dt = datetime.fromisoformat(
+                str(trial_ends_at).replace("Z", "+00:00")
+            )
+            if datetime.now(timezone.utc) < trial_dt:
+                return user  # Trial still active — allow
+        except Exception as e:
+            logger.warning(f"Failed to parse trial_ends_at: {e}")
+
+    # Free with expired or no trial — block
+    raise HTTPException(
+        status_code=403,
+        detail={
+            "error": "free_tier_locked",
+            "message": "Studio AI cards are available on Basic and Pro plans. Upgrade to unlock."
+        }
+    )
 
 
 class CardDefinition(BaseModel):
@@ -92,17 +126,20 @@ def get_analysis(task_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/detect-type/{task_id}", response_model=ContentTypeDetectionResponse)
-def detect_content_type(task_id: str, user=Depends(require_auth)):
-    """Detect content type and return relevant card definitions.
+# ─── Shared content-type resolution helper ───────────────────────────────────
+_VALID_DETECTED_TYPES = {
+    "meeting", "podcast", "interview", "lecture", "tutorial",
+    "blog", "news", "documentary", "sales_pitch", "client_discovery",
+    "legal_financial", "coaching", "reaction", "sermon", "generic",
+}
 
-    Two-layer caching strategy:
-      Layer 1 — DB cache: if content_type is already stored in the
-                transcriptions table, return it immediately (cached=True).
-      Layer 2 — Live Ollama detection: runs only when DB has no cached
-                result. Saves to DB if confidence >= 0.6.
-    """
+
 def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetectionResponse:
+    """Two-layer content type resolver used by all card endpoints.
+
+    Layer 1 — DB cache (shared across users via get_transcription_db_id).
+    Layer 2 — Live Ollama detection (saves result to DB at confidence >= 0.6).
+    """
     from app.services.supabase_client import get_supabase_client
     from app.services.synthesis_service import (
         detect_content_type as detect_content_type_svc,
@@ -110,18 +147,11 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
         get_cards_for_content_type,
         _save_content_type_to_db,
     )
-    
-    _VALID_DETECTED_TYPES = {
-        "meeting", "podcast", "interview", "lecture", "tutorial",
-        "blog", "news", "documentary", "sales_pitch", "client_discovery",
-        "legal_financial", "coaching", "reaction", "sermon", "generic",
-    }
-    
-    # ── Layer 1: DB cache ─────────────────────────────────────────────
+
+    # Layer 1: shared DB cache
     try:
         supabase = get_supabase_client()
         db_id = get_transcription_db_id(task_id)
-        
         db_row = (
             supabase.table("transcriptions")
             .select("content_type, content_type_confidence")
@@ -142,13 +172,13 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
     except Exception as cache_err:
         logger.warning(f"DB cache lookup failed for task {task_id}: {cache_err}")
 
-    # ── Layer 2: Live detection ───────────────────────────────────────
+    # Layer 2: live Ollama detection
     try:
+        from app.services.synthesis_service import get_cards_for_content_type, _save_content_type_to_db
         detection_result = detect_content_type_svc(transcript)
         content_type = detection_result.get("type", "generic")
         confidence = float(detection_result.get("confidence", 0.0))
 
-        # Persist only if confidence is high enough to be meaningful
         if confidence >= 0.6:
             _save_content_type_to_db(task_id, content_type, confidence)
 
@@ -160,51 +190,21 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
             cards=[CardDefinition(id=c["id"], label=c["label"]) for c in cards],
         )
     except Exception as e:
-        logger.error(f"Live detection failed: {e}")
+        logger.error(f"Live detection failed for task {task_id}: {e}")
+        from app.services.synthesis_service import get_cards_for_content_type
         return ContentTypeDetectionResponse(
             content_type="generic",
             confidence=0.0,
             cached=False,
-            cards=[CardDefinition(id=c["id"], label=c["label"]) for c in get_cards_for_content_type("generic")]
+            cards=[CardDefinition(id=c["id"], label=c["label"]) for c in get_cards_for_content_type("generic")],
         )
 
 
-# IMPORTANT: Specific routes MUST be defined before /{task_id} to avoid route conflicts
-@router.post("/analyze/{task_id}", response_model=AnalysisResult)
-def analyze_transcript(task_id: str):
-    """Analyze a transcript to detect content type and suggest relevant actions.
-
-    Retrieves the transcript from Redis, sends it to Ollama for analysis,
-    stores the result in Redis, and returns structured analysis.
-    """
-    from app.services.generation_service import analyze_transcript as service_analyze_transcript
-
-    try:
-        result = service_analyze_transcript(task_id)
-        return AnalysisResult(**result)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/analyze/{task_id}", response_model=AnalysisResult)
-def get_analysis(task_id: str):
-    """Retrieve previously stored analysis result for a task."""
-    from app.services.generation_service import get_analysis as service_get_analysis
-
-    try:
-        result = service_get_analysis(task_id)
-        return AnalysisResult(**result)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
+# ─── Routes ───────────────────────────────────────────────────────────────────
 
 @router.get("/detect-type/{task_id}", response_model=ContentTypeDetectionResponse)
-def detect_content_type(task_id: str, user=Depends(require_auth)):
-    """Detect content type and return relevant card definitions."""
+def get_content_type(task_id: str, user=Depends(require_auth)):
+    """Detect content type and return the matching card definitions."""
     from app.services.synthesis_service import _get_task_transcript
 
     transcript = _get_task_transcript(task_id)
@@ -214,8 +214,9 @@ def detect_content_type(task_id: str, user=Depends(require_auth)):
     return _resolve_content_type(task_id, transcript)
 
 
+
 @router.get("/card/{task_id}/{card_id}", response_model=CardGenerationResponse)
-def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_auth)):
+def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_paid_tier)):
     """Generate a specific synthesis card for a task.
 
     Require auth and get transcript from Redis or Supabase.
@@ -279,7 +280,7 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_aut
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/card-versions/{task_id}/{card_id}")
-def get_card_versions_endpoint(task_id: str, card_id: str, user=Depends(require_auth)):
+def get_card_versions_endpoint(task_id: str, card_id: str, user=Depends(require_paid_tier)):
     """
     Returns all cached versions for a card + user's last viewed version.
     """
@@ -305,7 +306,7 @@ def save_card_preference(
     task_id: str,
     card_id: str,
     request: CardPreferenceRequest,
-    user=Depends(require_auth)
+    user=Depends(require_paid_tier)
 ):
     """
     Saves the user's last viewed version for a card.
@@ -320,7 +321,7 @@ class NewVersionResponse(BaseModel):
     content: str
 
 @router.post("/card/{task_id}/{card_id}/new", response_model=NewVersionResponse)
-def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_auth)):
+def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_paid_tier)):
     """
     Forces a new Ollama generation regardless of cache.
     """
@@ -349,13 +350,12 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
         raise HTTPException(status_code=400, detail="User ID not found in task")
 
     try:
-        detection_result = detect_content_type(transcript)
-        content_type = detection_result["type"]
+        detection_result = _resolve_content_type(task_id, transcript)
+        content_type = detection_result.content_type
+        card_label = next((c.label for c in detection_result.cards if c.id == card_id), card_id)
     except Exception:
         content_type = "generic"
-
-    cards = get_cards_for_content_type(content_type)
-    card_label = next((c["label"] for c in cards if c["id"] == card_id), card_id)
+        card_label = card_id
 
     try:
         result = generate_card_new_version(
@@ -372,7 +372,7 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
 
 
 @router.post("/custom/{task_id}", response_model=CustomGenerationResponse)
-def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, user=Depends(require_auth)):
+def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, user=Depends(require_paid_tier)):
     """Generate custom content based on user prompt.
 
     Require auth, get transcript from Redis or Supabase, and call generate_custom().

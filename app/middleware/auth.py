@@ -94,3 +94,76 @@ async def require_auth(request: Request) -> dict:
 
     request.state.user = payload
     return payload
+
+
+async def require_api_key(request: Request) -> dict:
+    """
+    Dependency that accepts an API key via X-API-Key header.
+    Returns a dict with user info shaped like a JWT payload.
+    Used exclusively for /api/v1/* routes.
+    """
+    from app.services.api_key_service import validate_api_key, check_rate_limit
+
+    raw_key = request.headers.get("X-API-Key")
+    if not raw_key:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing X-API-Key header"
+        )
+
+    profile = validate_api_key(raw_key)
+    if not profile:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or inactive API key"
+        )
+
+    tier = profile.get("subscription_tier", "free")
+
+    from datetime import datetime, timezone
+
+    def _has_api_access(profile: dict) -> bool:
+        tier = profile.get("subscription_tier", "free")
+        if tier in ("basic", "pro"):
+            return True
+        if tier == "free":
+            trial_ends_at = profile.get("trial_ends_at")
+            if trial_ends_at:
+                try:
+                    trial_dt = datetime.fromisoformat(
+                        str(trial_ends_at).replace("Z", "+00:00")
+                    )
+                    return datetime.now(timezone.utc) < trial_dt
+                except Exception:
+                    pass
+        return False
+
+    if not _has_api_access(profile):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "api_access_denied",
+                "message": "API access requires Basic or Pro plan."
+            }
+        )
+
+    # Rate limit check
+    rate = check_rate_limit(profile["id"], tier)
+    if not rate["allowed"]:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "rate_limit_exceeded",
+                "message": f"Rate limit exceeded. Retry after {rate.get('retry_after', 60)} seconds.",
+                "retry_after": rate.get("retry_after", 60),
+            }
+        )
+
+    # Return payload shaped like JWT payload so downstream
+    # code can use user["sub"] consistently
+    return {
+        "sub": profile["id"],
+        "subscription_tier": tier,
+        "via_api": True,
+    }
+

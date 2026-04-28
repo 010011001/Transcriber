@@ -29,7 +29,7 @@ export default function ProcessingFeature() {
   const currentState = processingStates[currentIndex];
 
   return (
-    <section className="w-full max-w-5xl py-20 flex flex-col lg:flex-row gap-16 items-start text-left mx-auto">
+    <section className="w-full max-w-5xl pt-6 pb-12 lg:py-20 flex flex-col lg:flex-row gap-16 items-start text-left mx-auto">
       {/* Left Column */}
       <div className="flex-1 flex flex-col items-start">
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 text-primary text-sm font-semibold mb-6">
@@ -83,7 +83,7 @@ export default function ProcessingFeature() {
       {/* Right Column: Interactive UI */}
       <div className="flex-1 w-full max-w-md lg:max-w-none flex flex-col gap-4">
         {/* Main Processing Card */}
-        <div className="bg-surface-container-low border border-outline/40 rounded-2xl p-6 shadow-ambient transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30">
+        <div className="hidden md:block bg-surface-container-low border border-outline/40 rounded-2xl p-6 shadow-ambient transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30">
           <div className="flex flex-col items-center mb-6">
             <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center text-primary mb-3">
               <Activity size={24} />

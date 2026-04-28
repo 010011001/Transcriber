@@ -19,6 +19,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: 'Profile', path: '/profile', icon: <User size={18} /> },
   ];
 
+  const getPlanBadge = () => {
+    if (user?.subscription_tier === 'pro') return '★ PRO';
+    if (user?.subscription_tier === 'basic') return '✦ BASIC';
+    if (user?.subscription_tier === 'free' && user?.trial_ends_at) {
+      const trialEnd = new Date(user.trial_ends_at);
+      if (trialEnd > new Date()) return '✦ TRIAL';
+    }
+    return 'FREE';
+  };
+
+  const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
+
   return (
     <div className="flex h-screen bg-background text-on-surface overflow-hidden">
       {/* Sidebar - Desktop Only */}
@@ -51,11 +63,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <div className="p-4 mx-4 mb-4 bg-white rounded-xl flex flex-col gap-3 shadow-md">
           <div className="flex justify-between items-center">
             <span className="text-[11px] font-bold text-primary uppercase tracking-widest">Credits</span>
-            <span className="text-[10px] font-bold bg-primary/15 text-primary px-2 py-0.5 rounded-full flex items-center gap-1">★ PRO</span>
+            <span className="text-[10px] font-bold bg-primary/15 text-primary px-2 py-0.5 rounded-full flex items-center gap-1">{getPlanBadge()}</span>
           </div>
           
           <div className="mt-1">
-            <div className="text-3xl font-bold text-primary leading-none">5</div>
+            <div className="text-3xl font-bold text-primary leading-none">{totalCredits}</div>
             <div className="text-[12px] text-primary/70 font-medium mt-1">remaining</div>
           </div>
 
@@ -78,7 +90,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 md:gap-4 shrink-0">
             <Link to="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low border border-outline/50 text-on-surface hover:border-primary/50 transition-all rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
               <Zap size={12} className="text-primary fill-primary shrink-0" />
-              <span>{((user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0))} credits</span>
+              <span>{totalCredits} credits</span>
             </Link>
             
             <div className="flex items-center gap-2 md:gap-3 ml-1 md:ml-2 border-l border-outline/30 pl-3 md:pl-4">

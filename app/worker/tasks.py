@@ -241,8 +241,23 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             update_task_status(task_id, "processing", step="stitching")
             transcript = stitch_transcripts(transcripts)
 
-            # Deduct Credits Atomic
-            updated_profile = consume_transcription_credit(user_id, amount=total_chunks)
+            # Deduct Credits — file-size-based
+            import math
+            from app.services.user_service import get_user_profile
+
+            profile = get_user_profile(user_id)
+            tier = profile.get("subscription_tier", "free")
+            file_size_mb = os.path.getsize(file_path) / (1024 * 1024) if os.path.exists(file_path) else 1
+
+            if tier == "free":
+                credits_to_deduct = math.ceil(file_size_mb / 20)
+            else:
+                credits_to_deduct = math.ceil(file_size_mb / 60)
+
+            if credits_to_deduct < 1:
+                credits_to_deduct = 1
+
+            updated_profile = consume_transcription_credit(user_id, amount=credits_to_deduct)
             updated_balance = {
                 "free_credits": float(updated_profile.get("free_credits", 0)),
                 "basic_credits": float(updated_profile.get("basic_credits", 0)),
@@ -399,8 +414,36 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             update_task_status(task_id, "processing", step="stitching")
             transcript = stitch_transcripts(transcripts)
 
-            # Deduct Credits Atomic
-            updated_profile = consume_transcription_credit(user_id, amount=total_chunks)
+            # Deduct Credits — duration-based
+            import math
+            from app.services.user_service import get_user_profile
+
+            profile = get_user_profile(user_id)
+            tier = profile.get("subscription_tier", "free")
+
+            # Get actual duration from audio file
+            try:
+                import subprocess
+                res = subprocess.run(
+                    ["ffprobe", "-v", "quiet", "-show_entries",
+                     "format=duration", "-of", "csv=p=0", audio_path],
+                    capture_output=True, text=True, timeout=10
+                )
+                actual_duration_seconds = float(res.stdout.strip()) if res.stdout.strip() else 0
+            except Exception:
+                actual_duration_seconds = 0
+
+            actual_duration_minutes = actual_duration_seconds / 60 if actual_duration_seconds > 0 else 1
+
+            if tier == "free":
+                credits_to_deduct = math.ceil(actual_duration_minutes / 10)
+            else:
+                credits_to_deduct = math.ceil(actual_duration_minutes / 30)
+
+            if credits_to_deduct < 1:
+                credits_to_deduct = 1
+
+            updated_profile = consume_transcription_credit(user_id, amount=credits_to_deduct)
             updated_balance = {
                 "free_credits": float(updated_profile.get("free_credits", 0)),
                 "basic_credits": float(updated_profile.get("basic_credits", 0)),
