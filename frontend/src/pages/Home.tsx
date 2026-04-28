@@ -187,7 +187,7 @@ export default function Home() {
 
   return (
     <div className="w-full flex flex-col items-center">
-      <div className="w-full max-w-[1200px] mx-auto px-6 py-12 flex flex-col items-center">
+      <div className="w-full max-w-[1200px] mx-auto px-6 pt-6 pb-12 lg:py-12 flex flex-col items-center">
 
 
 

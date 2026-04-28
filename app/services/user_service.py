@@ -465,19 +465,19 @@ def reset_all_free_credits() -> int:
         # Reset users whose last_reset_date is before today OR is null
         # Supabase doesn't support complex OR in update, so do two passes
 
-        # Pass 1: Users with last_reset_date before today
+        # Pass 1: free users with last_reset_date before today
         result1 = client.from_("profiles").update({
             "free_credits": 5.0,
             "last_reset_date": now_utc.isoformat(),
-        }).lt("last_reset_date", today_start_utc.isoformat()).execute()
+        }).eq("subscription_tier", "free").lt("last_reset_date", today_start_utc.isoformat()).execute()
 
         count1 = len(result1.data) if result1.data else 0
 
-        # Pass 2: Users with null last_reset_date
+        # Pass 2: free users with null last_reset_date
         result2 = client.from_("profiles").update({
             "free_credits": 5.0,
             "last_reset_date": now_utc.isoformat(),
-        }).is_("last_reset_date", "null").execute()
+        }).eq("subscription_tier", "free").is_("last_reset_date", "null").execute()
 
         count2 = len(result2.data) if result2.data else 0
 

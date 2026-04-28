@@ -1,4 +1,5 @@
 """Auth routes: register, login, logout, me."""
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr
 
@@ -50,6 +51,7 @@ class ProfileResponse(BaseModel):
     basic_credits: float | None = None
     pro_credits: float | None = None
     last_reset_date: str | None = None
+    trial_ends_at: str | None = None
 
 
 def _user_to_dict(user):
@@ -114,19 +116,21 @@ async def register(body: RegisterRequest):
 
     # The trigger fires synchronously inside Postgres, so the profile row exists immediately.
     user_id = result.user.id
-    supabase = get_supabase_client()
     try:
-        supabase.from_("profiles").update(
-            {
-                "full_name": body.full_name,
-                "birthdate": body.birthdate,
-                "gender": body.gender,
-                "subscription_tier": "free",
-                "free_credits": 5.0,
-                "basic_credits": 0.0,
-                "pro_credits": 0.0,
-            }
-        ).eq("id", user_id).execute()
+        svc = get_supabase_client()
+        trial_value = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+        update_payload = {
+            "full_name": body.full_name,
+            "birthdate": body.birthdate,
+            "gender": body.gender,
+            "subscription_tier": "free",
+            "free_credits": 5.0,
+            "basic_credits": 0.0,
+            "pro_credits": 0.0,
+            "trial_ends_at": trial_value,
+        }
+        patch_result = svc.from_("profiles").update(update_payload).eq("id", str(user_id)).execute()
+        import sys; sys.stderr.write(f"[auth] Profile patch OK for {user_id}: trial_ends_at={trial_value}, rows={len(patch_result.data or [])}\n"); sys.stderr.flush()
     except Exception as e:
         import sys; sys.stderr.write(f"[auth] Profile patch error: {e}\n"); sys.stderr.flush()
 

@@ -13,6 +13,7 @@ export interface User {
   free_credits?: number;
   basic_credits?: number;
   pro_credits?: number;
+  trial_ends_at?: string;
 }
 
 export interface AuthContextType {

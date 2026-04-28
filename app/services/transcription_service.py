@@ -139,7 +139,8 @@ def transcribe_file(
     upload_file: UploadFile,
     source_name: Optional[str] = None,
     client_ip: str = "Unknown",
-    user_id: Optional[str] = None
+    user_id: Optional[str] = None,
+    via_api: bool = False,
 ) -> Dict[str, Any]:
     """Transcribe an uploaded audio or video file via streaming to avoid memory bloat.
 
@@ -148,6 +149,7 @@ def transcribe_file(
         source_name: Optional custom name for the output folder
         client_ip: Client IP address
         user_id: User ID from authentication
+        via_api: Whether request came via public API key
 
     Returns:
         Dictionary with task_id and status
@@ -173,6 +175,15 @@ def transcribe_file(
     # Generate unique task ID
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, source_name, user_id)
+
+    # Tag API-originated tasks
+    if via_api:
+        try:
+            from app.services.redis_service import get_redis_client
+            redis_client = get_redis_client()
+            redis_client.hset(f"task:{task_id}", "source", "api")
+        except Exception:
+            pass
 
     # Save uploaded file temporarily using streaming
     import shutil
@@ -213,7 +224,8 @@ def transcribe_url(
     video_url: str,
     source_name: Optional[str] = None,
     client_ip: str = "Unknown",
-    user_id: Optional[str] = None
+    user_id: Optional[str] = None,
+    via_api: bool = False,
 ) -> Dict[str, Any]:
     """Transcribe audio from a video URL.
 
@@ -222,6 +234,7 @@ def transcribe_url(
         source_name: Optional custom name for the output folder
         client_ip: Client IP address
         user_id: User ID from authentication
+        via_api: Whether request came via public API key
 
     Returns:
         Dictionary with task_id and status
@@ -259,6 +272,13 @@ def transcribe_url(
     # Generate unique task ID
     task_id = str(uuid.uuid4())
     create_task_in_redis(task_id, source_name, user_id)
+
+    # Tag API-originated tasks
+    if via_api:
+        try:
+            redis_client.hset(f"task:{task_id}", "source", "api")
+        except Exception:
+            pass
 
     # Set Redis processing lock before submitting to Celery or processing cache
     try:

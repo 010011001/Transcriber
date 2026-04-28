@@ -19,6 +19,8 @@ from app.routes.auth import router as auth_router
 from app.routes.generate import router as generate_router
 from app.routes.profile import router as profile_router
 from app.routes.payments import router as payments_router
+from app.routes.api_keys import router as api_keys_router
+from app.routes.api_v1 import router as api_v1_router
 from app.middleware.auth import require_auth
 
 # Configure logging
@@ -30,26 +32,25 @@ logger = logging.getLogger(__name__)
 
 
 async def daily_credit_reset_loop():
-    """Background loop that resets free credits at 12 AM UTC daily."""
+    """Background loop that resets free credits at 12:00 UTC noon daily."""
     while True:
         try:
             utc_now = datetime.now(timezone.utc)
 
-            # Calculate next midnight UTC
-            next_midnight = (utc_now + timedelta(days=1)).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            # If it's exactly midnight or before (shouldn't happen but safety)
-            today_midnight = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if utc_now < today_midnight:
-                next_midnight = today_midnight
+            # Calculate next 12:00 UTC noon
+            today_noon = utc_now.replace(hour=12, minute=0, second=0, microsecond=0)
+            if utc_now >= today_noon:
+                # Already past noon today — target tomorrow's noon
+                next_noon = today_noon + timedelta(days=1)
+            else:
+                # Not yet noon today — target today's noon
+                next_noon = today_noon
 
-            wait_seconds = (next_midnight - utc_now).total_seconds()
-
+            wait_seconds = (next_noon - utc_now).total_seconds()
             if wait_seconds > 0:
                 logger.info(
                     f"[DailyReset] Next credit reset in {wait_seconds:.0f}s "
-                    f"(at {next_midnight.isoformat()} UTC)"
+                    f"(at {next_noon.isoformat()} UTC)"
                 )
                 await asyncio.sleep(wait_seconds)
 
@@ -138,6 +139,10 @@ app.include_router(payments_router, prefix="/payments")
 # Include admin router
 from app.routes.admin import router as admin_router
 app.include_router(admin_router)
+
+# Include API key management and public API v1
+app.include_router(api_keys_router, prefix="/auth")
+app.include_router(api_v1_router)
 
 
 @app.get("/", include_in_schema=False)

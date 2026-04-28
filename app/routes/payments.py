@@ -20,6 +20,20 @@ class CheckoutResponse(BaseModel):
     subscription_tier: str
 
 
+PACKS = {
+    "basic": {
+        "credit_column": "basic_credits",
+        "added_credits": 100.0,
+        "tier": "basic",
+    },
+    "pro": {
+        "credit_column": "pro_credits",
+        "added_credits": 500.0,
+        "tier": "pro",
+    },
+}
+
+
 @router.post("/checkout", response_model=CheckoutResponse)
 async def checkout(body: CheckoutRequest, payload: dict = Depends(require_auth)):
     """Mock checkout endpoint that deposits credits into the correct pool based on selected pack."""
@@ -27,31 +41,24 @@ async def checkout(body: CheckoutRequest, payload: dict = Depends(require_auth))
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token payload")
 
+    pack = PACKS.get(body.pack)
+    if not pack:
+        raise HTTPException(status_code=400, detail="Invalid pack. Choose 'basic' or 'pro'.")
+
     profile = get_user_profile(user_id)
+    current_pool = float(profile.get(pack["credit_column"], 0.0))
 
-    if body.pack == "basic":
-        credit_column = "basic_credits"
-        added_credits = 100.0
-        new_tier = "Basic Pack"
-    elif body.pack == "pro":
-        credit_column = "pro_credits"
-        added_credits = 250.0
-        new_tier = "Pro Pack"
-    else:
-        raise HTTPException(status_code=400, detail="Invalid pack requested.")
+    update_data = {
+        pack["credit_column"]: current_pool + pack["added_credits"],
+        "subscription_tier": pack["tier"],
+        "trial_ends_at": None,  # Clear trial on any purchase
+    }
 
-    current_pool = profile.get(credit_column, 0.0)
-    new_pool = current_pool + added_credits
-
-    # Update the specific credit pool and tier
-    updated = update_user_profile(user_id, {
-        credit_column: new_pool,
-        "subscription_tier": new_tier
-    })
+    updated = update_user_profile(user_id, update_data)
 
     return CheckoutResponse(
         status="success",
-        added_credits=added_credits,
-        credit_type=credit_column,
-        subscription_tier=updated.get("subscription_tier", new_tier)
+        added_credits=pack["added_credits"],
+        credit_type=pack["credit_column"],
+        subscription_tier=updated.get("subscription_tier", pack["tier"])
     )

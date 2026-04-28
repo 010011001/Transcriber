@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { User, Settings, HardDrive, Edit3, Clock, Lock, ShoppingBag } from 'lucide-react';
+import { User, Edit3, Clock, Lock, ShoppingBag, Code, Loader2 } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 import AvatarCropModal from '../components/AvatarCropModal';
@@ -20,6 +20,17 @@ export default function Profile() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
 
+  // API Key state
+  const [apiKeyInfo, setApiKeyInfo] = useState<{
+    has_key: boolean;
+    prefix?: string;
+    created_at?: string;
+    last_used_at?: string;
+  } | null>(null);
+  const [generatedKey, setGeneratedKey] = useState<string | null>(null);
+  const [apiKeyLoading, setApiKeyLoading] = useState(false);
+  const [apiKeyCopied, setApiKeyCopied] = useState(false);
+
   useEffect(() => {
     if (user) {
       setFormData({
@@ -30,6 +41,19 @@ export default function Profile() {
       });
     }
   }, [user]);
+
+  // Fetch API key info on load
+  useEffect(() => {
+    const fetchApiKeyInfo = async () => {
+      try {
+        const res = await api.get('/auth/api-keys/info');
+        setApiKeyInfo(res.data);
+      } catch {
+        setApiKeyInfo({ has_key: false });
+      }
+    };
+    fetchApiKeyInfo();
+  }, []);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -92,6 +116,68 @@ export default function Profile() {
     }
   };
 
+  const handleGenerateApiKey = async () => {
+    setApiKeyLoading(true);
+    setGeneratedKey(null);
+    try {
+      const res = await api.post('/auth/api-keys/generate');
+      setGeneratedKey(res.data.key);
+      setApiKeyInfo({
+        has_key: true,
+        prefix: res.data.prefix,
+        created_at: new Date().toISOString(),
+        last_used_at: undefined,
+      });
+    } catch (err) {
+      console.error('Failed to generate API key', err);
+    } finally {
+      setApiKeyLoading(false);
+    }
+  };
+
+  const handleCopyApiKey = () => {
+    if (!generatedKey) return;
+    navigator.clipboard.writeText(generatedKey);
+    setApiKeyCopied(true);
+    setTimeout(() => setApiKeyCopied(false), 2000);
+  };
+
+  const getPlanBadge = () => {
+    if (user?.subscription_tier === 'pro') return '⭐ Pro Plan';
+    if (user?.subscription_tier === 'basic') return '✦ Basic Plan';
+    if (user?.subscription_tier === 'free' && user?.trial_ends_at) {
+      const trialEnd = new Date(user.trial_ends_at);
+      if (trialEnd > new Date()) return '✦ Free Trial';
+    }
+    return 'Free';
+  };
+
+  const getRenewsText = () => {
+    if (user?.subscription_tier === 'pro' || user?.subscription_tier === 'basic') {
+      return 'Renews in 12 days';
+    }
+    if (user?.subscription_tier === 'free' && user?.trial_ends_at) {
+      const trialEnd = new Date(user.trial_ends_at);
+      const now = new Date();
+      if (trialEnd > now) {
+        const diffDays = Math.ceil((trialEnd.getTime() - now.getTime()) / (1000 * 3600 * 24));
+        return `Trial ends in ${diffDays} day${diffDays === 1 ? '' : 's'}`;
+      }
+    }
+    return null;
+  };
+
+  const isApiLocked = useMemo(() => {
+    if (!user) return true;
+    const tier = user.subscription_tier;
+    if (tier === 'basic' || tier === 'pro') return false;
+    if (tier === 'free' && user.trial_ends_at) {
+      const trialEnd = new Date(user.trial_ends_at);
+      if (trialEnd > new Date()) return false; // Trial active
+    }
+    return true;
+  }, [user]);
+
   return (
     <div className="w-full max-w-[1000px] mx-auto px-6 py-8 flex flex-col gap-6">
       <div className="flex items-center gap-3 mb-2">
@@ -135,7 +221,7 @@ export default function Profile() {
               {user?.email || 'REDACTED_PRIVATE_CREDENTIAL'}
             </div>
             <div className="mt-3 bg-primary/10 text-primary border border-primary/20 rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1">
-              ★ Pro Plan
+              {getPlanBadge()}
             </div>
             <p className="text-[11px] text-on-surface-variant mt-3">
               Member since March 2025
@@ -146,8 +232,8 @@ export default function Profile() {
           <SaaSCard className="p-5 flex flex-col gap-4">
             <div className="flex items-center justify-between">
               <div>
-                <div className="font-bold text-[15px] text-on-surface">Pro Plan</div>
-                <div className="text-[11px] text-on-surface-variant mt-0.5">Renews in 12 days</div>
+                <div className="font-bold text-[15px] text-on-surface">{getPlanBadge().replace(/^[⭐✦]\s*/, '')}</div>
+                {getRenewsText() && <div className="text-[11px] text-on-surface-variant mt-0.5">{getRenewsText()}</div>}
               </div>
               <button className="px-3 py-1.5 border border-outline rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">
                 Change plan
@@ -169,7 +255,7 @@ export default function Profile() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
                     <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-                    Starter credits
+                    Basic credits
                   </div>
                   <div className="text-[13px] font-bold text-on-surface">{user?.basic_credits ?? 0}</div>
                 </div>
@@ -182,54 +268,108 @@ export default function Profile() {
                 </div>
               </div>
               <p className="text-[10px] text-on-surface-variant mt-4 leading-relaxed">
-                Credits used in order: Free Plan &rarr; Basic Plan &rarr; Pro Plan. Free Plan credits reset daily at 12 AM UTC.
+                Credits used in order: Free Plan &rarr; Basic Plan &rarr; Pro Plan. Free Plan credits reset daily at 12:00 PM UTC (noon).
               </p>
             </div>
           </SaaSCard>
 
-          {/* Data Usage Card */}
+          {/* API Access Section */}
           <SaaSCard className="p-5">
-            <h3 className="text-[14px] font-semibold text-on-surface mb-4 flex items-center gap-2">
-              <ShoppingBag size={16} className="text-on-surface-variant" /> Data usage
-            </h3>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-              <div>
-                <div className="flex items-end justify-between mb-1.5">
-                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[40px]">Audio today</span>
-                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">45 /<br/>120<br/>min</span>
-                </div>
-                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
-                  <div className="h-full bg-primary" style={{ width: '37%' }}></div>
-                </div>
-              </div>
-              <div>
-                <div className="flex items-end justify-between mb-1.5">
-                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[45px]">Storage used</span>
-                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">1.2 /<br/>10<br/>GB</span>
-                </div>
-                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
-                  <div className="h-full bg-primary" style={{ width: '12%' }}></div>
-                </div>
-              </div>
-              <div>
-                <div className="flex items-end justify-between mb-1.5">
-                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[40px]">AI cards used</span>
-                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">45 /<br/>200</span>
-                </div>
-                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
-                  <div className="h-full bg-primary" style={{ width: '22%' }}></div>
-                </div>
-              </div>
-              <div>
-                <div className="flex items-end justify-between mb-1.5">
-                  <span className="text-[11px] text-on-surface-variant leading-tight max-w-[45px]">Minutes / plan</span>
-                  <span className="text-[11px] font-bold text-on-surface text-right leading-tight">145<br/>/<br/>500</span>
-                </div>
-                <div className="h-1 w-full bg-surface-container rounded-full overflow-hidden">
-                  <div className="h-full bg-primary" style={{ width: '29%' }}></div>
-                </div>
-              </div>
+            <div className="flex items-center gap-2 mb-4">
+              <Code size={16} className="text-on-surface-variant" />
+              <h3 className="text-[14px] font-semibold text-on-surface">API Access</h3>
             </div>
+
+            {/* Free/Trial users — locked state */}
+            {(isApiLocked) ? (
+              <div className="rounded-xl bg-surface-container border border-outline/30 p-4 text-center">
+                <Lock size={20} className="mx-auto text-on-surface-variant mb-2" />
+                <p className="text-[13px] font-semibold text-on-surface">API access requires Basic or Pro</p>
+                <p className="text-[11px] text-on-surface-variant mt-1 mb-3">
+                  Use your API key to transcribe via HTTP requests in tools like n8n, Zapier, or your own code.
+                </p>
+                <button className="px-4 py-2 bg-primary text-white rounded-lg text-[12px] font-bold hover:brightness-110 transition-all">
+                  Upgrade to unlock
+                </button>
+              </div>
+            ) : (
+              <>
+                <p className="text-[12px] text-on-surface-variant mb-4">
+                  Use your API key to transcribe via HTTP requests. Keep it secret — treat it like a password.
+                </p>
+
+                {/* Key display — shown once after generation */}
+                {generatedKey && (
+                  <div className="mb-4 p-3 bg-yellow-50 border border-yellow-200 rounded-xl">
+                    <p className="text-[11px] font-bold text-yellow-800 mb-2">
+                      ⚠️ Save this key now — it won't be shown again
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 text-[11px] bg-white border border-yellow-300 rounded-lg px-3 py-2 font-mono text-gray-800 break-all">
+                        {generatedKey}
+                      </code>
+                      <button
+                        onClick={handleCopyApiKey}
+                        className="shrink-0 px-3 py-2 bg-yellow-100 hover:bg-yellow-200 text-yellow-800 rounded-lg text-[11px] font-bold transition-all"
+                      >
+                        {apiKeyCopied ? '✓ Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Key info — shown when key exists but not just generated */}
+                {apiKeyInfo?.has_key && !generatedKey && (
+                  <div className="mb-4 p-3 bg-gray-50 border border-gray-200 rounded-xl">
+                    <p className="text-xs text-gray-500 mb-2">Active key</p>
+                    <code className="block text-sm font-mono text-gray-800 mb-3 truncate">
+                      {apiKeyInfo.prefix}••••••••••••••••••••••
+                    </code>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400">
+                      <span>Created: {apiKeyInfo.created_at
+                        ? new Date(apiKeyInfo.created_at).toLocaleDateString()
+                        : '—'}</span>
+                      <span>Last used: {apiKeyInfo.last_used_at
+                        ? new Date(apiKeyInfo.last_used_at).toLocaleDateString()
+                        : 'Never'}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* No key yet */}
+                {!apiKeyInfo?.has_key && !generatedKey && (
+                  <div className="mb-4 p-3 bg-surface-container border border-outline/30 rounded-xl text-center">
+                    <p className="text-[12px] text-on-surface-variant">No API key generated yet</p>
+                  </div>
+                )}
+
+                {/* Action buttons */}
+                <button
+                  onClick={handleGenerateApiKey}
+                  disabled={apiKeyLoading}
+                  className="w-full py-2 bg-primary text-white rounded-lg text-[12px] font-bold hover:brightness-110 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                  {apiKeyLoading ? (
+                    <><Loader2 size={14} className="animate-spin" /> Generating...</>
+                  ) : apiKeyInfo?.has_key ? (
+                    'Regenerate key'
+                  ) : (
+                    'Generate API key'
+                  )}
+                </button>
+
+                {/* Quick start */}
+                <div className="mt-4 p-3 bg-gray-50 rounded-xl border border-gray-200">
+                  <p className="text-xs font-bold text-gray-700 mb-2">Quick start</p>
+                  <pre className="text-xs text-gray-600 whitespace-pre-wrap break-all leading-relaxed">
+{`curl -X POST /api/v1/transcribe/url \\
+  -H "X-API-Key: sk_live_..." \\
+  -H "Content-Type: application/json" \\
+  -d '{"url": "https://youtube.com/watch?v=..."}'`}
+                  </pre>
+                </div>
+              </>
+            )}
           </SaaSCard>
 
         </div>
