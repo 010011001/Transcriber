@@ -121,6 +121,15 @@ export default function Transcripts() {
   const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
   const firstName = user?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'User';
 
+  const getCreditSubtitle = () => {
+    if (!user) return '';
+    const tier = user.subscription_tier;
+    if (tier === 'basic' || tier === 'pro') {
+      return `You have ${totalCredits} credits — free credits: 1 per 10 min · paid credits: 1 per 30 min`;
+    }
+    return `You have ${user.free_credits || 0} free credits today — resets at 12:00 PM UTC · 1 credit = 10 min`;
+  };
+
   return (
     <div className="w-full max-w-[1000px] mx-auto px-6 py-8 flex flex-col gap-6">
 
@@ -128,7 +137,7 @@ export default function Transcripts() {
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-2xl font-bold text-on-surface mb-1">Good morning, {firstName}</h1>
-          <p className="text-sm text-on-surface-variant">You have {totalCredits} credits &mdash; each transcription uses 1</p>
+          <p className="text-sm text-on-surface-variant">{getCreditSubtitle()}</p>
         </div>
       </div>
 
@@ -205,12 +214,12 @@ export default function Transcripts() {
         <div className="bg-surface-container-low border border-outline/30 rounded-xl p-5 shadow-sm">
           <div className="text-[12px] font-semibold text-on-surface-variant mb-1">Minutes transcribed</div>
           <div className="text-2xl font-bold text-on-surface mb-0.5">145</div>
-          <div className="text-[11px] text-on-surface-variant">of 500 min plan limit</div>
+          <div className="text-[11px] text-on-surface-variant">all time</div>
         </div>
         <div className="bg-surface-container-low border border-outline/30 rounded-xl p-5 shadow-sm">
-          <div className="text-[12px] font-semibold text-on-surface-variant mb-1">AI cards used</div>
+          <div className="text-[12px] font-semibold text-on-surface-variant mb-1">AI cards generated</div>
           <div className="text-2xl font-bold text-on-surface mb-0.5">45</div>
-          <div className="text-[11px] text-on-surface-variant">of 200 this cycle</div>
+          <div className="text-[11px] text-on-surface-variant">all time</div>
         </div>
       </div>
 

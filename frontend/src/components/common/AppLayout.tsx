@@ -71,8 +71,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <div className="text-[12px] text-primary/70 font-medium mt-1">remaining</div>
           </div>
 
-          <button className="w-full mt-2 py-2.5 bg-primary text-white text-sm font-bold rounded-lg hover:brightness-105 transition-all shadow-sm">
-            Buy credits
+          <button 
+            onClick={() => navigate('/pricing')}
+            className="w-full mt-2 py-2.5 bg-primary text-white text-sm font-bold rounded-lg hover:brightness-105 transition-all shadow-sm"
+          >
+            {user?.subscription_tier === 'free' ? 'Upgrade plan' : 'Buy credits'}
           </button>
         </div>
       </aside>

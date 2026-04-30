@@ -35,7 +35,6 @@ export default function Register() {
         birthdate,
         gender
       });
-      navigate('/transcripts');
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Registration failed. Please try again.');
     } finally {

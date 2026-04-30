@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { User, Edit3, Clock, Lock, ShoppingBag, Code, Loader2 } from 'lucide-react';
 import { SaaSCard } from '../components';
@@ -7,6 +8,7 @@ import AvatarCropModal from '../components/AvatarCropModal';
 
 export default function Profile() {
   const { user, updateProfile, refreshUser } = useAuth();
+  const navigate = useNavigate();
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -235,7 +237,10 @@ export default function Profile() {
                 <div className="font-bold text-[15px] text-on-surface">{getPlanBadge().replace(/^[⭐✦]\s*/, '')}</div>
                 {getRenewsText() && <div className="text-[11px] text-on-surface-variant mt-0.5">{getRenewsText()}</div>}
               </div>
-              <button className="px-3 py-1.5 border border-outline rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">
+              <button 
+                onClick={() => navigate('/pricing')}
+                className="px-3 py-1.5 border border-outline rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors"
+              >
                 Change plan
               </button>
             </div>
@@ -362,7 +367,7 @@ export default function Profile() {
                 <div className="mt-4 p-3 bg-gray-50 rounded-xl border border-gray-200">
                   <p className="text-xs font-bold text-gray-700 mb-2">Quick start</p>
                   <pre className="text-xs text-gray-600 whitespace-pre-wrap break-all leading-relaxed">
-{`curl -X POST /api/v1/transcribe/url \\
+{`curl -X POST https://yourapp.com/api/v1/transcribe/url \\
   -H "X-API-Key: sk_live_..." \\
   -H "Content-Type: application/json" \\
   -d '{"url": "https://youtube.com/watch?v=..."}'`}

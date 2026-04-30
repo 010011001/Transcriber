@@ -73,10 +73,26 @@ def check_url_cache(source_url: str) -> Optional[Dict[str, Any]]:
         if response.data and len(response.data) > 0:
             cached_data = response.data[0]
             logger.info(f"Cache hit for URL: {source_url}")
+
+            # duration_seconds is not in url_cache — look it up from transcriptions
+            duration_seconds = 0
+            try:
+                dur_resp = client.from_("transcriptions").select(
+                    "duration_seconds"
+                ).ilike("source_url", f"%{source_url}%").neq(
+                    "duration_seconds", 0
+                ).order(
+                    "created_at", desc=True
+                ).limit(1).execute()
+                if dur_resp.data and dur_resp.data[0].get("duration_seconds"):
+                    duration_seconds = dur_resp.data[0]["duration_seconds"]
+            except Exception as e:
+                logger.warning(f"Failed to fetch duration from transcriptions: {e}")
+
             return {
                 "transcript": cached_data.get("transcript", ""),
                 "groq_tokens": cached_data.get("groq_tokens", 0),
-                "duration_seconds": cached_data.get("duration_seconds", 0),
+                "duration_seconds": duration_seconds,
                 "source_name": cached_data.get("source_name", ""),
                 "content_type": cached_data.get("content_type", "video")
             }

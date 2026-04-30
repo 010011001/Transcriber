@@ -50,108 +50,161 @@ export default function Pricing() {
       <Navbar />
       
       <main className="flex-1 pt-24 pb-12 px-6 flex flex-col items-center">
-        <header className="text-center mb-16 mt-8">
+        <header className="text-center mb-8 mt-8">
           <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
           <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
             Simple, credit-based pricing
           </h1>
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
-            1 credit = 1 hour of audio. No subscriptions trapping you. No hidden fees.
+            Simple credit-based pricing. No subscriptions trapping you. No hidden fees.
           </p>
         </header>
 
+        <div className="flex gap-6 justify-center mt-4 mb-8 text-sm text-gray-500">
+          <span>🆓 Free credits: <strong>1 credit = 10 min</strong></span>
+          <span>⭐ Paid credits: <strong>1 credit = 30 min</strong></span>
+        </div>
+
+        <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 text-center mb-10 max-w-2xl mx-auto w-full">
+          <p className="text-sm font-semibold text-primary">
+            ✦ All new accounts get a 7-day free trial — Studio AI and API access included
+          </p>
+        </div>
+
         <div className="w-full max-w-5xl grid md:grid-cols-3 gap-6 items-stretch cursor-default">
           
-          {/* Free */}
+          {/* Free Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Free Plan</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$0</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">6 credits / month</p>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">5 credits/day — resets daily at noon UTC</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Perfect for trying it out</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Transcription
+                <span className="text-primary text-xs">✓</span> Transcription (videos up to any length)
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> 1 credit = 10 min of audio
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> 5 free credits every day
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> TXT export
               </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> SoundInked AI
-              </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Speaker labels
-              </div>
             </div>
             <button
-              onClick={() => navigate('/')}
+              onClick={() => (!user || user?.subscription_tier === 'free') ? navigate('/') : navigate('/login')}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-transparent border border-[#c7d2fe] rounded-lg hover:bg-[#e0e7ff] transition-colors"
             >
-              Current plan
+              {user?.subscription_tier === 'free' ? "Current plan" : "Get started free"}
             </button>
           </div>
 
-          {/* Basic Pack */}
+          {/* Basic Plan */}
           <div className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
             <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
-              Most popular
+              MOST POPULAR
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic Plan</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$4.99</div>
-            <p className="text-xs text-white/70 font-medium mb-1">140 credits / month</p>
-            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & freelancers</p>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$12</div>
+            <p className="text-xs text-white/70 font-medium mb-1">100 credits + 5 free credits/day</p>
+            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & creators</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Transcription
+                <span className="text-white text-xs">✓</span> Everything in Free Plan
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> 1 credit = 30 min of audio (paid credits)
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> 100 credits included (30 days)
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Studio AI cards — summaries, action items, Q&A
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> API access for automation (n8n, Zapier)
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> All export formats
               </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> SoundInked AI
-              </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Speaker labels
-              </div>
             </div>
             <button 
-              onClick={() => handlePurchase('basic')}
-              disabled={isProcessing !== null}
-              className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm disabled:opacity-50"
+              onClick={() => navigate('/pricing')}
+              className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm"
             >
-              {isProcessing === 'basic' ? "Processing..." : "Upgrade to Basic Plan"}
+              Upgrade to Basic — $12
             </button>
           </div>
 
-          {/* Pro Pack */}
+          {/* Pro Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Pro Plan</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">200 credits + priority</p>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29</div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">500 credits + 5 free credits/day</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic Plan
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> 500 credits included (30 days)
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Priority processing
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Studio AI voices
-              </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> API access
+                <span className="text-[#5a55d1] text-xs">✓</span> Higher rate limits on API
               </div>
             </div>
             <button 
-              onClick={() => handlePurchase('pro')}
-              disabled={isProcessing !== null}
-              className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors disabled:opacity-50"
+              onClick={() => navigate('/pricing')}
+              className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors"
             >
-              {isProcessing === 'pro' ? "Processing..." : "Upgrade to Pro Plan"}
+              Upgrade to Pro — $29
             </button>
           </div>
           
         </div>
+
+        {/* Credit Top-up Bundles */}
+        <div className="mt-16 w-full">
+          <div className="text-center mb-8">
+            <span className="text-sm font-semibold text-primary uppercase tracking-wide">
+              Need more credits?
+            </span>
+            <h3 className="text-2xl font-bold mt-2 text-on-surface">Credit top-up bundles</h3>
+            <p className="text-gray-500 mt-2">
+              Available for Basic and Pro subscribers. Credits never expire.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-3xl mx-auto">
+            {[
+              { name: "Starter", credits: 20, price: "$3" },
+              { name: "Standard", credits: 50, price: "$6" },
+              { name: "Plus", credits: 100, price: "$10" },
+              { name: "Bulk", credits: 500, price: "$40" },
+            ].map((bundle) => (
+              <div key={bundle.name} className="border border-gray-200 rounded-xl p-4 text-center hover:border-primary transition-colors bg-white">
+                <p className="font-bold text-gray-900">{bundle.name}</p>
+                <p className="text-2xl font-bold text-primary mt-1">{bundle.price}</p>
+                <p className="text-sm text-gray-500 mt-1">{bundle.credits} credits</p>
+                <button
+                  className="mt-3 w-full py-1.5 border border-primary text-primary rounded-lg text-sm font-semibold hover:bg-primary hover:text-white transition-all"
+                  onClick={() => {/* Stripe coming soon */}}
+                >
+                  Buy
+                </button>
+              </div>
+            ))}
+          </div>
+          <p className="text-center text-xs text-gray-400 mt-4">
+            Basic and Pro subscribers only. Credits stack with your plan.
+          </p>
+        </div>
+
       </main>
     </div>
   );

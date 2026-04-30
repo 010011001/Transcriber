@@ -1,8 +1,9 @@
 """Public API v1 — for Basic and Pro users via API key."""
 import logging
-from typing import Optional
+from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from pydantic import BaseModel
+from urllib.parse import unquote
 
 from app.middleware.auth import require_api_key
 from app.services.transcription_service import (
@@ -16,22 +17,58 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["api-v1"])
 
 
+def _clean_transcript(raw: str) -> str:
+    """Strip timestamps from stored transcript and return plain text.
+    
+    Transcripts are stored as JSON: [{"start":0,"end":2,"text":"Hello"}, ...]
+    This extracts just the text portions and joins them with spaces.
+    Falls back to returning the raw string if it's not valid JSON.
+    """
+    if not raw:
+        return ""
+    import json
+    try:
+        segments = json.loads(raw)
+        if isinstance(segments, list):
+            return " ".join(seg["text"].strip() for seg in segments if seg.get("text"))
+    except (json.JSONDecodeError, TypeError, KeyError):
+        pass
+    return raw
+
+
+# ── Request / Response Models ─────────────────────────────────
+
 class TranscribeUrlRequest(BaseModel):
     url: str
     source_name: Optional[str] = None
 
 
-class TaskStatusResponse(BaseModel):
-    task_id: str
-    status: str
-    transcript: Optional[str] = None
+class TranscribeResponse(BaseModel):
+    """Returned after a successful transcription."""
+    transcript: str
     source_name: Optional[str] = None
     duration_seconds: Optional[float] = None
-    error: Optional[str] = None
-    via: str = "api"
 
 
-@router.post("/transcribe/url", response_model=TaskStatusResponse)
+class HistoryItem(BaseModel):
+    """One row in the history listing — title only."""
+    source_name: str
+    created_at: str
+
+
+class HistoryDetailResponse(BaseModel):
+    """Full transcript for a specific history entry."""
+    source_name: str
+    transcript: str
+    source_type: Optional[str] = None
+    source_url: Optional[str] = None
+    created_at: Optional[str] = None
+    duration_seconds: Optional[float] = None
+
+
+# ── 1. Transcribe URL ─────────────────────────────────────────
+
+@router.post("/transcribe/url", response_model=TranscribeResponse)
 async def api_transcribe_url(
     body: TranscribeUrlRequest,
     request: Request,
@@ -39,13 +76,12 @@ async def api_transcribe_url(
 ):
     """
     Submit a YouTube or video URL for transcription.
-    Waits for the transcription to complete and returns the full result.
-    Credits consumed: 1 per 10 minutes (free) or 30 minutes (paid).
+    Waits for the transcription to complete and returns the transcript.
     Timeout: 10 minutes.
     """
     import asyncio
-
     from urllib.parse import urlparse
+
     parsed = urlparse(body.url)
     if not parsed.scheme or not parsed.netloc:
         raise HTTPException(status_code=400, detail="Invalid URL format")
@@ -65,28 +101,31 @@ async def api_transcribe_url(
         raise HTTPException(status_code=500, detail=str(e))
 
     # Poll until completed or failed (max 10 minutes)
-    for _ in range(120):  # 120 × 5s = 600s = 10 min
+    for _ in range(120):  # 120 × 5s = 600s
         await asyncio.sleep(5)
         task = get_task(task_id)
         if not task:
             continue
         status = task.get("status", "pending")
         if status == "completed":
-            return TaskStatusResponse(
-                task_id=task_id,
-                status="completed",
-                transcript=task.get("transcript") or None,
+            dur = task.get("duration_seconds")
+            return TranscribeResponse(
+                transcript=_clean_transcript(task.get("transcript", "")),
                 source_name=task.get("source_name") or None,
-                duration_seconds=float(task.get("duration_seconds", 0)) or None,
-                via="api",
+                duration_seconds=float(dur) if dur is not None else None,
             )
         if status == "failed":
-            raise HTTPException(status_code=500, detail=task.get("error", "Transcription failed"))
+            raise HTTPException(
+                status_code=500,
+                detail=task.get("error", "Transcription failed"),
+            )
 
     raise HTTPException(status_code=504, detail="Transcription timed out after 10 minutes")
 
 
-@router.post("/transcribe/file", response_model=TaskStatusResponse)
+# ── 2. Transcribe File ────────────────────────────────────────
+
+@router.post("/transcribe/file", response_model=TranscribeResponse)
 async def api_transcribe_file(
     request: Request,
     file: UploadFile = File(...),
@@ -95,7 +134,7 @@ async def api_transcribe_file(
 ):
     """
     Upload an audio or video file for transcription.
-    Waits for the transcription to complete and returns the full result.
+    Waits for the transcription to complete and returns the transcript.
     Timeout: 10 minutes.
     """
     import asyncio
@@ -115,78 +154,100 @@ async def api_transcribe_file(
         raise HTTPException(status_code=500, detail=str(e))
 
     # Poll until completed or failed (max 10 minutes)
-    for _ in range(120):  # 120 × 5s = 600s = 10 min
+    for _ in range(120):  # 120 × 5s = 600s
         await asyncio.sleep(5)
         task = get_task(task_id)
         if not task:
             continue
         status = task.get("status", "pending")
         if status == "completed":
-            return TaskStatusResponse(
-                task_id=task_id,
-                status="completed",
-                transcript=task.get("transcript") or None,
+            dur = task.get("duration_seconds")
+            return TranscribeResponse(
+                transcript=_clean_transcript(task.get("transcript", "")),
                 source_name=task.get("source_name") or None,
-                duration_seconds=float(task.get("duration_seconds", 0)) or None,
-                via="api",
+                duration_seconds=float(dur) if dur is not None else None,
             )
         if status == "failed":
-            raise HTTPException(status_code=500, detail=task.get("error", "Transcription failed"))
+            raise HTTPException(
+                status_code=500,
+                detail=task.get("error", "Transcription failed"),
+            )
 
     raise HTTPException(status_code=504, detail="Transcription timed out after 10 minutes")
 
 
-@router.get("/transcribe/status/{task_id}", response_model=TaskStatusResponse)
-async def api_transcribe_status(
-    task_id: str,
-    user=Depends(require_api_key),
-):
-    """
-    Poll transcription status.
-    Status values: pending → processing → completed | failed
-    Transcript is included when status = completed.
-    """
-    task = get_task(task_id)
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    # Security — users can only check their own tasks
-    task_user_id = task.get("user_id")
-    if task_user_id and task_user_id != user["sub"]:
-        raise HTTPException(status_code=403, detail="Access denied")
-
-    return TaskStatusResponse(
-        task_id=task_id,
-        status=task.get("status", "unknown"),
-        transcript=task.get("transcript") or None,
-        source_name=task.get("source_name") or None,
-        duration_seconds=float(task.get("duration_seconds", 0)) or None,
-        error=task.get("error") or None,
-        via="api",
-    )
-
+# ── 3. Transcript History (titles only) ───────────────────────
 
 @router.get("/transcribe/history")
 async def api_transcribe_history(
     user=Depends(require_api_key),
-    limit: int = 20,
+    limit: int = 50,
 ):
     """
-    Get transcription history for this API key's user.
-    Returns last N transcriptions ordered by date descending.
+    Get transcription history — titles and dates only.
+    Returns the last N transcriptions ordered by newest first.
     """
     if limit > 100:
         limit = 100
 
     client = get_supabase_client()
     result = client.table("transcriptions").select(
-        "task_id, source_name, source_type, source_url, "
-        "content_type, status, created_at"
+        "source_name, created_at"
     ).eq("user_id", user["sub"]).order(
         "created_at", desc=True
     ).limit(limit).execute()
 
+    items = []
+    for row in (result.data or []):
+        name = row.get("source_name")
+        if name:
+            items.append({
+                "source_name": name,
+                "created_at": str(row.get("created_at", "")),
+            })
+
     return {
-        "transcriptions": result.data or [],
-        "count": len(result.data or []),
+        "titles": items,
+        "count": len(items),
     }
+
+
+# ── 4. Get transcript by title ────────────────────────────────
+
+@router.get("/transcribe/history/{title:path}", response_model=HistoryDetailResponse)
+async def api_transcribe_history_detail(
+    title: str,
+    user=Depends(require_api_key),
+):
+    """
+    Get the full transcript for a specific title from history.
+    The title should match the source_name exactly (URL-encoded if needed).
+    If multiple transcripts share the same title, the most recent is returned.
+    """
+    decoded_title = unquote(title)
+
+    client = get_supabase_client()
+    result = client.table("transcriptions").select(
+        "source_name, transcript, source_type, source_url, "
+        "created_at, duration_seconds"
+    ).eq("user_id", user["sub"]).eq(
+        "source_name", decoded_title
+    ).order(
+        "created_at", desc=True
+    ).limit(1).execute()
+
+    if not result.data:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No transcript found with title: {decoded_title}",
+        )
+
+    row = result.data[0]
+    return HistoryDetailResponse(
+        source_name=row["source_name"],
+        transcript=_clean_transcript(row.get("transcript", "")),
+        source_type=row.get("source_type"),
+        source_url=row.get("source_url"),
+        created_at=str(row.get("created_at", "")),
+        duration_seconds=float(row["duration_seconds"]) if row.get("duration_seconds") else None,
+    )
