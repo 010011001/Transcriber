@@ -23,37 +23,53 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/generate", tags=["generation"])
 
 
-def require_paid_tier(user=Depends(require_auth)):
-    """Dependency that blocks free-tier users from Studio AI card endpoints.
-    Free-trial users (trial_ends_at in the future) are allowed through."""
+def _has_tools_access(profile: dict) -> bool:
+    """Check if user has access to Studio AI and API tools."""
     from datetime import datetime, timezone
-    profile = get_user_profile(user["sub"])
     tier = profile.get("subscription_tier", "free")
 
-    # Paid users — always allow
     if tier in ("basic", "pro"):
-        return user
+        subscription_ends_at = profile.get("subscription_ends_at")
+        if not subscription_ends_at:
+            return True  # No expiry set yet — allow (legacy accounts)
+        try:
+            ends_dt = datetime.fromisoformat(
+                str(subscription_ends_at).replace("Z", "+00:00")
+            )
+            return datetime.now(timezone.utc) < ends_dt
+        except Exception:
+            return True  # Parse error — fail open
 
-    # Free tier — check if trial is active
-    trial_ends_at = profile.get("trial_ends_at")
-    if trial_ends_at:
+    if tier == "free":
+        trial_ends_at = profile.get("trial_ends_at")
+        if not trial_ends_at:
+            return False
         try:
             trial_dt = datetime.fromisoformat(
                 str(trial_ends_at).replace("Z", "+00:00")
             )
-            if datetime.now(timezone.utc) < trial_dt:
-                return user  # Trial still active — allow
-        except Exception as e:
-            logger.warning(f"Failed to parse trial_ends_at: {e}")
+            return datetime.now(timezone.utc) < trial_dt
+        except Exception:
+            return False
 
-    # Free with expired or no trial — block
-    raise HTTPException(
-        status_code=403,
-        detail={
-            "error": "free_tier_locked",
-            "message": "Studio AI cards are available on Basic and Pro plans. Upgrade to unlock."
-        }
-    )
+    return False
+
+
+def require_paid_tier(user=Depends(require_auth)):
+    """Dependency that blocks free-tier users from Studio AI card endpoints.
+    Free-trial users (trial_ends_at in the future) are allowed through.
+    Basic/Pro users with expired subscription_ends_at are blocked."""
+    profile = get_user_profile(user["sub"])
+
+    if not _has_tools_access(profile):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "free_tier_locked",
+                "message": "Studio AI cards are available on Basic and Pro plans. Upgrade to unlock."
+            }
+        )
+    return user
 
 
 class CardDefinition(BaseModel):

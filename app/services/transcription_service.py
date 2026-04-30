@@ -88,6 +88,7 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
     """Simulate a realistic processing delay for cached URL requests."""
     from app.services.supabase_storage_service import save_transcription, increment_url_cache_hit
     from app.services.redis_service import update_task
+    from app.services.user_service import consume_transcription_credit
     from datetime import datetime, timezone
     
     try:
@@ -106,8 +107,19 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
         # Step 4: Saving ~ 1s
         update_task(task_id, status="processing", step="saving")
         time.sleep(random.uniform(0.5, 1.5))
+
+        # Deduct credits based on duration
+        duration_seconds = cached_data.get("duration_seconds", 0)
+        duration_minutes = duration_seconds / 60 if duration_seconds > 0 else 1
+
+        try:
+            consume_transcription_credit(user_id, duration_minutes=duration_minutes)
+        except ValueError as e:
+            # Insufficient credits — fail the task
+            update_task(task_id, status="failed", error=str(e))
+            return
         
-        # Finally save to Supabase
+        # Save to Supabase
         save_transcription(user_id=user_id, task_id=task_id, data={
             "source_type": "url",
             "source_name": source_name or cached_data.get("source_name", ""),
@@ -252,20 +264,28 @@ def transcribe_url(
 
     # Check Redis for in-progress transcription of same URL
     try:
-        from app.services.redis_service import get_redis_client
+        from app.services.redis_service import get_redis_client, get_task
         redis_client = get_redis_client()
         processing_key = f"url_processing:{canonical_id}"
         existing_task_id = redis_client.get(processing_key)
         if existing_task_id:
             existing_task_id = existing_task_id.decode('utf-8') if isinstance(existing_task_id, bytes) else existing_task_id
-            logger.info(f"REDIS DEDUP HIT: {canonical_id} already processing as task {existing_task_id}")
-            return {
-                "task_id": existing_task_id,
-                "status": "processing",
-                "transcript": None,
-                "summary": None,
-                "output_folder": None,
-            }
+            # Only dedup if the existing task is genuinely still running
+            existing_task = get_task(existing_task_id)
+            existing_status = existing_task.get("status", "") if existing_task else ""
+            if existing_status in ("pending", "processing"):
+                logger.info(f"REDIS DEDUP HIT: {canonical_id} actively processing as task {existing_task_id}")
+                return {
+                    "task_id": existing_task_id,
+                    "status": "processing",
+                    "transcript": None,
+                    "summary": None,
+                    "output_folder": None,
+                }
+            else:
+                # Stale lock — task already completed/failed. Clear it so we proceed.
+                logger.info(f"REDIS DEDUP STALE: {canonical_id} task {existing_task_id} is '{existing_status}', clearing lock")
+                redis_client.delete(processing_key)
     except Exception as e:
         logger.warning(f"Redis dedup check failed: {e}")
 

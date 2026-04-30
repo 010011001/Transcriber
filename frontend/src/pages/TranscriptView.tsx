@@ -558,7 +558,7 @@ export default function TranscriptView() {
         {/* Transcript Text */}
         <div className="flex-1 overflow-y-auto px-6 lg:px-10 py-8 bg-surface relative scroll-smooth">
            {task.transcript ? (
-             <div className="max-w-4xl flex flex-col gap-6">
+             <div className="w-full flex flex-col gap-6">
                {(() => {
                   const segments = parseTranscript(task.transcript);
                   const paragraphs = groupIntoParagraphs(segments);

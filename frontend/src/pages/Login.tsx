@@ -20,7 +20,6 @@ export default function Login() {
     
     try {
       await login(email, password);
-      navigate('/transcripts');
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Invalid credentials or login failed.');
     } finally {

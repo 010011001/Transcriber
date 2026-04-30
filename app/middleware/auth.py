@@ -122,23 +122,33 @@ async def require_api_key(request: Request) -> dict:
 
     from datetime import datetime, timezone
 
-    def _has_api_access(profile: dict) -> bool:
-        tier = profile.get("subscription_tier", "free")
+    def _has_tools_access(prof: dict) -> bool:
+        tier = prof.get("subscription_tier", "free")
         if tier in ("basic", "pro"):
-            return True
+            subscription_ends_at = prof.get("subscription_ends_at")
+            if not subscription_ends_at:
+                return True  # No expiry set yet — allow (legacy accounts)
+            try:
+                ends_dt = datetime.fromisoformat(
+                    str(subscription_ends_at).replace("Z", "+00:00")
+                )
+                return datetime.now(timezone.utc) < ends_dt
+            except Exception:
+                return True
         if tier == "free":
-            trial_ends_at = profile.get("trial_ends_at")
-            if trial_ends_at:
-                try:
-                    trial_dt = datetime.fromisoformat(
-                        str(trial_ends_at).replace("Z", "+00:00")
-                    )
-                    return datetime.now(timezone.utc) < trial_dt
-                except Exception:
-                    pass
+            trial_ends_at = prof.get("trial_ends_at")
+            if not trial_ends_at:
+                return False
+            try:
+                trial_dt = datetime.fromisoformat(
+                    str(trial_ends_at).replace("Z", "+00:00")
+                )
+                return datetime.now(timezone.utc) < trial_dt
+            except Exception:
+                return False
         return False
 
-    if not _has_api_access(profile):
+    if not _has_tools_access(profile):
         raise HTTPException(
             status_code=403,
             detail={

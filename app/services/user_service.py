@@ -57,55 +57,67 @@ def get_available_credits(user_id: str) -> float:
     return free_credits + basic_credits + pro_credits
 
 
-def consume_transcription_credit(user_id: str, amount: int = 1) -> Dict[str, Any]:
-    """Consumes [amount] credits using automatic cascade: free_credits -> basic_credits -> pro_credits.
-    Resets free_credits daily at 12 AM UTC for all users.
-    Raises ValueError if all pools are empty.
-    Returns the updated profile dict.
+def consume_transcription_credit(
+    user_id: str,
+    duration_minutes: float = 0,
+    amount: int = None,
+) -> Dict[str, Any]:
     """
+    Consumes credits using split logic:
+
+    Step 1 — Free credits (all users get 5/day):
+        cost = ceil(duration_minutes / 10)
+        Use as many free credits as available up to cost
+        Track remaining_minutes after free deduction
+
+    Step 2 — If remaining_minutes > 0:
+        cost = ceil(remaining_minutes / 30)
+        Deduct from basic_credits then pro_credits
+        If not enough → raise ValueError
+
+    If amount is passed directly (legacy path), use old cascade logic.
+    Returns updated profile dict.
+    """
+    import math
     from datetime import datetime, timezone
     import time
 
-    # ---- Step 1: Fetch profile BEFORE acquiring the lock ----
-    # get_user_profile has its own retry loop (up to 15 s); keeping this outside
-    # the lock means a slow Supabase trigger never blocks other concurrent requests.
     profile = get_user_profile(user_id)
 
-    # ---- Step 2: Acquire per-user Redis lock (guards credit deduction only) ----
+    # ── Redis lock ────────────────────────────────────────────────────
     redis_client = None
     lock_key = f"lock:user_credits:{user_id}"
     try:
         redis_client = get_redis_client()
         lock_acquired = False
-        for _ in range(50):  # 50 * 0.1 s = 5 s max
+        for _ in range(50):
             if redis_client.set(lock_key, "1", nx=True, ex=10):
                 lock_acquired = True
                 break
             time.sleep(0.1)
-
         if not lock_acquired:
-            raise ServiceUnavailableError("Could not acquire lock to consume credit. System busy.")
+            raise ServiceUnavailableError(
+                "Could not acquire lock to consume credit. System busy."
+            )
     except Exception as e:
         if isinstance(e, ServiceUnavailableError):
             raise
-        redis_client = None  # Proceed without lock on Redis failure
+        redis_client = None
 
-    # ---- Step 3: Deduct credit (protected by lock) ----
     try:
-        # Re-fetch inside lock to get the freshest credit values
+        # Re-fetch inside lock
         profile = get_user_profile(user_id)
 
         tier = profile.get("subscription_tier", "free")
-        free_credits = profile.get("free_credits", 5.0)
-        basic_credits = profile.get("basic_credits", 0.0)
-        pro_credits = profile.get("pro_credits", 0.0)
+        free_credits = float(profile.get("free_credits", 5.0))
+        basic_credits = float(profile.get("basic_credits", 0.0))
+        pro_credits = float(profile.get("pro_credits", 0.0))
         last_reset = profile.get("last_reset_date")
 
         now_utc = datetime.now(timezone.utc)
-
         update_data: Dict[str, Any] = {}
 
-        # Daily reset logic for free_credits (all users get free resets)
+        # ── Daily free credit reset ───────────────────────────────────
         needs_reset = True
         if last_reset:
             try:
@@ -115,43 +127,100 @@ def consume_transcription_credit(user_id: str, amount: int = 1) -> Dict[str, Any
                     last_reset_dt = datetime.fromisoformat(last_reset)
                 else:
                     last_reset_dt = last_reset
-
                 last_reset_utc = last_reset_dt.astimezone(timezone.utc)
-
                 if last_reset_utc.date() == now_utc.date():
                     needs_reset = False
             except Exception as e:
                 print(f"Time parse error: {e}")
-                pass
 
         if needs_reset:
             free_credits = 5.0
             update_data["free_credits"] = free_credits
             update_data["last_reset_date"] = now_utc.isoformat()
 
-        # Cascade: try free first, then basic, then pro
-        remaining_to_deduct = float(amount)
-        
-        while remaining_to_deduct > 0:
-            if free_credits >= 1.0:
-                deduct = min(free_credits, remaining_to_deduct)
-                free_credits -= deduct
-                remaining_to_deduct -= deduct
+        # ── Legacy path: amount passed directly ───────────────────────
+        if amount is not None:
+            remaining = float(amount)
+            while remaining > 0:
+                if free_credits >= 1.0:
+                    deduct = min(free_credits, remaining)
+                    free_credits -= deduct
+                    remaining -= deduct
+                    update_data["free_credits"] = free_credits
+                elif basic_credits >= 1.0:
+                    deduct = min(basic_credits, remaining)
+                    basic_credits -= deduct
+                    remaining -= deduct
+                    update_data["basic_credits"] = basic_credits
+                elif pro_credits >= 1.0:
+                    deduct = min(pro_credits, remaining)
+                    pro_credits -= deduct
+                    remaining -= deduct
+                    update_data["pro_credits"] = pro_credits
+                else:
+                    raise ValueError(
+                        f"Insufficient credits. Please purchase more credits "
+                        f"or wait for your daily reset at 12:00 PM UTC."
+                    )
+            return update_user_profile(user_id, update_data)
+
+        # ── New split path: duration_minutes based ────────────────────
+        if duration_minutes <= 0:
+            duration_minutes = 1.0
+
+        remaining_minutes = duration_minutes
+
+        # Step 1 — Deduct from free credits (ceil per 10min)
+        if free_credits > 0:
+            free_cost = math.ceil(remaining_minutes / 10)
+            if free_credits >= free_cost:
+                # Free credits cover the full cost
+                free_credits -= free_cost
+                remaining_minutes = 0
                 update_data["free_credits"] = free_credits
-            elif basic_credits >= 1.0:
-                deduct = min(basic_credits, remaining_to_deduct)
-                basic_credits -= deduct
-                remaining_to_deduct -= deduct
-                update_data["basic_credits"] = basic_credits
-            elif pro_credits >= 1.0:
-                deduct = min(pro_credits, remaining_to_deduct)
-                pro_credits -= deduct
-                remaining_to_deduct -= deduct
-                update_data["pro_credits"] = pro_credits
             else:
-                raise ValueError(f"Insufficient credits for transcription. Needed {amount}, but ran out. Please purchase more credits or wait for tomorrow's free reset.")
+                # Use all available free credits
+                # Each free credit covers 10 minutes
+                minutes_covered = free_credits * 10
+                remaining_minutes = max(0, remaining_minutes - minutes_covered)
+                free_credits = 0
+                update_data["free_credits"] = 0.0
+
+        # Step 2 — Deduct remaining from basic/pro (ceil per 30min)
+        if remaining_minutes > 0:
+            paid_cost = math.ceil(remaining_minutes / 30)
+            paid_available = basic_credits + pro_credits
+
+            if paid_available < paid_cost:
+                # Check if it's because they have no paid credits at all
+                if paid_available == 0:
+                    raise ValueError(
+                        f"Not enough credits. You have {int(free_credits)} free credit(s) remaining. "
+                        f"Buy a subscription or credit bundle to continue."
+                    )
+                else:
+                    raise ValueError(
+                        f"Not enough credits. You need {paid_cost} credit(s) but have "
+                        f"{int(paid_available)} remaining. "
+                        f"Buy more credits to continue."
+                    )
+
+            # Deduct from basic first, then pro
+            remaining_paid = float(paid_cost)
+            if basic_credits > 0:
+                deduct = min(basic_credits, remaining_paid)
+                basic_credits -= deduct
+                remaining_paid -= deduct
+                update_data["basic_credits"] = basic_credits
+
+            if remaining_paid > 0 and pro_credits > 0:
+                deduct = min(pro_credits, remaining_paid)
+                pro_credits -= deduct
+                remaining_paid -= deduct
+                update_data["pro_credits"] = pro_credits
 
         return update_user_profile(user_id, update_data)
+
     finally:
         if redis_client:
             try:
@@ -448,43 +517,34 @@ def _total_output_size(output_dir: Path) -> int:
 
 
 def reset_all_free_credits() -> int:
-    """Reset free_credits to 5.0 for all users whose last_reset_date is before today (UTC).
-
-    Called by the daily scheduler at 12 AM UTC. Returns the number of users reset.
-    """
-    from datetime import timedelta
+    """Reset free_credits to 5.0 for ALL users daily at 12:00 UTC noon."""
     import logging
-
     logger = logging.getLogger(__name__)
     client = get_supabase_client()
-
     now_utc = datetime.now(timezone.utc)
     today_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
 
     try:
-        # Reset users whose last_reset_date is before today OR is null
-        # Supabase doesn't support complex OR in update, so do two passes
-
-        # Pass 1: free users with last_reset_date before today
+        # Pass 1: users with stale last_reset_date
         result1 = client.from_("profiles").update({
             "free_credits": 5.0,
             "last_reset_date": now_utc.isoformat(),
-        }).eq("subscription_tier", "free").lt("last_reset_date", today_start_utc.isoformat()).execute()
+        }).lt("last_reset_date", today_start_utc.isoformat()).execute()
 
         count1 = len(result1.data) if result1.data else 0
 
-        # Pass 2: free users with null last_reset_date
+        # Pass 2: users with null last_reset_date
         result2 = client.from_("profiles").update({
             "free_credits": 5.0,
             "last_reset_date": now_utc.isoformat(),
-        }).eq("subscription_tier", "free").is_("last_reset_date", "null").execute()
+        }).is_("last_reset_date", "null").execute()
 
         count2 = len(result2.data) if result2.data else 0
 
         total = count1 + count2
-        logger.info(f"[DailyReset] Reset free_credits for {total} users ({count1} stale + {count2} null)")
+        logger.info(f"[DailyReset] Reset free_credits for {total} users")
         return total
 
     except Exception as e:
-        logger.error(f"[DailyReset] Failed to reset free credits: {e}")
+        logger.error(f"[DailyReset] Failed: {e}")
         return 0
