@@ -17,6 +17,8 @@ interface UseTranscriptsResult {
   loadMore: () => void;
   /** Pure state mutation — removes a task from recentTasks by id. */
   removeTask: (id: string) => void;
+  totalTranscripts: number;
+  totalMinutes: number;
 }
 
 export function useTranscripts(
@@ -27,6 +29,8 @@ export function useTranscripts(
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
+  const [totalTranscripts, setTotalTranscripts] = useState(0);
+  const [totalMinutes, setTotalMinutes] = useState(0);
   const skipRef = useRef(0);
 
   const fetchData = async (isLoadMore: boolean, currentSkip: number) => {
@@ -50,8 +54,16 @@ export function useTranscripts(
         setHasMore(tasks.length === limit);
       }
 
-      if (statsRes?.data?.active_tasks) {
-        setActiveTasks(statsRes.data.active_tasks);
+      if (statsRes?.data) {
+        if (statsRes.data.active_tasks) {
+          setActiveTasks(statsRes.data.active_tasks);
+        }
+        if (statsRes.data.total_transcripts !== undefined) {
+          setTotalTranscripts(statsRes.data.total_transcripts);
+        }
+        if (statsRes.data.total_minutes_transcribed !== undefined) {
+          setTotalMinutes(statsRes.data.total_minutes_transcribed);
+        }
       }
     } catch (e) {
       console.error('Transcripts poll failed', e);
@@ -76,5 +88,5 @@ export function useTranscripts(
     setRecentTasks(prev => prev.filter(t => (t.task_id || t.id) !== id));
   };
 
-  return { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask };
+  return { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, totalTranscripts, totalMinutes };
 }
