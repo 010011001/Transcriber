@@ -21,6 +21,8 @@ def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
     last_duration = None
     last_groq_tokens = None
     last_ollama_tokens = None
+    total_transcripts = 0
+    total_minutes_transcribed = 0
 
     try:
         redis_client = get_redis_client()
@@ -90,6 +92,19 @@ def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
         logger.error(f"Failed to get dashboard stats from Redis: {e}")
         active_tasks_info = []
 
+    if user_id:
+        try:
+            from app.services.supabase_client import get_supabase_client
+            supabase = get_supabase_client()
+            # Fetch completed transcriptions for this user to calculate totals
+            response = supabase.table('transcriptions').select('duration_seconds').eq('user_id', user_id).in_('status', ['completed']).execute()
+            if response.data:
+                total_transcripts = len(response.data)
+                total_seconds = sum((float(t.get('duration_seconds') or 0)) for t in response.data)
+                total_minutes_transcribed = int(total_seconds / 60)
+        except Exception as e:
+            logger.error(f"Failed to get total transcripts stats from Supabase: {e}")
+
     return {
         "last_transcription": {
             "source_name": last_task.get("source_name") if last_task else None,
@@ -99,7 +114,9 @@ def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
             "groq_tokens": last_groq_tokens,
             "ollama_tokens": last_ollama_tokens,
         } if last_task else None,
-        "active_tasks": active_tasks_info
+        "active_tasks": active_tasks_info,
+        "total_transcripts": total_transcripts,
+        "total_minutes_transcribed": total_minutes_transcribed
     }
 
 

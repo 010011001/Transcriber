@@ -60,23 +60,52 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </nav>
 
         {/* Credits Widget */}
-        <div className="p-4 mx-4 mb-4 bg-white rounded-xl flex flex-col gap-3 shadow-md">
-          <div className="flex justify-between items-center">
-            <span className="text-[11px] font-bold text-primary uppercase tracking-widest">Credits</span>
-            <span className="text-[10px] font-bold bg-primary/15 text-primary px-2 py-0.5 rounded-full flex items-center gap-1">{getPlanBadge()}</span>
+        <div className="p-5 mx-4 mb-4 bg-white border border-outline/30 rounded-2xl flex flex-col items-center gap-4 shadow-[0_4px_20px_rgba(0,0,0,0.04)] relative overflow-hidden group">
+          {/* Subtle background glow */}
+          <div className="absolute -top-10 -right-10 w-32 h-32 bg-primary/5 rounded-full blur-2xl group-hover:bg-primary/10 transition-colors duration-500"></div>
+          
+          <div className="w-full flex justify-between items-center relative z-10">
+            <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest">Credits</span>
+            <span className="text-[10px] font-bold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm border border-primary/20">
+              {getPlanBadge()}
+            </span>
           </div>
           
-          <div className="mt-1">
-            <div className="text-3xl font-bold text-primary leading-none">{totalCredits}</div>
-            <div className="text-[12px] text-primary/70 font-medium mt-1">remaining</div>
+          {/* Techy Circular Progress */}
+          <div className="relative w-24 h-24 my-1 flex items-center justify-center z-10 group-hover:scale-105 transition-transform duration-500">
+            {/* Background ring */}
+            <svg className="absolute inset-0 w-full h-full transform -rotate-90" viewBox="0 0 100 100">
+              <circle className="text-outline/30 stroke-current" strokeWidth="8" cx="50" cy="50" r="40" fill="transparent"></circle>
+              {/* Foreground progress ring */}
+              <circle 
+                className="text-primary stroke-current transition-all duration-1000 ease-out" 
+                strokeWidth="8" 
+                strokeLinecap="round" 
+                cx="50" 
+                cy="50" 
+                r="40" 
+                fill="transparent" 
+                strokeDasharray="251.2" 
+                strokeDashoffset={251.2 - (251.2 * Math.min((totalCredits / (user?.subscription_tier === 'pro' ? 255 : user?.subscription_tier === 'basic' ? 105 : 5)) * 100, 100)) / 100}
+                style={{ filter: 'drop-shadow(0px 2px 4px rgba(90, 85, 209, 0.3))' }}
+              ></circle>
+            </svg>
+            <div className="absolute inset-2 rounded-full shadow-[inset_0_0_15px_rgba(90,85,209,0.05)] bg-gradient-to-br from-white to-primary/5"></div>
+            <span className="text-3xl font-extrabold text-primary relative z-10 drop-shadow-sm">{totalCredits}</span>
           </div>
 
-          <button 
-            onClick={() => navigate('/pricing')}
-            className="w-full mt-2 py-2.5 bg-primary text-white text-sm font-bold rounded-lg hover:brightness-105 transition-all shadow-sm"
-          >
-            {user?.subscription_tier === 'free' ? 'Upgrade plan' : 'Buy credits'}
-          </button>
+          <div className="text-center relative z-10 w-full">
+            <div className="text-[12px] text-on-surface-variant font-medium">
+              {totalCredits} of {user?.subscription_tier === 'pro' ? 255 : user?.subscription_tier === 'basic' ? 105 : 5} remaining
+            </div>
+            
+            <button 
+              onClick={() => navigate('/pricing')}
+              className="w-full mt-4 py-2.5 bg-gradient-to-r from-primary to-[#6366f1] hover:from-[#4f46e5] hover:to-[#4f46e5] text-white text-[13px] font-bold rounded-xl shadow-md hover:shadow-lg hover:shadow-primary/25 hover:-translate-y-0.5 transition-all duration-300"
+            >
+              {user?.subscription_tier === 'free' ? 'Upgrade plan' : 'Buy credits'}
+            </button>
+          </div>
         </div>
       </aside>
 
