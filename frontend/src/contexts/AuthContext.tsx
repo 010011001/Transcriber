@@ -32,6 +32,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         basic_credits: userData.basic_credits ?? 0,
         pro_credits: userData.pro_credits ?? 0,
         trial_ends_at: userData.trial_ends_at || null,
+        ai_cards_used_today: userData.ai_cards_used_today ?? 0,
+        ai_cards_reset_date: userData.ai_cards_reset_date || null,
       });
     } catch (error) {
       localStorage.removeItem('soundink_token');

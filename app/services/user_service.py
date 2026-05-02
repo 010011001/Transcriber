@@ -61,7 +61,7 @@ def consume_transcription_credit(
     user_id: str,
     duration_minutes: float = 0,
     amount: int = None,
-) -> Dict[str, Any]:
+) -> tuple[Dict[str, Any], float]:
     """
     Consumes credits using split logic:
 
@@ -162,7 +162,7 @@ def consume_transcription_credit(
                         f"Insufficient credits. Please purchase more credits "
                         f"or wait for your daily reset at 12:00 PM UTC."
                     )
-            return update_user_profile(user_id, update_data)
+            return update_user_profile(user_id, update_data), float(amount)
 
         # ── New split path: duration_minutes based ────────────────────
         if duration_minutes <= 0:
@@ -219,7 +219,307 @@ def consume_transcription_credit(
                 remaining_paid -= deduct
                 update_data["pro_credits"] = pro_credits
 
-        return update_user_profile(user_id, update_data)
+        total_cost = free_cost + paid_cost if 'free_cost' in locals() and 'paid_cost' in locals() else (free_cost if 'free_cost' in locals() else paid_cost)
+        if 'free_cost' not in locals() and 'paid_cost' not in locals():
+            total_cost = 0.0
+
+        return update_user_profile(user_id, update_data), float(total_cost)
+
+    finally:
+        if redis_client:
+            try:
+                redis_client.delete(lock_key)
+            except Exception:
+                pass
+
+
+def check_ai_card_limit(user_id: str) -> None:
+    """
+    Checks if the user has enough credits or free daily cards to access AI cards.
+    Raises ValueError if insufficient, otherwise does nothing. (No credits deducted)
+    """
+    from datetime import datetime, timezone
+    profile = get_user_profile(user_id)
+    tier = profile.get("subscription_tier", "free")
+    free_credits = float(profile.get("free_credits", 0.0))
+    basic_credits = float(profile.get("basic_credits", 0.0))
+    pro_credits = float(profile.get("pro_credits", 0.0))
+    ai_cards_used_today = int(profile.get("ai_cards_used_today", 0))
+    ai_cards_reset_date = profile.get("ai_cards_reset_date")
+    now_utc = datetime.now(timezone.utc)
+    
+    def _is_trial_active() -> bool:
+        trial_ends_at = profile.get("trial_ends_at")
+        if not trial_ends_at: return False
+        try:
+            trial_dt = datetime.fromisoformat(str(trial_ends_at).replace("Z", "+00:00"))
+            return now_utc < trial_dt
+        except Exception:
+            return False
+
+    needs_reset = False
+    if not ai_cards_reset_date:
+        needs_reset = True
+    else:
+        try:
+            if isinstance(ai_cards_reset_date, str):
+                reset_dt = datetime.fromisoformat(ai_cards_reset_date.replace("Z", "+00:00"))
+            else:
+                reset_dt = ai_cards_reset_date
+            reset_utc = reset_dt.astimezone(timezone.utc)
+            today_noon = now_utc.replace(hour=12, minute=0, second=0, microsecond=0)
+            if reset_utc < today_noon and now_utc >= today_noon:
+                needs_reset = True
+        except Exception:
+            needs_reset = True
+
+    if needs_reset:
+        ai_cards_used_today = 0
+
+    total_credits = free_credits + basic_credits + pro_credits
+
+    if tier == "free" and _is_trial_active():
+        if total_credits < 1.0:
+            raise ValueError(
+                "Not enough credits. You have 0 credits remaining. "
+                "Buy more credits or wait for your daily reset at 12:00 PM UTC."
+            )
+    elif tier == "basic":
+        if ai_cards_used_today >= 10 and total_credits < 0.5:
+            raise ValueError(
+                f"You've used your 10 free AI cards today. "
+                f"You need 0.5 credits per card but have {round(total_credits, 1)} credits remaining. "
+                f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
+            )
+    elif tier == "pro":
+        if ai_cards_used_today >= 20 and total_credits < 0.5:
+            raise ValueError(
+                f"You've used your 20 free AI cards today. "
+                f"You need 0.5 credits per card but have {round(total_credits, 1)} credits remaining. "
+                f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
+            )
+    elif tier == "free":
+        raise ValueError("You must be on a trial or paid plan to generate AI cards.")
+
+
+def consume_ai_card(user_id: str) -> Dict[str, Any]:
+    """
+    Handles AI card generation cost per user tier.
+
+    Free trial: 1 credit per card (always, no free allowance)
+    Basic: 10 free cards/day, then 0.5 credits per card
+    Pro: 20 free cards/day, then 0.5 credits per card
+    Free (no trial): blocked — should never reach here
+
+    Resets daily at 12:00 PM UTC (same as free credits).
+    Unused free cards do NOT carry over.
+    Returns updated profile dict.
+    Raises ValueError if insufficient credits.
+    """
+    import math
+    from datetime import datetime, timezone
+    import time
+
+    profile = get_user_profile(user_id)
+
+    # ── Redis lock ────────────────────────────────────────────────────
+    redis_client = None
+    lock_key = f"lock:user_ai_cards:{user_id}"
+    try:
+        redis_client = get_redis_client()
+        lock_acquired = False
+        for _ in range(50):
+            if redis_client.set(lock_key, "1", nx=True, ex=10):
+                lock_acquired = True
+                break
+            time.sleep(0.1)
+        if not lock_acquired:
+            raise ServiceUnavailableError(
+                "Could not acquire lock. System busy."
+            )
+    except Exception as e:
+        if isinstance(e, ServiceUnavailableError):
+            raise
+        redis_client = None
+
+    try:
+        # Re-fetch inside lock
+        profile = get_user_profile(user_id)
+
+        tier = profile.get("subscription_tier", "free")
+        free_credits = float(profile.get("free_credits", 0.0))
+        basic_credits = float(profile.get("basic_credits", 0.0))
+        pro_credits = float(profile.get("pro_credits", 0.0))
+        ai_cards_used_today = int(profile.get("ai_cards_used_today", 0))
+        ai_cards_reset_date = profile.get("ai_cards_reset_date")
+
+        now_utc = datetime.now(timezone.utc)
+        update_data: Dict[str, Any] = {}
+
+        # ── Check if trial is active ──────────────────────────────────
+        def _is_trial_active() -> bool:
+            trial_ends_at = profile.get("trial_ends_at")
+            if not trial_ends_at:
+                return False
+            try:
+                trial_dt = datetime.fromisoformat(
+                    str(trial_ends_at).replace("Z", "+00:00")
+                )
+                return now_utc < trial_dt
+            except Exception:
+                return False
+
+        # ── Daily reset check ─────────────────────────────────────────
+        needs_reset = False
+        if not ai_cards_reset_date:
+            needs_reset = True
+        else:
+            try:
+                if isinstance(ai_cards_reset_date, str):
+                    reset_dt = datetime.fromisoformat(
+                        ai_cards_reset_date.replace("Z", "+00:00")
+                    )
+                else:
+                    reset_dt = ai_cards_reset_date
+                reset_utc = reset_dt.astimezone(timezone.utc)
+                # Reset if last reset was before today's noon
+                today_noon = now_utc.replace(
+                    hour=12, minute=0, second=0, microsecond=0
+                )
+                if reset_utc < today_noon and now_utc >= today_noon:
+                    needs_reset = True
+            except Exception:
+                needs_reset = True
+
+        if needs_reset:
+            ai_cards_used_today = 0
+            update_data["ai_cards_used_today"] = 0
+            update_data["ai_cards_reset_date"] = now_utc.isoformat()
+
+        # ── Free trial: 1 credit per card always ─────────────────────
+        if tier == "free" and _is_trial_active():
+            total_credits = free_credits + basic_credits + pro_credits
+            if total_credits < 1.0:
+                raise ValueError(
+                    "Not enough credits. You have 0 credits remaining. "
+                    "Buy more credits or wait for your daily reset at 12:00 PM UTC."
+                )
+            # Deduct 1 credit (cascade free → basic → pro)
+            remaining = 1.0
+            if free_credits >= remaining:
+                free_credits -= remaining
+                update_data["free_credits"] = free_credits
+            elif free_credits > 0:
+                remaining -= free_credits
+                free_credits = 0
+                update_data["free_credits"] = 0.0
+                if basic_credits >= remaining:
+                    basic_credits -= remaining
+                    update_data["basic_credits"] = basic_credits
+                elif pro_credits >= remaining:
+                    pro_credits -= remaining
+                    update_data["pro_credits"] = pro_credits
+            elif basic_credits >= remaining:
+                basic_credits -= remaining
+                update_data["basic_credits"] = basic_credits
+            elif pro_credits >= remaining:
+                pro_credits -= remaining
+                update_data["pro_credits"] = pro_credits
+
+            update_data["ai_cards_used_today"] = ai_cards_used_today + 1
+            return update_user_profile(user_id, update_data)
+
+        # ── Basic: 10 free/day then 0.5 credits ──────────────────────
+        if tier == "basic":
+            daily_limit = 10
+            if ai_cards_used_today < daily_limit:
+                # Within free allowance — no credit cost
+                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
+                return update_user_profile(user_id, update_data)
+            else:
+                # Over free limit — charge 0.5 credits
+                cost = 0.5
+                total_credits = free_credits + basic_credits + pro_credits
+                if total_credits < cost:
+                    raise ValueError(
+                        f"You've used your {daily_limit} free AI cards today. "
+                        f"You need 0.5 credits per card but have "
+                        f"{round(total_credits, 1)} credits remaining. "
+                        f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
+                    )
+                # Deduct 0.5 credits (cascade free → basic → pro)
+                remaining = cost
+                if free_credits >= remaining:
+                    free_credits -= remaining
+                    update_data["free_credits"] = round(free_credits, 2)
+                    remaining = 0
+                elif free_credits > 0:
+                    remaining -= free_credits
+                    free_credits = 0
+                    update_data["free_credits"] = 0.0
+
+                if remaining > 0 and basic_credits >= remaining:
+                    basic_credits -= remaining
+                    update_data["basic_credits"] = round(basic_credits, 2)
+                    remaining = 0
+                elif remaining > 0 and basic_credits > 0:
+                    remaining -= basic_credits
+                    basic_credits = 0
+                    update_data["basic_credits"] = 0.0
+
+                if remaining > 0 and pro_credits >= remaining:
+                    pro_credits -= remaining
+                    update_data["pro_credits"] = round(pro_credits, 2)
+
+                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
+                return update_user_profile(user_id, update_data)
+
+        # ── Pro: 20 free/day then 0.5 credits ────────────────────────
+        if tier == "pro":
+            daily_limit = 20
+            if ai_cards_used_today < daily_limit:
+                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
+                return update_user_profile(user_id, update_data)
+            else:
+                cost = 0.5
+                total_credits = free_credits + basic_credits + pro_credits
+                if total_credits < cost:
+                    raise ValueError(
+                        f"You've used your {daily_limit} free AI cards today. "
+                        f"You need 0.5 credits per card but have "
+                        f"{round(total_credits, 1)} credits remaining. "
+                        f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
+                    )
+                remaining = cost
+                if free_credits >= remaining:
+                    free_credits -= remaining
+                    update_data["free_credits"] = round(free_credits, 2)
+                    remaining = 0
+                elif free_credits > 0:
+                    remaining -= free_credits
+                    free_credits = 0
+                    update_data["free_credits"] = 0.0
+
+                if remaining > 0 and basic_credits >= remaining:
+                    basic_credits -= remaining
+                    update_data["basic_credits"] = round(basic_credits, 2)
+                    remaining = 0
+                elif remaining > 0 and basic_credits > 0:
+                    remaining -= basic_credits
+                    basic_credits = 0
+                    update_data["basic_credits"] = 0.0
+
+                if remaining > 0 and pro_credits >= remaining:
+                    pro_credits -= remaining
+                    update_data["pro_credits"] = round(pro_credits, 2)
+
+                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
+                return update_user_profile(user_id, update_data)
+
+        # ── Fallback — free with no trial: blocked ────────────────────
+        raise ValueError(
+            "Studio AI cards require a Basic or Pro plan. Upgrade to unlock."
+        )
 
     finally:
         if redis_client:
@@ -471,6 +771,11 @@ def get_user_transcriptions(user_id: str, limit: int = 10) -> List[Dict[str, Any
         groq_str = fields.get("groq_tokens", "")
         groq_tokens = int(groq_str) if groq_str else None
 
+        cost_str = fields.get("credits_cost", "")
+        credits_cost = float(cost_str) if cost_str else 1.0
+
+        created_via = fields.get("created_via", "webapp")
+
         tasks.append({
             "task_id": task_id,
             "source_name": fields.get("source_name"),
@@ -479,6 +784,8 @@ def get_user_transcriptions(user_id: str, limit: int = 10) -> List[Dict[str, Any
             "status": fields.get("status", "completed"),
             "completed_at": completed_at,
             "output_folder": fields.get("output_folder"),
+            "credits_cost": credits_cost,
+            "created_via": created_via,
         })
 
     # Sort by completed_at descending, take last N
@@ -517,7 +824,9 @@ def _total_output_size(output_dir: Path) -> int:
 
 
 def reset_all_free_credits() -> int:
-    """Reset free_credits to 5.0 for ALL users daily at 12:00 UTC noon."""
+    """Reset free_credits to 5.0 for ALL users and
+    reset ai_cards_used_today for basic/pro users
+    daily at 12:00 PM UTC."""
     import logging
     logger = logging.getLogger(__name__)
     client = get_supabase_client()
@@ -525,24 +834,39 @@ def reset_all_free_credits() -> int:
     today_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
 
     try:
-        # Pass 1: users with stale last_reset_date
+        # Pass 1: Reset free_credits for all users
+        # with stale last_reset_date
         result1 = client.from_("profiles").update({
             "free_credits": 5.0,
             "last_reset_date": now_utc.isoformat(),
-        }).lt("last_reset_date", today_start_utc.isoformat()).execute()
-
+        }).lt(
+            "last_reset_date", today_start_utc.isoformat()
+        ).execute()
         count1 = len(result1.data) if result1.data else 0
 
-        # Pass 2: users with null last_reset_date
+        # Pass 2: Reset free_credits for users
+        # with null last_reset_date
         result2 = client.from_("profiles").update({
             "free_credits": 5.0,
             "last_reset_date": now_utc.isoformat(),
         }).is_("last_reset_date", "null").execute()
-
         count2 = len(result2.data) if result2.data else 0
 
+        # Pass 3: Reset ai_cards_used_today for
+        # basic and pro users
+        result3 = client.from_("profiles").update({
+            "ai_cards_used_today": 0,
+            "ai_cards_reset_date": now_utc.isoformat(),
+        }).in_(
+            "subscription_tier", ["basic", "pro"]
+        ).execute()
+        cards_reset = len(result3.data) if result3.data else 0
+
         total = count1 + count2
-        logger.info(f"[DailyReset] Reset free_credits for {total} users")
+        logger.info(
+            f"[DailyReset] Reset free_credits for {total} users, "
+            f"AI cards reset for {cards_reset} basic/pro users"
+        )
         return total
 
     except Exception as e:

@@ -16,7 +16,7 @@ from app.models import (
     TaskStatus,
 )
 from app.middleware.auth import require_auth
-from app.services.user_service import get_user_profile
+from app.services.user_service import get_user_profile, consume_ai_card, check_ai_card_limit
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +273,15 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
     # Find the card label
     card_label = next((card.label for card in cards if card.id == card_id), card_id)
 
+    # Consume AI card usage
+    try:
+        consume_ai_card(user["sub"])
+    except ValueError as e:
+        raise HTTPException(status_code=402, detail={
+            "error": "ai_card_limit",
+            "message": str(e)
+        })
+
     try:
         from app.services.synthesis_service import get_user_card_preference
         result = generate_card(
@@ -300,6 +309,14 @@ def get_card_versions_endpoint(task_id: str, card_id: str, user=Depends(require_
     """
     Returns all cached versions for a card + user's last viewed version.
     """
+    try:
+        check_ai_card_limit(user.get("sub"))
+    except ValueError as e:
+        raise HTTPException(status_code=402, detail={
+            "error": "ai_card_limit",
+            "message": str(e)
+        })
+
     from app.services.synthesis_service import (
         get_card_versions,
         get_user_card_preference
@@ -373,6 +390,15 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
         content_type = "generic"
         card_label = card_id
 
+    # Consume AI card usage
+    try:
+        consume_ai_card(user["sub"])
+    except ValueError as e:
+        raise HTTPException(status_code=402, detail={
+            "error": "ai_card_limit",
+            "message": str(e)
+        })
+
     try:
         result = generate_card_new_version(
             task_id=task_id,
@@ -412,6 +438,15 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
     user_id = task_data.get("user_id")
     if not user_id:
         raise HTTPException(status_code=400, detail="User ID not found in task")
+
+    # Consume AI card usage
+    try:
+        consume_ai_card(user["sub"])
+    except ValueError as e:
+        raise HTTPException(status_code=402, detail={
+            "error": "ai_card_limit",
+            "message": str(e)
+        })
 
     try:
         content = generate_custom(

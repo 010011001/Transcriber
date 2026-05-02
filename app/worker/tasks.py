@@ -65,6 +65,8 @@ def update_task_status(
     worker: Optional[str] = None,
     source_name: Optional[str] = None,
     updated_balance: Optional[dict] = None,
+    credits_cost: Optional[float] = None,
+    created_via: Optional[str] = None,
 ) -> None:
     """Update task status in Redis.
 
@@ -98,6 +100,11 @@ def update_task_status(
             "groq_tokens": str(groq_tokens) if groq_tokens is not None else "0",
             "ollama_tokens": str(ollama_tokens) if ollama_tokens is not None else "0",
         }
+
+        if credits_cost is not None:
+            update_data["credits_cost"] = str(credits_cost)
+        if created_via is not None:
+            update_data["created_via"] = created_via
 
         if worker:
             update_data["worker"] = worker
@@ -256,19 +263,8 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             except Exception:
                 actual_duration_minutes = 1.0
 
-            updated_profile = consume_transcription_credit(
-                user_id,
-                duration_minutes=actual_duration_minutes
-            )
-            updated_balance = {
-                "free_credits": float(updated_profile.get("free_credits", 0)),
-                "basic_credits": float(updated_profile.get("basic_credits", 0)),
-                "pro_credits": float(updated_profile.get("pro_credits", 0)),
-                "total_credits": float(updated_profile.get("free_credits", 0)) + 
-                                 float(updated_profile.get("basic_credits", 0)) + 
-                                 float(updated_profile.get("pro_credits", 0))
-            }
-
+            # Duration calculation happens here but we delay credit deduction until AFTER processing is successful
+            # to prevent deducting credits on failed transcriptions.
             # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
             if not source_name:
@@ -290,18 +286,37 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             duration = time.time() - start_time
 
             # Save to Supabase (don't fail task if Supabase is down)
+            # Now that processing succeeded, deduct credits
+            updated_profile, cost = consume_transcription_credit(
+                user_id,
+                duration_minutes=actual_duration_minutes
+            )
+            updated_balance = {
+                "free_credits": float(updated_profile.get("free_credits", 0)),
+                "basic_credits": float(updated_profile.get("basic_credits", 0)),
+                "pro_credits": float(updated_profile.get("pro_credits", 0)),
+                "total_credits": float(updated_profile.get("free_credits", 0)) + 
+                                 float(updated_profile.get("basic_credits", 0)) + 
+                                 float(updated_profile.get("pro_credits", 0))
+            }
+
             try:
+                redis_client = get_redis_client()
                 from app.services.supabase_storage_service import save_transcription
+                created_via = (redis_client.hget(f"task:{task_id}", "source") or b"webapp").decode("utf-8") if redis_client.hget(f"task:{task_id}", "source") else "webapp"
                 save_transcription(user_id=user_id, task_id=task_id, data={
                     "source_type": "file",
                     "source_name": source_name,
                     "transcript": transcript,
                     "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
-                    "content_type": "audio"
+                    "content_type": "audio",
+                    "credits_cost": cost,
+                    "created_via": created_via
                 })
             except Exception as e:
                 logger.error(f"Failed to save file transcription to Supabase: {e}")
+                created_via = "webapp"
 
             # Update final status
             update_task_status(
@@ -312,6 +327,8 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
                 updated_balance=updated_balance,
+                credits_cost=cost,
+                created_via=created_via
             )
 
             logger.info(
@@ -431,19 +448,8 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             except Exception:
                 actual_duration_minutes = 1.0
 
-            updated_profile = consume_transcription_credit(
-                user_id,
-                duration_minutes=actual_duration_minutes
-            )
-            updated_balance = {
-                "free_credits": float(updated_profile.get("free_credits", 0)),
-                "basic_credits": float(updated_profile.get("basic_credits", 0)),
-                "pro_credits": float(updated_profile.get("pro_credits", 0)),
-                "total_credits": float(updated_profile.get("free_credits", 0)) + 
-                                 float(updated_profile.get("basic_credits", 0)) + 
-                                 float(updated_profile.get("pro_credits", 0))
-            }
-
+            # Duration calculation happens here but we delay credit deduction until AFTER processing is successful
+            # to prevent deducting credits on failed transcriptions.
             # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
 
@@ -460,9 +466,26 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             # Calculate duration
             duration = time.time() - start_time
 
+            # Now that processing succeeded, deduct credits
+            updated_profile, cost = consume_transcription_credit(
+                user_id,
+                duration_minutes=actual_duration_minutes
+            )
+            updated_balance = {
+                "free_credits": float(updated_profile.get("free_credits", 0)),
+                "basic_credits": float(updated_profile.get("basic_credits", 0)),
+                "pro_credits": float(updated_profile.get("pro_credits", 0)),
+                "total_credits": float(updated_profile.get("free_credits", 0)) + 
+                                 float(updated_profile.get("basic_credits", 0)) + 
+                                 float(updated_profile.get("pro_credits", 0))
+            }
+
             # Save to Supabase (don't fail task if Supabase is down)
             try:
+                redis_client = get_redis_client()
                 from app.services.supabase_storage_service import save_transcription, save_url_cache
+                created_via = (redis_client.hget(f"task:{task_id}", "source") or b"webapp").decode("utf-8") if redis_client.hget(f"task:{task_id}", "source") else "webapp"
+                
                 # Save transcription to user's records
                 save_transcription(user_id=user_id, task_id=task_id, data={
                     "source_type": "url",
@@ -471,7 +494,9 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     "transcript": transcript,
                     "duration_seconds": int(duration),
                     "groq_tokens": task_groq_tokens,
-                    "content_type": "video"
+                    "content_type": "video",
+                    "credits_cost": cost,
+                    "created_via": created_via
                 })
                 # Also save to URL cache for future reuse caching against the canonical ID
                 save_url_cache(source_url=canonical_id, data={
@@ -491,6 +516,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
 
             except Exception as e:
                 logger.error(f"Failed to save URL transcription to Supabase: {e}")
+                created_via = "webapp"
 
             # Update final status
             update_task_status(
@@ -501,6 +527,8 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
                 updated_balance=updated_balance,
+                credits_cost=cost,
+                created_via=created_via
             )
 
             logger.info(

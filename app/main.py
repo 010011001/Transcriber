@@ -134,7 +134,7 @@ app.include_router(profile_router, prefix="/profile")
 app.include_router(transcribe.router)
 app.include_router(status_routes.router)
 app.include_router(generate_router)
-app.include_router(payments_router, prefix="/payments")
+app.include_router(payments_router, prefix="/api/payments")
 
 # Include admin router
 from app.routes.admin import router as admin_router

@@ -49,7 +49,7 @@ export default function TranscriptView() {
   const { id } = useParams<{ id: string }>();
   const { task, loading, error } = useTaskPolling(id, { pollInterval: 0 });
 
-  const { user } = useAuth();
+  const { user, checkAuth } = useAuth();
   const navigate = useNavigate();
 
   // Mobile Tab State
@@ -186,8 +186,23 @@ export default function TranscriptView() {
             // Do NOT set expanded here — user may have collapsed while loading
           } as CardState
         }));
-      } catch {
-        // Silent fail — Generate button will show inside the card
+      } catch (err: any) {
+        const detailObj = err.response?.data?.detail;
+        const errCode = detailObj?.error || err.response?.data?.error;
+        const errMsg = detailObj?.message || err.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to load card');
+
+        if (err.response?.status === 402 && errCode === 'ai_card_limit') {
+          setCardStates(prev => ({
+            ...prev,
+            [cardId]: {
+              ...(prev[cardId] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
+              versions: [{ version: -1, content: `⚠️ ${errMsg}` }],
+              currentVersion: -1,
+              generating: false,
+            } as CardState
+          }));
+        }
+        // Silent fail for other errors — Generate button will show inside the card
       }
     }
   };
@@ -219,6 +234,7 @@ export default function TranscriptView() {
     try {
       const res = await api.get(`/generate/card/${id}/${cardId}`);
       const { versions, user_last_version, new_version_generated } = res.data;
+      if (checkAuth) await checkAuth();
 
       const shuffledQueue = shuffleArray(
         versions.map((v: CardVersion) => v.version)
@@ -242,13 +258,30 @@ export default function TranscriptView() {
         } as CardState
       }));
     } catch (err) {
-      const axiosErr = err as { response?: { data?: { detail?: string } } };
+      const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
+      const detailObj = axiosErr.response?.data?.detail;
+      const errCode = detailObj?.error || axiosErr.response?.data?.error;
+      const errMsg = detailObj?.message || axiosErr.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to generate');
+
+      // Handle 402 AI card limit
+      if (axiosErr.response?.status === 402 && errCode === 'ai_card_limit') {
+        setCardStates(prev => ({
+          ...prev,
+          [cardId]: {
+            ...(prev[cardId] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
+            versions: [{ version: -1, content: `⚠️ ${errMsg}` }],
+            currentVersion: -1,
+            generating: false,
+          } as CardState
+        }));
+        return;
+      }
       // Show error as a fake version so UI doesn't break
       setCardStates(prev => ({
         ...prev,
         [cardId]: {
           ...(prev[cardId] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
-          versions: [{ version: -1, content: `Error: ${axiosErr.response?.data?.detail || 'Failed to generate'}` }],
+          versions: [{ version: -1, content: `Error: ${errMsg}` }],
           currentVersion: -1,
           generating: false,
         } as CardState
@@ -288,6 +321,7 @@ export default function TranscriptView() {
     try {
       const res = await api.post(`/generate/card/${id}/${cardId}/new`);
       const newVersion: CardVersion = res.data;
+      if (checkAuth) await checkAuth();
 
       setCardStates(prev => {
         const existing = prev[cardId];
@@ -305,6 +339,23 @@ export default function TranscriptView() {
 
       savePreference(cardId, newVersion.version);
     } catch (err) {
+      const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
+      const detailObj = axiosErr.response?.data?.detail;
+      const errCode = detailObj?.error || axiosErr.response?.data?.error;
+      const errMsg = detailObj?.message || axiosErr.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to generate');
+
+      if (axiosErr.response?.status === 402 && errCode === 'ai_card_limit') {
+        setCardStates(prev => ({
+          ...prev,
+          [cardId]: {
+            ...prev[cardId],
+            versions: [{ version: -1, content: `⚠️ ${errMsg}` }],
+            currentVersion: -1,
+            generating: false,
+          }
+        }));
+        return;
+      }
       setCardStates(prev => ({
         ...prev,
         [cardId]: { ...prev[cardId], generating: false }
@@ -319,9 +370,18 @@ export default function TranscriptView() {
     try {
       const res = await api.post(`/generate/custom/${id}`, { prompt: customPrompt });
       setCustomResult(res.data.content);
+      if (checkAuth) await checkAuth();
     } catch (err) {
-      const axiosErr = err as { response?: { data?: { detail?: string } } };
-      setCustomResult(`Error: ${axiosErr.response?.data?.detail || 'Failed to generate'}`);
+      const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
+      const detailObj = axiosErr.response?.data?.detail;
+      const errCode = detailObj?.error || axiosErr.response?.data?.error;
+      const errMsg = detailObj?.message || axiosErr.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to generate');
+
+      if (axiosErr.response?.status === 402 && errCode === 'ai_card_limit') {
+        setCustomResult(`⚠️ ${errMsg}`);
+      } else {
+        setCustomResult(`Error: ${errMsg}`);
+      }
     } finally {
       setGeneratingCustom(false);
     }
@@ -364,47 +424,57 @@ export default function TranscriptView() {
     return segments;
   };
 
-  const groupIntoParagraphs = (segments: Segment[]): string[] => {
-    if (segments.length === 0) return [];
+  const groupIntoParagraphs = (segments: any[]) => {
+    if (!segments || segments.length === 0) return [];
     if (segments.length === 1) return [segments[0].text];
-    const gaps: number[] = [];
-    for (let i = 1; i < segments.length; i++) {
-      gaps.push(Math.max(0, segments[i].start - segments[i - 1].end));
-    }
-    const hasTimestamps = segments.some(s => s.start > 0 || s.end > 0);
-    if (!hasTimestamps) {
-      const paragraphs: string[] = [];
-      let group: string[] = [];
-      segments.forEach((seg, i) => {
-        group.push(seg.text);
-        if ((i + 1) % 5 === 0 || i === segments.length - 1) {
-          paragraphs.push(group.join(' '));
-          group = [];
-        }
-      });
-      return paragraphs;
-    }
-    const sorted = [...gaps].sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    const median = sorted.length % 2 === 0
-      ? (sorted[mid - 1] + sorted[mid]) / 2
-      : sorted[mid];
-    const largestGap = sorted[sorted.length - 1] || 1;
-    const threshold = Math.max(2, Math.min(median * 2.5, largestGap * 0.6));
+
     const paragraphs: string[] = [];
-    let currentGroup: string[] = [segments[0].text];
-    for (let i = 1; i < segments.length; i++) {
-      const gap = gaps[i - 1];
-      if (gap < threshold) {
-        currentGroup.push(segments[i].text);
-      } else {
+    let currentGroup: string[] = [];
+    let currentWordCount = 0;
+
+    for (let i = 0; i < segments.length; i++) {
+      const text = segments[i].text.trim();
+      currentGroup.push(text);
+      currentWordCount += text.split(/\s+/).length;
+
+      const endsWithPunctuation = /[.!?]$/.test(text);
+      let significantPause = false;
+      
+      if (i < segments.length - 1) {
+        // Guard against negative gaps or missing timestamps
+        const startNext = segments[i + 1].start || 0;
+        const endCurrent = segments[i].end || 0;
+        const gap = startNext - endCurrent;
+        if (gap > 1.5) significantPause = true;
+      }
+
+      if ((currentWordCount >= 50 && endsWithPunctuation) || significantPause) {
         paragraphs.push(currentGroup.join(' '));
-        currentGroup = [segments[i].text];
+        currentGroup = [];
+        currentWordCount = 0;
       }
     }
-    if (currentGroup.length > 0) paragraphs.push(currentGroup.join(' '));
+
+    if (currentGroup.length > 0) {
+      paragraphs.push(currentGroup.join(' '));
+    }
     return paragraphs;
   };
+
+  const getFormattedTranscript = (rawTranscript: string) => {
+    try {
+      const segments = parseTranscript(rawTranscript);
+      if (!segments || segments.length === 0) return rawTranscript;
+      const paragraphs = groupIntoParagraphs(segments);
+      return paragraphs.map((para: string) => {
+        const cleaned = para.trim();
+        return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+      }).join('\n\n');
+    } catch (e) {
+      return rawTranscript;
+    }
+  };
+
 
   const copyToClipboard = async (text: string) => {
     try {
@@ -529,13 +599,13 @@ export default function TranscriptView() {
              {/* Actions */}
              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => task.transcript && copyToClipboard(task.transcript)}
+                  onClick={() => task.transcript && copyToClipboard(getFormattedTranscript(task.transcript))}
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-outline/30 transition-colors"
                 >
                   <Copy size={14} /> Copy
                 </button>
                 <button
-                  onClick={() => task.transcript && downloadFile(task.transcript, 'txt', 'text/plain')}
+                  onClick={() => task.transcript && downloadFile(getFormattedTranscript(task.transcript), 'txt', 'text/plain')}
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-outline/30 transition-colors"
                 >
                   <FileDown size={14} /> Export
@@ -617,6 +687,23 @@ export default function TranscriptView() {
             </div>
           ) : (
             <p className="text-sm text-on-surface-variant mt-1">Run AI cards on this transcript</p>
+          )}
+
+          {/* AI Cards remaining indicator */}
+          {user && (user.subscription_tier === 'basic' || user.subscription_tier === 'pro') && (
+            <div className="flex items-center gap-1 text-xs text-on-surface-variant mt-1">
+              <Sparkles size={11} />
+              <span>
+                {user.subscription_tier === 'basic'
+                  ? `${Math.max(0, 10 - (user.ai_cards_used_today || 0))} free AI cards left today`
+                  : `${Math.max(0, 20 - (user.ai_cards_used_today || 0))} free AI cards left today`
+                }
+                {' · '}
+                <span className="text-on-surface-variant/60">
+                  then 0.5 credits each
+                </span>
+              </span>
+            </div>
           )}
         </div>
 
@@ -808,27 +895,7 @@ export default function TranscriptView() {
           )}
         </div>
 
-        {/* Bottom bar */}
-        <div className="p-6 border-t border-outline/30 bg-surface-container-low shrink-0">
-          <button
-            onClick={() => Promise.all(
-              cards
-                .filter(c => c.id !== 'ask_anything' && !cardStates[c.id]?.generating)
-                .filter(c => !cardStates[c.id]?.currentVersion)
-                .map(c => handleGenerateCard(c.id))
-            )}
-            disabled={detecting || cards.length === 0}
-            className="w-full py-3 bg-surface border border-outline/50
-                       hover:bg-surface-container rounded-xl text-[15px] font-bold
-                       text-on-surface transition-all flex items-center justify-center
-                       gap-2 shadow-sm mb-3 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Star size={16} className="fill-on-surface" /> Generate all cards
-          </button>
-          <p className="text-[12px] text-on-surface-variant text-center">
-            Uses 1 AI credit per card · {cards.filter(c => c.id !== 'ask_anything').length} cards detected
-          </p>
-        </div>
+
           </>
         )}
       </div>

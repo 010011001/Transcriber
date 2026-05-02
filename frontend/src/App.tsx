@@ -9,6 +9,7 @@ import TranscriptView from './pages/TranscriptView';
 import Processing from './pages/Processing';
 import Profile from './pages/Profile';
 import Pricing from './pages/Pricing';
+import PaymentSuccess from './pages/PaymentSuccess';
 
 // Admin components
 import { AdminProvider } from './contexts/AdminContext';
@@ -65,6 +66,11 @@ export default function App() {
             } />
             <Route path="/pricing" element={
               <Layout><Pricing /></Layout>
+            } />
+            <Route path="/payment/success" element={
+              <ProtectedRoute>
+                <PaymentSuccess />
+              </ProtectedRoute>
             } />
 
             <Route path="/transcript/:id" element={
