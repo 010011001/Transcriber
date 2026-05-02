@@ -146,7 +146,12 @@ class TranscriptionTask(Task):
 
         redis_url = os.getenv("REDIS_URL", "redis://transcriber_redis:6379/0")
         client = redis.from_url(redis_url)
-        task_key = f"task:{task_id}"
+        
+        # task_id passed to before_start is the Celery task ID, but we want the API task ID
+        # which is the first argument in args
+        api_task_id = args[0] if args else task_id
+        task_key = f"task:{api_task_id}"
+
 
         # Get current task data
         task_data = client.hgetall(task_key)
@@ -175,7 +180,7 @@ class TranscriptionTask(Task):
         # Get worker name from request hostname
         if hasattr(self, 'request') and self.request.hostname:
             worker_name = self.request.hostname
-            update_task_status(task_id, "processing", step="queued", worker=worker_name)
+            update_task_status(api_task_id, "processing", step="queued", worker=worker_name)
 
         return super().before_start(task_id, args, kwargs)
 
