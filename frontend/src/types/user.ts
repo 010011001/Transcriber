@@ -14,6 +14,8 @@ export interface User {
   basic_credits?: number;
   pro_credits?: number;
   trial_ends_at?: string;
+  ai_cards_used_today?: number;
+  ai_cards_reset_date?: string | null;
 }
 
 export interface AuthContextType {

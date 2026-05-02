@@ -22,3 +22,5 @@ aiofiles==23.2.1
 celery>=5.3.0
 redis>=5.0.0
 kombu>=5.3.0
+
+stripe>=8.0.0

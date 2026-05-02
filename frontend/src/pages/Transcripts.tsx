@@ -288,10 +288,15 @@ export default function Transcripts() {
                   to={isDone ? `/transcript/${taskId}` : `/processing/${taskId}`}
                   className="grid grid-cols-12 items-center px-6 py-4 border-b border-outline/10 hover:bg-[#f8f9fc] transition-colors duration-200 group cursor-pointer"
                 >
-                  <div className="col-span-5 sm:col-span-5 pr-4">
+                  <div className="col-span-5 sm:col-span-5 pr-4 flex items-center gap-2">
                     <span className="text-[13px] font-semibold text-on-surface truncate block group-hover:text-primary transition-colors">
                       {task.source_name || task.filename || 'Unknown File'}
                     </span>
+                    {task.created_via && (
+                      <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-surface-variant text-on-surface-variant">
+                        {task.created_via === 'api' ? 'API' : 'Web'}
+                      </span>
+                    )}
                   </div>
                   
                   <div className="col-span-3 sm:col-span-3">
@@ -303,7 +308,7 @@ export default function Transcripts() {
                       <div className="w-3 h-3 rounded-full border border-primary flex items-center justify-center shrink-0">
                         <span className="text-[8px] font-bold">i</span>
                       </div>
-                      <span className="text-[12px] font-bold">1</span>
+                      <span className="text-[12px] font-bold">{task.credits_cost ?? 1}</span>
                     </div>
                   </div>
 

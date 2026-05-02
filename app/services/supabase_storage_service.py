@@ -36,6 +36,8 @@ def save_transcription(user_id: str, task_id: str, data: Dict[str, Any]) -> Opti
             "duration_seconds": data.get("duration_seconds", 0),
             "groq_tokens": data.get("groq_tokens", 0),
             "source_name": data.get("source_name", ""),
+            "credits_cost": data.get("credits_cost", 1.0),
+            "created_via": data.get("created_via", "webapp"),
             "completed_at": datetime.now(timezone.utc).isoformat()
         }
         

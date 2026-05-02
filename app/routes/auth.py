@@ -52,6 +52,9 @@ class ProfileResponse(BaseModel):
     pro_credits: float | None = None
     last_reset_date: str | None = None
     trial_ends_at: str | None = None
+    subscription_ends_at: str | None = None
+    ai_cards_used_today: int | None = None
+    ai_cards_reset_date: str | None = None
 
 
 def _user_to_dict(user):

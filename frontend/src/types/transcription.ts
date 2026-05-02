@@ -29,4 +29,6 @@ export interface RecentTask {
   status: string;
   duration?: string;
   time?: string | number;
+  credits_cost?: number;
+  created_via?: string;
 }

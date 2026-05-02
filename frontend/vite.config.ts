@@ -10,7 +10,9 @@ export default defineConfig({
   ],
   server: {
     allowedHosts: [
-      'jaclyn-prelingual-eighthly.ngrok-free.dev'
+      'jaclyn-prelingual-eighthly.ngrok-free.dev',
+      'soundinked.com',
+      'www.soundinked.com'
     ],
     proxy: {
       '/auth': {

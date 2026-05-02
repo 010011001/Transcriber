@@ -54,6 +54,8 @@ class TranscriptionSummary(BaseModel):
     status: str
     completed_at: float | None
     output_folder: str | None
+    credits_cost: float | None = 1.0
+    created_via: str | None = "webapp"
 
 
 class ProfileTranscriptionsResponse(BaseModel):

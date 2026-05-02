@@ -162,7 +162,7 @@ def get_recent_transcriptions(user_id: str, limit: int = 10, skip: int = 0) -> D
 
         # Query Supabase for transcriptions
         response = supabase.table('transcriptions') \
-            .select('id, task_id, title, source_type, source_name, duration_seconds, status, created_at, completed_at, groq_tokens, transcript') \
+            .select('id, task_id, title, source_type, source_name, duration_seconds, status, created_at, completed_at, groq_tokens, transcript, credits_cost, created_via') \
             .eq('user_id', user_id) \
             .in_('status', ['completed', 'failed']) \
             .order('created_at', desc=True) \
@@ -185,6 +185,8 @@ def get_recent_transcriptions(user_id: str, limit: int = 10, skip: int = 0) -> D
                 "transcript": row.get('transcript'),
                 "title": row.get('title'),
                 "groq_tokens": row.get('groq_tokens') or 0,
+                "credits_cost": row.get('credits_cost'),
+                "created_via": row.get('created_via'),
             }
             # Calculate duration string for frontend mapping backward compatibility
             duration_str = "--"
