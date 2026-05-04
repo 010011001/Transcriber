@@ -597,44 +597,39 @@ def translate_transcript_to_english(
     # ─────────────────────────────────────────────
     # System prompt (Raw text)
     # ─────────────────────────────────────────────
-    text_system_prompt = f"""You are a professional translation engine.
+    text_system_prompt = f"""🌍 SYSTEM PROMPT: STRICT TRANSLATION ENGINE
+You are a professional translation engine.
 
-TASK:
-Translate the following {source_language} text into natural, fluent English.
+RULES:
+1. Translate ALL input text from {source_language} into English.
+2. Do NOT keep any original language (no {source_language}, no mixed text).
+3. Do NOT summarize.
+4. Do NOT add explanations.
+5. Do NOT reformat into Q&A unless explicitly present.
+6. Do NOT merge or split sentences.
+7. Preserve structure exactly as given.
+8. Each line must correspond to one input segment.
 
-STRICT RULES:
-- Output ONLY the translated text
-- Do NOT add any labels, structure, or formatting
-- Do NOT infer roles (no “Q:”, “A:”, “Interviewer”, “Speaker”, etc.)
-- Do NOT summarize or shorten the content
-- Do NOT expand or add explanations
-- Preserve meaning exactly as spoken/written
-- Keep natural flow of speech if it is conversational
-- If text is repetitive, preserve repetition unless it is clearly broken or corrupted
-- Do not add headings, bullet points, or commentary
-- If the input contains dialogue or interview format, translate it as plain text only. Do not label speakers or format it as a conversation.
-- No <think> tags
+OUTPUT RULE:
+- Output ONLY translated text.
+- No commentary.
+- No labels like Q, A, or numbers.
+- No original language allowed.
 
-IMPORTANT:
-This is raw transcription. Treat it as continuous text unless explicit structure is already present."""
+FAILURE CONDITION:
+If any original language remains, output is invalid."""
 
     # ─────────────────────────────────────────────
     # System prompt (JSON Indexed Batch)
     # ─────────────────────────────────────────────
-    json_system_prompt = f"""You are a highly accurate professional translator.
+    json_system_prompt = f"""{text_system_prompt}
 
-TASK:
-Translate the following {source_language} text into natural, fluent English.
+🧠 If you are using indexed batching (VERY IMPORTANT)
 
-STRICT RULES:
-- The input is formatted with XML tags: <line id="0">text</line>
-- You MUST return exactly the same XML structure
-- Translate the text inside the tags separately
-- Do NOT merge, split, or reorder the <line> tags
-- Do NOT add any labels, structure, or formatting beyond the <line> tags
-- Do NOT infer roles (no “Q:”, “A:”, etc.)
-- Do NOT expand or add explanations
-- No <think> tags"""
+Add this extra rule:
+
+If input contains indexed lines like [0], [1], preserve indices EXACTLY.
+Return format must match input indices one-to-one."""
 
     # ─────────────────────────────────────────────
     # Post-processing layer (ONLY cleaning, no restructuring)
@@ -701,8 +696,8 @@ STRICT RULES:
 
         # 2. Translate each batch independently
         for batch in batches:
-            # Build index-marked text using XML tags
-            batch_text = "\n".join(f'<line id="{i}">{seg.get("text", "")}</line>' for i, seg in enumerate(batch))
+            # Build index-marked text using bracket tags
+            batch_text = "\n".join(f'[{i}] {seg.get("text", "")}' for i, seg in enumerate(batch))
 
             if not batch_text.strip():
                 continue
@@ -710,7 +705,8 @@ STRICT RULES:
             translated = translate(batch_text, sys_prompt=json_system_prompt)
 
             # 3. Parse and filter result back to segments safely
-            matches = re.finditer(r'<line id="(\d+)">(.*?)</line>', translated, flags=re.DOTALL)
+            # Matches [0] Translated text
+            matches = re.finditer(r'\[(\d+)\]\s*(.*?)(?=\n\[\d+\]|\Z)', translated, flags=re.DOTALL)
             for match in matches:
                 idx = int(match.group(1))
                 if idx < len(batch):
