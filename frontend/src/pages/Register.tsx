@@ -10,6 +10,7 @@ export default function Register() {
   const [fullName, setFullName] = useState('');
   const [birthdate, setBirthdate] = useState('');
   const [gender, setGender] = useState('prefer-not-to-say');
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -21,6 +22,10 @@ export default function Register() {
     if (!email || !password || !confirmPassword || !fullName) return;
     if (password !== confirmPassword) {
       setError('Passwords do not match.');
+      return;
+    }
+    if (!termsAccepted) {
+      setError('You must accept the Terms of Service and Privacy Policy to create an account.');
       return;
     }
     
@@ -128,11 +133,43 @@ export default function Register() {
             </div>
           </div>
           
+          {/* Terms checkbox */}
+          <div className="flex items-start gap-3 mt-2">
+            <input
+              type="checkbox"
+              id="terms"
+              checked={termsAccepted}
+              onChange={(e) => setTermsAccepted(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-surface-container-high text-primary 
+                         focus:ring-primary focus:ring-2 cursor-pointer accent-primary"
+            />
+            <label htmlFor="terms" className="text-sm text-on-surface-variant leading-relaxed cursor-pointer">
+              I agree to the{' '}
+              <a
+                href="/terms"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary font-semibold hover:underline"
+              >
+                Terms of Service
+              </a>
+              {' '}and{' '}
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary font-semibold hover:underline"
+              >
+                Privacy Policy
+              </a>
+            </label>
+          </div>
+
           {error && <div className="text-sm text-error mt-1">{error}</div>}
           
           <button 
             type="submit" 
-            disabled={isLoading}
+            disabled={isLoading || !termsAccepted}
             className="w-full mt-4 px-6 py-3 font-bold text-on-primary bg-primary rounded-lg shadow-ambient hover:brightness-105 disabled:opacity-70 transition-all"
           >
             {isLoading ? 'Creating account...' : 'Sign up'}

@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type { RecentTask } from '../types';
 import { useTranscripts } from '../hooks';
 import { useAuth } from '../contexts/AuthContext';
+import { setPendingUpload } from '../lib/pendingUpload';
 
 export default function Transcripts() {
   const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, totalTranscripts, totalMinutes } = useTranscripts();
@@ -32,29 +33,9 @@ export default function Transcripts() {
 
   const processFile = async (file: File) => {
     if (!file) return;
-    setIsUploading(true);
     setError(null);
-
-    const formData = new FormData();
-    formData.append('file', file);
-
-    try {
-      const response = await api.post('/transcribe/file', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-      navigate(`/processing/${response.data.task_id}`);
-    } catch (err: any) {
-      console.error("Upload error", err);
-      if (err.response?.status === 401) {
-        navigate('/login');
-      } else if (err.response?.status === 402) {
-        navigate('/pricing');
-      } else {
-        setError(err.response?.data?.detail || "Upload failed. Please try again.");
-      }
-    } finally {
-      setIsUploading(false);
-    }
+    setPendingUpload(file);
+    navigate('/processing/uploading');
   };
 
   const processUrl = async (e: React.FormEvent) => {
@@ -154,7 +135,7 @@ export default function Transcripts() {
         
         {/* Drag & Drop Area */}
         <div 
-          className={`group flex-1 w-full max-w-sm rounded-2xl border-2 border-dashed flex items-center gap-4 p-5 cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md ${isDragging ? 'border-[#5a55d1] bg-[#5a55d1]/5 scale-[1.02]' : 'border-outline/50 hover:border-[#5a55d1]/50 hover:bg-white'}`}
+          className={`group flex-1 w-full max-w-sm rounded-2xl border-2 ${isDragging ? 'border-[#5a55d1] bg-[#5a55d1]/5 scale-[1.02]' : 'border-dashed border-outline/50 hover:border-[#5a55d1]/50 hover:bg-white'} flex items-center gap-4 p-5 cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md`}
           onDragEnter={handleDrag}
           onDragLeave={handleDrag}
           onDragOver={handleDrag}

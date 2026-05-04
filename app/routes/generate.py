@@ -461,7 +461,268 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
         raise HTTPException(status_code=500, detail=str(e))
 
 
+
+
+# ── Language Detection ────────────────────────────────────────────────
+
+class LanguageDetectionResponse(BaseModel):
+    language: str
+    code: str
+    is_english: bool
+    confidence: float
+    cached: bool
+
+
+@router.get("/detect-language/{task_id}",
+            response_model=LanguageDetectionResponse)
+def detect_language(task_id: str, user=Depends(require_auth)):
+    """
+    Silently detect the language of a transcript.
+    Saves result to transcriptions.source_language if not already set.
+    Called on TranscriptView load.
+    """
+    from app.services.synthesis_service import detect_transcript_language
+    from app.services.supabase_client import get_supabase_client
+
+    # Get transcript
+    client = get_supabase_client()
+    res = client.table("transcriptions").select("id, transcript, source_language, source_language_code").eq("task_id", task_id).limit(1).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="Transcript not found")
+    transcription = res.data[0]
+
+    # Check if already detected and cached in DB
+    if transcription.get("source_language"):
+        lang = transcription["source_language"]
+        code = transcription.get("source_language_code", "??")
+        return LanguageDetectionResponse(
+            language=lang,
+            code=code,
+            is_english=(code == "en"),
+            confidence=1.0,
+            cached=True,
+        )
+
+    transcript_text = transcription.get("transcript", "")
+    if not transcript_text:
+        raise HTTPException(status_code=400, detail="No transcript text found")
+
+    # Detect language
+    result = detect_transcript_language(transcript_text)
+
+    # Save to DB
+    try:
+        client = get_supabase_client()
+        client.table("transcriptions").update({
+            "source_language": result["language"],
+            "source_language_code": result["code"],
+        }).eq("task_id", task_id).execute()
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"Failed to save language detection: {e}")
+
+    return LanguageDetectionResponse(
+        language=result["language"],
+        code=result["code"],
+        is_english=result["is_english"],
+        confidence=result["confidence"],
+        cached=False,
+    )
+
+
+# ── Translation (async via background thread) ────────────────────────
+
+class TranslationResponse(BaseModel):
+    translated_text: Optional[str] = None
+    cached: bool = False
+    credits_used: float = 0.0
+    status: str = "completed"  # "processing", "completed", "failed"
+    message: Optional[str] = None
+
+
+@router.post("/translate/{task_id}")
+def translate_transcript(task_id: str, user=Depends(require_auth)):
+    """
+    Translate a transcript to English.
+    Returns immediately if cached. Otherwise kicks off background
+    translation and returns status='processing' for the frontend to poll.
+    """
+    from app.services.synthesis_service import (
+        get_cached_translation,
+        get_transcription_db_id,
+    )
+    from app.services.supabase_client import get_supabase_client
+    from app.services.user_service import consume_transcription_credit
+    from app.services.redis_service import get_redis_client
+    import logging
+    import threading
+    logger = logging.getLogger(__name__)
+
+    # Get transcription
+    client = get_supabase_client()
+    res = client.table("transcriptions").select(
+        "id, transcript, source_language, source_language_code, duration_seconds"
+    ).eq("task_id", task_id).limit(1).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="Transcript not found")
+    transcription = res.data[0]
+
+    transcript_text = transcription.get("transcript", "")
+    if not transcript_text:
+        raise HTTPException(status_code=400, detail="No transcript text found")
+
+    source_language = transcription.get("source_language", "Unknown")
+    source_language_code = transcription.get("source_language_code", "??")
+    duration_seconds = transcription.get("duration_seconds", 0) or 0
+    duration_minutes = duration_seconds / 60
+
+    shared_db_id = get_transcription_db_id(task_id)
+    credits_cost = 0.5 if duration_minutes < 30 else 1.0
+
+    # ── Check cache — return immediately if found ─────────────────
+    cached_translation = get_cached_translation(shared_db_id)
+    if cached_translation:
+        try:
+            consume_transcription_credit(user["sub"], amount=credits_cost)
+        except ValueError as e:
+            raise HTTPException(status_code=402, detail={
+                "error": "insufficient_credits",
+                "message": str(e),
+            })
+        return TranslationResponse(
+            translated_text=cached_translation,
+            cached=True,
+            credits_used=credits_cost,
+            status="completed",
+        )
+
+    # ── Check if already translating ──────────────────────────────
+    redis = get_redis_client()
+    status_key = f"translate:{task_id}"
+    current_status = redis.hget(status_key, "status")
+    if current_status:
+        cs = current_status.decode() if isinstance(current_status, bytes) else current_status
+        if cs == "processing":
+            return TranslationResponse(status="processing", message="Translation in progress...")
+
+    # ── Deduct credits ────────────────────────────────────────────
+    try:
+        consume_transcription_credit(user["sub"], amount=credits_cost)
+    except ValueError as e:
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_credits",
+            "message": str(e),
+        })
+
+    # ── Mark as processing in Redis ───────────────────────────────
+    redis.hset(status_key, mapping={"status": "processing", "result": ""})
+    redis.expire(status_key, 600)
+
+    # ── Background thread ─────────────────────────────────────────
+    user_sub = user["sub"]
+
+    def _run_translation():
+        try:
+            from app.services.synthesis_service import (
+                translate_transcript_to_english,
+                save_translation_cache,
+            )
+            translated = translate_transcript_to_english(
+                transcript_text, source_language
+            )
+            save_translation_cache(
+                transcription_id=shared_db_id,
+                source_language=source_language,
+                source_language_code=source_language_code,
+                translated_text=translated,
+            )
+            r = get_redis_client()
+            r.hset(status_key, mapping={
+                "status": "completed",
+                "result": translated,
+                "credits_used": str(credits_cost),
+            })
+            r.expire(status_key, 600)
+            logger.info(f"Translation completed for task {task_id}")
+        except Exception as e:
+            logger.error(f"Background translation failed: {e}")
+            try:
+                from app.services.user_service import update_user_profile, get_user_profile
+                profile = get_user_profile(user_sub)
+                tier = profile.get("subscription_tier", "free")
+                if tier == "free":
+                    update_user_profile(user_sub, {
+                        "free_credits": float(profile.get("free_credits", 0)) + credits_cost
+                    })
+                elif tier == "basic":
+                    update_user_profile(user_sub, {
+                        "basic_credits": float(profile.get("basic_credits", 0)) + credits_cost
+                    })
+                else:
+                    update_user_profile(user_sub, {
+                        "pro_credits": float(profile.get("pro_credits", 0)) + credits_cost
+                    })
+                logger.info(f"Refunded {credits_cost} credits after translation failure")
+            except Exception as re_err:
+                logger.error(f"Failed to refund credits: {re_err}")
+            r = get_redis_client()
+            r.hset(status_key, mapping={"status": "failed", "result": str(e)})
+            r.expire(status_key, 300)
+
+    threading.Thread(target=_run_translation, daemon=True).start()
+
+    return TranslationResponse(
+        status="processing",
+        message="Translation started...",
+    )
+
+
+@router.get("/translate-status/{task_id}")
+def get_translation_status(task_id: str, user=Depends(require_auth)):
+    """Poll for translation result."""
+    from app.services.redis_service import get_redis_client
+    from app.services.synthesis_service import get_cached_translation, get_transcription_db_id
+
+    redis = get_redis_client()
+    status_key = f"translate:{task_id}"
+    data = redis.hgetall(status_key)
+
+    if not data:
+        shared_db_id = get_transcription_db_id(task_id)
+        cached = get_cached_translation(shared_db_id)
+        if cached:
+            return TranslationResponse(
+                translated_text=cached, cached=True, status="completed",
+            )
+        return TranslationResponse(status="not_found", message="No translation in progress")
+
+    decoded = {}
+    for k, v in data.items():
+        key = k.decode() if isinstance(k, bytes) else k
+        val = v.decode() if isinstance(v, bytes) else v
+        decoded[key] = val
+
+    status = decoded.get("status", "unknown")
+
+    if status == "completed":
+        redis.delete(status_key)
+        return TranslationResponse(
+            translated_text=decoded.get("result", ""),
+            cached=False,
+            credits_used=float(decoded.get("credits_used", "0")),
+            status="completed",
+        )
+    elif status == "failed":
+        redis.delete(status_key)
+        return TranslationResponse(
+            status="failed",
+            message="Translation failed. Your credits have been refunded.",
+        )
+    else:
+        return TranslationResponse(status="processing", message="Translation in progress...")
+
 # WILDCARD ROUTES — must be LAST to avoid capturing specific routes above
+
 @router.post("/{task_id}/action")
 def generate_action_content(task_id: str, request: dict):
     """Execute a specific content generation action by action ID."""
