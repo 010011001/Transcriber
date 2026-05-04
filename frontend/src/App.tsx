@@ -10,6 +10,9 @@ import Processing from './pages/Processing';
 import Profile from './pages/Profile';
 import Pricing from './pages/Pricing';
 import PaymentSuccess from './pages/PaymentSuccess';
+import Privacy from './pages/Privacy';
+import Terms from './pages/Terms';
+import Cookies from './pages/Cookies';
 
 // Admin components
 import { AdminProvider } from './contexts/AdminContext';
@@ -58,6 +61,10 @@ export default function App() {
             <Route path="/" element={<PublicRoute><Layout><Home /></Layout></PublicRoute>} />
             <Route path="/login" element={<PublicRoute><Layout><Login /></Layout></PublicRoute>} />
             <Route path="/register" element={<PublicRoute><Layout><Register /></Layout></PublicRoute>} />
+            <Route path="/pricing" element={<Layout><Pricing /></Layout>} />
+            <Route path="/privacy" element={<Layout><Privacy /></Layout>} />
+            <Route path="/terms" element={<Layout><Terms /></Layout>} />
+            <Route path="/cookies" element={<Layout><Cookies /></Layout>} />
 
             <Route path="/transcripts" element={
               <ProtectedRoute>

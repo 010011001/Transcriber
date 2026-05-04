@@ -76,6 +76,23 @@ export default function TranscriptView() {
   const [generatingCustom, setGeneratingCustom] = useState(false);
   const [forceLocked, setForceLocked] = useState(false);
 
+  // ── Translation State ──────────────────────────────────────────────
+  const [detectedLanguage, setDetectedLanguage] = useState<{
+    language: string;
+    code: string;
+    is_english: boolean;
+  } | null>(null);
+  const [showingTranslation, setShowingTranslation] = useState(false);
+  const [translatedText, setTranslatedText] = useState<string | null>(null);
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const [languageDetected, setLanguageDetected] = useState(false);
+
+  const displayedTranscript = useMemo(() => {
+    if (showingTranslation && translatedText) return translatedText;
+    return task?.transcript || '';
+  }, [showingTranslation, translatedText, task?.transcript]);
+
   // Compute lock state: free tier with no active trial = locked
   const isLocked = useMemo(() => {
     if (forceLocked) return true;
@@ -150,6 +167,99 @@ export default function TranscriptView() {
 
     runDetection();
   }, [task?.transcript, detectedType, id]);
+
+  // Silent language detection on transcript load
+  useEffect(() => {
+    console.log('[LangDetect] Running check:', {
+      hasTranscript: !!task?.transcript,
+      languageDetected,
+      id
+    });
+
+    if (!task?.transcript || languageDetected || !id) return;
+
+    const detectLanguage = async () => {
+      console.log('[LangDetect] Calling API...');
+      try {
+        const res = await api.get(`/generate/detect-language/${id}`);
+        console.log('[LangDetect] Result:', res.data);
+        const data = res.data;
+        if (!data.is_english) {
+          setDetectedLanguage({
+            language: data.language,
+            code: data.code,
+            is_english: data.is_english,
+          });
+        }
+        setLanguageDetected(true);
+      } catch (err) {
+        console.error('[LangDetect] Error:', err);
+        setLanguageDetected(true);
+      }
+    };
+
+    detectLanguage();
+  }, [task?.transcript, languageDetected, id]);
+
+  const handleTranslate = async () => {
+    if (!id || isTranslating) return;
+    setIsTranslating(true);
+    setTranslationError(null);
+
+    try {
+      // Kick off translation (returns immediately)
+      const res = await api.post(`/generate/translate/${id}`);
+      const data = res.data;
+
+      // If cached, we get the result immediately
+      if (data.status === 'completed' && data.translated_text) {
+        setTranslatedText(data.translated_text);
+        setShowingTranslation(true);
+        setIsTranslating(false);
+        return;
+      }
+
+      // Otherwise, poll for result
+      if (data.status === 'processing') {
+        const pollInterval = setInterval(async () => {
+          try {
+            const pollRes = await api.get(`/generate/translate-status/${id}`);
+            const pollData = pollRes.data;
+
+            if (pollData.status === 'completed' && pollData.translated_text) {
+              clearInterval(pollInterval);
+              setTranslatedText(pollData.translated_text);
+              setShowingTranslation(true);
+              setIsTranslating(false);
+            } else if (pollData.status === 'failed') {
+              clearInterval(pollInterval);
+              setTranslationError(
+                pollData.message || 'Translation failed. Your credits have been refunded.'
+              );
+              setIsTranslating(false);
+            }
+            // else still processing, keep polling
+          } catch {
+            clearInterval(pollInterval);
+            setTranslationError('Translation failed. Please try again.');
+            setIsTranslating(false);
+          }
+        }, 3000); // poll every 3 seconds
+      }
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { detail?: { message?: string } | string } }
+      };
+      const detail = axiosErr.response?.data?.detail;
+      const message = typeof detail === 'object'
+        ? detail?.message
+        : detail;
+      setTranslationError(
+        message || 'Translation failed. Please try again.'
+      );
+      setIsTranslating(false);
+    }
+  };
 
   // ── EXPAND CARD (lazy cache load on first expand) ──
   // This replaces the old background loadCachedVersions effect.
@@ -598,14 +708,62 @@ export default function TranscriptView() {
 
              {/* Actions */}
              <div className="flex flex-wrap items-center gap-2">
+                {/* Translation controls */}
+                <div className="flex items-center gap-2">
+                  {detectedLanguage && !translatedText && (
+                    <button
+                      onClick={handleTranslate}
+                      disabled={isTranslating}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold
+                                 bg-primary/10 text-primary hover:bg-primary/20 rounded-lg
+                                 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isTranslating ? (
+                        <><Loader2 size={12} className="animate-spin" /> Translating...</>
+                      ) : (
+                        <>Translate to English</>
+                      )}
+                    </button>
+                  )}
+
+                  {translatedText && (
+                    <div className="flex items-center bg-surface-container rounded-lg p-0.5 text-xs font-semibold">
+                      <button
+                        onClick={() => setShowingTranslation(false)}
+                        className={`px-3 py-1.5 rounded-md transition-all ${
+                          !showingTranslation
+                            ? 'bg-white shadow-sm text-on-surface'
+                            : 'text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        Original
+                      </button>
+                      <button
+                        onClick={() => setShowingTranslation(true)}
+                        className={`px-3 py-1.5 rounded-md transition-all ${
+                          showingTranslation
+                            ? 'bg-white shadow-sm text-on-surface'
+                            : 'text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        English
+                      </button>
+                    </div>
+                  )}
+
+                  {translationError && (
+                    <span className="text-xs text-error">{translationError}</span>
+                  )}
+                </div>
+
                 <button
-                  onClick={() => task.transcript && copyToClipboard(getFormattedTranscript(task.transcript))}
+                  onClick={() => displayedTranscript && copyToClipboard(getFormattedTranscript(displayedTranscript))}
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-outline/30 transition-colors"
                 >
                   <Copy size={14} /> Copy
                 </button>
                 <button
-                  onClick={() => task.transcript && downloadFile(getFormattedTranscript(task.transcript), 'txt', 'text/plain')}
+                  onClick={() => displayedTranscript && downloadFile(getFormattedTranscript(displayedTranscript), 'txt', 'text/plain')}
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-outline/30 transition-colors"
                 >
                   <FileDown size={14} /> Export
@@ -627,10 +785,10 @@ export default function TranscriptView() {
 
         {/* Transcript Text */}
         <div className="flex-1 overflow-y-auto px-6 lg:px-10 py-8 bg-surface relative scroll-smooth">
-           {task.transcript ? (
+           {displayedTranscript ? (
              <div className="w-full flex flex-col gap-6">
                {(() => {
-                  const segments = parseTranscript(task.transcript);
+                  const segments = parseTranscript(displayedTranscript);
                   const paragraphs = groupIntoParagraphs(segments);
                   return paragraphs.map((para: string, idx: number) => {
                     const cleaned = para.trim();

@@ -486,3 +486,310 @@ def generate_custom(
 def get_cards_for_content_type(content_type: str) -> List[Dict[str, str]]:
     """Get card definitions for a specific content type."""
     return CARD_TEMPLATES.get(content_type, CARD_TEMPLATES["generic"])
+
+
+def detect_transcript_language(transcript: str) -> dict:
+    """
+    Detect the language of a transcript using qwen3.5.
+    Uses first 200 words only for speed.
+    Returns: {
+        "language": "Spanish",
+        "code": "es",
+        "is_english": False,
+        "confidence": 0.97
+    }
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+
+    words = transcript.split()
+    excerpt = " ".join(words[:200])
+
+    prompt = f"""Detect the language of this text. Respond ONLY with valid JSON.
+No explanation, no markdown, no code blocks.
+
+Text:
+{excerpt}
+
+Respond with exactly this JSON format:
+{{"language": "English", "code": "en", "is_english": true, "confidence": 0.99}}
+
+Rules:
+- language: full language name in English (e.g. "Spanish", "French", "Tagalog")
+- code: ISO 639-1 two-letter code (e.g. "es", "fr", "tl")
+- is_english: true only if the text is primarily in English
+- confidence: float between 0 and 1"""
+
+    system = """You are a language detection expert.
+You ONLY respond with valid JSON. No other text whatsoever.
+Never include <think> tags or explanations."""
+
+    try:
+        from app.services.ollama_processor import OllamaProcessor
+        processor = OllamaProcessor()
+        result_text, _, _ = processor._generate_with_model(
+            processor.SYNTHESIS_MODEL, prompt, system
+        )
+
+        # Strip think tags
+        import re
+        result_text = re.sub(
+            r'<think>.*?</think>', '', result_text, flags=re.DOTALL
+        ).strip()
+
+        # Strip markdown fences
+        result_text = result_text.strip('`').strip()
+        if result_text.startswith('json'):
+            result_text = result_text[4:].strip()
+
+        import json
+        data = json.loads(result_text)
+        return {
+            "language": data.get("language", "Unknown"),
+            "code": data.get("code", "??"),
+            "is_english": data.get("is_english", True),
+            "confidence": float(data.get("confidence", 0.0)),
+        }
+    except Exception as e:
+        logger.warning(f"Language detection failed: {e}")
+        return {
+            "language": "Unknown",
+            "code": "??",
+            "is_english": True,
+            "confidence": 0.0,
+        }
+
+
+def translate_transcript_to_english(
+    transcript: str,
+    source_language: str,
+) -> str:
+    """
+    Translate a full transcript to English using qwen3.5.
+    Handles both JSON segment arrays and plain text transcripts.
+    JSON mode: translates each segment individually to preserve timestamps.
+    Text mode: sentence-aware chunking to avoid breaking mid-sentence.
+    Raises ProcessingError on failure.
+    """
+    import json
+    import logging
+    import re
+    from app.services.exceptions import ProcessingError
+    from app.services.ollama_processor import OllamaProcessor
+
+    logger = logging.getLogger(__name__)
+    processor = OllamaProcessor()
+
+    # ─────────────────────────────────────────────
+    # Detect JSON segment format
+    # ─────────────────────────────────────────────
+    is_json = False
+    segments = []
+
+    try:
+        parsed = json.loads(transcript)
+        if isinstance(parsed, list) and parsed and "text" in parsed[0]:
+            is_json = True
+            segments = parsed
+    except Exception:
+        pass
+
+    # ─────────────────────────────────────────────
+    # System prompt (Raw text)
+    # ─────────────────────────────────────────────
+    text_system_prompt = f"""You are a professional translation engine.
+
+TASK:
+Translate the following {source_language} text into natural, fluent English.
+
+STRICT RULES:
+- Output ONLY the translated text
+- Do NOT add any labels, structure, or formatting
+- Do NOT infer roles (no “Q:”, “A:”, “Interviewer”, “Speaker”, etc.)
+- Do NOT summarize or shorten the content
+- Do NOT expand or add explanations
+- Preserve meaning exactly as spoken/written
+- Keep natural flow of speech if it is conversational
+- If text is repetitive, preserve repetition unless it is clearly broken or corrupted
+- Do not add headings, bullet points, or commentary
+- If the input contains dialogue or interview format, translate it as plain text only. Do not label speakers or format it as a conversation.
+- No <think> tags
+
+IMPORTANT:
+This is raw transcription. Treat it as continuous text unless explicit structure is already present."""
+
+    # ─────────────────────────────────────────────
+    # System prompt (JSON Indexed Batch)
+    # ─────────────────────────────────────────────
+    json_system_prompt = f"""You are a highly accurate professional translator.
+
+TASK:
+Translate the following {source_language} text into natural, fluent English.
+
+STRICT RULES:
+- The input is formatted with XML tags: <line id="0">text</line>
+- You MUST return exactly the same XML structure
+- Translate the text inside the tags separately
+- Do NOT merge, split, or reorder the <line> tags
+- Do NOT add any labels, structure, or formatting beyond the <line> tags
+- Do NOT infer roles (no “Q:”, “A:”, etc.)
+- Do NOT expand or add explanations
+- No <think> tags"""
+
+    # ─────────────────────────────────────────────
+    # Post-processing layer (ONLY cleaning, no restructuring)
+    # ─────────────────────────────────────────────
+    def clean_translation(text: str) -> str:
+        if not text:
+            return text
+
+        # 1. Remove model artifacts (e.g., <think> tags)
+        text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+
+        # 2. Normalize whitespace
+        text = re.sub(r"\s+", " ", text).strip()
+
+        # 3. Remove duplicated words
+        text = re.sub(r"\b(\w+)( \1\b)+", r"\1", text, flags=re.IGNORECASE)
+
+        return text
+
+    # ─────────────────────────────────────────────
+    # Core translation function
+    # ─────────────────────────────────────────────
+    def translate(text: str, sys_prompt: str = text_system_prompt) -> str:
+        prompt = f"""INPUT:
+\"\"\"
+{text}
+\"\"\"
+"""
+
+        result, _, _ = processor._generate_with_model(
+            processor.SYNTHESIS_MODEL,
+            prompt,
+            sys_prompt,
+            num_predict=min(8192, 4096 + len(text)),
+            temperature=0.2
+        )
+
+        final_text = result if result else text
+        return clean_translation(final_text)
+
+    # ─────────────────────────────────────────────
+    # JSON MODE (batched segment translation)
+    # ─────────────────────────────────────────────
+    if is_json:
+        MAX_BATCH_CHARS = 4000
+
+        # 1. Group segments into discrete batches
+        batches = []
+        current_batch = []
+        batch_chars = 0
+
+        for seg in segments:
+            seg_len = len(seg.get("text", ""))
+            if batch_chars + seg_len > MAX_BATCH_CHARS and current_batch:
+                batches.append(current_batch)
+                current_batch = []
+                batch_chars = 0
+            
+            current_batch.append(seg)
+            batch_chars += seg_len
+
+        if current_batch:
+            batches.append(current_batch)
+
+        # 2. Translate each batch independently
+        for batch in batches:
+            # Build index-marked text using XML tags
+            batch_text = "\n".join(f'<line id="{i}">{seg.get("text", "")}</line>' for i, seg in enumerate(batch))
+
+            if not batch_text.strip():
+                continue
+
+            translated = translate(batch_text, sys_prompt=json_system_prompt)
+
+            # 3. Parse and filter result back to segments safely
+            matches = re.finditer(r'<line id="(\d+)">(.*?)</line>', translated, flags=re.DOTALL)
+            for match in matches:
+                idx = int(match.group(1))
+                if idx < len(batch):
+                    batch[idx]["text"] = clean_translation(match.group(2))
+
+        return json.dumps(segments)
+
+    # ─────────────────────────────────────────────
+    # TEXT MODE (sentence-aware chunking)
+    # ─────────────────────────────────────────────
+    text = transcript.strip()
+
+    sentences = re.split(r'(?<=[.!?])\s+', text)
+
+    chunks = []
+    buffer = ""
+    MAX_CHARS = 1200
+
+    for sentence in sentences:
+        if len(buffer) + len(sentence) < MAX_CHARS:
+            buffer += " " + sentence
+        else:
+            chunks.append(buffer.strip())
+            buffer = sentence
+
+    if buffer:
+            chunks.append(buffer.strip())
+
+    translated_chunks = []
+    for chunk in chunks:
+        if not chunk.strip():
+            continue
+        translated_chunks.append(translate(chunk, sys_prompt=text_system_prompt))
+
+    return " ".join(translated_chunks)
+
+
+def get_cached_translation(transcription_id: str) -> str | None:
+    """
+    Check if a translation exists in the cache.
+    Returns translated_text or None.
+    """
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        result = client.table("transcript_translations").select(
+            "translated_text"
+        ).eq("transcription_id", transcription_id).limit(1).execute()
+
+        if result.data:
+            return result.data[0]["translated_text"]
+        return None
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(
+            f"Cache check failed for {transcription_id}: {e}"
+        )
+        return None
+
+
+def save_translation_cache(
+    transcription_id: str,
+    source_language: str,
+    source_language_code: str,
+    translated_text: str,
+) -> None:
+    """Save translation to global cache."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        client.table("transcript_translations").upsert({
+            "transcription_id": transcription_id,
+            "source_language": source_language,
+            "source_language_code": source_language_code,
+            "translated_text": translated_text,
+        }, on_conflict="transcription_id").execute()
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(
+            f"Failed to save translation cache: {e}"
+        )
+

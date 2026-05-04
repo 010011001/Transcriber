@@ -60,7 +60,7 @@ def get_available_credits(user_id: str) -> float:
 def consume_transcription_credit(
     user_id: str,
     duration_minutes: float = 0,
-    amount: int = None,
+    amount: float = 1.0,
 ) -> tuple[Dict[str, Any], float]:
     """
     Consumes credits using split logic:

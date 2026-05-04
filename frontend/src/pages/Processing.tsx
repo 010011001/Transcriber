@@ -1,48 +1,174 @@
-import { useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { useTaskPolling } from '../hooks';
+import { consumePendingUpload } from '../lib/pendingUpload';
+import { api } from '../lib/api';
+import { FFmpeg } from '@ffmpeg/ffmpeg';
+import { fetchFile, toBlobURL } from '@ffmpeg/util';
 
 export default function Processing() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { updateCredits } = useAuth();
-  const { task, error } = useTaskPolling(id);
 
-  // Page-specific side effects on completion
+  // Upload state (only used when id === 'uploading')
+  const [uploadPhase, setUploadPhase] = useState<'extracting' | 'uploading' | 'processing' | null>(
+    id === 'uploading' ? 'extracting' : null
+  );
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [realTaskId, setRealTaskId] = useState<string | null>(id === 'uploading' ? null : id || null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const ffmpegRef = useRef(new FFmpeg());
+
+  // Only poll when we have a real task ID
+  const { task, error } = useTaskPolling(realTaskId || undefined);
+
+  // Handle the file upload flow
   useEffect(() => {
-    if (task?.status === 'completed') {
+    if (id !== 'uploading') return;
+
+    const file = consumePendingUpload();
+    if (!file) {
+      navigate('/');
+      return;
+    }
+
+    const doUpload = async () => {
+      let uploadFile = file;
+
+      // FFmpeg extraction for video files
+      if (file.type.startsWith('video/')) {
+        try {
+          setUploadPhase('extracting');
+          setUploadProgress(0);
+          const ffmpeg = ffmpegRef.current;
+
+          if (!ffmpeg.loaded) {
+            const baseURL = '/wasm-audio';
+            await ffmpeg.load({
+              coreURL: await toBlobURL(`${baseURL}/audio-engine.js`, 'text/javascript'),
+              wasmURL: await toBlobURL(`${baseURL}/audio-engine.wasm`, 'application/wasm'),
+            });
+          }
+
+          ffmpeg.on('progress', ({ progress }) => {
+            setUploadProgress(Math.round(progress * 100));
+          });
+
+          await ffmpeg.writeFile('input.mp4', await fetchFile(file));
+          await ffmpeg.exec(['-i', 'input.mp4', '-vn', '-acodec', 'libmp3lame', '-q:a', '2', 'output.mp3']);
+
+          const data = await ffmpeg.readFile('output.mp3');
+          const audioBlob = new Blob([data], { type: 'audio/mp3' });
+          uploadFile = new File([audioBlob], file.name.replace(/\.[^/.]+$/, "") + ".mp3", { type: 'audio/mp3' });
+        } catch (err) {
+          console.error("FFmpeg extraction failed, falling back to original upload", err);
+        }
+      }
+
+      // Upload phase
+      setUploadPhase('uploading');
+      setUploadProgress(0);
+
+      const formData = new FormData();
+      formData.append('file', uploadFile);
+
+      try {
+        const response = await api.post('/transcribe/file', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          timeout: 300000,
+          onUploadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              const pct = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+              setUploadProgress(pct);
+              if (pct >= 100) {
+                setUploadPhase('processing');
+              }
+            }
+          }
+        });
+
+        const taskId = response.data.task_id;
+        if (taskId) {
+          setRealTaskId(taskId);
+          setUploadPhase(null);
+          // Update URL without reload so polling picks up the real task
+          window.history.replaceState(null, '', `/processing/${taskId}`);
+        }
+      } catch (err: any) {
+        console.error("Upload error", err);
+        if (err.response?.status === 401) {
+          navigate('/login');
+        } else if (err.response?.status === 402) {
+          navigate('/pricing');
+        } else {
+          setUploadError(err.response?.data?.detail || "Upload failed. Please try again.");
+        }
+      }
+    };
+
+    doUpload();
+  }, []);
+
+  // Navigate to transcript on completion
+  useEffect(() => {
+    if (task?.status === 'completed' && realTaskId) {
       if (task.updated_balance) {
         updateCredits(task.updated_balance);
       }
-      setTimeout(() => navigate(`/transcript/${id}`), 1000);
+      setTimeout(() => navigate(`/transcript/${realTaskId}`), 1000);
     }
   }, [task?.status]);
 
-  // Derive Progress Mapping
+  // Derive progress & step display
   let progress = 5;
-  let activeStep = 0; // 0=Upload, 1=Analyze, 2=Finalize, 3=Save, 4=Done
-  
-  const step = task?.step || '';
-  if (step === 'queued' || step === 'uploading' || step === 'downloading') {
-    progress = 25;
-    activeStep = 0;
-  } else if (step === 'extracting') {
-    progress = 40;
-    activeStep = 1;
-  } else if (step === 'transcribing') {
-    progress = 65;
-    activeStep = 1;
-  } else if (step === 'saving') {
-    progress = 90;
-    activeStep = 3;
-  }
-  
-  if (task?.status === 'completed') {
-    progress = 100;
-    activeStep = 4;
+  let activeStep = 0;
+  let stepLabel = '';
+
+  if (uploadPhase) {
+    // We're still in the upload flow
+    if (uploadPhase === 'extracting') {
+      progress = Math.round(uploadProgress * 0.3); // 0-30%
+      activeStep = 0;
+      stepLabel = 'EXTRACTING AUDIO';
+    } else if (uploadPhase === 'uploading') {
+      progress = 30 + Math.round(uploadProgress * 0.2); // 30-50%
+      activeStep = 0;
+      stepLabel = 'UPLOADING';
+    } else if (uploadPhase === 'processing') {
+      progress = 50;
+      activeStep = 0;
+      stepLabel = 'PROCESSING ON SERVER';
+    }
+  } else {
+    // Normal polling flow
+    const step = task?.step || '';
+    if (step === 'queued' || step === 'uploading' || step === 'downloading') {
+      progress = 55;
+      activeStep = 1;
+      stepLabel = step.toUpperCase();
+    } else if (step === 'extracting') {
+      progress = 65;
+      activeStep = 1;
+      stepLabel = 'EXTRACTING';
+    } else if (step === 'transcribing') {
+      progress = 80;
+      activeStep = 2;
+      stepLabel = 'TRANSCRIBING';
+    } else if (step === 'saving') {
+      progress = 95;
+      activeStep = 3;
+      stepLabel = 'SAVING';
+    }
+
+    if (task?.status === 'completed') {
+      progress = 100;
+      activeStep = 4;
+      stepLabel = 'DONE';
+    }
   }
 
   const steps = [
@@ -53,7 +179,9 @@ export default function Processing() {
     { label: 'DONE', icon: CheckCircle },
   ];
 
-  if (error) {
+  const displayError = uploadError || error;
+
+  if (displayError) {
     return (
        <div className="w-full flex-1 flex items-center justify-center p-6">
          <SaaSCard className="max-w-md w-full text-center p-8 bg-error/5 border-error/20">
@@ -61,7 +189,7 @@ export default function Processing() {
              <span className="font-bold text-2xl">!</span>
            </div>
            <h2 className="text-xl font-bold text-on-surface mb-2">Processing Failed</h2>
-           <p className="text-sm text-on-surface-variant mb-6">{error}</p>
+           <p className="text-sm text-on-surface-variant mb-6">{displayError}</p>
            <button onClick={() => navigate('/')} className="px-6 py-2 bg-primary text-on-primary rounded-lg font-bold">Go Back Home</button>
          </SaaSCard>
        </div>
@@ -84,13 +212,15 @@ export default function Processing() {
             {/* Title & Source */}
             <div className="text-center mb-8 w-full">
               <div className="text-xs font-semibold text-on-surface-variant truncate max-w-sm mx-auto mb-2 opacity-80">
-                {task?.source_name || `task_${id?.substring(0,8)}...`}
+                {task?.source_name || (realTaskId ? `task_${realTaskId?.substring(0,8)}...` : 'Preparing upload...')}
               </div>
               <h2 className="text-2xl lg:text-3xl font-display font-bold text-on-surface mb-3">
-                 {task?.status === 'completed' ? 'Transcription Complete!' : 'Transcribing your file...'}
+                 {task?.status === 'completed' ? 'Transcription Complete!' : uploadPhase ? 'Preparing your file...' : 'Transcribing your file...'}
               </h2>
               <p className="text-sm text-on-surface-variant max-w-sm mx-auto leading-relaxed">
-                 This may take a few moments. We are processing your audio through our high-fidelity architectural engine.
+                 {uploadPhase 
+                   ? 'We are preparing your audio for transcription. This may take a moment for large files.'
+                   : 'This may take a few moments. We are processing your audio through our high-fidelity architectural engine.'}
               </p>
             </div>
 
@@ -98,7 +228,7 @@ export default function Processing() {
             <div className="w-full max-w-md mx-auto mb-10">
                <div className="flex justify-between items-end mb-2">
                  <span className="text-[10px] font-bold tracking-widest uppercase text-on-surface-variant opacity-70">
-                   {step ? `STEP: ${step}` : 'DOWNLOADING & TRANSCRIBING...'}
+                   {stepLabel || 'DOWNLOADING & TRANSCRIBING...'}
                  </span>
                  <span className="text-xs font-bold text-primary">{progress}%</span>
                </div>

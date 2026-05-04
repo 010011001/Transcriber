@@ -164,13 +164,15 @@ class OllamaProcessor:
                     pass
             result_holder[0] = e
 
-    def _generate_with_model(self, model: str, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:
+    def _generate_with_model(self, model: str, prompt: str, system: Optional[str] = None, num_predict: int = 4096, temperature: float = 0.7) -> Tuple[str, int, int]:
         """Generate text using a specific Ollama model with thread-based timeout and retry logic.
 
         Args:
             model: The Ollama model to use.
             prompt: The prompt to send to the model.
             system: Optional system prompt.
+            num_predict: Maximum number of tokens to generate (default 4096).
+            temperature: Sampling temperature (default 0.7, use lower for deterministic output).
 
         Returns:
             Tuple of (generated text, prompt_tokens, eval_tokens).
@@ -179,8 +181,8 @@ class OllamaProcessor:
             OllamaProcessorError: If generation fails after all retries.
         """
         options = {
-            "temperature": 0.7,
-            "num_predict": 4096,
+            "temperature": temperature,
+            "num_predict": num_predict,
         }
 
         attempt = 0

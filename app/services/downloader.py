@@ -51,15 +51,13 @@ class Downloader:
         safe_title = self._sanitize_filename(title)
         output_path = self.output_dir / f"{safe_title}.wav"
 
-        # yt-dlp command to download best audio and extract as wav
+        # yt-dlp command to download best audio natively (no extraction)
+        # _convert_to_wav will handle the extraction and downsampling safely
         cmd = [
             "yt-dlp",
             "--js-runtimes", "node:/usr/bin/node",
             "--remote-components", "ejs:github",
             "--format", "bestaudio/best",
-            "--extract-audio",
-            "--audio-format", "wav",
-            "--audio-quality", "0",
             "--output", temp_output,
             "--no-playlist",
             "--no-color",
@@ -80,6 +78,10 @@ class Downloader:
             # Retry logic for race condition where file exists but isn't fully written
             temp_files = None
             for attempt in range(4):
+                exact_match = Path(temp_output)
+                if exact_match.exists():
+                    temp_files = [exact_match]
+                    break
                 temp_files = list(self.output_dir.glob(f"temp_audio_{task_id}.*"))
                 if temp_files:
                     break

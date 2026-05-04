@@ -58,6 +58,7 @@ export default defineConfig({
       '/transcribe': {
         target: 'http://127.0.0.1:8002',
         changeOrigin: true,
+        timeout: 300000, // 5 minute timeout for large file uploads
       },
       '/admin/auth': {
         target: 'http://127.0.0.1:8002',

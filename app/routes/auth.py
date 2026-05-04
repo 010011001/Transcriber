@@ -55,6 +55,7 @@ class ProfileResponse(BaseModel):
     subscription_ends_at: str | None = None
     ai_cards_used_today: int | None = None
     ai_cards_reset_date: str | None = None
+    terms_accepted_at: str | None = None
 
 
 def _user_to_dict(user):
@@ -131,6 +132,7 @@ async def register(body: RegisterRequest):
             "basic_credits": 0.0,
             "pro_credits": 0.0,
             "trial_ends_at": trial_value,
+            "terms_accepted_at": datetime.now(timezone.utc).isoformat(),
         }
         patch_result = svc.from_("profiles").update(update_payload).eq("id", str(user_id)).execute()
         import sys; sys.stderr.write(f"[auth] Profile patch OK for {user_id}: trial_ends_at={trial_value}, rows={len(patch_result.data or [])}\n"); sys.stderr.flush()
