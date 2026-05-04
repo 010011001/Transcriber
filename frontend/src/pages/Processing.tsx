@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { useTaskPolling } from '../hooks';
-import { consumePendingUpload } from '../lib/pendingUpload';
+import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile, toBlobURL } from '@ffmpeg/util';
@@ -26,15 +26,21 @@ export default function Processing() {
   // Only poll when we have a real task ID
   const { task, error } = useTaskPolling(realTaskId || undefined);
 
+  const hasStartedRef = useRef(false);
+
   // Handle the file upload flow
   useEffect(() => {
     if (id !== 'uploading') return;
-
-    const file = consumePendingUpload();
+    if (hasStartedRef.current) return;
+    
+    const file = peekPendingUpload();
     if (!file) {
-      navigate('/');
+      navigate('/transcripts');
       return;
     }
+    
+    hasStartedRef.current = true;
+    clearPendingUpload();
 
     const doUpload = async () => {
       let uploadFile = file;

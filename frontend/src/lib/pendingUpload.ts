@@ -7,8 +7,10 @@ export function setPendingUpload(file: File) {
   pendingFile = file;
 }
 
-export function consumePendingUpload(): File | null {
-  const f = pendingFile;
+export function peekPendingUpload(): File | null {
+  return pendingFile;
+}
+
+export function clearPendingUpload() {
   pendingFile = null;
-  return f;
 }
