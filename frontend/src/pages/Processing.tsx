@@ -53,10 +53,9 @@ export default function Processing() {
           const ffmpeg = ffmpegRef.current;
 
           if (!ffmpeg.loaded) {
-            const baseURL = '/wasm-audio';
             await ffmpeg.load({
-              coreURL: `${baseURL}/audio-engine.js`,
-              wasmURL: `${baseURL}/audio-engine.wasm`,
+              coreURL: `${window.location.origin}/wasm-audio/audio-engine.js`,
+              wasmURL: `${window.location.origin}/wasm-audio/audio-engine.wasm`,
             });
           }
 
