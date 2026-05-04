@@ -7,7 +7,7 @@ import { useTaskPolling } from '../hooks';
 import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { fetchFile, toBlobURL } from '@ffmpeg/util';
+import { fetchFile } from '@ffmpeg/util';
 
 export default function Processing() {
   const { id } = useParams<{ id: string }>();
@@ -55,8 +55,8 @@ export default function Processing() {
           if (!ffmpeg.loaded) {
             const baseURL = '/wasm-audio';
             await ffmpeg.load({
-              coreURL: await toBlobURL(`${baseURL}/audio-engine.js`, 'text/javascript'),
-              wasmURL: await toBlobURL(`${baseURL}/audio-engine.wasm`, 'application/wasm'),
+              coreURL: `${baseURL}/audio-engine.js`,
+              wasmURL: `${baseURL}/audio-engine.wasm`,
             });
           }
 
