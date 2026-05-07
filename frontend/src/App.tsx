@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { ToastProvider } from './contexts/ToastContext';
 import { Navbar, Footer, AdminRoute, AppLayout } from './components';
 import Home from './pages/Home';
 import Login from './pages/Login';
@@ -55,6 +56,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => (
 export default function App() {
   return (
     <AuthProvider>
+      <ToastProvider>
       <AdminProvider>
         <BrowserRouter>
           <Routes>
@@ -121,6 +123,7 @@ export default function App() {
           </Routes>
         </BrowserRouter>
       </AdminProvider>
+      </ToastProvider>
     </AuthProvider>
   );
 }

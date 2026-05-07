@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { parseApiError } from '../utils/errorMessages';
 import { User, Edit3, Clock, Lock, ShoppingBag, Code, Loader2 } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { api } from '../lib/api';
@@ -9,6 +11,7 @@ import AvatarCropModal from '../components/AvatarCropModal';
 export default function Profile() {
   const { user, updateProfile, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const { showToast, showSuccess } = useToast();
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -99,7 +102,9 @@ export default function Profile() {
       if (refreshUser) await refreshUser();
       setMessage({ type: 'success', text: 'Avatar updated!' });
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.detail || 'Failed to upload avatar.' });
+      const msg = err.response?.data?.detail || 'Failed to upload avatar.';
+      setMessage({ type: 'error', text: msg });
+      showToast({ type: 'error', message: msg });
     } finally {
       setIsUploading(false);
     }
@@ -111,8 +116,11 @@ export default function Profile() {
       setMessage({ type: '', text: '' });
       await updateProfile(formData);
       setMessage({ type: 'success', text: 'Profile updated successfully!' });
+      showSuccess('Profile updated successfully!');
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.detail || 'Failed to update profile.' });
+      const msg = err.response?.data?.detail || 'Failed to update profile.';
+      setMessage({ type: 'error', text: msg });
+      showToast({ type: 'error', message: msg });
     } finally {
       setIsSaving(false);
     }
@@ -132,6 +140,7 @@ export default function Profile() {
       });
     } catch (err) {
       console.error('Failed to generate API key', err);
+      showToast(parseApiError(err));
     } finally {
       setApiKeyLoading(false);
     }

@@ -131,7 +131,7 @@ class OllamaProcessor:
             result_holder: Single-element list to store result (response tuple) or Exception.
         """
         try:
-            client = self._pool.get_client()
+            client = self._pool.get_client(max_wait=300.0)
             if system:
                 response = client.generate(
                     model=self.MODEL,
@@ -248,6 +248,7 @@ class OllamaProcessor:
 
             # Should not reach here
             raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
+
 
     def summarise(self, transcript: str) -> Tuple[str, int, int]:
         """Generate a comprehensive summary of the transcript.

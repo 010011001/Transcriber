@@ -4,7 +4,7 @@ import time
 import redis
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Tuple, Optional
 
 from app.services.supabase_client import get_supabase_client
 from app.services.redis_service import get_redis_client
@@ -60,7 +60,7 @@ def get_available_credits(user_id: str) -> float:
 def consume_transcription_credit(
     user_id: str,
     duration_minutes: float = 0,
-    amount: float = 1.0,
+    amount: Optional[float] = None,
 ) -> tuple[Dict[str, Any], float]:
     """
     Consumes credits using split logic:
@@ -169,18 +169,22 @@ def consume_transcription_credit(
             duration_minutes = 1.0
 
         remaining_minutes = duration_minutes
+        free_cost = 0.0
+        paid_cost = 0.0
 
         # Step 1 — Deduct from free credits (ceil per 10min)
         if free_credits > 0:
-            free_cost = math.ceil(remaining_minutes / 10)
-            if free_credits >= free_cost:
+            required_free = math.ceil(remaining_minutes / 10)
+            if free_credits >= required_free:
                 # Free credits cover the full cost
-                free_credits -= free_cost
+                free_cost = required_free
+                free_credits -= required_free
                 remaining_minutes = 0
                 update_data["free_credits"] = free_credits
             else:
                 # Use all available free credits
                 # Each free credit covers 10 minutes
+                free_cost = free_credits
                 minutes_covered = free_credits * 10
                 remaining_minutes = max(0, remaining_minutes - minutes_covered)
                 free_credits = 0
@@ -219,9 +223,7 @@ def consume_transcription_credit(
                 remaining_paid -= deduct
                 update_data["pro_credits"] = pro_credits
 
-        total_cost = free_cost + paid_cost if 'free_cost' in locals() and 'paid_cost' in locals() else (free_cost if 'free_cost' in locals() else paid_cost)
-        if 'free_cost' not in locals() and 'paid_cost' not in locals():
-            total_cost = 0.0
+        total_cost = free_cost + paid_cost
 
         return update_user_profile(user_id, update_data), float(total_cost)
 

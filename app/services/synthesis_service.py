@@ -597,39 +597,30 @@ def translate_transcript_to_english(
     # ─────────────────────────────────────────────
     # System prompt (Raw text)
     # ─────────────────────────────────────────────
-    text_system_prompt = f"""🌍 SYSTEM PROMPT: STRICT TRANSLATION ENGINE
-You are a professional translation engine.
+    text_system_prompt = f"""You are a professional translator.
+Translate the following text from {source_language} to English.
 
-RULES:
-1. Translate ALL input text from {source_language} into English.
-2. Do NOT keep any original language (no {source_language}, no mixed text).
-3. Do NOT summarize.
-4. Do NOT add explanations.
-5. Do NOT reformat into Q&A unless explicitly present.
-6. Do NOT merge or split sentences.
-7. Preserve structure exactly as given.
-8. Each line must correspond to one input segment.
-
-OUTPUT RULE:
-- Output ONLY translated text.
-- No commentary.
-- No labels like Q, A, or numbers.
-- No original language allowed.
-
-FAILURE CONDITION:
-If any original language remains, output is invalid."""
+Rules:
+- Translate everything completely — do not skip, summarize, or omit anything
+- Preserve the original paragraph structure and line breaks
+- Remove any timestamps (e.g. [00:00], [01:23]) — do not include them in output
+- Remove any speaker labels (e.g. "John:", "Speaker 1:") — do not include them in output
+- Output only the clean translated text — no commentary, no notes, no explanations
+- Write natural, fluent English — not word-for-word literal translation"""
 
     # ─────────────────────────────────────────────
     # System prompt (JSON Indexed Batch)
     # ─────────────────────────────────────────────
-    json_system_prompt = f"""{text_system_prompt}
+    json_system_prompt = f"""You are a professional translator.
+Translate the following indexed segments from {source_language} to English.
 
-🧠 If you are using indexed batching (VERY IMPORTANT)
-
-Add this extra rule:
-
-If input contains indexed lines like [0], [1], preserve indices EXACTLY.
-Return format must match input indices one-to-one."""
+Rules:
+- Translate each segment completely
+- Preserve the index format exactly: [0], [1], [2]...
+- Each index must be on its own new line
+- Remove any timestamps or speaker labels from the translated text
+- Output only the translated indexed segments
+- No commentary, no notes, no explanations"""
 
     # ─────────────────────────────────────────────
     # Post-processing layer (ONLY cleaning, no restructuring)
@@ -663,7 +654,7 @@ Return format must match input indices one-to-one."""
             processor.SYNTHESIS_MODEL,
             prompt,
             sys_prompt,
-            num_predict=min(8192, 4096 + len(text)),
+            num_predict=16000,
             temperature=0.2
         )
 
@@ -705,8 +696,8 @@ Return format must match input indices one-to-one."""
             translated = translate(batch_text, sys_prompt=json_system_prompt)
 
             # 3. Parse and filter result back to segments safely
-            # Matches [0] Translated text
-            matches = re.finditer(r'\[(\d+)\]\s*(.*?)(?=\n\[\d+\]|\Z)', translated, flags=re.DOTALL)
+            # Matches [0] Translated text, resilient to missing newlines
+            matches = re.finditer(r'\[(\d+)\]\s*(.*?)(?=\s*\[\d+\]|\Z)', translated, flags=re.DOTALL)
             for match in matches:
                 idx = int(match.group(1))
                 if idx < len(batch):
@@ -719,29 +710,87 @@ Return format must match input indices one-to-one."""
     # ─────────────────────────────────────────────
     text = transcript.strip()
 
-    sentences = re.split(r'(?<=[.!?])\s+', text)
+    # Unicode-aware sentence splitting that works for ALL languages:
+    # Splits on standard ASCII (.!?) plus Unicode full-width and
+    # CJK/Arabic/Devanagari sentence-ending punctuation.
+    sentences = re.split(
+        r'(?<=[.!?\u3002\uff01\uff1f\u06d4\u0964])\s*',
+        text
+    )
+    # Fallback: if splitting produced 0 or 1 giant sentence, force-split
+    # on newlines or every MAX_CHARS characters so we never send a
+    # >4000 char blob to the model.
+    if len(sentences) <= 1 and len(text) > 4000:
+        sentences = re.split(r'\n+', text)
 
     chunks = []
     buffer = ""
-    MAX_CHARS = 1200
+    MAX_CHARS = 4000
 
     for sentence in sentences:
+        if not sentence.strip():
+            continue
         if len(buffer) + len(sentence) < MAX_CHARS:
             buffer += " " + sentence
         else:
-            chunks.append(buffer.strip())
+            if buffer.strip():
+                chunks.append(buffer.strip())
             buffer = sentence
 
-    if buffer:
-            chunks.append(buffer.strip())
+    if buffer.strip():
+        chunks.append(buffer.strip())
 
-    translated_chunks = []
+    # Final fallback: if any chunk is still too large, hard-split it
+    final_chunks = []
     for chunk in chunks:
-        if not chunk.strip():
-            continue
-        translated_chunks.append(translate(chunk, sys_prompt=text_system_prompt))
+        if len(chunk) <= MAX_CHARS:
+            final_chunks.append(chunk)
+        else:
+            # Hard-split on word boundaries every MAX_CHARS characters
+            words = chunk.split()
+            sub_buffer = ""
+            for word in words:
+                if len(sub_buffer) + len(word) + 1 < MAX_CHARS:
+                    sub_buffer += " " + word
+                else:
+                    if sub_buffer.strip():
+                        final_chunks.append(sub_buffer.strip())
+                    sub_buffer = word
+            if sub_buffer.strip():
+                final_chunks.append(sub_buffer.strip())
 
-    return " ".join(translated_chunks)
+    chunks = [c for c in final_chunks if c.strip()]
+
+    logger.info(f"Translation: {len(text)} chars split into {len(chunks)} chunk(s)")
+
+    if len(chunks) == 1:
+        # Single chunk — no threading overhead
+        return translate(chunks[0], sys_prompt=text_system_prompt)
+
+    # Multiple chunks — translate in parallel (capped at 4 workers)
+    from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
+
+    CHUNK_TIMEOUT = 180  # 3 minutes max per chunk
+
+    results = [None] * len(chunks)
+    with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+        future_to_index = {
+            pool.submit(translate, chunk, text_system_prompt): i
+            for i, chunk in enumerate(chunks)
+        }
+        for future in as_completed(future_to_index):
+            i = future_to_index[future]
+            try:
+                results[i] = future.result(timeout=CHUNK_TIMEOUT)
+                logger.info(f"Translation chunk {i+1}/{len(chunks)} complete")
+            except FuturesTimeoutError:
+                logger.warning(f"Translation chunk {i+1}/{len(chunks)} timed out after {CHUNK_TIMEOUT}s — using original text")
+                results[i] = chunks[i]
+            except Exception as e:
+                logger.warning(f"Translation chunk {i+1}/{len(chunks)} failed: {e} — using original text")
+                results[i] = chunks[i]
+
+    return " ".join(r for r in results if r)
 
 
 def get_cached_translation(transcription_id: str) -> str | None:
@@ -774,18 +823,22 @@ def save_translation_cache(
     translated_text: str,
 ) -> None:
     """Save translation to global cache."""
+    import logging
+    _logger = logging.getLogger(__name__)
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        client.table("transcript_translations").upsert({
+        _logger.info(f"[save_cache] Upserting translation for transcription_id={transcription_id}, lang={source_language}, text_len={len(translated_text) if translated_text else 0}")
+        result = client.table("transcript_translations").upsert({
             "transcription_id": transcription_id,
             "source_language": source_language,
             "source_language_code": source_language_code,
             "translated_text": translated_text,
         }, on_conflict="transcription_id").execute()
+        _logger.info(f"[save_cache] Upsert result: {len(result.data) if result.data else 0} rows returned")
     except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(
-            f"Failed to save translation cache: {e}"
+        _logger.error(
+            f"Failed to save translation cache for {transcription_id}: {e}",
+            exc_info=True,
         )
 

@@ -31,10 +31,15 @@ class KeyState:
     requests_this_minute: int = 0
     requests_today: int = 0
     total_lifetime_requests: int = 0
+    requests_this_week: int = 0
+    requests_this_month: int = 0
+    requests_last_month: int = 0
     is_cooling: bool = False
     cooldown_until: float = 0.0
     minute_window_start: float = field(default_factory=time.time)
     day_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    week_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%G-W%V"))
+    month_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m"))
     # Health / ban status
     banned: bool = False
     ban_reason: str = ""
@@ -130,6 +135,8 @@ class GroqKeyPool:
                     # Good to use
                     ks.requests_this_minute += 1
                     ks.requests_today += 1
+                    ks.requests_this_week += 1
+                    ks.requests_this_month += 1
                     ks.total_lifetime_requests += 1
                     return ks.key
 
@@ -223,6 +230,9 @@ class GroqKeyPool:
                     "label": ks.label,
                     "requests_this_minute": ks.requests_this_minute,
                     "requests_today": ks.requests_today,
+                    "requests_this_week": ks.requests_this_week,
+                    "requests_this_month": ks.requests_this_month,
+                    "requests_last_month": ks.requests_last_month,
                     "total_lifetime_requests": ks.total_lifetime_requests,
                     "is_cooling": key_is_cooling,
                     "cooldown_until": ks.cooldown_until if key_is_cooling else 0,
@@ -231,11 +241,18 @@ class GroqKeyPool:
                     "last_health_check": ks.last_health_check,
                 })
 
+            total_weekly = sum(ks.requests_this_week for ks in self._keys)
+            total_monthly = sum(ks.requests_this_month for ks in self._keys)
+            total_last_month = sum(ks.requests_last_month for ks in self._keys)
+
             return {
                 "total_keys": total,
                 "available_keys": total - cooling - banned_count,
                 "cooling_keys": cooling,
                 "banned_keys": banned_count,
+                "total_weekly_requests": total_weekly,
+                "total_monthly_requests": total_monthly,
+                "total_last_month_requests": total_last_month,
                 "keys": keys_detail,
             }
 
@@ -244,7 +261,7 @@ class GroqKeyPool:
     # --------------------------------------------------------------------- #
 
     def _maybe_reset_windows(self, ks: KeyState, now: float):
-        """Reset minute and day counters if their windows have elapsed."""
+        """Reset minute, day, week, and month counters if their windows have elapsed."""
         # Reset per-minute counter
         if now - ks.minute_window_start >= 60:
             ks.requests_this_minute = 0
@@ -255,3 +272,16 @@ class GroqKeyPool:
         if ks.day_start != today:
             ks.requests_today = 0
             ks.day_start = today
+
+        # Reset per-week counter
+        current_week = datetime.now(timezone.utc).strftime("%G-W%V")
+        if getattr(ks, 'week_start', '') != current_week:
+            ks.requests_this_week = 0
+            ks.week_start = current_week
+
+        # Reset per-month counter
+        current_month = datetime.now(timezone.utc).strftime("%Y-%m")
+        if getattr(ks, 'month_start', '') != current_month:
+            ks.requests_last_month = ks.requests_this_month
+            ks.requests_this_month = 0
+            ks.month_start = current_month

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -116,6 +116,8 @@ app.add_middleware(
         "http://localhost:8000",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:8000",
+        "https://soundinked.com",
+        "https://www.soundinked.com",
         "*",  # Allow all origins in development
     ],
     allow_credentials=True,
@@ -368,8 +370,33 @@ async def usage_stats(user=Depends(require_auth)):
     return get_usage_stats()
 
 
-# React Router Catch-All (must be after all API routes)
+# Static asset routes — must be BEFORE the SPA catch-all
+# These serve built JS/CSS bundles and WASM files directly from the static dir
+@app.get("/assets/{file_path:path}", include_in_schema=False)
+async def serve_assets(file_path: str):
+    """Serve Vite-built assets (JS, CSS)."""
+    asset = Path("/app/static/assets") / file_path
+    if asset.exists() and asset.is_file():
+        return FileResponse(str(asset))
+    return FileResponse("/app/static/index.html")
+
+@app.get("/wasm-audio/{file_path:path}", include_in_schema=False)
+async def serve_wasm(file_path: str):
+    """Serve FFmpeg WASM files for client-side audio extraction."""
+    wasm_file = Path("/app/static/wasm-audio") / file_path
+    if wasm_file.exists() and wasm_file.is_file():
+        media_type = None
+        if file_path.endswith(".wasm"):
+            media_type = "application/wasm"
+        elif file_path.endswith(".js"):
+            media_type = "application/javascript"
+        return FileResponse(str(wasm_file), media_type=media_type)
+    from fastapi import HTTPException
+    raise HTTPException(status_code=404, detail="WASM file not found")
+
+# React Router Catch-All (must be after all API and asset routes)
 @app.get("/{full_path:path}", include_in_schema=False)
 async def serve_spa(full_path: str):
     """Serve the React SPA for any unhandled path."""
     return FileResponse("/app/static/index.html")
+

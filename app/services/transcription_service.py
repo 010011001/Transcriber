@@ -89,7 +89,11 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
     from app.services.supabase_storage_service import save_transcription, increment_url_cache_hit
     from app.services.redis_service import update_task
     from app.services.user_service import consume_transcription_credit
+    from app.services.transcript_stitcher import segments_to_plain_text
     from datetime import datetime, timezone
+
+    # Clean once, reuse everywhere
+    clean_transcript = segments_to_plain_text(cached_data.get("transcript", ""))
     
     try:
         # Step 1: Uploading ~ 0.5s to 1s
@@ -124,7 +128,7 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
             "source_type": "url",
             "source_name": source_name or cached_data.get("source_name", ""),
             "source_url": video_url,
-            "transcript": cached_data.get("transcript", ""),
+            "transcript": clean_transcript,
             "from_cache": True,
             "duration_seconds": cached_data.get("duration_seconds", 0),
             "groq_tokens": cached_data.get("groq_tokens", 0),
@@ -136,7 +140,7 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
         update_task(
             task_id=task_id,
             status="completed",
-            transcript=cached_data.get("transcript", ""),
+            transcript=clean_transcript,
             duration_seconds=cached_data.get("duration_seconds", 0),
             groq_tokens=cached_data.get("groq_tokens", 0),
             completed_at=datetime.now(timezone.utc).timestamp(),

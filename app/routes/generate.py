@@ -3,7 +3,7 @@ import json
 import logging
 from typing import Optional, List, Dict
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel
 
 from app.models import (
@@ -273,15 +273,6 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
     # Find the card label
     card_label = next((card.label for card in cards if card.id == card_id), card_id)
 
-    # Consume AI card usage
-    try:
-        consume_ai_card(user["sub"])
-    except ValueError as e:
-        raise HTTPException(status_code=402, detail={
-            "error": "ai_card_limit",
-            "message": str(e)
-        })
-
     try:
         from app.services.synthesis_service import get_user_card_preference
         result = generate_card(
@@ -292,8 +283,15 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
             transcript=transcript,
             user_id=user_id
         )
+        # ✅ Deduct AI card credit only after confirmed successful generation
+        try:
+            consume_ai_card(user["sub"])
+        except ValueError as e:
+            raise HTTPException(status_code=402, detail={
+                "error": "ai_card_limit",
+                "message": str(e)
+            })
         user_last_version = get_user_card_preference(task_id, user.get("sub"), card_id)
-
         return CardGenerationResponse(
             card_id=card_id,
             label=card_label,
@@ -301,7 +299,11 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
             user_last_version=user_last_version,
             new_version_generated=result["new_version_generated"]
         )
+    except HTTPException:
+        raise
     except Exception as e:
+        # ❌ Generation failed — no credits charged
+        logger.error(f"Card generation failed for {task_id}/{card_id} (no credits charged): {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/card-versions/{task_id}/{card_id}")
@@ -390,15 +392,6 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
         content_type = "generic"
         card_label = card_id
 
-    # Consume AI card usage
-    try:
-        consume_ai_card(user["sub"])
-    except ValueError as e:
-        raise HTTPException(status_code=402, detail={
-            "error": "ai_card_limit",
-            "message": str(e)
-        })
-
     try:
         result = generate_card_new_version(
             task_id=task_id,
@@ -408,8 +401,20 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
             transcript=transcript,
             user_id=user_id
         )
+        # ✅ Deduct AI card credit only after confirmed successful generation
+        try:
+            consume_ai_card(user["sub"])
+        except ValueError as e:
+            raise HTTPException(status_code=402, detail={
+                "error": "ai_card_limit",
+                "message": str(e)
+            })
         return NewVersionResponse(version=result["version"], content=result["content"])
+    except HTTPException:
+        raise
     except Exception as e:
+        # ❌ Generation failed — no credits charged
+        logger.error(f"New card version generation failed for {task_id}/{card_id} (no credits charged): {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -439,15 +444,6 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
     if not user_id:
         raise HTTPException(status_code=400, detail="User ID not found in task")
 
-    # Consume AI card usage
-    try:
-        consume_ai_card(user["sub"])
-    except ValueError as e:
-        raise HTTPException(status_code=402, detail={
-            "error": "ai_card_limit",
-            "message": str(e)
-        })
-
     try:
         content = generate_custom(
             task_id=task_id,
@@ -455,9 +451,20 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
             transcript=transcript,
             user_id=user_id
         )
-
+        # ✅ Deduct AI card credit only after confirmed successful generation
+        try:
+            consume_ai_card(user["sub"])
+        except ValueError as e:
+            raise HTTPException(status_code=402, detail={
+                "error": "ai_card_limit",
+                "message": str(e)
+            })
         return CustomGenerationResponse(content=content)
+    except HTTPException:
+        raise
     except Exception as e:
+        # ❌ Generation failed — no credits charged
+        logger.error(f"Custom generation failed for {task_id} (no credits charged): {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -541,7 +548,7 @@ class TranslationResponse(BaseModel):
 
 
 @router.post("/translate/{task_id}")
-def translate_transcript(task_id: str, user=Depends(require_auth)):
+def translate_transcript(task_id: str, request: Request, user=Depends(require_auth)):
     """
     Translate a transcript to English.
     Returns immediately if cached. Otherwise kicks off background
@@ -579,7 +586,16 @@ def translate_transcript(task_id: str, user=Depends(require_auth)):
     shared_db_id = get_transcription_db_id(task_id)
     credits_cost = 0.5 if duration_minutes < 30 else 1.0
 
-    # ── Check cache — return immediately if found ─────────────────
+    # ── Check credit availability upfront (but do NOT deduct yet) ────
+    from app.services.user_service import get_available_credits
+    available = get_available_credits(user["sub"])
+    if available < credits_cost:
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_credits",
+            "message": f"Not enough credits. You need {credits_cost} credit(s) but have {round(available, 1)} remaining.",
+        })
+
+    # ── Check cache — return immediately if found (deduct on hit too) ─
     cached_translation = get_cached_translation(shared_db_id)
     if cached_translation:
         try:
@@ -605,37 +621,48 @@ def translate_transcript(task_id: str, user=Depends(require_auth)):
         if cs == "processing":
             return TranslationResponse(status="processing", message="Translation in progress...")
 
-    # ── Deduct credits ────────────────────────────────────────────
-    try:
-        consume_transcription_credit(user["sub"], amount=credits_cost)
-    except ValueError as e:
-        raise HTTPException(status_code=402, detail={
-            "error": "insufficient_credits",
-            "message": str(e),
-        })
-
-    # ── Mark as processing in Redis ───────────────────────────────
+    # ── Mark as processing in Redis (credits deducted ONLY on success) ─
     redis.hset(status_key, mapping={"status": "processing", "result": ""})
-    redis.expire(status_key, 600)
+    redis.expire(status_key, 1800)  # 30 min — enough for large multi-language translations
 
-    # ── Background thread ─────────────────────────────────────────
+    access_token = request.headers.get("Authorization")
+    if access_token and access_token.startswith("Bearer "):
+        access_token = access_token.split(" ")[1]
+    else:
+        access_token = None
+
     user_sub = user["sub"]
 
-    def _run_translation():
+    # ── Background thread ─────────────────────────────────────────
+    def _run_translation(token: str = None):
         try:
             from app.services.synthesis_service import (
                 translate_transcript_to_english,
                 save_translation_cache,
             )
+
+            logger.info(f"[translate] Starting AI translation for task {task_id}, shared_db_id={shared_db_id}")
+
             translated = translate_transcript_to_english(
                 transcript_text, source_language
             )
+
+            logger.info(f"[translate] AI translation done for task {task_id}, length={len(translated) if translated else 0}")
+
             save_translation_cache(
                 transcription_id=shared_db_id,
                 source_language=source_language,
                 source_language_code=source_language_code,
                 translated_text=translated,
             )
+
+            logger.info(f"[translate] Cache saved for shared_db_id={shared_db_id}")
+
+            # ✅ Deduct credits only after confirmed success
+            try:
+                consume_transcription_credit(user_sub, amount=credits_cost)
+            except Exception as credit_err:
+                logger.warning(f"Credit deduction failed after successful translation: {credit_err}")
             r = get_redis_client()
             r.hset(status_key, mapping={
                 "status": "completed",
@@ -645,31 +672,13 @@ def translate_transcript(task_id: str, user=Depends(require_auth)):
             r.expire(status_key, 600)
             logger.info(f"Translation completed for task {task_id}")
         except Exception as e:
-            logger.error(f"Background translation failed: {e}")
-            try:
-                from app.services.user_service import update_user_profile, get_user_profile
-                profile = get_user_profile(user_sub)
-                tier = profile.get("subscription_tier", "free")
-                if tier == "free":
-                    update_user_profile(user_sub, {
-                        "free_credits": float(profile.get("free_credits", 0)) + credits_cost
-                    })
-                elif tier == "basic":
-                    update_user_profile(user_sub, {
-                        "basic_credits": float(profile.get("basic_credits", 0)) + credits_cost
-                    })
-                else:
-                    update_user_profile(user_sub, {
-                        "pro_credits": float(profile.get("pro_credits", 0)) + credits_cost
-                    })
-                logger.info(f"Refunded {credits_cost} credits after translation failure")
-            except Exception as re_err:
-                logger.error(f"Failed to refund credits: {re_err}")
+            # ❌ Translation failed — no credits were charged, nothing to refund
+            logger.error(f"Background translation failed (no credits charged): {e}", exc_info=True)
             r = get_redis_client()
             r.hset(status_key, mapping={"status": "failed", "result": str(e)})
             r.expire(status_key, 300)
 
-    threading.Thread(target=_run_translation, daemon=True).start()
+    threading.Thread(target=_run_translation, args=(access_token,), daemon=True).start()
 
     return TranslationResponse(
         status="processing",
