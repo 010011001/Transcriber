@@ -60,6 +60,10 @@ export interface PoolKeyDetail {
   label: string;
   requests_this_minute: number;
   requests_today: number;
+  requests_this_week: number;
+  requests_this_month: number;
+  requests_last_month: number;
+  weekly_usage_pct: number;
   total_lifetime_requests: number;
   is_cooling: boolean;
   cooldown_until: number;
@@ -73,6 +77,11 @@ export interface PoolStatus {
   available_keys: number;
   cooling_keys: number;
   banned_keys: number;
+  total_weekly_requests: number;
+  max_weekly_capacity: number;
+  overall_weekly_pct: number;
+  total_monthly_requests: number;
+  total_last_month_requests: number;
   keys: PoolKeyDetail[];
 }
 

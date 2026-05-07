@@ -5,11 +5,14 @@ import { api } from '../lib/api';
 import type { RecentTask } from '../types';
 import { useTranscripts } from '../hooks';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { parseApiError } from '../utils/errorMessages';
 import { setPendingUpload } from '../lib/pendingUpload';
 
 export default function Transcripts() {
   const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, totalTranscripts, totalMinutes } = useTranscripts();
   const { user } = useAuth();
+  const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   
   // Upload State
@@ -50,10 +53,10 @@ export default function Transcripts() {
       console.error("Upload error", err);
       if (err.response?.status === 401) {
         navigate('/login');
-      } else if (err.response?.status === 402) {
-        setError("You do not have enough credits to transcribe this URL. Please upgrade your plan.");
       } else {
-        setError(err.response?.data?.detail || "Failed to submit link. Please try again.");
+        const toastData = parseApiError(err);
+        setError(toastData.message);
+        showToast(toastData);
       }
     } finally {
       setIsUploading(false);
@@ -124,11 +127,7 @@ export default function Transcripts() {
         </div>
       </div>
 
-      {error && (
-        <div className="bg-red-500/10 text-red-500 border border-red-500/20 px-4 py-3 rounded-lg text-sm font-semibold">
-          {error}
-        </div>
-      )}
+
 
       {/* Upload Box */}
       <div className="bg-gradient-to-br from-white to-[#f8f9fc] border border-outline/30 rounded-2xl p-8 flex flex-col md:flex-row items-center gap-8 justify-center shadow-[0_2px_10px_rgba(0,0,0,0.02)]">

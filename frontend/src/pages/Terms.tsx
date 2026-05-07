@@ -1,0 +1,159 @@
+import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
+
+export default function Terms() {
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
+  return (
+    <div className="w-full pt-8 pb-16 px-6">
+      <div className="max-w-3xl mx-auto">
+        <div className="mb-10">
+            <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
+            <h1 className="text-4xl font-extrabold text-on-surface mb-2">Terms of Service</h1>
+            <p className="text-sm text-on-surface-variant">Last updated: May 3, 2026</p>
+          </div>
+
+          <div className="space-y-8 text-on-surface-variant leading-relaxed">
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">1. Agreement to Terms</h2>
+              <p>By accessing or using SoundInked (soundinked.com), you agree to be bound by these Terms of Service. If you do not agree, do not use our service.</p>
+              <p className="mt-2">SoundInked is operated by Reymark Fallorina, an independent developer based in the Philippines.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">2. Description of Service</h2>
+              <p>SoundInked is a web-based transcription platform that allows users to:</p>
+              <ul className="list-disc pl-5 space-y-1 mt-2">
+                <li>Transcribe audio and video files or URLs</li>
+                <li>Generate AI-powered summaries, action items, and insights via Studio AI</li>
+                <li>Access transcription functionality via API</li>
+              </ul>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">3. Accounts</h2>
+              <p>To use SoundInked you must:</p>
+              <ul className="list-disc pl-5 space-y-1 mt-2">
+                <li>Be at least 13 years old</li>
+                <li>Provide accurate and complete registration information</li>
+                <li>Keep your password secure and confidential</li>
+                <li>Notify us immediately of any unauthorized account access</li>
+              </ul>
+              <p className="mt-2">You are responsible for all activity that occurs under your account.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">4. Credits and Payments</h2>
+              <p className="mb-3">SoundInked operates on a credit-based system.</p>
+
+              <div className="space-y-4">
+                <div className="bg-surface-container rounded-xl p-4">
+                  <p className="font-semibold text-on-surface mb-1">Free Plan</p>
+                  <ul className="list-disc pl-5 space-y-1 text-sm">
+                    <li>5 free credits per day, resetting daily at 12:00 PM UTC</li>
+                    <li>1 credit = 10 minutes of audio</li>
+                    <li>Studio AI features not included (available during 7-day free trial for new accounts)</li>
+                  </ul>
+                </div>
+                <div className="bg-surface-container rounded-xl p-4">
+                  <p className="font-semibold text-on-surface mb-1">Basic Plan ($9.99)</p>
+                  <ul className="list-disc pl-5 space-y-1 text-sm">
+                    <li>100 credits included + 5 free credits per day</li>
+                    <li>1 paid credit = 30 minutes of audio</li>
+                    <li>30 days of full access to all features</li>
+                    <li>10 free Studio AI card generations per day</li>
+                  </ul>
+                </div>
+                <div className="bg-surface-container rounded-xl p-4">
+                  <p className="font-semibold text-on-surface mb-1">Pro Plan ($24.99)</p>
+                  <ul className="list-disc pl-5 space-y-1 text-sm">
+                    <li>300 credits included + 5 free credits per day</li>
+                    <li>1 paid credit = 30 minutes of audio</li>
+                    <li>30 days of full access to all features</li>
+                    <li>20 free Studio AI card generations per day</li>
+                  </ul>
+                </div>
+              </div>
+
+              <p className="mt-4 font-semibold text-on-surface">Payment terms:</p>
+              <ul className="list-disc pl-5 space-y-1 mt-2">
+                <li>All purchases are one-time payments — no automatic renewals</li>
+                <li>Payments are processed by Stripe</li>
+                <li>All sales are final — no refunds except where required by law</li>
+                <li>Credits are non-transferable between accounts</li>
+                <li>When your plan expires, unused credits remain in your account</li>
+              </ul>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">5. Acceptable Use</h2>
+              <p>You agree NOT to use SoundInked to:</p>
+              <ul className="list-disc pl-5 space-y-1 mt-2">
+                <li>Transcribe content you do not have the right to use</li>
+                <li>Upload illegal, harmful, or offensive content</li>
+                <li>Violate any applicable laws or regulations</li>
+                <li>Attempt to reverse engineer or exploit the service</li>
+                <li>Circumvent credit limits or payment systems</li>
+                <li>Share your account with others</li>
+                <li>Use the API in ways that violate these terms</li>
+              </ul>
+              <p className="mt-2">We reserve the right to suspend or terminate accounts that violate these terms.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">6. Intellectual Property</h2>
+              <p><strong className="text-on-surface">Your content:</strong> You retain full ownership of all audio, video, and transcript content you upload or generate. We do not claim any rights to your content.</p>
+              <p className="mt-2"><strong className="text-on-surface">Our service:</strong> SoundInked, its design, code, and branding are owned by Reymark Fallorina. You may not copy, modify, or distribute any part of the service without written permission.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">7. Disclaimers</h2>
+              <p>SoundInked is provided "as is" without warranties of any kind. We do not guarantee:</p>
+              <ul className="list-disc pl-5 space-y-1 mt-2">
+                <li>100% transcription accuracy</li>
+                <li>Uninterrupted service availability</li>
+                <li>That AI-generated content is error-free</li>
+              </ul>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">8. Limitation of Liability</h2>
+              <p>To the maximum extent permitted by Philippine law, Reymark Fallorina shall not be liable for any indirect, incidental, special, or consequential damages arising from your use of SoundInked.</p>
+              <p className="mt-2">Our total liability to you for any claim shall not exceed the amount you paid to SoundInked in the 3 months prior to the claim.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">9. Termination</h2>
+              <p>You may delete your account at any time via Profile → Danger Zone. Upon deletion, your personal data and transcripts are permanently removed.</p>
+              <p className="mt-2">We reserve the right to suspend or terminate your account at any time for violations of these Terms.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">10. Governing Law</h2>
+              <p>These Terms are governed by the laws of the Republic of the Philippines. Any disputes shall be subject to the exclusive jurisdiction of the courts of the Philippines.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">11. Changes to Terms</h2>
+              <p>We may update these Terms at any time. Significant changes will be communicated via email or website notice. Continued use of SoundInked after changes constitutes acceptance of the new Terms.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">12. Contact</h2>
+              <p>Email: <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a></p>
+              <p>Website: <a href="https://soundinked.com" className="text-primary hover:underline">soundinked.com</a></p>
+            </section>
+
+          </div>
+
+          <div className="mt-12 pt-8 border-t border-outline/20 flex gap-4 text-sm">
+            <Link to="/privacy" className="text-primary hover:underline">Privacy Policy</Link>
+            <Link to="/cookies" className="text-primary hover:underline">Cookie Policy</Link>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 # Rate limits — loaded from env with safe defaults
 MAX_RPM = int(os.getenv("OLLAMA_RPM_LIMIT", "10"))
 MAX_RPD = int(os.getenv("OLLAMA_RPD_LIMIT", "1000"))
+MAX_RPW = 125  # ~0.8% usage per translation, 100% / 0.8% ≈ 125 per key per week
 
 # Fixed host for all Ollama cloud clients
 OLLAMA_CLOUD_HOST = "https://ollama.com"
@@ -34,10 +35,15 @@ class KeyState:
     requests_this_minute: int = 0
     requests_today: int = 0
     total_lifetime_requests: int = 0
+    requests_this_week: int = 0
+    requests_this_month: int = 0
+    requests_last_month: int = 0
     is_cooling: bool = False
     cooldown_until: float = 0.0
     minute_window_start: float = field(default_factory=time.time)
     day_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    week_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%G-W%V"))
+    month_start: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m"))
     # Health status
     banned: bool = False
     ban_reason: str = ""
@@ -138,6 +144,8 @@ class OllamaKeyPool:
                     # Good to use
                     ks.requests_this_minute += 1
                     ks.requests_today += 1
+                    ks.requests_this_week += 1
+                    ks.requests_this_month += 1
                     ks.total_lifetime_requests += 1
                     self._last_used_index = current_index
 
@@ -150,7 +158,11 @@ class OllamaKeyPool:
 
             # All keys busy — wait and retry
             if time.time() >= deadline:
-                raise RuntimeError("All Ollama API keys are rate-limited or cooling. Try again later.")
+                raise RuntimeError(
+                    "All 15 translation servers are currently busy. "
+                    "Your request will be retried automatically. "
+                    "If this persists, please try again in a few minutes."
+                )
 
             time.sleep(1.0)
 
@@ -239,10 +251,15 @@ class OllamaKeyPool:
                 if ks.banned:
                     banned_count += 1
 
+                weekly_pct = round(ks.requests_this_week / MAX_RPW * 100, 1) if MAX_RPW > 0 else 0
                 keys_detail.append({
                     "label": ks.label,
                     "requests_this_minute": ks.requests_this_minute,
                     "requests_today": ks.requests_today,
+                    "requests_this_week": ks.requests_this_week,
+                    "requests_this_month": ks.requests_this_month,
+                    "requests_last_month": ks.requests_last_month,
+                    "weekly_usage_pct": weekly_pct,
                     "total_lifetime_requests": ks.total_lifetime_requests,
                     "is_cooling": key_is_cooling,
                     "cooldown_until": ks.cooldown_until if key_is_cooling else 0,
@@ -251,11 +268,21 @@ class OllamaKeyPool:
                     "last_health_check": ks.last_health_check,
                 })
 
+            total_weekly = sum(ks.requests_this_week for ks in self._keys)
+            total_monthly = sum(ks.requests_this_month for ks in self._keys)
+            total_last_month = sum(ks.requests_last_month for ks in self._keys)
+            overall_weekly_pct = round(total_weekly / (total * MAX_RPW) * 100, 1) if total > 0 and MAX_RPW > 0 else 0
+
             return {
                 "total_keys": total,
                 "available_keys": total - cooling - banned_count,
                 "cooling_keys": cooling,
                 "banned_keys": banned_count,
+                "total_weekly_requests": total_weekly,
+                "max_weekly_capacity": total * MAX_RPW,
+                "overall_weekly_pct": overall_weekly_pct,
+                "total_monthly_requests": total_monthly,
+                "total_last_month_requests": total_last_month,
                 "keys": keys_detail,
             }
 
@@ -264,7 +291,7 @@ class OllamaKeyPool:
     # --------------------------------------------------------------------- #
 
     def _maybe_reset_windows(self, ks: KeyState, now: float):
-        """Reset minute and day counters if their windows have elapsed."""
+        """Reset minute, day, week, and month counters if their windows have elapsed."""
         # Reset per-minute counter
         if now - ks.minute_window_start >= 60:
             ks.requests_this_minute = 0
@@ -275,6 +302,19 @@ class OllamaKeyPool:
         if ks.day_start != today:
             ks.requests_today = 0
             ks.day_start = today
+
+        # Reset per-week counter (ISO week, resets on Monday)
+        current_week = datetime.now(timezone.utc).strftime("%G-W%V")
+        if ks.week_start != current_week:
+            ks.requests_this_week = 0
+            ks.week_start = current_week
+
+        # Reset per-month counter
+        current_month = datetime.now(timezone.utc).strftime("%Y-%m")
+        if getattr(ks, 'month_start', '') != current_month:
+            ks.requests_last_month = ks.requests_this_month
+            ks.requests_this_month = 0
+            ks.month_start = current_month
 
 
 def get_ollama_key_pool() -> OllamaKeyPool:

@@ -138,7 +138,7 @@ const ApiPools: React.FC = () => {
       {pool && (
         <>
           {/* Pool Summary */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mb-8">
             <div className="bg-surface rounded-lg shadow p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
               <h3 className="text-sm font-medium text-on-surface-variant mb-1">Total Keys</h3>
               <p className="text-3xl font-bold text-primary">{pool.total_keys}</p>
@@ -155,6 +155,24 @@ const ApiPools: React.FC = () => {
               <h3 className="text-sm font-medium text-on-surface-variant mb-1">Banned</h3>
               <p className={`text-3xl font-bold ${pool.banned_keys > 0 ? 'text-error' : 'text-success'}`}>
                 {pool.banned_keys}
+              </p>
+            </div>
+            <div className="bg-surface rounded-lg shadow p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
+              <h3 className="text-sm font-medium text-on-surface-variant mb-1">Weekly Usage</h3>
+              <p className="text-3xl font-bold text-primary">
+                {pool.total_weekly_requests ?? 0}/{pool.max_weekly_capacity ?? 0}
+              </p>
+              <p className="text-xs text-on-surface-variant mt-1">
+                Resets Monday · {pool.overall_weekly_pct ?? 0}% used
+              </p>
+            </div>
+            <div className="bg-surface rounded-lg shadow p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
+              <h3 className="text-sm font-medium text-on-surface-variant mb-1">Monthly Usage</h3>
+              <p className="text-3xl font-bold text-primary">
+                {pool.total_monthly_requests ?? 0}
+              </p>
+              <p className="text-xs text-on-surface-variant mt-1">
+                Last month: {pool.total_last_month_requests ?? 0}
               </p>
             </div>
           </div>
@@ -293,6 +311,28 @@ const KeyCard: React.FC<KeyCardProps> = ({
           <div
             className={`h-1.5 rounded-full transition-all ${getBarColor(rpdPct)}`}
             style={{ width: `${Math.min(rpdPct, 100)}%` }}
+          ></div>
+        </div>
+      </div>
+
+      {/* Weekly Usage */}
+      <div className="mb-3">
+        <div className="flex justify-between text-xs mb-1 text-on-surface-variant">
+          <span>Weekly: {keyDetail.requests_this_week ?? 0}/125</span>
+          <span className={(
+            (keyDetail.weekly_usage_pct ?? 0) >= 80
+              ? 'text-warning font-bold'
+              : ''
+          )}>
+            {(keyDetail.weekly_usage_pct ?? 0).toFixed(1)}%
+          </span>
+        </div>
+        <div className="w-full bg-surface-variant rounded-full h-1.5">
+          <div
+            className={`h-1.5 rounded-full transition-all ${
+              (keyDetail.weekly_usage_pct ?? 0) >= 80 ? 'bg-warning' : 'bg-primary'
+            }`}
+            style={{ width: `${Math.min(keyDetail.weekly_usage_pct ?? 0, 100)}%` }}
           ></div>
         </div>
       </div>

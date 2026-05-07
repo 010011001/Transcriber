@@ -1,18 +1,21 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { parseApiError, sanitizeErrorMessage } from '../utils/errorMessages';
 import { AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { useTaskPolling } from '../hooks';
 import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { fetchFile } from '@ffmpeg/util';
+import { fetchFile, toBlobURL } from '@ffmpeg/util';
 
 export default function Processing() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { updateCredits } = useAuth();
+  const { showToast } = useToast();
 
   // Upload state (only used when id === 'uploading')
   const [uploadPhase, setUploadPhase] = useState<'extracting' | 'uploading' | 'processing' | null>(
@@ -54,8 +57,8 @@ export default function Processing() {
 
           if (!ffmpeg.loaded) {
             await ffmpeg.load({
-              coreURL: `${window.location.origin}/wasm-audio/audio-engine.js`,
-              wasmURL: `${window.location.origin}/wasm-audio/audio-engine.wasm`,
+              coreURL: await toBlobURL(`${window.location.origin}/wasm-audio/audio-engine.js`, 'text/javascript'),
+              wasmURL: await toBlobURL(`${window.location.origin}/wasm-audio/audio-engine.wasm`, 'application/wasm'),
             });
           }
 
@@ -108,9 +111,12 @@ export default function Processing() {
         if (err.response?.status === 401) {
           navigate('/login');
         } else if (err.response?.status === 402) {
+          showToast(parseApiError(err));
           navigate('/pricing');
         } else {
-          setUploadError(err.response?.data?.detail || "Upload failed. Please try again.");
+          const toastData = parseApiError(err);
+          setUploadError(toastData.message);
+          showToast(toastData);
         }
       }
     };
@@ -136,37 +142,38 @@ export default function Processing() {
   if (uploadPhase) {
     // We're still in the upload flow
     if (uploadPhase === 'extracting') {
-      progress = Math.round(uploadProgress * 0.3); // 0-30%
+      progress = Math.round(uploadProgress * 0.2); // 0-20%
       activeStep = 0;
       stepLabel = 'EXTRACTING AUDIO';
     } else if (uploadPhase === 'uploading') {
-      progress = 30 + Math.round(uploadProgress * 0.2); // 30-50%
+      progress = 20 + Math.round(uploadProgress * 0.2); // 20-40%
       activeStep = 0;
       stepLabel = 'UPLOADING';
     } else if (uploadPhase === 'processing') {
-      progress = 50;
-      activeStep = 0;
+      progress = 40;
+      activeStep = 1;
       stepLabel = 'PROCESSING ON SERVER';
     }
   } else {
     // Normal polling flow
     const step = task?.step || '';
     if (step === 'queued' || step === 'uploading' || step === 'downloading') {
-      progress = 55;
+      progress = 50;
       activeStep = 1;
       stepLabel = step.toUpperCase();
-    } else if (step === 'extracting') {
-      progress = 65;
+    } else if (step === 'extracting' || step === 'chunking') {
+      progress = 60;
       activeStep = 1;
-      stepLabel = 'EXTRACTING';
-    } else if (step === 'transcribing') {
+      stepLabel = step.toUpperCase();
+    } else if (step.startsWith('chunk') || step === 'transcribing') {
+      // Backend step is often "chunk 1 of 5"
       progress = 80;
       activeStep = 2;
       stepLabel = 'TRANSCRIBING';
-    } else if (step === 'saving') {
+    } else if (step === 'stitching' || step === 'saving') {
       progress = 95;
       activeStep = 3;
-      stepLabel = 'SAVING';
+      stepLabel = 'FINALIZING';
     }
 
     if (task?.status === 'completed') {
@@ -177,16 +184,19 @@ export default function Processing() {
   }
 
   const steps = [
-    { label: 'UPLOADED', icon: Upload },
+    { label: 'UPLOAD', icon: Upload },
     { label: 'ANALYZING', icon: RefreshCw },
+    { label: 'TRANSCRIBING', icon: AudioLines },
     { label: 'FINALIZING', icon: FileText },
-    { label: 'SAVING', icon: Save },
     { label: 'DONE', icon: CheckCircle },
   ];
 
   const displayError = uploadError || error;
 
   if (displayError) {
+    // Sanitize raw backend errors (yt-dlp, ffmpeg, etc.) into user-friendly messages
+    const cleanError = sanitizeErrorMessage(displayError);
+
     return (
        <div className="w-full flex-1 flex items-center justify-center p-6">
          <SaaSCard className="max-w-md w-full text-center p-8 bg-error/5 border-error/20">
@@ -194,7 +204,7 @@ export default function Processing() {
              <span className="font-bold text-2xl">!</span>
            </div>
            <h2 className="text-xl font-bold text-on-surface mb-2">Processing Failed</h2>
-           <p className="text-sm text-on-surface-variant mb-6">{displayError}</p>
+           <p className="text-sm text-on-surface-variant mb-6">{cleanError}</p>
            <button onClick={() => navigate('/')} className="px-6 py-2 bg-primary text-on-primary rounded-lg font-bold">Go Back Home</button>
          </SaaSCard>
        </div>

@@ -4,6 +4,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timezone
 
 from app.services.supabase_client import get_supabase_client
+from app.services.transcript_stitcher import segments_to_plain_text
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def save_transcription(user_id: str, task_id: str, data: Dict[str, Any]) -> Opti
             "title": data.get("source_name", "Untitled"),
             "source_type": data.get("source_type", "unknown"),
             "source_url": data.get("source_url", ""),
-            "transcript": data.get("transcript", ""),
+            "transcript": segments_to_plain_text(data.get("transcript", "")),
             "content_type": data.get("content_type", "audio"),
             "status": "completed",
             "from_cache": data.get("from_cache", False),
@@ -148,7 +149,7 @@ def save_url_cache(source_url: str, data: Dict[str, Any]) -> bool:
         # Prepare cache data
         cache_data = {
             "source_url": source_url,
-            "transcript": data.get("transcript", ""),
+            "transcript": segments_to_plain_text(data.get("transcript", "")),
             "groq_tokens": data.get("groq_tokens", 0),
             "source_name": data.get("source_name", ""),
             "content_type": data.get("content_type", "video"),

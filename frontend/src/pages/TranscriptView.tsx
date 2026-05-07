@@ -9,6 +9,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { parseApiError } from '../utils/errorMessages';
 import { useTaskPolling } from '../hooks';
 
 const MarkdownContent = ({ content }: { content: string }) => {
@@ -51,6 +53,7 @@ export default function TranscriptView() {
 
   const { user, checkAuth } = useAuth();
   const navigate = useNavigate();
+  const { showToast } = useToast();
 
   // Mobile Tab State
   const [mobileTab, setMobileTab] = useState<'transcript' | 'studio'>('transcript');
@@ -158,6 +161,7 @@ export default function TranscriptView() {
           setForceLocked(true);
           return;
         }
+        showToast(parseApiError(err));
         setDetectedType('generic');
         setCards([]);
       } finally {
@@ -195,6 +199,7 @@ export default function TranscriptView() {
       } catch (err) {
         console.error('[LangDetect] Error:', err);
         setLanguageDetected(true);
+        // Silent — language detection failure doesn't need a user toast
       }
     };
 
@@ -205,58 +210,50 @@ export default function TranscriptView() {
     if (!id || isTranslating) return;
     setIsTranslating(true);
     setTranslationError(null);
+    setTranslatedText('');
+    setShowingTranslation(true);
 
     try {
-      // Kick off translation (returns immediately)
       const res = await api.post(`/generate/translate/${id}`);
       const data = res.data;
 
-      // If cached, we get the result immediately
-      if (data.status === 'completed' && data.translated_text) {
-        setTranslatedText(data.translated_text);
-        setShowingTranslation(true);
-        setIsTranslating(false);
-        return;
-      }
-
-      // Otherwise, poll for result
       if (data.status === 'processing') {
         const pollInterval = setInterval(async () => {
           try {
-            const pollRes = await api.get(`/generate/translate-status/${id}`);
-            const pollData = pollRes.data;
-
-            if (pollData.status === 'completed' && pollData.translated_text) {
+            const statusRes = await api.get(`/generate/translate-status/${id}`);
+            const statusData = statusRes.data;
+            
+            if (statusData.status === 'completed') {
               clearInterval(pollInterval);
-              setTranslatedText(pollData.translated_text);
-              setShowingTranslation(true);
+              setTranslatedText(statusData.translated_text);
               setIsTranslating(false);
-            } else if (pollData.status === 'failed') {
+              if (statusData.credits_used > 0) {
+                if (checkAuth) await checkAuth();
+              }
+            } else if (statusData.status === 'failed' || statusData.status === 'not_found') {
               clearInterval(pollInterval);
-              setTranslationError(
-                pollData.message || 'Translation failed. Your credits have been refunded.'
-              );
+              setTranslationError(statusData.message || 'Translation failed');
               setIsTranslating(false);
             }
-            // else still processing, keep polling
-          } catch {
-            clearInterval(pollInterval);
-            setTranslationError('Translation failed. Please try again.');
-            setIsTranslating(false);
+          } catch (e) {
+            console.error("Polling error:", e);
           }
-        }, 3000); // poll every 3 seconds
+        }, 2000);
+      } else if (data.status === 'completed') {
+        setTranslatedText(data.translated_text);
+        setIsTranslating(false);
+        if (data.credits_used > 0 && !data.cached) {
+          if (checkAuth) await checkAuth();
+        }
+      } else {
+        setTranslatedText(data.translated_text);
+        setIsTranslating(false);
       }
-    } catch (err) {
-      const axiosErr = err as {
-        response?: { data?: { detail?: { message?: string } | string } }
-      };
-      const detail = axiosErr.response?.data?.detail;
-      const message = typeof detail === 'object'
-        ? detail?.message
-        : detail;
-      setTranslationError(
-        message || 'Translation failed. Please try again.'
-      );
+    } catch (err: any) {
+      console.error("Translation failed:", err);
+      const toastData = parseApiError(err);
+      setTranslationError(toastData.message);
+      showToast(toastData);
       setIsTranslating(false);
     }
   };
@@ -368,10 +365,13 @@ export default function TranscriptView() {
         } as CardState
       }));
     } catch (err) {
+      const toastData = parseApiError(err);
+      showToast(toastData);
+
       const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
       const detailObj = axiosErr.response?.data?.detail;
-      const errCode = detailObj?.error || axiosErr.response?.data?.error;
-      const errMsg = detailObj?.message || axiosErr.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to generate');
+      const errCode = (typeof detailObj === 'object' ? detailObj?.error : undefined) || axiosErr.response?.data?.error;
+      const errMsg = toastData.message;
 
       // Handle 402 AI card limit
       if (axiosErr.response?.status === 402 && errCode === 'ai_card_limit') {
@@ -449,17 +449,19 @@ export default function TranscriptView() {
 
       savePreference(cardId, newVersion.version);
     } catch (err) {
+      const toastData = parseApiError(err);
+      showToast(toastData);
+
       const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
       const detailObj = axiosErr.response?.data?.detail;
-      const errCode = detailObj?.error || axiosErr.response?.data?.error;
-      const errMsg = detailObj?.message || axiosErr.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to generate');
+      const errCode = (typeof detailObj === 'object' ? detailObj?.error : undefined) || axiosErr.response?.data?.error;
 
       if (axiosErr.response?.status === 402 && errCode === 'ai_card_limit') {
         setCardStates(prev => ({
           ...prev,
           [cardId]: {
             ...prev[cardId],
-            versions: [{ version: -1, content: `⚠️ ${errMsg}` }],
+            versions: [{ version: -1, content: `⚠️ ${toastData.message}` }],
             currentVersion: -1,
             generating: false,
           }
@@ -482,16 +484,9 @@ export default function TranscriptView() {
       setCustomResult(res.data.content);
       if (checkAuth) await checkAuth();
     } catch (err) {
-      const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
-      const detailObj = axiosErr.response?.data?.detail;
-      const errCode = detailObj?.error || axiosErr.response?.data?.error;
-      const errMsg = detailObj?.message || axiosErr.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to generate');
-
-      if (axiosErr.response?.status === 402 && errCode === 'ai_card_limit') {
-        setCustomResult(`⚠️ ${errMsg}`);
-      } else {
-        setCustomResult(`Error: ${errMsg}`);
-      }
+      const toastData = parseApiError(err);
+      showToast(toastData);
+      setCustomResult(`Error: ${toastData.message}`);
     } finally {
       setGeneratingCustom(false);
     }
@@ -590,7 +585,7 @@ export default function TranscriptView() {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      alert('Failed to copy to clipboard');
+      showToast({ type: 'error', message: 'Failed to copy to clipboard.' });
     }
   };
 
@@ -785,7 +780,16 @@ export default function TranscriptView() {
 
         {/* Transcript Text */}
         <div className="flex-1 overflow-y-auto px-6 lg:px-10 py-8 bg-surface relative scroll-smooth">
-           {displayedTranscript ? (
+           {isTranslating ? (
+             <div id="translation-output" className="w-full text-[15px] text-on-surface leading-[1.85] tracking-[0.01em] whitespace-pre-wrap min-h-[100px]">
+               {translatedText || (
+                 <div className="flex items-center gap-3 text-on-surface-variant italic py-8 justify-center">
+                   <Loader2 className="animate-spin" size={20} />
+                   Translating transcript (this may take a few minutes)...
+                 </div>
+               )}
+             </div>
+           ) : displayedTranscript ? (
              <div className="w-full flex flex-col gap-6">
                {(() => {
                   const segments = parseTranscript(displayedTranscript);
