@@ -2,6 +2,8 @@ import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { FileText, User, Zap, LogOut } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { NotificationProvider } from '../../contexts/NotificationContext';
+import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -32,6 +34,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
 
   return (
+    <NotificationProvider>
     <div className="flex h-screen bg-background text-on-surface overflow-hidden">
       {/* Sidebar - Desktop Only */}
       <aside className="hidden md:flex w-64 bg-surface-container-low border-r border-outline/30 flex-col shrink-0">
@@ -124,6 +127,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <Zap size={12} className="text-primary fill-primary shrink-0" />
               <span>{totalCredits} credits</span>
             </Link>
+
+            <NotificationBell />
             
             <div className="flex items-center gap-2 md:gap-3 ml-1 md:ml-2 border-l border-outline/30 pl-3 md:pl-4">
               <div className="hidden md:flex flex-col">
@@ -161,5 +166,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </Link>
       </div>
     </div>
+    </NotificationProvider>
   );
 }

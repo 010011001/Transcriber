@@ -341,6 +341,20 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 f"with Groq: {task_groq_tokens} tokens"
             )
 
+            # Send success notification
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription complete",
+                    message=f'"{source_name or "Your file"}" is ready to view.',
+                    link=f"/transcript/{task_id}",
+                    metadata={"task_id": task_id}
+                )
+            except Exception:
+                pass
+
             return {
                 "task_id": task_id,
                 "status": "completed",
@@ -349,6 +363,24 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 "groq_tokens": task_groq_tokens,
                 "updated_balance": updated_balance,
             }
+
+        except ValueError as e:
+            logger.error(f"Credit/validation error for task {task_id}: {e}")
+            update_task_status(task_id, "failed", error=str(e))
+            # Send insufficient credits notification
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message="Not enough credits. Please purchase more to continue.",
+                    link="/pricing",
+                    metadata={"task_id": task_id, "reason": "insufficient_credits"}
+                )
+            except Exception:
+                pass
+            raise
 
         except (AudioExtractorError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
@@ -541,6 +573,20 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 f"with Groq: {task_groq_tokens} tokens"
             )
 
+            # Send success notification
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription complete",
+                    message=f'"{source_name or "Your video"}" is ready to view.',
+                    link=f"/transcript/{task_id}",
+                    metadata={"task_id": task_id}
+                )
+            except Exception:
+                pass
+
             return {
                 "task_id": task_id,
                 "status": "completed",
@@ -549,6 +595,24 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 "groq_tokens": task_groq_tokens,
                 "updated_balance": updated_balance,
             }
+
+        except ValueError as e:
+            logger.error(f"Credit/validation error for task {task_id}: {e}")
+            update_task_status(task_id, "failed", error=str(e))
+            # Send insufficient credits notification
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message="Not enough credits. Please purchase more to continue.",
+                    link="/pricing",
+                    metadata={"task_id": task_id, "reason": "insufficient_credits"}
+                )
+            except Exception:
+                pass
+            raise
 
         except (DownloaderError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")

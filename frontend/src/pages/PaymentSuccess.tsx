@@ -1,17 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { CheckCircle, Loader2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function PaymentSuccess() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
+  const { pushLocalNotification } = useNotificationContext();
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying');
   const [message, setMessage] = useState('');
+  const hasVerified = useRef(false);
 
   useEffect(() => {
+    if (hasVerified.current) return;
+    hasVerified.current = true;
+
     const sessionId = searchParams.get('session_id');
     const pack = searchParams.get('pack');
     const bundle = searchParams.get('bundle');
@@ -27,30 +33,55 @@ export default function PaymentSuccess() {
         if (res.data.paid) {
           await refreshUser();
           setStatus('success');
+
           if (pack) {
-            setMessage(
-              pack === 'basic'
-                ? 'Welcome to Basic! 100 credits have been added to your account.'
-                : 'Welcome to Pro! 300 credits have been added to your account.'
-            );
+            const label = pack === 'basic' ? 'Basic Plan' : 'Pro Plan';
+            const credits = pack === 'basic' ? 100 : 300;
+            setMessage(`Welcome to ${label.split(' ')[0]}! ${credits} credits have been added to your account.`);
+            pushLocalNotification({
+              type: 'subscription',
+              title: `${label} activated`,
+              message: `Your ${label} is now active with ${credits} credits.`,
+              link: '/profile',
+            });
           } else if (bundle) {
-            const credits: Record<string, number> = {
-              starter: 25,
-              standard: 60,
-              plus: 100,
-              bulk: 500,
+            const bundleInfo: Record<string, { credits: number; label: string; price: string }> = {
+              starter: { credits: 25, label: 'Starter Bundle', price: '$3' },
+              standard: { credits: 60, label: 'Standard Bundle', price: '$6' },
+              plus: { credits: 100, label: 'Plus Bundle', price: '$10' },
+              bulk: { credits: 500, label: 'Bulk Bundle', price: '$40' },
             };
-            setMessage(`${credits[bundle] || 0} credits have been added to your account.`);
+            const info = bundleInfo[bundle] || { credits: 0, label: 'Credit Bundle', price: '' };
+            setMessage(`${info.credits} credits have been added to your account.`);
+            pushLocalNotification({
+              type: 'credits',
+              title: `${info.label} purchased`,
+              message: `${info.credits} credits (${info.price}) have been added to your account.`,
+              link: '/profile',
+            });
           }
+
           // Redirect to dashboard after 3 seconds
           setTimeout(() => navigate('/transcripts'), 3000);
         } else {
           setStatus('error');
           setMessage('Payment could not be verified. Please contact support.');
+          pushLocalNotification({
+            type: 'credits',
+            title: 'Payment verification failed',
+            message: 'Your payment could not be verified. Please contact support.',
+            link: '/pricing',
+          });
         }
       } catch {
         setStatus('error');
         setMessage('Something went wrong. Please contact support.');
+        pushLocalNotification({
+          type: 'credits',
+          title: 'Payment error',
+          message: 'Something went wrong processing your payment.',
+          link: '/pricing',
+        });
       }
     };
 

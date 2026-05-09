@@ -8,23 +8,22 @@ import { SaaSCard } from '../components';
 import { useTaskPolling } from '../hooks';
 import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
-import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { fetchFile, toBlobURL } from '@ffmpeg/util';
+import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Processing() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { updateCredits } = useAuth();
   const { showToast } = useToast();
+  const { pushLocalNotification } = useNotificationContext();
 
   // Upload state (only used when id === 'uploading')
-  const [uploadPhase, setUploadPhase] = useState<'extracting' | 'uploading' | 'processing' | null>(
-    id === 'uploading' ? 'extracting' : null
+  const [uploadPhase, setUploadPhase] = useState<'uploading' | 'processing' | null>(
+    id === 'uploading' ? 'uploading' : null
   );
   const [uploadProgress, setUploadProgress] = useState(0);
   const [realTaskId, setRealTaskId] = useState<string | null>(id === 'uploading' ? null : id || null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const ffmpegRef = useRef(new FFmpeg());
 
   // Only poll when we have a real task ID
   const { task, error } = useTaskPolling(realTaskId || undefined);
@@ -46,43 +45,15 @@ export default function Processing() {
     clearPendingUpload();
 
     const doUpload = async () => {
-      let uploadFile = file;
-
-      // FFmpeg extraction for video files
-      if (file.type.startsWith('video/')) {
-        try {
-          setUploadPhase('extracting');
-          setUploadProgress(0);
-          const ffmpeg = ffmpegRef.current;
-
-          if (!ffmpeg.loaded) {
-            await ffmpeg.load({
-              coreURL: await toBlobURL(`${window.location.origin}/wasm-audio/audio-engine.js`, 'text/javascript'),
-              wasmURL: await toBlobURL(`${window.location.origin}/wasm-audio/audio-engine.wasm`, 'application/wasm'),
-            });
-          }
-
-          ffmpeg.on('progress', ({ progress }) => {
-            setUploadProgress(Math.round(progress * 100));
-          });
-
-          await ffmpeg.writeFile('input.mp4', await fetchFile(file));
-          await ffmpeg.exec(['-i', 'input.mp4', '-vn', '-acodec', 'libmp3lame', '-q:a', '2', 'output.mp3']);
-
-          const data = await ffmpeg.readFile('output.mp3');
-          const audioBlob = new Blob([data], { type: 'audio/mp3' });
-          uploadFile = new File([audioBlob], file.name.replace(/\.[^/.]+$/, "") + ".mp3", { type: 'audio/mp3' });
-        } catch (err) {
-          console.error("FFmpeg extraction failed, falling back to original upload", err);
-        }
-      }
+      // Server has FFmpeg installed — it handles video-to-audio extraction
+      // automatically, so we just upload the original file directly.
 
       // Upload phase
       setUploadPhase('uploading');
       setUploadProgress(0);
 
       const formData = new FormData();
-      formData.append('file', uploadFile);
+      formData.append('file', file);
 
       try {
         const response = await api.post('/transcribe/file', formData, {
@@ -112,6 +83,12 @@ export default function Processing() {
           navigate('/login');
         } else if (err.response?.status === 402) {
           showToast(parseApiError(err));
+          pushLocalNotification({
+            type: 'transcription',
+            title: 'Transcription failed',
+            message: 'Not enough credits. Please purchase more to continue.',
+            link: '/pricing',
+          });
           navigate('/pricing');
         } else {
           const toastData = parseApiError(err);
@@ -131,6 +108,12 @@ export default function Processing() {
         updateCredits(task.updated_balance);
       }
       setTimeout(() => navigate(`/transcript/${realTaskId}`), 1000);
+      pushLocalNotification({
+        type: 'transcription',
+        title: 'Transcription complete',
+        message: `"${task.source_name || 'Your file'}" is ready to view.`,
+        link: `/transcript/${realTaskId}`,
+      });
     }
   }, [task?.status]);
 
@@ -141,12 +124,8 @@ export default function Processing() {
 
   if (uploadPhase) {
     // We're still in the upload flow
-    if (uploadPhase === 'extracting') {
-      progress = Math.round(uploadProgress * 0.2); // 0-20%
-      activeStep = 0;
-      stepLabel = 'EXTRACTING AUDIO';
-    } else if (uploadPhase === 'uploading') {
-      progress = 20 + Math.round(uploadProgress * 0.2); // 20-40%
+    if (uploadPhase === 'uploading') {
+      progress = Math.round(uploadProgress * 0.4); // 0-40%
       activeStep = 0;
       stepLabel = 'UPLOADING';
     } else if (uploadPhase === 'processing') {

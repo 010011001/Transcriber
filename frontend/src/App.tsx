@@ -53,6 +53,14 @@ const Layout = ({ children }: { children: React.ReactNode }) => (
   </div>
 );
 
+// Smart wrapper: uses AppLayout (with notification bell) for authenticated users
+const PricingRoute = () => {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
+  if (user) return <AppLayout><Pricing /></AppLayout>;
+  return <Layout><Pricing /></Layout>;
+};
+
 export default function App() {
   return (
     <AuthProvider>
@@ -63,7 +71,7 @@ export default function App() {
             <Route path="/" element={<PublicRoute><Layout><Home /></Layout></PublicRoute>} />
             <Route path="/login" element={<PublicRoute><Layout><Login /></Layout></PublicRoute>} />
             <Route path="/register" element={<PublicRoute><Layout><Register /></Layout></PublicRoute>} />
-            <Route path="/pricing" element={<Layout><Pricing /></Layout>} />
+            <Route path="/pricing" element={<PricingRoute />} />
             <Route path="/privacy" element={<Layout><Privacy /></Layout>} />
             <Route path="/terms" element={<Layout><Terms /></Layout>} />
             <Route path="/cookies" element={<Layout><Cookies /></Layout>} />
@@ -73,12 +81,9 @@ export default function App() {
                 <AppLayout><Transcripts /></AppLayout>
               </ProtectedRoute>
             } />
-            <Route path="/pricing" element={
-              <Layout><Pricing /></Layout>
-            } />
             <Route path="/payment/success" element={
               <ProtectedRoute>
-                <PaymentSuccess />
+                <AppLayout><PaymentSuccess /></AppLayout>
               </ProtectedRoute>
             } />
 

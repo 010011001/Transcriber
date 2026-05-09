@@ -12,6 +12,12 @@ from app.services.groq_key_pool import GroqKeyPool
 
 logger = logging.getLogger(__name__)
 
+# Prompt used on retry when first pass returns empty/near-empty results (music, singing, etc.)
+MUSIC_LYRICS_PROMPT = (
+    "Transcribe the sung lyrics and any spoken words in this audio. "
+    "Include all vocals even if mixed with background music or instruments."
+)
+
 
 class GroqWhisperService:
     """Service for transcribing audio using Groq's cloud Whisper API.
@@ -34,6 +40,8 @@ class GroqWhisperService:
         """Transcribe audio file using Groq's cloud Whisper API (verbose_json).
 
         Returns timed segments so callers can build a timeline across chunks.
+        Uses a two-pass approach: if the first pass returns empty/near-empty
+        results (common with music), retries with a lyrics-focused prompt.
 
         Args:
             audio_path: Path to the audio file.
@@ -46,13 +54,53 @@ class GroqWhisperService:
         Raises:
             ProcessingError: If transcription fails.
         """
+        # First pass: standard transcription (no prompt)
+        segments = self._call_whisper(audio_path, time_offset, prompt=None)
+
+        if segments:
+            return segments
+
+        # Second pass: retry with music/lyrics prompt
+        logger.info(
+            f"First pass returned empty for {Path(audio_path).name}. "
+            f"Retrying with lyrics prompt..."
+        )
+        segments = self._call_whisper(audio_path, time_offset, prompt=MUSIC_LYRICS_PROMPT)
+
+        if segments:
+            logger.info(f"Lyrics prompt recovered {len(segments)} segments")
+        else:
+            logger.warning(f"Both passes returned empty for {Path(audio_path).name}")
+
+        return segments
+
+    def _call_whisper(
+        self,
+        audio_path: str,
+        time_offset: float = 0.0,
+        prompt: Optional[str] = None,
+    ) -> List[Dict]:
+        """Call Groq Whisper API with retry logic.
+
+        Args:
+            audio_path: Path to the audio file.
+            time_offset: Seconds to add to each segment's timestamps.
+            prompt: Optional prompt to guide Whisper (e.g. for music/lyrics).
+
+        Returns:
+            List of segment dicts.
+
+        Raises:
+            ProcessingError: If transcription fails after all retries.
+        """
         from groq import Groq
 
         audio_path = Path(audio_path)
         if not audio_path.exists():
             raise ProcessingError(f"Audio file not found: {audio_path}")
 
-        logger.info(f"Transcribing via Groq cloud Whisper (verbose_json): {audio_path.name}")
+        pass_label = "with prompt" if prompt else "standard"
+        logger.info(f"Transcribing via Groq Whisper ({pass_label}): {audio_path.name}")
 
         max_retries = 5
         base_delay = 2.0
@@ -63,14 +111,18 @@ class GroqWhisperService:
                 api_key = self._pool.acquire_key()
                 client = Groq(api_key=api_key)
 
-                with open(audio_path, "rb") as audio_file:
-                    response = client.audio.transcriptions.create(
-                        file=(audio_path.name, audio_file.read()),
-                        model=self.MODEL,
-                        response_format="verbose_json",
-                        timestamp_granularities=["segment"],
-                        language=None,  # Auto-detect language
-                    )
+                # Build API call kwargs
+                create_kwargs: Dict = {
+                    "file": (audio_path.name, open(audio_path, "rb").read()),
+                    "model": self.MODEL,
+                    "response_format": "verbose_json",
+                    "timestamp_granularities": ["segment"],
+                    "language": None,  # Auto-detect language
+                }
+                if prompt:
+                    create_kwargs["prompt"] = prompt
+
+                response = client.audio.transcriptions.create(**create_kwargs)
 
                 # response is an object with .segments (list of segment objects)
                 segments: List[Dict] = []
@@ -94,7 +146,7 @@ class GroqWhisperService:
                         })
 
                 logger.info(
-                    f"Groq transcription complete. "
+                    f"Groq transcription complete ({pass_label}). "
                     f"Segments: {len(segments)}, offset: {time_offset}s"
                 )
                 return segments

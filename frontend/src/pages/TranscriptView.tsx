@@ -12,6 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError } from '../utils/errorMessages';
 import { useTaskPolling } from '../hooks';
+import { useNotificationContext } from '../contexts/NotificationContext';
 
 const MarkdownContent = ({ content }: { content: string }) => {
   // Clean up any raw HTML <br> tags the AI might have spit out
@@ -54,6 +55,7 @@ export default function TranscriptView() {
   const { user, checkAuth } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { pushLocalNotification } = useNotificationContext();
 
   // Mobile Tab State
   const [mobileTab, setMobileTab] = useState<'transcript' | 'studio'>('transcript');
@@ -227,6 +229,12 @@ export default function TranscriptView() {
               clearInterval(pollInterval);
               setTranslatedText(statusData.translated_text);
               setIsTranslating(false);
+              pushLocalNotification({
+                type: 'translation',
+                title: 'Translation complete',
+                message: 'Your transcript has been translated to English.',
+                link: `/transcript/${id}`,
+              });
               if (statusData.credits_used > 0) {
                 if (checkAuth) await checkAuth();
               }
@@ -234,6 +242,12 @@ export default function TranscriptView() {
               clearInterval(pollInterval);
               setTranslationError(statusData.message || 'Translation failed');
               setIsTranslating(false);
+              pushLocalNotification({
+                type: 'translation',
+                title: 'Translation failed',
+                message: 'Translation failed. Please try again.',
+                link: `/transcript/${id}`,
+              });
             }
           } catch (e) {
             console.error("Polling error:", e);
@@ -255,6 +269,12 @@ export default function TranscriptView() {
       setTranslationError(toastData.message);
       showToast(toastData);
       setIsTranslating(false);
+      pushLocalNotification({
+        type: 'translation',
+        title: 'Translation failed',
+        message: toastData.message,
+        link: `/transcript/${id}`,
+      });
     }
   };
 
@@ -364,9 +384,21 @@ export default function TranscriptView() {
           expanded: true,  // keep expanded after fetch
         } as CardState
       }));
+      pushLocalNotification({
+        type: 'ai_card',
+        title: 'AI card ready',
+        message: `Your card has been generated.`,
+        link: `/transcript/${id}`,
+      });
     } catch (err) {
       const toastData = parseApiError(err);
       showToast(toastData);
+      pushLocalNotification({
+        type: 'ai_card',
+        title: 'Card generation failed',
+        message: toastData.message,
+        link: `/transcript/${id}`,
+      });
 
       const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
       const detailObj = axiosErr.response?.data?.detail;
@@ -448,9 +480,21 @@ export default function TranscriptView() {
       });
 
       savePreference(cardId, newVersion.version);
+      pushLocalNotification({
+        type: 'ai_card',
+        title: 'AI card ready',
+        message: 'A new version has been generated.',
+        link: `/transcript/${id}`,
+      });
     } catch (err) {
       const toastData = parseApiError(err);
       showToast(toastData);
+      pushLocalNotification({
+        type: 'ai_card',
+        title: 'Card generation failed',
+        message: toastData.message,
+        link: `/transcript/${id}`,
+      });
 
       const axiosErr = err as { response?: { status?: number; data?: { detail?: any; error?: string; message?: string } } };
       const detailObj = axiosErr.response?.data?.detail;

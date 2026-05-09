@@ -21,6 +21,7 @@ from app.routes.profile import router as profile_router
 from app.routes.payments import router as payments_router
 from app.routes.api_keys import router as api_keys_router
 from app.routes.api_v1 import router as api_v1_router
+from app.routes.notifications import router as notifications_router
 from app.middleware.auth import require_auth
 
 # Configure logging
@@ -86,6 +87,10 @@ async def lifespan(app: FastAPI):
     from app.services.queue_monitor import start_cleanup_thread
     start_cleanup_thread(interval_seconds=60)
 
+    # Clean up old notifications (>30 days)
+    from app.services.notification_service import cleanup_old_notifications
+    cleanup_old_notifications()
+
     # Start daily credit reset scheduler
     reset_task = asyncio.create_task(daily_credit_reset_loop())
 
@@ -145,6 +150,7 @@ app.include_router(admin_router)
 # Include API key management and public API v1
 app.include_router(api_keys_router, prefix="/auth")
 app.include_router(api_v1_router)
+app.include_router(notifications_router)
 
 
 @app.get("/", include_in_schema=False)

@@ -143,6 +143,19 @@ def transcribe_file(
         paid_available = basic_credits + pro_credits
 
         if free_credits < free_cost and paid_available < paid_cost:
+            # Send notification for insufficient credits
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message="Not enough credits. Please purchase more to continue.",
+                    link="/pricing",
+                    metadata={"reason": "insufficient_credits"}
+                )
+            except Exception:
+                pass
             return JSONResponse(status_code=402, content={
                 "error": "insufficient_credits",
                 "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining. Buy more credits or wait for your daily reset at 12:00 PM UTC.",
@@ -258,7 +271,19 @@ def transcribe_url(
         total_cost_display = free_used + paid_cost
 
         if free_credits < free_cost and paid_available < paid_cost:
-            # Not enough of either
+            # Not enough of either — send notification
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message="Not enough credits. Please purchase more to continue.",
+                    link="/pricing",
+                    metadata={"reason": "insufficient_credits"}
+                )
+            except Exception:
+                pass
             return JSONResponse(status_code=402, content={
                 "error": "insufficient_credits",
                 "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining. Buy more credits or wait for your daily reset at 12:00 PM UTC.",
@@ -269,6 +294,19 @@ def transcribe_url(
             })
 
         if paid_cost > 0 and paid_available < paid_cost:
+            # Send notification for insufficient paid credits
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message="Not enough credits. Please purchase more to continue.",
+                    link="/pricing",
+                    metadata={"reason": "insufficient_credits"}
+                )
+            except Exception:
+                pass
             return JSONResponse(status_code=402, content={
                 "error": "insufficient_credits",
                 "message": f"Not enough credits. You need {paid_cost} paid credit(s) but have {int(paid_available)} remaining. Buy more credits.",
