@@ -109,6 +109,12 @@ CARD_TEMPLATES = {
         {"id": "key_points",       "label": "Key points"},
         {"id": "application",      "label": "Application"},
     ],
+    "music": [
+        {"id": "song_meaning",     "label": "Song meaning"},
+        {"id": "mood_vibe",        "label": "Mood & Vibe"},
+        {"id": "song_structure",   "label": "Song structure"},
+        {"id": "key_lines",        "label": "Key lines"},
+    ],
 }
 
 
@@ -200,6 +206,7 @@ def detect_content_type(transcript: str) -> dict:
   coaching         - life coaching, therapy, mentoring sessions
   reaction         - react videos, commentary, reviews
   sermon           - religious talks, motivational speeches
+  music            - songs, music videos, sung lyrics, rap, vocal performances
   generic          - anything that does not clearly fit above
 
 Return ONLY a JSON object like:

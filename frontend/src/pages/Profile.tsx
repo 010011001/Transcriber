@@ -444,16 +444,16 @@ export default function Profile() {
              <div className="flex flex-col gap-4 mb-5">
                <div>
                  <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Current Password</label>
-                 <input type="password" placeholder="••••••••" className="w-full max-w-sm px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                 <input type="password" placeholder="••••••••" autoComplete="current-password" className="w-full max-w-sm px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                </div>
                <div className="grid grid-cols-2 gap-4 max-w-sm">
                  <div>
                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">New Password</label>
-                   <input type="password" placeholder="••••••••" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                   <input type="password" placeholder="••••••••" autoComplete="new-password" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                  </div>
                  <div>
                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Confirm Password</label>
-                   <input type="password" placeholder="••••••••" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                   <input type="password" placeholder="••••••••" autoComplete="new-password" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                  </div>
                </div>
              </div>

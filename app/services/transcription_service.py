@@ -121,6 +121,18 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
         except ValueError as e:
             # Insufficient credits — fail the task
             update_task(task_id, status="failed", error=str(e))
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message="Not enough credits. Please purchase more to continue.",
+                    link="/pricing",
+                    metadata={"task_id": task_id, "reason": "insufficient_credits"}
+                )
+            except Exception:
+                pass
             return
         
         # Save to Supabase
@@ -146,6 +158,20 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
             completed_at=datetime.now(timezone.utc).timestamp(),
             source_name=source_name or cached_data.get("source_name", "")
         )
+
+        # Send success notification
+        try:
+            from app.services.notification_service import create_notification
+            create_notification(
+                user_id=user_id,
+                type="transcription",
+                title="Transcription complete",
+                message=f'"{source_name or "Your video"}" is ready to view.',
+                link=f"/transcript/{task_id}",
+                metadata={"task_id": task_id}
+            )
+        except Exception:
+            pass
     except Exception as e:
         logger.error(f"Error in simulated processing delay for {task_id}: {e}")
 

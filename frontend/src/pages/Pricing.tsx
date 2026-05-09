@@ -1,16 +1,31 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles, Check, Zap } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { Navbar } from '../components';
+import { useNotificationContext } from '../contexts/NotificationContext';
 import { api } from '../lib/api';
 
 export default function Pricing() {
   const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const { pushLocalNotification } = useNotificationContext();
   const [isProcessing, setIsProcessing] = useState<string | null>(null);
+  const cancelledNotified = useRef(false);
 
   const cancelled = new URLSearchParams(window.location.search).get('cancelled');
+
+  // Push notification when payment was cancelled (once only)
+  useEffect(() => {
+    if (cancelled && user && !cancelledNotified.current) {
+      cancelledNotified.current = true;
+      pushLocalNotification({
+        type: 'credits',
+        title: 'Payment cancelled',
+        message: 'Your payment was cancelled. No charges were made.',
+        link: '/pricing',
+      });
+    }
+  }, [cancelled, user]);
 
   const handlePurchase = async (packId: string) => {
     if (!user) {
@@ -56,10 +71,8 @@ export default function Pricing() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-background text-on-surface">
-      <Navbar />
-      
-      <main className="flex-1 pt-24 pb-12 px-6 flex flex-col items-center">
+    <div className="flex-1 flex flex-col bg-background text-on-surface">
+      <main className="flex-1 py-12 px-6 flex flex-col items-center">
         <header className="text-center mb-8 mt-8">
           <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
           <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">

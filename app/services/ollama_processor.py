@@ -1235,6 +1235,75 @@ Structure as:
 **Spiritual Application** (how these scriptures were applied to life)
 If this is a non-religious motivational talk, extract the foundational principles and key quotes used instead.""",
 
+            # ── MUSIC VARIANTS ────────────────────────────────────────────
+            "song_meaning": """Interpret the meaning of this song based on its lyrics.
+Structure your response as:
+**Theme** (the central subject or message of the song in 1-2 sentences)
+**Deeper Meaning** (what the songwriter is really saying — unpack metaphors, symbolism, and wordplay)
+**Emotional Arc** (how the emotional message evolves from beginning to end)
+**Who Is Speaking?** (the narrative perspective — is the singer addressing someone, reflecting internally, or telling a story?)
+**Universal Message** (why this song resonates — what broader human experience it captures)
+
+Be thoughtful and literary. Support every interpretation with specific lyrics from the transcript.
+Do not fabricate meanings — only analyze what is actually present in the text.""",
+
+            "mood_vibe": """Analyze the mood, atmosphere, and emotional energy of this song based on its lyrics.
+Structure your response as:
+**Overall Mood** (the dominant emotional feeling in 1-2 words, e.g. "Melancholic longing", "Defiant empowerment")
+**Emotional Palette** (3-5 emotions present in the song, listed from strongest to subtlest)
+**Tone & Attitude** (the singer\'s attitude — vulnerable, aggressive, playful, confessional, triumphant, etc.)
+**Imagery & Atmosphere** (the visual or sensory world the lyrics paint — dark, bright, urban, nostalgic, surreal, etc.)
+**Energy Progression** (how the energy shifts — does it build, stay steady, peak and drop, etc.)
+**Best For** (2-3 situations or playlists this song fits — e.g. "late-night drives", "workout motivation", "rainy day reflection")
+
+Use evocative language. Ground every observation in specific lyrics from the transcript.""",
+
+            "song_structure": """Analyze the structural composition of this song by labeling each section of the lyrics.
+Structure your response as a labeled breakdown of the entire song:
+
+**[Intro]** (if there are opening spoken or sung words before the first verse)
+**[Verse 1]**
+(paste the actual lyrics for this section)
+
+**[Pre-Chorus]** (if a short transitional section leads into the chorus)
+(paste the actual lyrics)
+
+**[Chorus]**
+(paste the actual lyrics)
+
+**[Verse 2]**
+(paste the actual lyrics)
+
+(continue for all sections...)
+
+**[Bridge]** (a contrasting section, often with a new melody or perspective)
+**[Outro]** (if the song has closing lines)
+
+After the full breakdown, add:
+**Structure Summary** (e.g. "Verse - Chorus - Verse - Chorus - Bridge - Chorus")
+**Repetition Pattern** (which lines or sections repeat, and how many times)
+
+Rules:
+- Use the EXACT lyrics from the transcript — do not rephrase or summarize them
+- Identify the chorus by looking for repeated sections with identical or near-identical lyrics
+- Label every line — nothing should be unlabeled
+- If a section is ambiguous, make your best judgment and note it""",
+
+            "key_lines": """Extract the most powerful, memorable, or meaningful lines from this song\'s lyrics.
+Return exactly 4-6 key lines.
+For each line:
+**"[Exact lyric line from the transcript]"**
+**Why It Stands Out**: one sentence explaining what makes this line powerful — is it a clever metaphor, an emotional peak, a hook, a surprising twist, a universal truth?
+**Section**: where this line appears (Verse 1, Chorus, Bridge, etc.)
+
+Selection criteria — prioritize lines that are:
+- Emotionally charged or deeply relatable
+- Clever wordplay, double meanings, or metaphors
+- The song\'s most quotable or recognizable moments
+- Lines that capture the song\'s core message
+
+Order from most impactful to least. Use the EXACT lyrics from the transcript — do not paraphrase.""",
+
         }
 
         # ── System prompt ─────────────────────────────────────────────────

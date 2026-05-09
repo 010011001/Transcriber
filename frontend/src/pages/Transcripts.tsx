@@ -8,11 +8,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError } from '../utils/errorMessages';
 import { setPendingUpload } from '../lib/pendingUpload';
+import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Transcripts() {
   const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, totalTranscripts, totalMinutes } = useTranscripts();
   const { user } = useAuth();
   const { showToast } = useToast();
+  const { pushLocalNotification } = useNotificationContext();
   const [searchQuery, setSearchQuery] = useState('');
   
   // Upload State
@@ -57,6 +59,12 @@ export default function Transcripts() {
         const toastData = parseApiError(err);
         setError(toastData.message);
         showToast(toastData);
+        pushLocalNotification({
+          type: 'transcription',
+          title: 'Transcription failed',
+          message: 'Not enough credits. Please purchase more to continue.',
+          link: '/pricing',
+        });
       }
     } finally {
       setIsUploading(false);

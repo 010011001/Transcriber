@@ -146,7 +146,7 @@ def get_analysis(task_id: str):
 _VALID_DETECTED_TYPES = {
     "meeting", "podcast", "interview", "lecture", "tutorial",
     "blog", "news", "documentary", "sales_pitch", "client_discovery",
-    "legal_financial", "coaching", "reaction", "sermon", "generic",
+    "legal_financial", "coaching", "reaction", "sermon", "music", "generic",
 }
 
 
@@ -409,6 +409,21 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
                 "error": "ai_card_limit",
                 "message": str(e)
             })
+
+        # Send AI card notification
+        try:
+            from app.services.notification_service import create_notification
+            create_notification(
+                user_id=user["sub"],
+                type="ai_card",
+                title="AI card ready",
+                message=f'Your "{card_label}" card has been generated.',
+                link=f"/transcript/{task_id}",
+                metadata={"task_id": task_id, "card_id": card_id}
+            )
+        except Exception:
+            pass
+
         return NewVersionResponse(version=result["version"], content=result["content"])
     except HTTPException:
         raise
@@ -671,12 +686,40 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
             })
             r.expire(status_key, 600)
             logger.info(f"Translation completed for task {task_id}")
+
+            # Send success notification
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_sub,
+                    type="translation",
+                    title="Translation complete",
+                    message="Your transcript has been translated to English.",
+                    link=f"/transcript/{task_id}",
+                    metadata={"task_id": task_id}
+                )
+            except Exception:
+                pass
         except Exception as e:
             # ❌ Translation failed — no credits were charged, nothing to refund
             logger.error(f"Background translation failed (no credits charged): {e}", exc_info=True)
             r = get_redis_client()
             r.hset(status_key, mapping={"status": "failed", "result": str(e)})
             r.expire(status_key, 300)
+
+            # Send failure notification
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_sub,
+                    type="translation",
+                    title="Translation failed",
+                    message="Translation failed. Please try again.",
+                    link=f"/transcript/{task_id}",
+                    metadata={"task_id": task_id}
+                )
+            except Exception:
+                pass
 
     threading.Thread(target=_run_translation, args=(access_token,), daemon=True).start()
 
