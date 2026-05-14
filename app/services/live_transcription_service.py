@@ -1,0 +1,723 @@
+"""Live transcription service.
+
+Manages live transcription sessions with rolling credit billing:
+- Pre-deducts 1 credit on session start
+- Monitors elapsed time per credit period
+- Sends halfway warnings
+- Auto-deducts next credit or auto-stops when depleted
+"""
+import io
+import json
+import logging
+import math
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from typing import Dict, Any, Optional, List, Tuple
+
+from app.config import settings
+from app.services.redis_service import get_redis_client
+from app.services.groq_whisper import GroqWhisperService
+from app.services.exceptions import ProcessingError
+
+logger = logging.getLogger(__name__)
+
+# Redis key prefixes
+SESSION_PREFIX = "live:session:"
+SEGMENTS_PREFIX = "live:segments:"
+ACTIVE_COUNT_KEY = "live:active_count"
+
+# Credit rates (minutes per 1 credit)
+CREDIT_RATES = {
+    "free": 10,
+    "basic": 30,
+    "pro": 30,
+}
+
+
+def _get_user_credit_info(user_id: str) -> Dict[str, Any]:
+    """Get user credit info and determine which credit type to use.
+    
+    Priority: free → basic → pro
+    
+    Returns:
+        Dict with credit_type, minutes_per_credit, available_credits (of that type),
+        total_credits (all types).
+    """
+    from app.services.user_service import get_user_profile
+    profile = get_user_profile(user_id)
+    
+    tier = profile.get("subscription_tier", "free")
+    free_credits = float(profile.get("free_credits", 0))
+    basic_credits = float(profile.get("basic_credits", 0))
+    pro_credits = float(profile.get("pro_credits", 0))
+    
+    # Check trial status for free tier
+    has_trial = False
+    if tier == "free":
+        trial_ends = profile.get("trial_ends_at")
+        if trial_ends:
+            from datetime import datetime, timezone
+            try:
+                trial_end_dt = datetime.fromisoformat(str(trial_ends).replace("Z", "+00:00"))
+                has_trial = trial_end_dt > datetime.now(timezone.utc)
+            except (ValueError, TypeError):
+                pass
+    
+    # Free tier without trial cannot use live transcription
+    can_use_live = tier in ("basic", "pro") or (tier == "free" and has_trial)
+    
+    # Determine credit type to use (priority: free → basic → pro)
+    if free_credits >= 1:
+        credit_type = "free"
+        available = free_credits
+    elif basic_credits >= 1:
+        credit_type = "basic"
+        available = basic_credits
+    elif pro_credits >= 1:
+        credit_type = "pro"
+        available = pro_credits
+    else:
+        credit_type = "free" if tier == "free" else tier
+        available = 0
+    
+    total = free_credits + basic_credits + pro_credits
+    
+    return {
+        "credit_type": credit_type,
+        "minutes_per_credit": CREDIT_RATES.get(credit_type, 10),
+        "available_credits": available,
+        "total_credits": total,
+        "tier": tier,
+        "can_use_live": can_use_live,
+        "free_credits": free_credits,
+        "basic_credits": basic_credits,
+        "pro_credits": pro_credits,
+    }
+
+
+def deduct_single_credit(user_id: str) -> Dict[str, Any]:
+    """Deduct exactly 1 credit from the user.
+    
+    Priority: free → basic → pro.
+    
+    Returns:
+        Dict with credit_type, minutes_per_credit, credits_remaining (total).
+    
+    Raises:
+        ValueError: If no credits available.
+    """
+    from app.services.user_service import get_user_profile, update_user_profile
+    
+    redis_client = get_redis_client()
+    lock_key = f"lock:user_credits:{user_id}"
+    
+    # Acquire lock
+    lock_acquired = False
+    for _ in range(50):
+        if redis_client.set(lock_key, "1", nx=True, ex=10):
+            lock_acquired = True
+            break
+        time.sleep(0.1)
+    
+    if not lock_acquired:
+        raise ProcessingError("Could not acquire credit lock. System busy.")
+    
+    try:
+        profile = get_user_profile(user_id)
+        free = float(profile.get("free_credits", 0))
+        basic = float(profile.get("basic_credits", 0))
+        pro = float(profile.get("pro_credits", 0))
+        
+        update_data = {}
+        credit_type = None
+        
+        if free >= 1:
+            free -= 1
+            update_data["free_credits"] = free
+            credit_type = "free"
+        elif basic >= 1:
+            basic -= 1
+            update_data["basic_credits"] = basic
+            credit_type = "basic"
+        elif pro >= 1:
+            pro -= 1
+            update_data["pro_credits"] = pro
+            credit_type = "pro"
+        else:
+            raise ValueError("No credits available. Please purchase more credits.")
+        
+        update_user_profile(user_id, update_data)
+        
+        remaining = free + basic + pro
+        return {
+            "credit_type": credit_type,
+            "minutes_per_credit": CREDIT_RATES.get(credit_type, 10),
+            "credits_remaining": remaining,
+        }
+    finally:
+        try:
+            redis_client.delete(lock_key)
+        except Exception:
+            pass
+
+
+def refund_single_credit(user_id: str, credit_type: str) -> None:
+    """Refund 1 credit back to the user (e.g., session cancelled within 10s)."""
+    from app.services.user_service import get_user_profile, update_user_profile
+    
+    profile = get_user_profile(user_id)
+    field = f"{credit_type}_credits"
+    current = float(profile.get(field, 0))
+    update_user_profile(user_id, {field: current + 1})
+    logger.info(f"[LiveService] Refunded 1 {credit_type} credit to user {user_id}")
+
+
+# ── Session Management ─────────────────────────────────────────────────
+
+def get_active_session_count() -> int:
+    """Return current number of active live sessions."""
+    redis_client = get_redis_client()
+    count = redis_client.get(ACTIVE_COUNT_KEY)
+    return int(count) if count else 0
+
+
+def can_start_session() -> bool:
+    """Check if we have capacity for a new live session."""
+    return get_active_session_count() < settings.MAX_LIVE_SESSIONS
+
+
+def create_session(user_id: str) -> Dict[str, Any]:
+    """Create a new live transcription session.
+    
+    1. Validates credits ≥ 1
+    2. Checks capacity
+    3. Pre-deducts 1 credit
+    4. Creates Redis session
+    
+    Returns:
+        Session info dict with session_id, credit_type, minutes_per_credit, etc.
+    
+    Raises:
+        ValueError: If insufficient credits or capacity.
+    """
+    # Check capacity
+    if not can_start_session():
+        active = get_active_session_count()
+        raise ValueError(
+            f"Server is at capacity ({active}/{settings.MAX_LIVE_SESSIONS} sessions). "
+            f"Please try again in a few minutes."
+        )
+    
+    # Check credits
+    credit_info = _get_user_credit_info(user_id)
+    if not credit_info["can_use_live"]:
+        raise ValueError(
+            "Live transcription is available for trial, Basic, and Pro users. "
+            "Please upgrade your plan."
+        )
+    
+    if credit_info["total_credits"] < 1:
+        raise ValueError(
+            "No credits available. Please purchase more credits to start a live session."
+        )
+    
+    # Pre-deduct 1 credit
+    deduction = deduct_single_credit(user_id)
+    
+    session_id = str(uuid.uuid4())
+    now = time.time()
+    
+    redis_client = get_redis_client()
+    session_key = f"{SESSION_PREFIX}{session_id}"
+    
+    session_data = {
+        "user_id": user_id,
+        "status": "recording",
+        "started_at": str(now),
+        "credit_type": deduction["credit_type"],
+        "minutes_per_credit": str(deduction["minutes_per_credit"]),
+        "credits_consumed": "1",
+        "current_credit_started_at": str(now),
+        "warned_halfway": "false",
+        "source_name": "Live session",
+        "chunk_count": "0",
+    }
+    
+    redis_client.hset(session_key, mapping=session_data)
+    # TTL safety: auto-expire in max duration + 5 minutes
+    redis_client.expire(session_key, settings.LIVE_MAX_DURATION_SEC + 300)
+    
+    # Increment active session count
+    redis_client.incr(ACTIVE_COUNT_KEY)
+    redis_client.expire(ACTIVE_COUNT_KEY, settings.LIVE_MAX_DURATION_SEC + 300)
+    
+    logger.info(
+        f"[LiveService] Session {session_id} created for user {user_id}. "
+        f"Credit: 1 {deduction['credit_type']} ({deduction['minutes_per_credit']} min). "
+        f"Remaining: {deduction['credits_remaining']}"
+    )
+    
+    return {
+        "session_id": session_id,
+        "credit_type": deduction["credit_type"],
+        "minutes_per_credit": deduction["minutes_per_credit"],
+        "credits_remaining": deduction["credits_remaining"],
+        "credits_consumed": 1,
+    }
+
+
+def get_session(session_id: str) -> Optional[Dict[str, str]]:
+    """Get session data from Redis."""
+    redis_client = get_redis_client()
+    raw = redis_client.hgetall(f"{SESSION_PREFIX}{session_id}")
+    if not raw:
+        return None
+    return {
+        k.decode() if isinstance(k, bytes) else k: 
+        v.decode() if isinstance(v, bytes) else v 
+        for k, v in raw.items()
+    }
+
+
+def check_credit_timer(session_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    """Check if we need to warn about credits or deduct the next one.
+    
+    Called after each chunk is processed.
+    
+    Returns:
+        None if no action needed, or a dict with:
+        - type: "credit_warning" | "credit_consumed" | "credit_depleted"
+        - message, credits_remaining, minutes_remaining, etc.
+    """
+    session = get_session(session_id)
+    if not session or session.get("status") != "recording":
+        return None
+    
+    now = time.time()
+    credit_started = float(session["current_credit_started_at"])
+    minutes_per_credit = int(session["minutes_per_credit"])
+    credit_type = session["credit_type"]
+    warned = session.get("warned_halfway") == "true"
+    
+    elapsed_in_credit = (now - credit_started) / 60.0  # minutes
+    remaining_in_credit = minutes_per_credit - elapsed_in_credit
+    halfway = minutes_per_credit / 2.0
+    
+    redis_client = get_redis_client()
+    session_key = f"{SESSION_PREFIX}{session_id}"
+    
+    # Check: credit period fully used up
+    if remaining_in_credit <= 0:
+        # Try to deduct next credit
+        try:
+            deduction = deduct_single_credit(user_id)
+            credits_consumed = int(session.get("credits_consumed", 1)) + 1
+            
+            # Determine new credit type/rate (might change if free ran out)
+            new_credit_type = deduction["credit_type"]
+            new_minutes = deduction["minutes_per_credit"]
+            
+            redis_client.hset(session_key, mapping={
+                "credits_consumed": str(credits_consumed),
+                "current_credit_started_at": str(now),
+                "warned_halfway": "false",
+                "credit_type": new_credit_type,
+                "minutes_per_credit": str(new_minutes),
+            })
+            
+            logger.info(
+                f"[LiveService] Session {session_id}: auto-deducted credit #{credits_consumed} "
+                f"({new_credit_type}, {new_minutes} min)"
+            )
+            
+            return {
+                "type": "credit_consumed",
+                "credits_used": credits_consumed,
+                "credits_remaining": deduction["credits_remaining"],
+                "next_credit_minutes": new_minutes,
+                "credit_type": new_credit_type,
+                "message": f"Credit #{credits_consumed} applied. {int(deduction['credits_remaining'])} credits remaining.",
+            }
+        except ValueError:
+            # No credits left — session must stop
+            logger.info(f"[LiveService] Session {session_id}: credits depleted, must stop")
+            return {
+                "type": "credit_depleted",
+                "message": "No credits remaining. Session will be saved automatically.",
+            }
+    
+    # Check: halfway warning
+    if not warned and elapsed_in_credit >= halfway:
+        redis_client.hset(session_key, "warned_halfway", "true")
+        
+        # Check remaining credits
+        credit_info = _get_user_credit_info(user_id)
+        remaining_credits = credit_info["total_credits"]
+        
+        mins_remaining = int(remaining_in_credit)
+        
+        if remaining_credits < 1:
+            msg = (
+                f"{mins_remaining} minutes remaining. No credits left after this. "
+                f"Session will end automatically. Add credits to continue."
+            )
+        else:
+            msg = (
+                f"{mins_remaining} minutes remaining on current credit. "
+                f"{int(remaining_credits)} credit(s) available after."
+            )
+        
+        return {
+            "type": "credit_warning",
+            "message": msg,
+            "minutes_remaining": mins_remaining,
+            "credits_remaining": remaining_credits,
+        }
+    
+    return None
+
+
+# ── Audio Processing ──────────────────────────────────────────────────
+
+def convert_webm_to_wav(webm_bytes: bytes) -> bytes:
+    """Convert WebM/Opus audio to 16kHz mono WAV using ffmpeg.
+    
+    Uses temp file for input because WebM chunks from MediaRecorder
+    may have partial container headers that pipe:0 can't handle.
+    """
+    import tempfile
+    tmp_in = None
+    try:
+        # Write WebM to a temp file so ffmpeg can seek/parse the container
+        tmp_in = tempfile.NamedTemporaryFile(suffix=".webm", delete=False)
+        tmp_in.write(webm_bytes)
+        tmp_in.close()
+        
+        process = subprocess.Popen(
+            [
+                "ffmpeg", "-y", "-i", tmp_in.name,
+                "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                "-f", "wav", "pipe:1",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        wav_data, stderr = process.communicate(timeout=15)
+        
+        if process.returncode != 0:
+            # Extract just the actual error line from stderr (skip version banner)
+            stderr_text = stderr.decode("utf-8", errors="replace")
+            error_lines = [l for l in stderr_text.strip().split("\n") if l.strip() and not l.strip().startswith(("ffmpeg version", "built with", "configuration:", "lib", "  "))]
+            error_msg = error_lines[-1] if error_lines else "Unknown ffmpeg error"
+            logger.error(f"[LiveService] ffmpeg conversion failed: {error_msg}")
+            raise ProcessingError(f"Audio conversion failed: {error_msg}")
+        
+        if len(wav_data) < 100:
+            raise ProcessingError("Audio conversion produced empty output")
+        
+        return wav_data
+    except subprocess.TimeoutExpired:
+        if 'process' in dir():
+            process.kill()
+        raise ProcessingError("Audio conversion timed out")
+    finally:
+        if tmp_in:
+            try:
+                Path(tmp_in.name).unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
+    """Process a single audio chunk: convert → transcribe → store segments.
+    
+    Returns:
+        Dict with text, segments, elapsed_seconds.
+    """
+    session = get_session(session_id)
+    if not session:
+        raise ProcessingError("Session not found")
+    if session.get("status") != "recording":
+        raise ProcessingError("Session is not recording")
+    
+    started_at = float(session["started_at"])
+    chunk_count = int(session.get("chunk_count", 0))
+    
+    # Check max duration
+    elapsed = time.time() - started_at
+    if elapsed > settings.LIVE_MAX_DURATION_SEC:
+        raise ProcessingError("Maximum session duration reached")
+    
+    # Convert WebM → WAV
+    wav_data = convert_webm_to_wav(audio_bytes)
+    
+    # Write to temp file for Groq (it needs a file path)
+    tmp_dir = settings.UPLOAD_DIR / "live_chunks"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    chunk_file = tmp_dir / f"{session_id}_chunk_{chunk_count}.wav"
+    
+    try:
+        chunk_file.write_bytes(wav_data)
+        
+        # Calculate time offset for segment timestamps
+        time_offset = chunk_count * settings.LIVE_CHUNK_DURATION_SEC
+        
+        # Transcribe via Groq
+        whisper = GroqWhisperService()
+        segments = whisper.transcribe_audio(str(chunk_file), time_offset=time_offset)
+        
+        # Store segments in Redis
+        redis_client = get_redis_client()
+        segments_key = f"{SEGMENTS_PREFIX}{session_id}"
+        
+        if segments:
+            for seg in segments:
+                redis_client.rpush(segments_key, json.dumps(seg))
+            redis_client.expire(segments_key, settings.LIVE_MAX_DURATION_SEC + 300)
+        
+        # Update chunk count
+        redis_client.hset(
+            f"{SESSION_PREFIX}{session_id}",
+            "chunk_count",
+            str(chunk_count + 1),
+        )
+        
+        text = " ".join(s["text"] for s in segments) if segments else ""
+        
+        return {
+            "text": text,
+            "segments": segments,
+            "elapsed_seconds": round(elapsed, 1),
+        }
+    finally:
+        # Clean up temp file
+        try:
+            chunk_file.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def get_all_segments(session_id: str) -> List[Dict]:
+    """Get all accumulated segments for a session."""
+    redis_client = get_redis_client()
+    raw_segments = redis_client.lrange(f"{SEGMENTS_PREFIX}{session_id}", 0, -1)
+    segments = []
+    for raw in raw_segments:
+        seg_str = raw.decode() if isinstance(raw, bytes) else raw
+        segments.append(json.loads(seg_str))
+    return segments
+
+
+# ── Session Finalization ──────────────────────────────────────────────
+
+def finalize_session(session_id: str) -> Dict[str, Any]:
+    """Finalize a live session: stitch transcript, save to DB, cleanup.
+    
+    Returns:
+        Dict with task_id, duration_seconds, credits_used, transcript.
+    """
+    session = get_session(session_id)
+    if not session:
+        raise ProcessingError("Session not found")
+    
+    user_id = session["user_id"]
+    started_at = float(session["started_at"])
+    duration_seconds = time.time() - started_at
+    credits_consumed = int(session.get("credits_consumed", 1))
+    
+    redis_client = get_redis_client()
+    session_key = f"{SESSION_PREFIX}{session_id}"
+    
+    # Mark as stopping
+    redis_client.hset(session_key, "status", "stopping")
+    
+    # Gather all segments
+    segments = get_all_segments(session_id)
+    
+    # Stitch into full transcript text
+    transcript_text = "\n".join(
+        f"[{_format_timestamp(s.get('start', 0))}] {s['text']}"
+        for s in segments
+    ) if segments else "(No audio was captured)"
+    
+    # Save to Supabase
+    task_id = save_live_transcription(
+        user_id=user_id,
+        session_id=session_id,
+        transcript=transcript_text,
+        segments=segments,
+        duration_seconds=duration_seconds,
+        credits_used=credits_consumed,
+        source_name=session.get("source_name", "Live session"),
+    )
+    
+    # Cleanup Redis
+    redis_client.delete(session_key)
+    redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
+    
+    # Decrement active count
+    count = redis_client.decr(ACTIVE_COUNT_KEY)
+    if count and int(count) < 0:
+        redis_client.set(ACTIVE_COUNT_KEY, "0")
+    
+    logger.info(
+        f"[LiveService] Session {session_id} finalized. "
+        f"Duration: {duration_seconds:.0f}s, Credits: {credits_consumed}, "
+        f"Segments: {len(segments)}, Task: {task_id}"
+    )
+    
+    return {
+        "task_id": task_id,
+        "duration_seconds": round(duration_seconds, 1),
+        "credits_used": credits_consumed,
+        "segment_count": len(segments),
+    }
+
+
+def abort_session(session_id: str) -> None:
+    """Abort a session and refund the pre-deducted credit.
+    
+    Used when user cancels within the first few seconds.
+    """
+    session = get_session(session_id)
+    if not session:
+        return
+    
+    user_id = session["user_id"]
+    credit_type = session.get("credit_type", "free")
+    credits_consumed = int(session.get("credits_consumed", 1))
+    
+    redis_client = get_redis_client()
+    
+    # Only refund if exactly 1 credit was consumed (just started)
+    if credits_consumed == 1:
+        refund_single_credit(user_id, credit_type)
+    
+    # Cleanup
+    redis_client.delete(f"{SESSION_PREFIX}{session_id}")
+    redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
+    
+    count = redis_client.decr(ACTIVE_COUNT_KEY)
+    if count and int(count) < 0:
+        redis_client.set(ACTIVE_COUNT_KEY, "0")
+    
+    logger.info(f"[LiveService] Session {session_id} aborted. Credit refunded.")
+
+
+def save_live_transcription(
+    user_id: str,
+    session_id: str,
+    transcript: str,
+    segments: List[Dict],
+    duration_seconds: float,
+    credits_used: int,
+    source_name: str = "Live session",
+) -> str:
+    """Save a finalized live transcription to Supabase.
+    
+    Returns:
+        The task_id (same as session_id for live transcripts).
+    """
+    from app.services.supabase_client import get_supabase_client
+    from datetime import datetime, timezone
+    
+    client = get_supabase_client()
+    task_id = session_id  # Use session_id as task_id
+    
+    data = {
+        "task_id": task_id,
+        "user_id": user_id,
+        "title": source_name,
+        "transcript": transcript,
+        "source_type": "live",
+        "source_name": source_name,
+        "content_type": "meeting",
+        "status": "completed",
+        "duration_seconds": int(duration_seconds),
+        "credits_cost": credits_used,
+        "from_cache": False,
+        "created_via": "webapp",
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+    }
+    
+    try:
+        client.from_("transcriptions").insert(data).execute()
+        logger.info(f"[LiveService] Saved live transcript {task_id} to Supabase")
+    except Exception as e:
+        logger.error(f"[LiveService] Failed to save live transcript: {e}")
+        raise ProcessingError(f"Failed to save live transcript: {e}")
+    
+    # Also store in Redis for immediate access (task:xxx hash)
+    redis_client = get_redis_client()
+    redis_client.hset(f"task:{task_id}", mapping={
+        "status": "completed",
+        "user_id": user_id,
+        "transcript": transcript,
+        "source_type": "live",
+        "source_name": source_name,
+        "content_type": "meeting",
+        "duration_seconds": str(int(duration_seconds)),
+        "credits_cost": str(credits_used),
+        "created_at": str(time.time()),
+        "completed_at": str(time.time()),
+    })
+    redis_client.expire(f"task:{task_id}", 86400)  # 24h TTL
+    
+    return task_id
+
+
+def _format_timestamp(seconds: float) -> str:
+    """Format seconds to HH:MM:SS."""
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    if h > 0:
+        return f"{h:02d}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+# ── Preflight Check ───────────────────────────────────────────────────
+
+def preflight_check(user_id: str) -> Dict[str, Any]:
+    """Check if user can start a live session.
+    
+    Returns status info without modifying anything.
+    """
+    credit_info = _get_user_credit_info(user_id)
+    active_count = get_active_session_count()
+    
+    can_start = (
+        credit_info["can_use_live"]
+        and credit_info["total_credits"] >= 1
+        and active_count < settings.MAX_LIVE_SESSIONS
+    )
+    
+    # Calculate total minutes available
+    total_minutes = 0
+    free = credit_info["free_credits"]
+    basic = credit_info["basic_credits"]
+    pro = credit_info["pro_credits"]
+    total_minutes = (free * 10) + (basic * 30) + (pro * 30)
+    
+    reason = None
+    if not credit_info["can_use_live"]:
+        reason = "Live transcription requires a trial, Basic, or Pro plan."
+    elif credit_info["total_credits"] < 1:
+        reason = "No credits available. Please purchase credits."
+    elif active_count >= settings.MAX_LIVE_SESSIONS:
+        reason = f"Server at capacity ({active_count}/{settings.MAX_LIVE_SESSIONS}). Try again shortly."
+    
+    return {
+        "can_start": can_start,
+        "reason": reason,
+        "credits_available": credit_info["total_credits"],
+        "credit_type": credit_info["credit_type"],
+        "minutes_available": total_minutes,
+        "minutes_per_credit": credit_info["minutes_per_credit"],
+        "active_sessions": active_count,
+        "max_sessions": settings.MAX_LIVE_SESSIONS,
+        "tier": credit_info["tier"],
+    }

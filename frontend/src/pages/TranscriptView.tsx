@@ -92,6 +92,7 @@ export default function TranscriptView() {
   const [isTranslating, setIsTranslating] = useState(false);
   const [translationError, setTranslationError] = useState<string | null>(null);
   const [languageDetected, setLanguageDetected] = useState(false);
+  const [restoringState, setRestoringState] = useState(true); // Start true — hide translate button until restore check completes
 
   const displayedTranscript = useMemo(() => {
     if (showingTranslation && translatedText) return translatedText;
@@ -154,6 +155,53 @@ export default function TranscriptView() {
             expanded: false,
           };
         });
+
+        // ── Auto-restore persisted state (cards + translation) ──
+        setRestoringState(true);
+        try {
+          const stateRes = await api.get(`/generate/restore-state/${id}`);
+          const savedState = stateRes.data;
+
+          // Auto-populate cards that have cached versions
+          if (savedState.cards) {
+            Object.entries(savedState.cards).forEach(([cardId, cardData]: [string, any]) => {
+              if (cardData.versions && cardData.versions.length > 0 && initial[cardId]) {
+                const allVersionNums: number[] = cardData.versions.map((v: CardVersion) => v.version);
+                const shuffledQueue: number[] = shuffleArray(allVersionNums) as number[];
+                const startVersion = cardData.user_last_version > 0
+                  ? cardData.user_last_version
+                  : shuffledQueue[0];
+                const remainingQueue = shuffledQueue.filter((v: number) => v !== startVersion);
+
+                initial[cardId] = {
+                  versions: cardData.versions,
+                  queue: remainingQueue,
+                  currentVersion: startVersion,
+                  generating: false,
+                  expanded: true, // Auto-expand cards with cached content
+                };
+              }
+            });
+          }
+
+          // Auto-restore translation if user already paid
+          if (savedState.translation?.available && savedState.translation?.translated_text) {
+            setTranslatedText(savedState.translation.translated_text);
+            setShowingTranslation(true);
+            setDetectedLanguage({
+              language: savedState.translation.source_language,
+              code: savedState.translation.source_language_code,
+              is_english: false,
+            });
+            setLanguageDetected(true);
+          }
+        } catch (restoreErr) {
+          // Silent fail — restore is best-effort, cards still work manually
+          console.warn('[RestoreState] Failed to restore cached state:', restoreErr);
+        } finally {
+          setRestoringState(false);
+        }
+
         setCardStates(initial);
 
       } catch (err) {
@@ -161,11 +209,13 @@ export default function TranscriptView() {
         if (axiosErr.response?.status === 403 &&
             axiosErr.response?.data?.error === 'free_tier_locked') {
           setForceLocked(true);
+          setRestoringState(false);
           return;
         }
         showToast(parseApiError(err));
         setDetectedType('generic');
         setCards([]);
+        setRestoringState(false);
       } finally {
         setDetecting(false);
       }
@@ -749,7 +799,13 @@ export default function TranscriptView() {
              <div className="flex flex-wrap items-center gap-2">
                 {/* Translation controls */}
                 <div className="flex items-center gap-2">
-                  {detectedLanguage && !translatedText && (
+                  {restoringState && !translatedText && (
+                    <div className="flex items-center gap-1.5 px-3 py-1.5">
+                      <div className="w-24 h-5 bg-surface-container rounded-md animate-pulse" />
+                    </div>
+                  )}
+
+                  {!restoringState && detectedLanguage && !translatedText && (
                     <button
                       onClick={handleTranslate}
                       disabled={isTranslating}

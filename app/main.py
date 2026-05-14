@@ -22,6 +22,7 @@ from app.routes.payments import router as payments_router
 from app.routes.api_keys import router as api_keys_router
 from app.routes.api_v1 import router as api_v1_router
 from app.routes.notifications import router as notifications_router
+from app.routes.live import router as live_router
 from app.middleware.auth import require_auth
 
 # Configure logging
@@ -151,6 +152,7 @@ app.include_router(admin_router)
 app.include_router(api_keys_router, prefix="/auth")
 app.include_router(api_v1_router)
 app.include_router(notifications_router)
+app.include_router(live_router)
 
 
 @app.get("/", include_in_schema=False)

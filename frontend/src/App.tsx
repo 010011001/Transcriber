@@ -1,11 +1,13 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { NotificationProvider } from './contexts/NotificationContext';
 import { Navbar, Footer, AdminRoute, AppLayout } from './components';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Transcripts from './pages/Transcripts';
+import LiveTranscription from './pages/LiveTranscription';
 import TranscriptView from './pages/TranscriptView';
 import Processing from './pages/Processing';
 import Profile from './pages/Profile';
@@ -65,6 +67,7 @@ export default function App() {
   return (
     <AuthProvider>
       <ToastProvider>
+      <NotificationProvider>
       <AdminProvider>
         <BrowserRouter>
           <Routes>
@@ -105,6 +108,12 @@ export default function App() {
               </ProtectedRoute>
             } />
 
+            <Route path="/live" element={
+              <ProtectedRoute>
+                <AppLayout><LiveTranscription /></AppLayout>
+              </ProtectedRoute>
+            } />
+
             {/* Admin Routes */}
             <Route path="/admin/login" element={<AdminLogin />} />
             <Route path="/admin/*" element={
@@ -128,6 +137,7 @@ export default function App() {
           </Routes>
         </BrowserRouter>
       </AdminProvider>
+      </NotificationProvider>
       </ToastProvider>
     </AuthProvider>
   );

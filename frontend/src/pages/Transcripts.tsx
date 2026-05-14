@@ -280,6 +280,11 @@ export default function Transcripts() {
                     <span className="text-[13px] font-semibold text-on-surface truncate block group-hover:text-primary transition-colors">
                       {task.source_name || task.filename || 'Unknown File'}
                     </span>
+                    {(task as any).source_type === 'live' && (
+                      <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-rose-100 text-rose-600">
+                        Live
+                      </span>
+                    )}
                     {task.created_via && (
                       <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-surface-variant text-on-surface-variant">
                         {task.created_via === 'api' ? 'API' : 'Web'}

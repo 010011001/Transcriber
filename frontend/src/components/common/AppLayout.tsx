@@ -1,8 +1,7 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FileText, User, Zap, LogOut } from 'lucide-react';
+import { FileText, User, Zap, LogOut, Radio } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { NotificationProvider } from '../../contexts/NotificationContext';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
 
@@ -18,6 +17,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   const navItems = [
     { name: 'Transcripts', path: '/transcripts', icon: <FileText size={18} /> },
+    { name: 'Live Transcript', path: '/live', icon: <Radio size={18} /> },
     { name: 'Profile', path: '/profile', icon: <User size={18} /> },
   ];
 
@@ -34,7 +34,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
 
   return (
-    <NotificationProvider>
     <div className="flex h-screen bg-background text-on-surface overflow-hidden">
       {/* Sidebar - Desktop Only */}
       <aside className="hidden md:flex w-64 bg-surface-container-low border-r border-outline/30 flex-col shrink-0">
@@ -160,12 +159,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <FileText size={20} />
           <span className="text-[10px] font-semibold">Files</span>
         </Link>
+        <Link to="/live" className={`flex flex-col items-center gap-1 p-2 ${location.pathname === '/live' ? 'text-primary' : 'text-on-surface-variant'}`}>
+          <Radio size={20} />
+          <span className="text-[10px] font-semibold">Live</span>
+        </Link>
         <Link to="/profile" className={`flex flex-col items-center gap-1 p-2 ${location.pathname === '/profile' ? 'text-primary' : 'text-on-surface-variant'}`}>
           <User size={20} />
           <span className="text-[10px] font-semibold">Profile</span>
         </Link>
       </div>
     </div>
-    </NotificationProvider>
   );
 }

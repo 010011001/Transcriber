@@ -28,7 +28,30 @@ import hashlib
 logger = logging.getLogger(__name__)
 
 def extract_video_id(url: str) -> str:
-    """Use yt-dlp to extract precisely the core video ID before interacting with the cache."""
+    """Use yt-dlp to extract precisely the core video ID before interacting with the cache.
+
+    Results are cached in Redis so the same URL always returns the same canonical_id,
+    even if yt-dlp fails on subsequent calls (e.g., rate limiting).
+    """
+    from app.services.redis_service import get_redis_client
+
+    # Deterministic cache key based on normalized URL
+    url_key = hashlib.sha256(url.strip().lower().encode()).hexdigest()
+    redis_cache_key = f"video_id_map:{url_key}"
+
+    # Check Redis cache first — if we've already resolved this URL, reuse it
+    try:
+        redis_client = get_redis_client()
+        cached_id = redis_client.get(redis_cache_key)
+        if cached_id:
+            resolved = cached_id.decode() if isinstance(cached_id, bytes) else cached_id
+            logger.info(f"Video ID cache hit: {resolved} for {url}")
+            return resolved
+    except Exception as e:
+        logger.warning(f"Redis video_id cache check failed: {e}")
+        redis_client = None
+
+    # Try yt-dlp extraction
     try:
         result = subprocess.run(
             ["yt-dlp", "--print", "id", "--quiet", "--no-warnings", url],
@@ -37,6 +60,12 @@ def extract_video_id(url: str) -> str:
         extracted_id = result.stdout.strip()
         if extracted_id:
             logger.info(f"Extracted clean video ID: {extracted_id} for {url}")
+            # Cache for 30 days
+            try:
+                if redis_client:
+                    redis_client.setex(redis_cache_key, 2592000, extracted_id)
+            except Exception:
+                pass
             return extracted_id
     except Exception as e:
         logger.warning(f"Failed to extract video ID with yt-dlp for {url}: {e}")
@@ -45,6 +74,12 @@ def extract_video_id(url: str) -> str:
     normalized_url = url.strip().lower()
     url_hash = hashlib.sha256(normalized_url.encode()).hexdigest()
     logger.info(f"SHA256 fallback used for {url}: {url_hash}")
+    # Cache the fallback too — consistency is key
+    try:
+        if redis_client:
+            redis_client.setex(redis_cache_key, 2592000, url_hash)
+    except Exception:
+        pass
     return url_hash
 
 
@@ -129,7 +164,6 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
-                    metadata={"task_id": task_id, "reason": "insufficient_credits"}
                 )
             except Exception:
                 pass
@@ -168,7 +202,6 @@ def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: di
                 title="Transcription complete",
                 message=f'"{source_name or "Your video"}" is ready to view.',
                 link=f"/transcript/{task_id}",
-                metadata={"task_id": task_id}
             )
         except Exception:
             pass

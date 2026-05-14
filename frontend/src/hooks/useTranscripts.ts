@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../lib/api';
 import { Task, RecentTask } from '../types';
 
@@ -31,13 +31,19 @@ export function useTranscripts(
   const [hasMore, setHasMore] = useState(true);
   const [totalTranscripts, setTotalTranscripts] = useState(0);
   const [totalMinutes, setTotalMinutes] = useState(0);
-  const skipRef = useRef(0);
+  // Tracks how many items have been loaded so far (page 1 + any "load more" pages)
+  const loadedCountRef = useRef(0);
 
-  const fetchData = async (isLoadMore: boolean, currentSkip: number) => {
+  const fetchData = useCallback(async (isLoadMore: boolean, currentSkip: number) => {
     try {
       if (isLoadMore) setLoadingMore(true);
 
-      const requests = [api.get(`/api/recent?limit=${limit}&skip=${currentSkip}`)];
+      // For polling refreshes (isLoadMore=false), fetch ALL currently loaded items
+      // so we don't wipe out paginated results the user already loaded.
+      const fetchLimit = isLoadMore ? limit : Math.max(limit, loadedCountRef.current);
+      const fetchSkip = isLoadMore ? currentSkip : 0;
+
+      const requests: Promise<any>[] = [api.get(`/api/recent?limit=${fetchLimit}&skip=${fetchSkip}`)];
       if (!isLoadMore) requests.push(api.get('/dashboard-stats'));
 
       const results = await Promise.all(requests);
@@ -48,10 +54,18 @@ export function useTranscripts(
         const tasks: RecentTask[] = recentRes.data.tasks;
         if (isLoadMore) {
           setRecentTasks(prev => [...prev, ...tasks]);
+          loadedCountRef.current += tasks.length;
         } else {
           setRecentTasks(tasks);
+          // On initial load or refresh, sync the loaded count
+          if (loadedCountRef.current === 0) {
+            loadedCountRef.current = tasks.length;
+          }
         }
-        setHasMore(tasks.length === limit);
+        // hasMore is based on whether the page-sized fetch returned a full page
+        if (isLoadMore) {
+          setHasMore(tasks.length === limit);
+        }
       }
 
       if (statsRes?.data) {
@@ -70,22 +84,22 @@ export function useTranscripts(
     } finally {
       if (isLoadMore) setLoadingMore(false);
     }
-  };
+  }, [limit]);
 
   useEffect(() => {
     fetchData(false, 0);
     const interval = setInterval(() => fetchData(false, 0), pollInterval);
     return () => clearInterval(interval);
-  }, [pollInterval, limit]);
+  }, [pollInterval, fetchData]);
 
   const loadMore = () => {
-    const nextSkip = skipRef.current + limit;
-    skipRef.current = nextSkip;
+    const nextSkip = loadedCountRef.current;
     fetchData(true, nextSkip);
   };
 
   const removeTask = (id: string) => {
     setRecentTasks(prev => prev.filter(t => (t.task_id || t.id) !== id));
+    loadedCountRef.current = Math.max(0, loadedCountRef.current - 1);
   };
 
   return { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, totalTranscripts, totalMinutes };

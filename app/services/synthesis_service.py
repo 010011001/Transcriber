@@ -849,3 +849,114 @@ def save_translation_cache(
             exc_info=True,
         )
 
+
+# ─── Restore-state helpers ───────────────────────────────────────────────────
+
+def get_all_card_states(task_id: str, user_id: str) -> Dict[str, Any]:
+    """Batch-fetch all cached card versions + user preferences for a transcript.
+
+    Returns a dict keyed by card_id:
+        { "key_takeaways": { "versions": [...], "user_last_version": 2 }, ... }
+    Only cards that have at least one cached version are included.
+    """
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        db_id = get_transcription_db_id(task_id)
+
+        # Fetch all generated outputs for this transcript
+        versions_result = client.table("generated_outputs") \
+            .select("card_id, version, content") \
+            .eq("transcription_id", db_id) \
+            .order("version", desc=False) \
+            .execute()
+
+        # Fetch all user preferences for this transcript
+        prefs_result = client.table("user_card_preferences") \
+            .select("card_id, last_version") \
+            .eq("transcription_id", db_id) \
+            .eq("user_id", user_id) \
+            .execute()
+
+        # Build preference lookup
+        pref_map: Dict[str, int] = {}
+        if prefs_result.data:
+            for p in prefs_result.data:
+                pref_map[p["card_id"]] = p.get("last_version", 0)
+
+        # Group versions by card_id
+        cards: Dict[str, Any] = {}
+        if versions_result.data:
+            for row in versions_result.data:
+                cid = row["card_id"]
+                if cid not in cards:
+                    cards[cid] = {"versions": [], "user_last_version": pref_map.get(cid, 0)}
+                cards[cid]["versions"].append({
+                    "version": row["version"],
+                    "content": row["content"],
+                })
+
+        return cards
+    except Exception as e:
+        logger.warning(f"Failed to batch-fetch card states for task {task_id}: {e}")
+        return {}
+
+
+def has_user_paid_translation(user_id: str, transcription_id: str) -> bool:
+    """Check if a user has already paid for translation on this transcript."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        result = client.table("user_paid_translations") \
+            .select("id") \
+            .eq("user_id", user_id) \
+            .eq("transcription_id", transcription_id) \
+            .limit(1) \
+            .execute()
+        return bool(result.data)
+    except Exception as e:
+        logger.warning(f"Failed to check paid translation for user {user_id}: {e}")
+        return False
+
+
+def record_user_paid_translation(
+    user_id: str, transcription_id: str, credits_charged: float
+) -> bool:
+    """Record that a user has paid for translation on this transcript."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        client.table("user_paid_translations").upsert({
+            "user_id": user_id,
+            "transcription_id": transcription_id,
+            "credits_charged": credits_charged,
+        }, on_conflict="user_id,transcription_id").execute()
+        return True
+    except Exception as e:
+        logger.warning(f"Failed to record paid translation for user {user_id}: {e}")
+        return False
+
+
+def get_translation_with_language(transcription_id: str) -> Dict[str, Any] | None:
+    """Get cached translation text along with source language info.
+
+    Returns:
+        { "translated_text": "...", "source_language": "Japanese",
+          "source_language_code": "ja" }
+        or None if no translation exists.
+    """
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        result = client.table("transcript_translations") \
+            .select("translated_text, source_language, source_language_code") \
+            .eq("transcription_id", transcription_id) \
+            .limit(1) \
+            .execute()
+        if result.data:
+            return result.data[0]
+        return None
+    except Exception as e:
+        logger.warning(f"Failed to fetch translation with language for {transcription_id}: {e}")
+        return None
+

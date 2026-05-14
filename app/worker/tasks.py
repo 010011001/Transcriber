@@ -350,7 +350,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     title="Transcription complete",
                     message=f'"{source_name or "Your file"}" is ready to view.',
                     link=f"/transcript/{task_id}",
-                    metadata={"task_id": task_id}
                 )
             except Exception:
                 pass
@@ -376,7 +375,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
-                    metadata={"task_id": task_id, "reason": "insufficient_credits"}
                 )
             except Exception:
                 pass
@@ -385,11 +383,35 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
         except (AudioExtractorError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
+            # Send error notification to user
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message=f"Could not process your file. {str(e)[:120]}",
+                    link="/transcripts",
+                )
+            except Exception:
+                pass
             raise
 
         except Exception as e:
             logger.error(f"Unexpected error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
+            # Send error notification to user
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message="Something went wrong processing your file. Please try again.",
+                    link="/transcripts",
+                )
+            except Exception:
+                pass
             raise
 
         finally:
@@ -582,7 +604,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     title="Transcription complete",
                     message=f'"{source_name or "Your video"}" is ready to view.',
                     link=f"/transcript/{task_id}",
-                    metadata={"task_id": task_id}
                 )
             except Exception:
                 pass
@@ -608,7 +629,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
-                    metadata={"task_id": task_id, "reason": "insufficient_credits"}
                 )
             except Exception:
                 pass
@@ -617,11 +637,35 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
         except (DownloaderError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
+            # Send error notification to user
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message=f"Could not process \"{source_name or 'your video'}\". {str(e)[:120]}",
+                    link="/transcripts",
+                )
+            except Exception:
+                pass
             raise
 
         except Exception as e:
             logger.error(f"Unexpected error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
+            # Send error notification to user
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message=f"Something went wrong with \"{source_name or 'your video'}\". Please try again.",
+                    link="/transcripts",
+                )
+            except Exception:
+                pass
             raise
 
         finally:
