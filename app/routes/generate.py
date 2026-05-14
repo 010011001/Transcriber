@@ -419,7 +419,6 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
                 title="AI card ready",
                 message=f'Your "{card_label}" card has been generated.',
                 link=f"/transcript/{task_id}",
-                metadata={"task_id": task_id, "card_id": card_id}
             )
         except Exception:
             pass
@@ -572,6 +571,8 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
     from app.services.synthesis_service import (
         get_cached_translation,
         get_transcription_db_id,
+        has_user_paid_translation,
+        record_user_paid_translation,
     )
     from app.services.supabase_client import get_supabase_client
     from app.services.user_service import consume_transcription_credit
@@ -601,29 +602,37 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
     shared_db_id = get_transcription_db_id(task_id)
     credits_cost = 0.5 if duration_minutes < 30 else 1.0
 
-    # ── Check credit availability upfront (but do NOT deduct yet) ────
-    from app.services.user_service import get_available_credits
-    available = get_available_credits(user["sub"])
-    if available < credits_cost:
-        raise HTTPException(status_code=402, detail={
-            "error": "insufficient_credits",
-            "message": f"Not enough credits. You need {credits_cost} credit(s) but have {round(available, 1)} remaining.",
-        })
+    # ── Check if user already paid for this translation ────────────────
+    user_already_paid = has_user_paid_translation(user["sub"], shared_db_id)
 
-    # ── Check cache — return immediately if found (deduct on hit too) ─
-    cached_translation = get_cached_translation(shared_db_id)
-    if cached_translation:
-        try:
-            consume_transcription_credit(user["sub"], amount=credits_cost)
-        except ValueError as e:
+    # ── Credit check (skip if user already paid) ─────────────────────
+    if not user_already_paid:
+        from app.services.user_service import get_available_credits
+        available = get_available_credits(user["sub"])
+        if available < credits_cost:
             raise HTTPException(status_code=402, detail={
                 "error": "insufficient_credits",
-                "message": str(e),
+                "message": f"Not enough credits. You need {credits_cost} credit(s) but have {round(available, 1)} remaining.",
             })
+
+    # ── Check cache — return immediately if found ─────────────────────
+    cached_translation = get_cached_translation(shared_db_id)
+    if cached_translation:
+        actual_credits_used = 0.0
+        if not user_already_paid:
+            try:
+                consume_transcription_credit(user["sub"], amount=credits_cost)
+                record_user_paid_translation(user["sub"], shared_db_id, credits_cost)
+                actual_credits_used = credits_cost
+            except ValueError as e:
+                raise HTTPException(status_code=402, detail={
+                    "error": "insufficient_credits",
+                    "message": str(e),
+                })
         return TranslationResponse(
             translated_text=cached_translation,
             cached=True,
-            credits_used=credits_cost,
+            credits_used=actual_credits_used,
             status="completed",
         )
 
@@ -676,6 +685,9 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
             # ✅ Deduct credits only after confirmed success
             try:
                 consume_transcription_credit(user_sub, amount=credits_cost)
+                # Record that this user has paid for this translation
+                from app.services.synthesis_service import record_user_paid_translation
+                record_user_paid_translation(user_sub, shared_db_id, credits_cost)
             except Exception as credit_err:
                 logger.warning(f"Credit deduction failed after successful translation: {credit_err}")
             r = get_redis_client()
@@ -696,7 +708,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
                     title="Translation complete",
                     message="Your transcript has been translated to English.",
                     link=f"/transcript/{task_id}",
-                    metadata={"task_id": task_id}
                 )
             except Exception:
                 pass
@@ -716,7 +727,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
                     title="Translation failed",
                     message="Translation failed. Please try again.",
                     link=f"/transcript/{task_id}",
-                    metadata={"task_id": task_id}
                 )
             except Exception:
                 pass
@@ -772,6 +782,53 @@ def get_translation_status(task_id: str, user=Depends(require_auth)):
         )
     else:
         return TranslationResponse(status="processing", message="Translation in progress...")
+
+# ─── Restore State (batch endpoint for page load) ─────────────────────────────
+
+@router.get("/restore-state/{task_id}")
+def restore_transcript_state(task_id: str, user=Depends(require_auth)):
+    """Return all persisted AI card + translation state in a single call.
+
+    Used by the frontend on page load to auto-restore previously generated
+    content without re-calling Ollama or charging credits.
+    """
+    from app.services.synthesis_service import (
+        get_all_card_states,
+        get_transcription_db_id,
+        get_translation_with_language,
+        has_user_paid_translation,
+    )
+
+    user_id = user["sub"]
+
+    # Batch-fetch all card versions + user preferences
+    cards = {}
+    try:
+        cards = get_all_card_states(task_id, user_id)
+    except Exception as e:
+        logger.warning(f"Failed to restore card states for {task_id}: {e}")
+
+    # Check if user has a paid translation
+    translation_data = None
+    try:
+        shared_db_id = get_transcription_db_id(task_id)
+        if has_user_paid_translation(user_id, shared_db_id):
+            t = get_translation_with_language(shared_db_id)
+            if t and t.get("translated_text"):
+                translation_data = {
+                    "available": True,
+                    "translated_text": t["translated_text"],
+                    "source_language": t.get("source_language", "Unknown"),
+                    "source_language_code": t.get("source_language_code", "??"),
+                }
+    except Exception as e:
+        logger.warning(f"Failed to restore translation for {task_id}: {e}")
+
+    return {
+        "cards": cards,
+        "translation": translation_data,
+    }
+
 
 # WILDCARD ROUTES — must be LAST to avoid capturing specific routes above
 

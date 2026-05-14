@@ -1,5 +1,6 @@
 import React, { createContext, useContext } from 'react';
 import { useNotifications, Notification, NewNotification } from '../hooks/useNotifications';
+import { useAuth } from './AuthContext';
 
 interface NotificationContextType {
   notifications: Notification[];
@@ -22,7 +23,8 @@ const NotificationContext = createContext<NotificationContextType>({
 });
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
-  const notifs = useNotifications();
+  const { user } = useAuth();
+  const notifs = useNotifications(!!user);
 
   return (
     <NotificationContext.Provider value={notifs}>

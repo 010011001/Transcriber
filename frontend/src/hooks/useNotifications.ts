@@ -13,7 +13,7 @@ export interface Notification {
 
 export type NewNotification = Omit<Notification, 'id' | 'created_at' | 'is_read'>;
 
-export function useNotifications() {
+export function useNotifications(isAuthenticated: boolean = false) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -21,6 +21,7 @@ export function useNotifications() {
   const tempNotifsRef = useRef<Notification[]>([]);
 
   const fetchNotifications = useCallback(async () => {
+    if (!isAuthenticated) return; // Skip for unauthenticated users
     try {
       const res = await api.get('/api/notifications');
       const dbNotifs: Notification[] = res.data.notifications;
@@ -46,7 +47,7 @@ export function useNotifications() {
     } catch {
       // Silently fail — notifications are non-critical
     }
-  }, []);
+  }, [isAuthenticated]);
 
   const markAllRead = useCallback(async () => {
     try {
@@ -116,14 +117,22 @@ export function useNotifications() {
     });
   }, []);
 
-  // Initial fetch on mount + 60s poll as safety net
+  // Initial fetch on mount + 60s poll — only when authenticated
   useEffect(() => {
+    if (!isAuthenticated) {
+      // Clear state when user logs out
+      setNotifications([]);
+      setUnreadCount(0);
+      tempNotifsRef.current = [];
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      return;
+    }
     fetchNotifications();
     intervalRef.current = setInterval(fetchNotifications, 60000);
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [fetchNotifications]);
+  }, [isAuthenticated, fetchNotifications]);
 
   return {
     notifications,

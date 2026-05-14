@@ -152,7 +152,6 @@ def transcribe_file(
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
-                    metadata={"reason": "insufficient_credits"}
                 )
             except Exception:
                 pass
@@ -280,7 +279,6 @@ def transcribe_url(
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
-                    metadata={"reason": "insufficient_credits"}
                 )
             except Exception:
                 pass
@@ -303,7 +301,6 @@ def transcribe_url(
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
-                    metadata={"reason": "insufficient_credits"}
                 )
             except Exception:
                 pass
