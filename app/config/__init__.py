@@ -27,6 +27,10 @@ class Settings:
     OLLAMA_RPM_LIMIT: int = int(os.getenv("OLLAMA_RPM_LIMIT", "10"))
     OLLAMA_RPD_LIMIT: int = int(os.getenv("OLLAMA_RPD_LIMIT", "1000"))
 
+    # Groq API rate limits (per key, safety buffer below hard limits)
+    GROQ_RPM_LIMIT: int = int(os.getenv("GROQ_RPM_LIMIT", "18"))
+    GROQ_RPD_LIMIT: int = int(os.getenv("GROQ_RPD_LIMIT", "1900"))
+
     # Upload configuration
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))
     OUTPUT_DIR: Path = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
