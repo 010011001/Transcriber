@@ -300,10 +300,82 @@ async def recent_transcriptions(limit: int = 10, skip: int = 0, user=Depends(req
 
 @app.delete("/api/transcripts/{task_id}", tags=["monitoring"])
 async def delete_transcription(task_id: str, user=Depends(require_auth)):
-    from app.services.redis_client import get_redis_client
-    r = get_redis_client()
-    r.delete(f"task:{task_id}")
-    return {"status": "success", "message": f"Deleted task {task_id}"}
+    """Delete a transcript permanently (Supabase + Redis).
+    
+    Only user-level AI cards (file/live uploads) are deleted.
+    Global AI cards (URL-based, stored by cache_key) are never touched.
+    """
+    from fastapi import HTTPException
+    from app.services.supabase_client import get_supabase_client
+    from app.services.redis_service import get_redis_client
+
+    user_id = user["sub"]
+    client = get_supabase_client()
+
+    # Verify ownership and get the DB primary key + source_type
+    check = client.from_("transcriptions").select("id, source_type").eq("task_id", task_id).eq("user_id", user_id).execute()
+    if not check.data:
+        raise HTTPException(status_code=404, detail="Transcript not found or access denied.")
+
+    db_id = check.data[0]["id"]
+    source_type = check.data[0].get("source_type")
+
+    # Only delete AI cards for user-level transcripts (file/live uploads)
+    # Global cards (URL-based) use cache_key and live independently
+    if source_type != "url":
+        try:
+            client.from_("generated_outputs").delete().eq("transcription_id", db_id).execute()
+        except Exception:
+            pass  # Non-critical — card cleanup is best-effort
+
+    # Delete the transcript itself
+    client.from_("transcriptions").delete().eq("task_id", task_id).eq("user_id", user_id).execute()
+
+    # Clean up Redis cache
+    try:
+        r = get_redis_client()
+        r.delete(f"task:{task_id}")
+    except Exception:
+        pass
+
+    return {"status": "success", "message": f"Deleted transcript {task_id}"}
+
+
+@app.patch("/api/transcripts/{task_id}", tags=["monitoring"])
+async def rename_transcription(task_id: str, body: dict, user=Depends(require_auth)):
+    """Rename a transcript's title/source_name."""
+    from fastapi import HTTPException
+    from app.services.supabase_client import get_supabase_client
+    from app.services.redis_service import get_redis_client
+
+    user_id = user["sub"]
+    new_title = (body.get("title") or "").strip()
+    if not new_title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty.")
+
+    client = get_supabase_client()
+
+    # Verify ownership
+    check = client.from_("transcriptions").select("id").eq("task_id", task_id).eq("user_id", user_id).execute()
+    if not check.data:
+        raise HTTPException(status_code=404, detail="Transcript not found or access denied.")
+
+    # Update in Supabase
+    client.from_("transcriptions").update({
+        "title": new_title,
+        "source_name": new_title,
+    }).eq("task_id", task_id).eq("user_id", user_id).execute()
+
+    # Update Redis cache if it exists
+    try:
+        r = get_redis_client()
+        key = f"task:{task_id}"
+        if r.exists(key):
+            r.hset(key, mapping={"source_name": new_title})
+    except Exception:
+        pass
+
+    return {"status": "success", "title": new_title}
 
 
 @app.get("/api/storage/usage", tags=["monitoring"])

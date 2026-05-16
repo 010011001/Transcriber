@@ -8,7 +8,6 @@ from typing import Optional, Dict, Any, List
 
 from app.config import settings
 from app.models import (
-    ActionType,
     AnalysisResult,
     GenerationType,
     SuggestedAction,

@@ -29,8 +29,7 @@ x-worker-base: &worker-base
   restart: unless-stopped
   init: true
   healthcheck:
-    test: ["CMD", "python", "-m", "celery", "-A", "app.celery_app",
-           "inspect", "ping", "-d", "celery@$${WORKER_NAME}", "--timeout", "5"]
+    test: ["CMD-SHELL", "python -m celery -A app.celery_app inspect ping -d celery@$$WORKER_NAME --timeout 5"]
     interval: 60s
     timeout: 10s
     retries: 3

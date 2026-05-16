@@ -256,30 +256,68 @@ No markdown, no code blocks, no explanation, no <think> tags."""
         return {"type": "generic", "confidence": 0.0}
 
 
-def get_transcription_db_id(task_id: str) -> Optional[str]:
-    """Get the primary key id of a transcription from its task_id."""
+def resolve_card_key(task_id: str) -> Dict[str, Optional[str]]:
+    """Resolve how AI cards should be stored/looked up for a transcript.
+
+    Returns:
+        - {"cache_key": "video_id", "transcription_id": None} for URL-based (global cache)
+        - {"cache_key": None, "transcription_id": "uuid"} for file/live (user-level)
+    """
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        result = client.table("transcriptions").select("id, source_url").eq("task_id", task_id).execute()
+        result = client.table("transcriptions").select("id, source_url, source_type").eq("task_id", task_id).execute()
         if result.data and len(result.data) > 0:
             row = result.data[0]
             source_url = row.get("source_url")
-            
-            if source_url:
-                # Extract canonical ID if possible
+            source_type = row.get("source_type")
+
+            # URL-based transcripts → use global cache_key (canonical video ID)
+            if source_type == "url" and source_url:
                 from app.services.transcription_service import extract_video_id
                 canonical_id = extract_video_id(source_url)
-                
-                # Find the oldest transcription matching this canonical ID to share card cache
-                shared_result = client.table("transcriptions").select("id").ilike("source_url", f"%{canonical_id}%").order("created_at").limit(1).execute()
-                if shared_result.data and len(shared_result.data) > 0:
-                    return shared_result.data[0]["id"]
-            
-            return row["id"]
+                return {"cache_key": canonical_id, "transcription_id": None}
+
+            # File/live transcripts → use user-level transcription_id
+            return {"cache_key": None, "transcription_id": row["id"]}
     except Exception as e:
-        logger.error(f"Failed to get transcription id from Supabase: {e}")
-    return task_id  # Fallback to task_id if not found
+        logger.error(f"Failed to resolve card key for task {task_id}: {e}")
+    # Fallback: treat as user-level with task_id
+    return {"cache_key": None, "transcription_id": task_id}
+
+
+def _build_card_query(table_query, card_key: Dict[str, Optional[str]], card_id: str):
+    """Apply the correct filter (cache_key or transcription_id) to a Supabase query."""
+    if card_key.get("cache_key"):
+        return table_query.eq("cache_key", card_key["cache_key"]).eq("card_id", card_id)
+    else:
+        return table_query.eq("transcription_id", card_key["transcription_id"]).eq("card_id", card_id)
+
+
+def _build_card_insert(card_key: Dict[str, Optional[str]], card_id: str, version: int,
+                       content: str, content_type: str, card_label: str, user_id: str) -> dict:
+    """Build the insert payload for a card, using either cache_key or transcription_id."""
+    row = {
+        "card_id": card_id,
+        "version": version,
+        "content": content,
+        "content_type": content_type,
+        "user_prompt": card_label,
+        "user_id": user_id
+    }
+    if card_key.get("cache_key"):
+        row["cache_key"] = card_key["cache_key"]
+        # transcription_id is nullable — leave it out for global cards
+    else:
+        row["transcription_id"] = card_key["transcription_id"]
+    return row
+
+
+# Keep backward compatibility alias
+def get_transcription_db_id(task_id: str) -> Optional[str]:
+    """Legacy wrapper — returns transcription_id or task_id fallback."""
+    key = resolve_card_key(task_id)
+    return key.get("transcription_id") or task_id
 
 
 def get_card_versions(task_id: str, card_id: str) -> List[Dict[str, Any]]:
@@ -287,14 +325,13 @@ def get_card_versions(task_id: str, card_id: str) -> List[Dict[str, Any]]:
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        db_id = get_transcription_db_id(task_id)
-        result = client.table("generated_outputs") \
-            .select("version, content") \
-            .eq("transcription_id", db_id) \
-            .eq("card_id", card_id) \
-            .order("version", desc=False) \
-            .execute()
-            
+        card_key = resolve_card_key(task_id)
+        query = _build_card_query(
+            client.table("generated_outputs").select("version, content"),
+            card_key, card_id
+        ).order("version", desc=False)
+        result = query.execute()
+
         if result.data:
             return [{"version": r["version"], "content": r["content"]} for r in result.data]
         return []
@@ -308,12 +345,14 @@ def save_user_card_preference(task_id: str, user_id: str, card_id: str, version:
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        db_id = get_transcription_db_id(task_id)
+        card_key = resolve_card_key(task_id)
+        lookup_field = "cache_key" if card_key.get("cache_key") else "transcription_id"
+        lookup_value = card_key.get("cache_key") or card_key.get("transcription_id")
 
-        # Use upsert or select + insert/update
+        # Check if preference exists
         result = client.table("user_card_preferences") \
             .select("id") \
-            .eq("transcription_id", db_id) \
+            .eq(lookup_field, lookup_value) \
             .eq("user_id", user_id) \
             .eq("card_id", card_id) \
             .execute()
@@ -324,14 +363,13 @@ def save_user_card_preference(task_id: str, user_id: str, card_id: str, version:
                 .eq("id", result.data[0]["id"]) \
                 .execute()
         else:
-            client.table("user_card_preferences") \
-                .insert({
-                    "transcription_id": db_id,
-                    "user_id": user_id,
-                    "card_id": card_id,
-                    "last_version": version
-                }) \
-                .execute()
+            pref_data = {
+                "user_id": user_id,
+                "card_id": card_id,
+                "last_version": version
+            }
+            pref_data[lookup_field] = lookup_value
+            client.table("user_card_preferences").insert(pref_data).execute()
         return True
     except Exception as e:
         logger.error(f"Failed to save user preference: {e}")
@@ -343,11 +381,13 @@ def get_user_card_preference(task_id: str, user_id: str, card_id: str) -> int:
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        db_id = get_transcription_db_id(task_id)
+        card_key = resolve_card_key(task_id)
+        lookup_field = "cache_key" if card_key.get("cache_key") else "transcription_id"
+        lookup_value = card_key.get("cache_key") or card_key.get("transcription_id")
 
         result = client.table("user_card_preferences") \
             .select("last_version") \
-            .eq("transcription_id", db_id) \
+            .eq(lookup_field, lookup_value) \
             .eq("user_id", user_id) \
             .eq("card_id", card_id) \
             .limit(1) \
@@ -370,7 +410,7 @@ def generate_card_new_version(
 ) -> dict:
     """
     Always calls Ollama — no cache check.
-    Gets max version for (transcription_id, card_id).
+    Gets max version for the card key.
     Inserts as max_version + 1.
     """
     processor = OllamaProcessor()
@@ -378,31 +418,22 @@ def generate_card_new_version(
 
     try:
         client = get_supabase_client()
-        db_id = get_transcription_db_id(task_id)
+        card_key = resolve_card_key(task_id)
 
         # Get current max version
-        result = client.table("generated_outputs") \
-            .select("version") \
-            .eq("transcription_id", db_id) \
-            .eq("card_id", card_id) \
-            .order("version", desc=True) \
-            .limit(1) \
-            .execute()
+        query = _build_card_query(
+            client.table("generated_outputs").select("version"),
+            card_key, card_id
+        ).order("version", desc=True).limit(1)
+        result = query.execute()
 
         next_version = 1
         if result.data and len(result.data) > 0:
             next_version = result.data[0]["version"] + 1
 
         logger.info(f"Saving card {card_id} version {next_version} to generated_outputs")
-        client.table("generated_outputs").insert({
-            "transcription_id": db_id,
-            "card_id": card_id,
-            "version": next_version,
-            "content": content,
-            "content_type": content_type,
-            "user_prompt": card_label,
-            "user_id": user_id
-        }).execute()
+        insert_data = _build_card_insert(card_key, card_id, next_version, content, content_type, card_label, user_id)
+        client.table("generated_outputs").insert(insert_data).execute()
 
         return {"version": next_version, "content": content}
 
@@ -419,7 +450,7 @@ def generate_card(
     user_id: str
 ) -> dict:
     """
-    1. Query existing versions
+    1. Query existing versions (global cache_key or user transcription_id)
     2. If versions exist → return them immediately
     3. If no versions → generate with Ollama → save as version 1
     """
@@ -439,17 +470,10 @@ def generate_card(
 
         try:
             client = get_supabase_client()
-            db_id = get_transcription_db_id(task_id)
+            card_key = resolve_card_key(task_id)
             logger.info(f"Saving card {card_id} version 1 to generated_outputs")
-            client.table("generated_outputs").insert({
-                "transcription_id": db_id,
-                "card_id": card_id,
-                "version": 1,
-                "content": content,
-                "content_type": content_type,
-                "user_prompt": card_label,
-                "user_id": user_id
-            }).execute()
+            insert_data = _build_card_insert(card_key, card_id, 1, content, content_type, card_label, user_id)
+            client.table("generated_outputs").insert(insert_data).execute()
         except Exception as save_err:
             logger.warning(f"Failed to cache initial card {card_id} to Supabase: {save_err}")
 

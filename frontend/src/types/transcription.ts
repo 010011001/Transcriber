@@ -25,6 +25,8 @@ export interface RecentTask {
   task_id?: string;
   id?: string;
   source_name?: string;
+  title?: string;
+  source_type?: string;
   filename?: string;
   status: string;
   duration?: string;

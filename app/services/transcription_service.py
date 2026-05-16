@@ -117,9 +117,9 @@ def create_task_in_redis(task_id: str, source_name: Optional[str] = None, user_i
 
 
 import time
-import threading
+from fastapi import BackgroundTasks
 
-def simulate_processing_delay_sync(task_id: str, video_url: str, cached_data: dict, user_id: str, source_name: Optional[str]):
+def simulate_processing_delay(task_id: str, video_url: str, cached_data: dict, user_id: str, source_name: Optional[str]):
     """Simulate a realistic processing delay for cached URL requests."""
     from app.services.supabase_storage_service import save_transcription, increment_url_cache_hit
     from app.services.redis_service import update_task
@@ -297,6 +297,7 @@ def transcribe_file(
 
 def transcribe_url(
     video_url: str,
+    background_tasks: BackgroundTasks,
     source_name: Optional[str] = None,
     client_ip: str = "Unknown",
     user_id: Optional[str] = None,
@@ -377,7 +378,7 @@ def transcribe_url(
     cached_data = check_url_cache(canonical_id)
     if cached_data:
         logger.info(f"CACHE HIT in API for {canonical_id} (from {video_url}). Bypassing Celery and simulating delay.")
-        threading.Thread(target=simulate_processing_delay_sync, args=(task_id, canonical_id, cached_data, user_id, source_name), daemon=True).start()
+        background_tasks.add_task(simulate_processing_delay, task_id, canonical_id, cached_data, user_id, source_name)
     else:
         # Submit to Celery queue if no cache
         logger.info(f"SUBMIT URL TASK: task_id={task_id}, canonical_id={canonical_id}, video_url={video_url}, source_name={source_name}")

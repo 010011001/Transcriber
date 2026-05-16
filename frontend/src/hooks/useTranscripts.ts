@@ -17,6 +17,10 @@ interface UseTranscriptsResult {
   loadMore: () => void;
   /** Pure state mutation — removes a task from recentTasks by id. */
   removeTask: (id: string) => void;
+  /** Optimistically rename a task in recentTasks. */
+  renameTask: (id: string, newName: string) => void;
+  /** Force a data refresh from the server. */
+  refreshNow: () => void;
   totalTranscripts: number;
   totalMinutes: number;
 }
@@ -102,5 +106,19 @@ export function useTranscripts(
     loadedCountRef.current = Math.max(0, loadedCountRef.current - 1);
   };
 
-  return { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, totalTranscripts, totalMinutes };
+  const renameTask = (id: string, newName: string) => {
+    setRecentTasks(prev =>
+      prev.map(t =>
+        (t.task_id || t.id) === id
+          ? { ...t, source_name: newName, title: newName }
+          : t
+      )
+    );
+  };
+
+  const refreshNow = useCallback(() => {
+    fetchData(false, 0);
+  }, [fetchData]);
+
+  return { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, renameTask, refreshNow, totalTranscripts, totalMinutes };
 }

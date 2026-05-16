@@ -1,8 +1,7 @@
-import React, { useState, useRef } from 'react';
-import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check, FileText, Clock, Activity } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useRef, useEffect } from 'react';
+import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check, FileText, Clock, Activity, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
-import type { RecentTask } from '../types';
 import { useTranscripts } from '../hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -11,7 +10,7 @@ import { setPendingUpload } from '../lib/pendingUpload';
 import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Transcripts() {
-  const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, totalTranscripts, totalMinutes } = useTranscripts();
+  const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, renameTask, totalTranscripts, totalMinutes } = useTranscripts();
   const { user } = useAuth();
   const { showToast } = useToast();
   const { pushLocalNotification } = useNotificationContext();
@@ -24,6 +23,55 @@ export default function Transcripts() {
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+
+  // Menu / Rename / Delete state
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Close menu when clicking outside
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpenMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  const handleRenameSubmit = async (taskId: string) => {
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    setActionLoading(true);
+    try {
+      await api.patch(`/api/transcripts/${taskId}`, { title: trimmed });
+      renameTask(taskId, trimmed);
+      showToast({ type: 'success', message: 'Transcript renamed.' });
+    } catch {
+      showToast({ type: 'error', message: 'Failed to rename transcript.' });
+    } finally {
+      setActionLoading(false);
+      setRenamingId(null);
+    }
+  };
+
+  const handleDelete = async (taskId: string) => {
+    setActionLoading(true);
+    try {
+      await api.delete(`/api/transcripts/${taskId}`);
+      removeTask(taskId);
+      showToast({ type: 'success', message: 'Transcript deleted.' });
+    } catch {
+      showToast({ type: 'error', message: 'Failed to delete transcript.' });
+    } finally {
+      setActionLoading(false);
+      setDeleteConfirmId(null);
+    }
+  };
 
   // Upload Logic
   const handleDrag = (e: React.DragEvent) => {
@@ -252,10 +300,11 @@ export default function Transcripts() {
 
         {/* Column Headers */}
         <div className="grid grid-cols-12 px-6 py-3 border-b border-outline/30 bg-[#f8f9fc] text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
-          <div className="col-span-5 sm:col-span-5">FILE</div>
-          <div className="col-span-3 sm:col-span-3 text-left">DATE</div>
-          <div className="col-span-2 sm:col-span-2 text-left">CREDITS</div>
-          <div className="col-span-2 sm:col-span-2 text-right">STATUS</div>
+          <div className="col-span-5">FILE</div>
+          <div className="col-span-3 text-left">DATE</div>
+          <div className="col-span-1 text-left">CREDITS</div>
+          <div className="col-span-2 text-center">STATUS</div>
+          <div className="col-span-1 text-right"></div>
         </div>
 
         {/* Rows */}
@@ -266,37 +315,69 @@ export default function Transcripts() {
             </div>
           ) : (
             filteredTasks.map((task) => {
-              const taskId = task.task_id || task.id;
+              const taskId = task.task_id || task.id || '';
               const isProcessing = task.status !== 'completed' && task.status !== 'failed';
               const isDone = task.status === 'completed';
+              const isRenaming = renamingId === taskId;
               
               return (
-                <Link 
-                  key={taskId} 
-                  to={isDone ? `/transcript/${taskId}` : `/processing/${taskId}`}
-                  className="grid grid-cols-12 items-center px-6 py-4 border-b border-outline/10 hover:bg-[#f8f9fc] transition-colors duration-200 group cursor-pointer"
+                <div
+                  key={taskId}
+                  onClick={() => {
+                    if (isRenaming || openMenuId === taskId) return;
+                    navigate(isDone ? `/transcript/${taskId}` : `/processing/${taskId}`);
+                  }}
+                  className="grid grid-cols-12 items-center px-6 py-4 border-b border-outline/10 hover:bg-[#f8f9fc] transition-colors duration-200 group cursor-pointer relative"
                 >
-                  <div className="col-span-5 sm:col-span-5 pr-4 flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-on-surface truncate block group-hover:text-primary transition-colors">
-                      {task.source_name || task.filename || 'Unknown File'}
-                    </span>
-                    {(task as any).source_type === 'live' && (
-                      <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-rose-100 text-rose-600">
-                        Live
-                      </span>
-                    )}
-                    {task.created_via && (
-                      <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-surface-variant text-on-surface-variant">
-                        {task.created_via === 'api' ? 'API' : 'Web'}
-                      </span>
+                  {/* FILE column */}
+                  <div className="col-span-5 pr-4 flex items-center gap-2 min-w-0">
+                    {isRenaming ? (
+                      <form
+                        className="flex items-center gap-1.5 w-full"
+                        onSubmit={(e) => { e.preventDefault(); handleRenameSubmit(taskId); }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          autoFocus
+                          value={renameValue}
+                          onChange={(e) => setRenameValue(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Escape') setRenamingId(null); }}
+                          className="flex-1 text-[13px] font-semibold bg-white border border-[#5a55d1] rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-[#5a55d1]/30 text-on-surface"
+                          disabled={actionLoading}
+                        />
+                        <button type="submit" disabled={actionLoading} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded">
+                          <Check size={14} strokeWidth={3} />
+                        </button>
+                        <button type="button" onClick={() => setRenamingId(null)} className="p-1 text-gray-400 hover:bg-gray-100 rounded">
+                          <X size={14} />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <span className="text-[13px] font-semibold text-on-surface truncate block group-hover:text-primary transition-colors">
+                          {task.source_name || task.filename || 'Unknown File'}
+                        </span>
+                        {task.source_type === 'live' && (
+                          <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-rose-100 text-rose-600">
+                            Live
+                          </span>
+                        )}
+                        {task.created_via && (
+                          <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-surface-variant text-on-surface-variant">
+                            {task.created_via === 'api' ? 'API' : 'Web'}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
-                  
-                  <div className="col-span-3 sm:col-span-3">
+
+                  {/* DATE column */}
+                  <div className="col-span-3">
                     <span className="text-[12px] font-semibold text-on-surface-variant">{formatDate(task.time || '--')}</span>
                   </div>
 
-                  <div className="col-span-2 sm:col-span-2 flex items-center">
+                  {/* CREDITS column */}
+                  <div className="col-span-1 flex items-center">
                     <div className="flex items-center gap-1.5 text-primary">
                       <div className="w-3 h-3 rounded-full border border-primary flex items-center justify-center shrink-0">
                         <span className="text-[8px] font-bold">i</span>
@@ -305,7 +386,8 @@ export default function Transcripts() {
                     </div>
                   </div>
 
-                  <div className="col-span-2 sm:col-span-2 flex items-center justify-end">
+                  {/* STATUS column */}
+                  <div className="col-span-2 flex items-center justify-center">
                     {isDone && (
                       <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-100/80 border border-emerald-200/50 text-emerald-700 rounded-full shadow-sm">
                         <Check size={12} strokeWidth={3} className="text-emerald-600" />
@@ -313,7 +395,7 @@ export default function Transcripts() {
                       </div>
                     )}
                     {isProcessing && (
-                      <div className="flex items-center gap-1.5 px-3 py-1 bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 rounded-full">
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-orange-500/10 border border-orange-500/20 text-orange-600 rounded-full">
                         <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
                         <span className="text-[11px] font-bold tracking-wide">Processing</span>
                       </div>
@@ -325,7 +407,44 @@ export default function Transcripts() {
                       </div>
                     )}
                   </div>
-                </Link>
+
+                  {/* ACTIONS column */}
+                  <div className="col-span-1 flex items-center justify-end relative" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      onClick={() => setOpenMenuId(openMenuId === taskId ? null : taskId)}
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 opacity-0 group-hover:opacity-100 transition-all duration-200"
+                      title="Actions"
+                    >
+                      <MoreHorizontal size={16} />
+                    </button>
+
+                    {openMenuId === taskId && (
+                      <div ref={menuRef} className="absolute right-0 top-full mt-1 z-50 bg-white border border-outline/30 rounded-xl shadow-lg py-1 w-40 animate-in fade-in slide-in-from-top-1">
+                        <button
+                          onClick={() => {
+                            setRenamingId(taskId);
+                            setRenameValue(task.source_name || task.filename || '');
+                            setOpenMenuId(null);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] font-medium text-on-surface hover:bg-[#f8f9fc] transition-colors"
+                        >
+                          <Pencil size={14} className="text-gray-400" />
+                          Rename
+                        </button>
+                        <button
+                          onClick={() => {
+                            setDeleteConfirmId(taskId);
+                            setOpenMenuId(null);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] font-medium text-red-600 hover:bg-red-50 transition-colors"
+                        >
+                          <Trash2 size={14} />
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
               );
             })
           )}
@@ -359,6 +478,33 @@ export default function Transcripts() {
           </div>
         </div>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {deleteConfirmId && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={() => setDeleteConfirmId(null)}>
+          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-[16px] font-bold text-on-surface mb-2">Delete transcript?</h3>
+            <p className="text-[13px] text-on-surface-variant mb-6">This action cannot be undone. The transcript will be permanently removed.</p>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                onClick={() => setDeleteConfirmId(null)}
+                disabled={actionLoading}
+                className="px-4 py-2 text-[13px] font-semibold text-on-surface-variant hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleDelete(deleteConfirmId)}
+                disabled={actionLoading}
+                className="px-4 py-2 text-[13px] font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
+              >
+                {actionLoading ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );
