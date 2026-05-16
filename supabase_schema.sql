@@ -135,7 +135,11 @@ CREATE TABLE public.profiles (
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now(),
     birthdate date,
-    gender text
+    gender text,
+    free_credits FLOAT DEFAULT 5.0,
+    basic_credits FLOAT DEFAULT 0.0,
+    pro_credits FLOAT DEFAULT 0.0,
+    terms_accepted_at TIMESTAMPTZ
 );
 
 
@@ -183,7 +187,12 @@ CREATE TABLE public.url_cache (
     summary text,
     duration_seconds integer,
     groq_tokens integer,
-    source_name text
+    source_name text,
+    CONSTRAINT chk_url_cache_video_id_only CHECK (
+        length(source_url) <= 100
+        AND source_url NOT LIKE '%http%'
+        AND source_url NOT LIKE '%/%'
+    )
 );
 
 
