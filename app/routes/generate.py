@@ -7,7 +7,6 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel
 
 from app.models import (
-    ActionType,
     AnalysisResult,
     GenerationRequest,
     GenerationResponse,
@@ -17,6 +16,41 @@ from app.models import (
 )
 from app.middleware.auth import require_auth
 from app.services.user_service import get_user_profile, consume_ai_card, check_ai_card_limit
+
+# Consolidated inline imports
+from app.routes.status import _get_task_from_supabase
+from app.services.generation_service import (
+    analyze_transcript as service_analyze_transcript,
+    generate_action_content as service_generate_action_content,
+    generate_content as service_generate_content,
+    get_analysis as service_get_analysis,
+    get_generated_content as service_get_generated_content,
+)
+from app.services.notification_service import create_notification
+from app.services.redis_service import get_redis_client, get_task
+from app.services.supabase_client import get_supabase_client
+from app.services.synthesis_service import (
+    _get_task_transcript,
+    _save_content_type_to_db,
+    detect_content_type as detect_content_type_svc,
+    detect_transcript_language,
+    generate_card,
+    generate_card_new_version,
+    generate_custom,
+    get_all_card_states,
+    get_cached_translation,
+    get_card_versions,
+    get_cards_for_content_type,
+    get_transcription_db_id,
+    get_translation_with_language,
+    get_user_card_preference,
+    has_user_paid_translation,
+    record_user_paid_translation,
+    save_translation_cache,
+    save_user_card_preference,
+    translate_transcript_to_english,
+)
+from app.services.user_service import consume_transcription_credit, get_available_credits
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +151,6 @@ def analyze_transcript(task_id: str):
     Retrieves the transcript from Redis, sends it to Ollama for analysis,
     stores the result in Redis, and returns structured analysis.
     """
-    from app.services.generation_service import analyze_transcript as service_analyze_transcript
 
     try:
         result = service_analyze_transcript(task_id)
@@ -131,7 +164,6 @@ def analyze_transcript(task_id: str):
 @router.get("/analyze/{task_id}", response_model=AnalysisResult)
 def get_analysis(task_id: str):
     """Retrieve previously stored analysis result for a task."""
-    from app.services.generation_service import get_analysis as service_get_analysis
 
     try:
         result = service_get_analysis(task_id)
@@ -156,13 +188,6 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
     Layer 1 — DB cache (shared across users via get_transcription_db_id).
     Layer 2 — Live Ollama detection (saves result to DB at confidence >= 0.6).
     """
-    from app.services.supabase_client import get_supabase_client
-    from app.services.synthesis_service import (
-        detect_content_type as detect_content_type_svc,
-        get_transcription_db_id,
-        get_cards_for_content_type,
-        _save_content_type_to_db,
-    )
 
     # Layer 1: shared DB cache
     try:
@@ -190,7 +215,6 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
 
     # Layer 2: live Ollama detection
     try:
-        from app.services.synthesis_service import get_cards_for_content_type, _save_content_type_to_db
         detection_result = detect_content_type_svc(transcript)
         content_type = detection_result.get("type", "generic")
         confidence = float(detection_result.get("confidence", 0.0))
@@ -207,7 +231,6 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
         )
     except Exception as e:
         logger.error(f"Live detection failed for task {task_id}: {e}")
-        from app.services.synthesis_service import get_cards_for_content_type
         return ContentTypeDetectionResponse(
             content_type="generic",
             confidence=0.0,
@@ -221,7 +244,6 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
 @router.get("/detect-type/{task_id}", response_model=ContentTypeDetectionResponse)
 def get_content_type(task_id: str, user=Depends(require_auth)):
     """Detect content type and return the matching card definitions."""
-    from app.services.synthesis_service import _get_task_transcript
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -238,8 +260,6 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
     Require auth and get transcript from Redis or Supabase.
     Get card definition from CARD_TEMPLATES and call generate_card().
     """
-    from app.services.synthesis_service import generate_card, _get_task_transcript, get_cards_for_content_type
-    from app.services.redis_service import get_task
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -248,9 +268,8 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
     # Get task to get user_id and content type
     task_data = get_task(task_id)
     if not task_data:
-        from app.routes.status import _get_task_from_supabase
         task_data = _get_task_from_supabase(task_id)
-        
+
     if not task_data:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -266,7 +285,6 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
     except Exception as e:
         logger.error(f"Error resolving content type for card endpoint: {e}")
         content_type = "generic"
-        from app.services.synthesis_service import get_cards_for_content_type
         cards = get_cards_for_content_type("generic")
         cards = [CardDefinition(id=c["id"], label=c["label"]) for c in cards]
 
@@ -274,7 +292,6 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
     card_label = next((card.label for card in cards if card.id == card_id), card_id)
 
     try:
-        from app.services.synthesis_service import get_user_card_preference
         result = generate_card(
             task_id=task_id,
             card_id=card_id,
@@ -319,10 +336,6 @@ def get_card_versions_endpoint(task_id: str, card_id: str, user=Depends(require_
             "message": str(e)
         })
 
-    from app.services.synthesis_service import (
-        get_card_versions,
-        get_user_card_preference
-    )
 
     versions = get_card_versions(task_id, card_id)
     user_last_version = get_user_card_preference(task_id, user.get("sub"), card_id)
@@ -346,7 +359,6 @@ def save_card_preference(
     """
     Saves the user's last viewed version for a card.
     """
-    from app.services.synthesis_service import save_user_card_preference
 
     save_user_card_preference(task_id, user.get("sub"), card_id, request.version)
     return {"saved": True}
@@ -360,13 +372,6 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
     """
     Forces a new Ollama generation regardless of cache.
     """
-    from app.services.synthesis_service import (
-        generate_card_new_version,
-        _get_task_transcript,
-        get_cards_for_content_type
-    )
-    from app.services.redis_service import get_task
-    from app.services.synthesis_service import detect_content_type
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -374,9 +379,8 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
 
     task_data = get_task(task_id)
     if not task_data:
-        from app.routes.status import _get_task_from_supabase
         task_data = _get_task_from_supabase(task_id)
-        
+
     if not task_data:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -412,7 +416,6 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
 
         # Send AI card notification
         try:
-            from app.services.notification_service import create_notification
             create_notification(
                 user_id=user["sub"],
                 type="ai_card",
@@ -438,8 +441,6 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
 
     Require auth, get transcript from Redis or Supabase, and call generate_custom().
     """
-    from app.services.synthesis_service import generate_custom, _get_task_transcript
-    from app.services.redis_service import get_task
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -448,9 +449,8 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
     # Get task to get user_id
     task_data = get_task(task_id)
     if not task_data:
-        from app.routes.status import _get_task_from_supabase
         task_data = _get_task_from_supabase(task_id)
-        
+
     if not task_data:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -502,8 +502,6 @@ def detect_language(task_id: str, user=Depends(require_auth)):
     Saves result to transcriptions.source_language if not already set.
     Called on TranscriptView load.
     """
-    from app.services.synthesis_service import detect_transcript_language
-    from app.services.supabase_client import get_supabase_client
 
     # Get transcript
     client = get_supabase_client()
@@ -568,15 +566,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
     Returns immediately if cached. Otherwise kicks off background
     translation and returns status='processing' for the frontend to poll.
     """
-    from app.services.synthesis_service import (
-        get_cached_translation,
-        get_transcription_db_id,
-        has_user_paid_translation,
-        record_user_paid_translation,
-    )
-    from app.services.supabase_client import get_supabase_client
-    from app.services.user_service import consume_transcription_credit
-    from app.services.redis_service import get_redis_client
     import logging
     import threading
     logger = logging.getLogger(__name__)
@@ -607,7 +596,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
 
     # ── Credit check (skip if user already paid) ─────────────────────
     if not user_already_paid:
-        from app.services.user_service import get_available_credits
         available = get_available_credits(user["sub"])
         if available < credits_cost:
             raise HTTPException(status_code=402, detail={
@@ -660,10 +648,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
     # ── Background thread ─────────────────────────────────────────
     def _run_translation(token: str = None):
         try:
-            from app.services.synthesis_service import (
-                translate_transcript_to_english,
-                save_translation_cache,
-            )
 
             logger.info(f"[translate] Starting AI translation for task {task_id}, shared_db_id={shared_db_id}")
 
@@ -686,7 +670,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
             try:
                 consume_transcription_credit(user_sub, amount=credits_cost)
                 # Record that this user has paid for this translation
-                from app.services.synthesis_service import record_user_paid_translation
                 record_user_paid_translation(user_sub, shared_db_id, credits_cost)
             except Exception as credit_err:
                 logger.warning(f"Credit deduction failed after successful translation: {credit_err}")
@@ -701,7 +684,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
 
             # Send success notification
             try:
-                from app.services.notification_service import create_notification
                 create_notification(
                     user_id=user_sub,
                     type="translation",
@@ -720,7 +702,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
 
             # Send failure notification
             try:
-                from app.services.notification_service import create_notification
                 create_notification(
                     user_id=user_sub,
                     type="translation",
@@ -742,8 +723,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
 @router.get("/translate-status/{task_id}")
 def get_translation_status(task_id: str, user=Depends(require_auth)):
     """Poll for translation result."""
-    from app.services.redis_service import get_redis_client
-    from app.services.synthesis_service import get_cached_translation, get_transcription_db_id
 
     redis = get_redis_client()
     status_key = f"translate:{task_id}"
@@ -792,12 +771,6 @@ def restore_transcript_state(task_id: str, user=Depends(require_auth)):
     Used by the frontend on page load to auto-restore previously generated
     content without re-calling Ollama or charging credits.
     """
-    from app.services.synthesis_service import (
-        get_all_card_states,
-        get_transcription_db_id,
-        get_translation_with_language,
-        has_user_paid_translation,
-    )
 
     user_id = user["sub"]
 
@@ -839,7 +812,6 @@ def generate_action_content(task_id: str, request: dict):
     if not action_id:
         raise HTTPException(status_code=400, detail="action_id is required")
 
-    from app.services.generation_service import generate_action_content as service_generate_action_content
 
     try:
         result = service_generate_action_content(task_id, action_id)
@@ -858,7 +830,6 @@ def generate_action_content(task_id: str, request: dict):
 @router.get("/{task_id}/{action_type}", response_model=GenerationResponse)
 def get_generated_content(task_id: str, action_type: str):
     """Retrieve previously generated content for a task."""
-    from app.services.generation_service import get_generated_content as service_get_generated_content
 
     try:
         # Convert string action_type to GenerationType enum
@@ -883,7 +854,6 @@ def generate_content(task_id: str, request: GenerationRequest):
     Retrieves the transcript from Redis, processes it through Ollama
     with the appropriate prompt, stores the result, and returns it.
     """
-    from app.services.generation_service import generate_content as service_generate_content
 
     try:
         result = service_generate_content(task_id, request.action_type)

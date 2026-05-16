@@ -1,7 +1,7 @@
 """Public API v1 — for Basic and Pro users via API key."""
 import logging
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form, BackgroundTasks
 from pydantic import BaseModel
 from urllib.parse import unquote
 
@@ -72,6 +72,7 @@ class HistoryDetailResponse(BaseModel):
 async def api_transcribe_url(
     body: TranscribeUrlRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     user=Depends(require_api_key),
 ):
     """
@@ -93,6 +94,7 @@ async def api_transcribe_url(
             client_ip=request.client.host if request.client else "api",
             user_id=user["sub"],
             via_api=True,
+            background_tasks=background_tasks,
         )
         task_id = result["task_id"]
     except ValueError as e:

@@ -30,50 +30,6 @@ class GenerationType(str, Enum):
     BRIEF = "brief"
 
 
-class ActionType(str, Enum):
-    """Action IDs for dynamic content generation."""
-    # Meeting actions
-    MEETING_SUMMARY = "meeting_summary"
-    ACTION_ITEMS = "action_items"
-    FOLLOW_UP_EMAIL = "follow_up_email"
-    # Discovery call actions
-    PROJECT_PROPOSAL = "project_proposal"
-    COST_ESTIMATE = "cost_estimate"
-    SOW = "sow"
-    # Project discussion actions
-    BUILD_PLAN = "build_plan"
-    PHASE_BREAKDOWN = "phase_breakdown"
-    TECH_STACK = "tech_stack"
-    # Lecture actions
-    STUDY_NOTES = "study_notes"
-    KEY_CONCEPTS = "key_concepts"
-    QUIZ_QUESTIONS = "quiz_questions"
-    # Blog actions
-    BLOG_SUMMARY = "blog_summary"
-    KEY_TAKEAWAYS = "key_takeaways"
-    SOCIAL_POSTS = "social_posts"
-    # News commentary actions
-    NEWS_SUMMARY = "news_summary"
-    KEY_FACTS = "key_facts"
-    OPINION_ANALYSIS = "opinion_analysis"
-    # Interview actions
-    INTERVIEW_SUMMARY = "interview_summary"
-    KEY_QUOTES = "key_quotes"
-    BIO_DRAFT = "bio_draft"
-    # Podcast actions
-    EPISODE_SUMMARY = "episode_summary"
-    KEY_MOMENTS = "key_moments"
-    SHOW_NOTES = "show_notes"
-    # Sales pitch actions
-    PITCH_SUMMARY = "pitch_summary"
-    FEATURE_LIST = "feature_list"
-    COMPETITOR_ANALYSIS = "competitor_analysis"
-    # Legal/financial actions
-    DOCUMENT_SUMMARY = "document_summary"
-    KEY_CLAUSES = "key_clauses"
-    RISK_POINTS = "risk_points"
-
-
 class SuggestedAction(BaseModel):
     """A suggested action returned from transcript analysis."""
     id: str = Field(..., description="Unique action identifier")
@@ -94,18 +50,6 @@ class VideoURLRequest(BaseModel):
     """Request model for video URL transcription."""
     video_url: str = Field(..., description="URL of the video to transcribe")
     source_name: Optional[str] = Field(None, description="Custom source name for output folder")
-
-
-class FileTranscribeRequest(BaseModel):
-    """Request model for file transcription."""
-    source_name: Optional[str] = Field(None, description="Custom source name for output folder")
-
-
-class UploadResponse(BaseModel):
-    """Response model for file upload."""
-    task_id: str = Field(..., description="Unique identifier for the transcription task")
-    status: TaskStatus = Field(..., description="Current status of the task")
-    filename: Optional[str] = Field(None, description="Original filename if uploaded")
 
 
 class TranscriptionResponse(BaseModel):
@@ -149,15 +93,7 @@ class GenerationResponse(BaseModel):
     output_path: Optional[str] = Field(None, description="Path to saved output file")
 
 
-class OutputFolder(BaseModel):
-    """Model for output folder listing."""
-    folder_name: str = Field(..., description="Name of the output folder")
-    date: str = Field(..., description="Date portion of folder name")
-    source: str = Field(..., description="Source identifier portion of folder name")
-
-
 class TaskStatusResponse(BaseModel):
-
     """Response model for task status check."""
     task_id: str = Field(..., description="Unique identifier for the transcription task")
     status: TaskStatus = Field(..., description="Current status of the task")

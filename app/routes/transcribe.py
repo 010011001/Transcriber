@@ -5,7 +5,7 @@ import os
 import re
 from typing import Optional
 from urllib.parse import urlparse
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request, Depends
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request, Depends, BackgroundTasks
 
 from app.models import (
     ProcessAction,
@@ -201,6 +201,7 @@ def transcribe_file(
 def transcribe_url(
     api_request: VideoURLRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     user = Depends(require_auth),
 ):
     """Transcribe audio from a video URL.
@@ -317,7 +318,8 @@ def transcribe_url(
             video_url=api_request.video_url,
             source_name=safe_source_name,
             client_ip=client_ip,
-            user_id=user_id
+            user_id=user_id,
+            background_tasks=background_tasks
         )
 
         return TranscriptionResponse(**result)
