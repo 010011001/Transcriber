@@ -1,76 +1,217 @@
-# Transcriber
+# SoundInked — AI Transcription Platform
 
-An entirely offline, privacy-first Audio and Video Transcriber built with **FastAPI**, **PyTorch**, **OpenAI Whisper**, and **Ollama**. 
+A cloud-powered transcription and AI content generation platform. Upload audio/video files or paste any YouTube URL to get accurate transcripts, AI-generated summaries, action items, proposals, translations, and more — all accessible from a clean React dashboard at [soundinked.com](https://soundinked.com).
 
-Transcriber allows you to upload local media files or stream directly from video links (via `yt-dlp`), transcribing them highly accurately using local GPU power. Once transcribed, the application seamlessly pipes the text to a local LLM via Ollama for intelligent summarization, action item extraction, and formatting.
-
-![Transcriber UI Dashboard](https://github.com/010011001/Transcriber/blob/main/static/dashboard.html) *(Preview Image Placeholder)*
+---
 
 ## Features
 
-- 🔒 **100% Offline & Private**: Zero cloud APIs! Whisper and Ollama run entirely on your local hardware.
-- 🚀 **Hardware Accelerated**: Native support for AMD ROCm 7.1 out of the box (optimized for Navi 24 / RX 6400 GPUs).
-- 📹 **URL Streaming**: Automatically extract and download audio from YouTube and dozens of other sites using built-in `yt-dlp`.
-- 📊 **Transcriber Dashboard**: Monitor live processing activities and track your daily/weekly GPU token utilization & transcription durations in a beautiful 2-column CSS Grid layout.
-- 📝 **Intelligent Post-Processing**: Automatically generate summaries from lengthy transcripts using Ollama.
-- 🐳 **Lightning Fast Docker Deployment**: Multi-stage Docker builds cache the massive 5GB+ PyTorch binaries, enabling instantaneous sub-second application rebuilds.
+- **URL & File Transcription** — Paste any YouTube or video URL, or upload an audio/video file directly. Powered by Groq Whisper for fast, accurate transcription.
+- **Global URL Cache** — Transcriptions are cached globally. If another user already transcribed the same URL, you get the result instantly at zero credit cost.
+- **Studio AI Cards** — Auto-detects transcript topic and generates contextual AI content: summaries, action items, proposals, statements of work, cost estimates, follow-up emails, and more.
+- **Translation** — Translates non-English transcripts to English automatically. Results are cached per transcript.
+- **Live Transcription** — Real-time microphone and system audio capture with live segment display and save to your transcript library.
+- **Subscription Tiers** — Free, Free Trial, Basic, and Pro plans with credit-based usage and Stripe-powered billing.
+- **Admin Dashboard** — Internal admin panel for user management, credit monitoring, and system health.
+
+---
 
 ## Tech Stack
 
-- **Backend**: FastAPI (Python), Uvicorn, asyncio
-- **AI/ML Base**: PyTorch (ROCm), OpenAI Whisper (Base/Small)
-- **AI/LLM Base**: Ollama Server
-- **Frontend**: Vanilla HTML5, CSS3, Javascript
-- **Media Processing**: FFmpeg, yt-dlp
+**Backend**
+- [FastAPI](https://fastapi.tiangolo.com/) — async Python API server
+- [Celery](https://docs.celeryq.dev/) + [Redis](https://redis.io/) — distributed task queue for transcription jobs
+- [Groq Whisper](https://groq.com/) — cloud speech-to-text API
+- [Ollama](https://ollama.com/) — LLM inference for AI card generation
+- [Supabase](https://supabase.com/) — PostgreSQL database + auth + row-level security
+- [Stripe](https://stripe.com/) — subscription billing and webhooks
 
-## Prerequisites
+**Frontend**
+- [React 19](https://react.dev/) + [Vite](https://vitejs.dev/) — fast, modern frontend
+- [TypeScript](https://www.typescriptlang.org/)
+- [Tailwind CSS](https://tailwindcss.com/)
 
-Before deploying, ensure your host machine has the following tools available:
-1. [Docker](https://docs.docker.com/engine/install/) & Docker Compose
-2. [Ollama](https://ollama.com/) running locally (e.g., exposed on `http://127.0.0.1:11434`)
-3. A supported AMD or NVIDIA GPU with host driver arrays passed through (`/dev/kfd`, `/dev/dri`).
+**Infrastructure**
+- [Docker](https://www.docker.com/) + Docker Compose — multi-container orchestration (API + 8 Celery workers + Redis)
+- [Cloudflare Tunnel](https://www.cloudflare.com/products/tunnel/) — secure public access at soundinked.com
 
-## Installation & Deployment
-
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/010011001/Transcriber.git
-   cd Transcriber
-   ```
-
-2. **Configure Environment**
-   Ensure `docker-compose.yml` points to your locally running Ollama instance and exposes your GPU architecture correctly.
-
-3. **Deploy the application**
-   ```bash
-   docker compose up --build -d
-   ```
-   *Note: The initial build will take several minutes as it pulls the PyTorch AMD ROCm dependencies. Future application-layer rebuilds are instant.*
-
-4. **Access the Dashboard**
-   Navigate to `http://localhost:8002` in your web browser.
+---
 
 ## Project Structure
 
-```text
-├── app/
-│   ├── main.py        # FastAPI endpoints and route integration
-│   ├── models.py      # Pydantic schemas and Task enums
-│   ├── routes/        # Transcribe, processing, and status logic
-│   └── services/      # Whisper interface, Ollama processor, Downloader
-├── static/
-│   ├── index.html     # Main Transcription UI
-│   ├── dashboard.html # Transcriber Live Activity & Usage Dashboard
-│   ├── style.css      # Core aesthetics
-│   └── app.js         # Async polling and DOM manipulations
-├── outputs/           # Destination for generated transcripts & logs
-├── uploads/           # Ephemeral storage for incoming media clips
-├── Dockerfile         # Multi-stage container definitions
-└── docker-compose.yml # Container orchestration and GPU passthrough
+```
+├── app/                        # FastAPI backend
+│   ├── config/                 # Settings and prompt dictionaries
+│   │   ├── __init__.py         # Pydantic settings (env vars)
+│   │   └── prompts.py          # AI card prompt templates (30 action types)
+│   ├── middleware/             # Auth and rate limiting
+│   ├── models/                 # Pydantic request/response schemas
+│   ├── repositories/           # Redis data access layer
+│   │   └── task_repository.py  # Task state read/write
+│   ├── routes/                 # API route handlers
+│   │   ├── transcribe.py       # File + URL transcription endpoints
+│   │   ├── generate.py         # AI card generation endpoints
+│   │   ├── live.py             # Live transcription session endpoints
+│   │   ├── admin.py            # Admin dashboard endpoints
+│   │   └── auth.py             # Authentication endpoints
+│   ├── services/               # Business logic
+│   │   ├── transcription_service.py
+│   │   ├── generation_service.py
+│   │   ├── groq_key_pool.py    # Multi-key Groq API pool with rate limiting
+│   │   └── ollama_processor.py
+│   └── worker/
+│       └── tasks.py            # Celery transcription tasks
+├── frontend/                   # React + Vite frontend
+│   └── src/
+│       ├── pages/              # TranscriptView, LiveTranscript, Profile, etc.
+│       ├── components/         # Shared UI components
+│       └── hooks/              # Custom React hooks
+├── db/                         # Database schema and migrations
+│   ├── supabase_schema.sql     # Full PostgreSQL schema with RLS policies
+│   └── migration_01.sql        # Credit system migration
+├── tests/                      # E2E and integration tests
+│   └── frontend_e2e.py         # Playwright full-stack E2E test suite (9 flows)
+├── scripts/                    # Utility scripts
+├── docker-compose.yml          # Multi-container orchestration
+├── Dockerfile                  # API + worker image
+└── requirements.txt            # Python dependencies
 ```
 
-## Security & Privacy
-All tasks log their statistics locally to `transcription_logs.txt` and specific `.txt` records within the `outputs/` folder. This local data tracks metadata like origin IPs and token duration, and is heavily protected via `.gitignore` to prevent leaking your private usage analytics to source control.
+---
+
+## Prerequisites
+
+- [Docker](https://www.docker.com/) and Docker Compose
+- A [Groq API key](https://console.groq.com/) (one per Celery worker — up to 8)
+- A [Supabase](https://supabase.com/) project with the schema from `db/supabase_schema.sql`
+- An [Ollama](https://ollama.com/) instance running and accessible
+- A [Stripe](https://stripe.com/) account for billing (optional for local dev)
+- A [Cloudflare](https://www.cloudflare.com/) tunnel for public access (optional)
 
 ---
-*Built for local empowerment.*
+
+## Getting Started
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/010011001/Transcriber.git
+cd Transcriber
+```
+
+### 2. Configure environment
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and fill in your keys. At minimum:
+
+```env
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+GROQ_API_KEY_1=your-groq-key
+REDIS_URL=redis://redis:6379/0
+OLLAMA_MODEL=your-model-name
+```
+
+See `.env.example` for the full list of required variables.
+
+### 3. Set up the database
+
+Apply the schema to your Supabase project via the SQL editor:
+
+```
+db/supabase_schema.sql
+```
+
+### 4. Start the application
+
+```bash
+docker compose up --build
+```
+
+This starts:
+- `api` — FastAPI server on port 8002
+- `redis` — Redis broker
+- 8 × `celery_worker` — parallel transcription workers
+
+### 5. Start the frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Frontend runs at `http://localhost:5173` by default.
+
+---
+
+## Subscription Tiers
+
+| Tier | AI Cards | Translation | Credits |
+|------|----------|-------------|---------|
+| Free | ❌ Blocked | ✅ | 5 (monthly reset) |
+| Free Trial | ✅ (trial period) | ✅ | 5 |
+| Basic | ✅ | ✅ | Purchased |
+| Pro | ✅ | ✅ | Purchased |
+
+Credits are deducted per transcription job. Cache hits cost zero credits.
+
+---
+
+## Celery Workers & Groq Key Pool
+
+The app runs 8 Celery workers, each assigned its own Groq API key (`GROQ_API_KEY_1` through `GROQ_API_KEY_8`). Each key is rate-limited to `GROQ_RPM_LIMIT` (default 18) and `GROQ_RPD_LIMIT` (default 1900) to stay safely below Groq's hard limits. Workers automatically retry with exponential backoff on 429 responses.
+
+---
+
+## Running Tests
+
+```bash
+cd tests
+source venv/bin/activate
+python frontend_e2e.py
+```
+
+The Playwright E2E suite covers 9 flows: auth, URL transcription, global cache hit, topic detection, AI card generation, AI card caching, translation, live transcript, and tier restriction.
+
+---
+
+## Environment Variables
+
+See `.env.example` for the full reference. Key variables:
+
+| Variable | Description |
+|----------|-------------|
+| `SUPABASE_URL` | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key (bypasses RLS) |
+| `GROQ_API_KEY_1..8` | Groq API keys, one per worker |
+| `GROQ_RPM_LIMIT` | Requests per minute per key (default: 18) |
+| `GROQ_RPD_LIMIT` | Requests per day per key (default: 1900) |
+| `OLLAMA_MODEL` | Ollama model name for AI generation |
+| `OLLAMA_RPM_LIMIT` | Ollama requests per minute (default: 10) |
+| `REDIS_URL` | Redis connection URL |
+| `STRIPE_SECRET_KEY` | Stripe secret key for billing |
+| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
+| `FRONTEND_URL` | Frontend origin for CORS (e.g. https://soundinked.com) |
+| `ADMIN_EMAIL` | Admin account email |
+| `ADMIN_JWT_SECRET` | Secret for admin JWT tokens |
+
+---
+
+## Security
+
+- Row-level security (RLS) enforced on all Supabase tables
+- Supabase service role key used server-side only — never exposed to the frontend
+- CORS restricted to explicit allowed origins (no wildcard)
+- Non-root Docker user (`appuser`) in all containers
+- Groq API keys isolated per worker — one key compromise does not affect others
+- `.env` is gitignored — never committed
+
+---
+
+## License
+
+Private — all rights reserved.
