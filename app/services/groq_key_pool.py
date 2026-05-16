@@ -14,11 +14,9 @@ from typing import Dict, List, Optional
 
 import httpx
 
-logger = logging.getLogger(__name__)
+from app.config import settings
 
-# Safety buffers below Groq hard limits
-MAX_RPM = 18   # Groq limit = 20
-MAX_RPD = 1900  # Groq limit = 2000
+logger = logging.getLogger(__name__)
 
 GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 
@@ -127,9 +125,9 @@ class GroqKeyPool:
 
                     if ks.is_cooling:
                         continue
-                    if ks.requests_this_minute >= MAX_RPM:
+                    if ks.requests_this_minute >= settings.GROQ_RPM_LIMIT:
                         continue
-                    if ks.requests_today >= MAX_RPD:
+                    if ks.requests_today >= settings.GROQ_RPD_LIMIT:
                         continue
 
                     # Good to use
