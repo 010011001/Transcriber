@@ -124,7 +124,6 @@ app.add_middleware(
         "http://127.0.0.1:8000",
         "https://soundinked.com",
         "https://www.soundinked.com",
-        "*",  # Allow all origins in development
     ],
     allow_credentials=True,
     allow_methods=["*"],
