@@ -23,6 +23,8 @@ from app.services.generation_service import (
     analyze_transcript as service_analyze_transcript,
     generate_action_content as service_generate_action_content,
     generate_content as service_generate_content,
+)
+from app.repositories.task_repository import (
     get_analysis as service_get_analysis,
     get_generated_content as service_get_generated_content,
 )
