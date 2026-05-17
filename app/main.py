@@ -327,6 +327,26 @@ async def delete_transcription(task_id: str, user=Depends(require_auth)):
         except Exception:
             pass  # Non-critical — card cleanup is best-effort
 
+    # Clean up user-level tracking data regardless of source type
+    # For URL transcripts: clean by cache_key + user_id (preserves other users' data)
+    # For file/live: clean by transcription_id + user_id
+    try:
+        if source_type == "url":
+            # Get cache_key from Redis before the task key is deleted
+            from app.repositories.task_repository import _get_redis_client, _task_key, _decode
+            r = _get_redis_client()
+            raw = r.hget(_task_key(task_id), "canonical_video_id")
+            cache_key = _decode(raw) if raw else None
+
+            if cache_key:
+                client.from_("user_card_seen_versions").delete().eq("user_id", user_id).eq("cache_key", cache_key).execute()
+                client.from_("user_card_preferences").delete().eq("user_id", user_id).eq("cache_key", cache_key).execute()
+        else:
+            client.from_("user_card_seen_versions").delete().eq("user_id", user_id).eq("transcription_id", db_id).execute()
+            client.from_("user_card_preferences").delete().eq("user_id", user_id).eq("transcription_id", db_id).execute()
+    except Exception:
+        pass  # Non-critical — tracking cleanup is best-effort
+
     # Delete the transcript itself
     client.from_("transcriptions").delete().eq("task_id", task_id).eq("user_id", user_id).execute()
 
