@@ -400,6 +400,75 @@ def get_user_card_preference(task_id: str, user_id: str, card_id: str) -> int:
         logger.warning(f"Failed to fetch user preference for {card_id}: {e}")
         return 0
 
+def mark_card_version_seen(task_id: str, user_id: str, card_id: str, version: int) -> None:
+    """Record that a user has seen a specific card version."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        client = get_supabase_client()
+        card_key = resolve_card_key(task_id)
+        cache_key = card_key.get("cache_key")
+        transcription_id = card_key.get("transcription_id")
+
+        row = {
+            "user_id": user_id,
+            "card_id": card_id,
+            "version": version,
+        }
+        if cache_key:
+            row["cache_key"] = cache_key
+        else:
+            row["transcription_id"] = transcription_id
+
+        client.table("user_card_seen_versions").upsert(
+            row, on_conflict="user_id,card_id,version,cache_key"
+        ).execute()
+    except Exception as e:
+        logger.warning(f"Failed to mark card version seen: {e}")
+
+
+def get_unseen_card_versions(task_id: str, user_id: str, card_id: str) -> list:
+    """Return all cached versions of a card the user has not seen in the last 90 days."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        from datetime import datetime, timedelta, timezone
+        client = get_supabase_client()
+        card_key = resolve_card_key(task_id)
+        cache_key = card_key.get("cache_key")
+        transcription_id = card_key.get("transcription_id")
+
+        # Fetch all cached versions
+        query = _build_card_query(
+            client.table("generated_outputs").select("version, content"),
+            card_key, card_id
+        ).order("version", desc=False)
+        all_versions = query.execute().data or []
+
+        if not all_versions:
+            return []
+
+        # Fetch versions seen by this user in last 90 days
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+        seen_query = client.table("user_card_seen_versions") \
+            .select("version") \
+            .eq("user_id", user_id) \
+            .eq("card_id", card_id) \
+            .gte("seen_at", cutoff)
+
+        if cache_key:
+            seen_query = seen_query.eq("cache_key", cache_key)
+        elif transcription_id:
+            seen_query = seen_query.eq("transcription_id", str(transcription_id))
+
+        seen_result = seen_query.execute()
+        seen_versions = {row["version"] for row in (seen_result.data or [])}
+
+        # Return only unseen versions
+        return [v for v in all_versions if v["version"] not in seen_versions]
+
+    except Exception as e:
+        logger.warning(f"Failed to get unseen card versions: {e}")
+        return []
+
 def generate_card_new_version(
     task_id: str,
     card_id: str,
@@ -409,10 +478,22 @@ def generate_card_new_version(
     user_id: str
 ) -> dict:
     """
-    Always calls Ollama — no cache check.
-    Gets max version for the card key.
-    Inserts as max_version + 1.
+    Check for unseen cached versions first.
+    Only calls Ollama when all cached versions have been seen.
+    New versions are added to the global pool.
     """
+    import random
+
+    # Check for unseen cached versions before calling Ollama
+    unseen = get_unseen_card_versions(task_id, user_id, card_id)
+    if unseen:
+        chosen = random.choice(unseen)
+        mark_card_version_seen(task_id, user_id, card_id, chosen["version"])
+        logger.info(f"Serving unseen cached version {chosen['version']} for card {card_id} — no Ollama call")
+        return {"version": chosen["version"], "content": chosen["content"]}
+
+    # All versions seen — call Ollama to generate a fresh one
+    logger.info(f"All versions seen for card {card_id} — calling Ollama")
     processor = OllamaProcessor()
     content = processor.generate_synthesis_card(card_id, card_label, content_type, transcript)
 
@@ -435,6 +516,7 @@ def generate_card_new_version(
         insert_data = _build_card_insert(card_key, card_id, next_version, content, content_type, card_label, user_id)
         client.table("generated_outputs").insert(insert_data).execute()
 
+        mark_card_version_seen(task_id, user_id, card_id, next_version)
         return {"version": next_version, "content": content}
 
     except Exception as e:

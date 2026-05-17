@@ -109,19 +109,7 @@ ALTER TABLE public.folders OWNER TO postgres;
 -- Name: generated_outputs; Type: TABLE; Schema: public; Owner: postgres
 --
 
-CREATE TABLE public.generated_outputs (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    transcription_id uuid NOT NULL,
-    user_id uuid NOT NULL,
-    action_id text NOT NULL,
-    action_label text,
-    content text,
-    created_at timestamp with time zone DEFAULT now(),
-    content_type text
-);
-
-
-ALTER TABLE public.generated_outputs OWNER TO postgres;
+--
 
 --
 -- Name: profiles; Type: TABLE; Schema: public; Owner: postgres
@@ -236,7 +224,60 @@ CREATE TABLE public.global_translation_cache (
 ALTER TABLE public.global_translation_cache OWNER TO postgres;
 
 --
--- Name: global_card_cache; Type: TABLE; Schema: public; Owner: postgres
+
+CREATE TABLE public.generated_outputs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    transcription_id uuid,
+    user_id uuid NOT NULL,
+    content text,
+    created_at timestamp with time zone DEFAULT now(),
+    content_type text,
+    user_prompt text NOT NULL,
+    tokens_used integer DEFAULT 0 NOT NULL,
+    card_id text,
+    version integer DEFAULT 1,
+    cache_key character varying
+);
+
+ALTER TABLE public.generated_outputs OWNER TO postgres;
+
+--
+-- Name: user_card_preferences; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.user_card_preferences (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    transcription_id uuid,
+    user_id uuid NOT NULL,
+    card_id text NOT NULL,
+    last_version integer,
+    updated_at timestamp with time zone DEFAULT now(),
+    cache_key text
+);
+
+ALTER TABLE public.user_card_preferences OWNER TO postgres;
+
+--
+-- Name: user_card_seen_versions; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE IF NOT EXISTS public.user_card_seen_versions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    cache_key text,
+    transcription_id uuid,
+    card_id text NOT NULL,
+    version integer NOT NULL,
+    seen_at timestamp with time zone DEFAULT now(),
+    CONSTRAINT user_card_seen_versions_pkey PRIMARY KEY (id),
+    CONSTRAINT user_card_seen_versions_unique UNIQUE (user_id, card_id, version, cache_key)
+);
+
+ALTER TABLE public.user_card_seen_versions OWNER TO postgres;
+
+CREATE INDEX IF NOT EXISTS user_card_seen_versions_lookup_idx
+    ON public.user_card_seen_versions (user_id, card_id, cache_key);
+
 --
 -- Name: folders folders_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
