@@ -199,6 +199,45 @@ CREATE TABLE public.url_cache (
 ALTER TABLE public.url_cache OWNER TO postgres;
 
 --
+-- Name: transcript_translations; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.transcript_translations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    transcription_id uuid,
+    source_language text,
+    source_language_code text,
+    translated_text text,
+    created_at timestamp with time zone DEFAULT now(),
+    canonical_video_id text
+);
+
+ALTER TABLE public.transcript_translations OWNER TO postgres;
+
+CREATE UNIQUE INDEX transcript_translations_canonical_video_id_key
+    ON public.transcript_translations (canonical_video_id)
+    WHERE canonical_video_id IS NOT NULL;
+
+--
+-- Name: global_translation_cache; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.global_translation_cache (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    canonical_video_id text NOT NULL,
+    source_language text,
+    source_language_code text,
+    translated_text text NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    CONSTRAINT global_translation_cache_pkey PRIMARY KEY (id),
+    CONSTRAINT global_translation_cache_canonical_video_id_key UNIQUE (canonical_video_id)
+);
+
+ALTER TABLE public.global_translation_cache OWNER TO postgres;
+
+--
+-- Name: global_card_cache; Type: TABLE; Schema: public; Owner: postgres
+--
 -- Name: folders folders_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 

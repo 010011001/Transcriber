@@ -53,6 +53,15 @@ from app.services.synthesis_service import (
     translate_transcript_to_english,
 )
 from app.services.user_service import consume_transcription_credit, get_available_credits
+from app.repositories.task_repository import _get_redis_client, _task_key, _decode
+
+def _get_canonical_video_id(task_id: str) -> str | None:
+    try:
+        client = _get_redis_client()
+        val = client.hget(_task_key(task_id), "canonical_video_id")
+        return _decode(val) if val else None
+    except Exception:
+        return None
 
 logger = logging.getLogger(__name__)
 
@@ -581,6 +590,8 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
         raise HTTPException(status_code=404, detail="Transcript not found")
     transcription = res.data[0]
 
+    canonical_video_id = _get_canonical_video_id(task_id)
+
     transcript_text = transcription.get("transcript", "")
     if not transcript_text:
         raise HTTPException(status_code=400, detail="No transcript text found")
@@ -665,6 +676,21 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
                 source_language_code=source_language_code,
                 translated_text=translated,
             )
+
+            # Also save to global translation cache if we have a canonical video ID
+            if canonical_video_id:
+                try:
+                    from app.services.supabase_client import get_supabase_client as _get_supa
+                    _client = _get_supa()
+                    _client.table("global_translation_cache").upsert({
+                        "canonical_video_id": canonical_video_id,
+                        "source_language": source_language,
+                        "source_language_code": source_language_code,
+                        "translated_text": translated,
+                    }, on_conflict="canonical_video_id").execute()
+                    logger.info(f"[translate] Saved to global_translation_cache for {canonical_video_id}")
+                except Exception as e:
+                    logger.warning(f"[translate] Failed to save global translation cache: {e}")
 
             logger.info(f"[translate] Cache saved for shared_db_id={shared_db_id}")
 
@@ -783,19 +809,36 @@ def restore_transcript_state(task_id: str, user=Depends(require_auth)):
     except Exception as e:
         logger.warning(f"Failed to restore card states for {task_id}: {e}")
 
-    # Check if user has a paid translation
+    # Check if translation is available — global cache first, then per-user
     translation_data = None
     try:
+        canonical_video_id = _get_canonical_video_id(task_id)
         shared_db_id = get_transcription_db_id(task_id)
-        if has_user_paid_translation(user_id, shared_db_id):
+
+        t = None
+
+        # Check global translation cache first (shared across all users)
+        if canonical_video_id:
+            from app.services.supabase_client import get_supabase_client as _get_supa
+            _client = _get_supa()
+            global_result = _client.table("global_translation_cache") \
+                .select("translated_text, source_language, source_language_code") \
+                .eq("canonical_video_id", canonical_video_id) \
+                .limit(1).execute()
+            if global_result.data:
+                t = global_result.data[0]
+
+        # Fall back to per-user paid translation record
+        if not t and has_user_paid_translation(user_id, shared_db_id):
             t = get_translation_with_language(shared_db_id)
-            if t and t.get("translated_text"):
-                translation_data = {
-                    "available": True,
-                    "translated_text": t["translated_text"],
-                    "source_language": t.get("source_language", "Unknown"),
-                    "source_language_code": t.get("source_language_code", "??"),
-                }
+
+        if t and t.get("translated_text"):
+            translation_data = {
+                "available": True,
+                "translated_text": t["translated_text"],
+                "source_language": t.get("source_language", "Unknown"),
+                "source_language_code": t.get("source_language_code", "??"),
+            }
     except Exception as e:
         logger.warning(f"Failed to restore translation for {task_id}: {e}")
 
@@ -856,9 +899,10 @@ def generate_content(task_id: str, request: GenerationRequest):
     Retrieves the transcript from Redis, processes it through Ollama
     with the appropriate prompt, stores the result, and returns it.
     """
+    canonical_video_id = _get_canonical_video_id(task_id)
 
     try:
-        result = service_generate_content(task_id, request.action_type)
+        result = service_generate_content(task_id, request.action_type, canonical_video_id=canonical_video_id)
         return GenerationResponse(**result)
     except ValueError as e:
         if "Transcript not found" in str(e):
