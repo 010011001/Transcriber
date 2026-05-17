@@ -112,6 +112,7 @@ def get_generated_content(task_id: str, action_type: str) -> Dict[str, Any]:
     if not content:
         raise NotFoundError(f"No {action_type} content found for task {task_id}")
 
+    client.expire(generated_key, 604800)
     content_str = _decode(content)
 
     output_path = client.hget(key, f"generated_{action_type}_path")

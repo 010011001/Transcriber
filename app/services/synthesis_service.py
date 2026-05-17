@@ -886,16 +886,28 @@ def get_all_card_states(task_id: str, user_id: str) -> Dict[str, Any]:
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        db_id = get_transcription_db_id(task_id)
 
-        # Fetch all generated outputs for this transcript
-        versions_result = client.table("generated_outputs") \
-            .select("card_id, version, content") \
-            .eq("transcription_id", db_id) \
-            .order("version", desc=False) \
-            .execute()
+        key_info = resolve_card_key(task_id)
+        cache_key = key_info.get("cache_key")
+        transcription_id = key_info.get("transcription_id")
 
-        # Fetch all user preferences for this transcript
+        # Fetch all generated outputs using the correct key
+        if cache_key:
+            versions_result = client.table("generated_outputs") \
+                .select("card_id, version, content") \
+                .eq("cache_key", cache_key) \
+                .order("version", desc=False) \
+                .execute()
+        else:
+            versions_result = client.table("generated_outputs") \
+                .select("card_id, version, content") \
+                .eq("transcription_id", transcription_id) \
+                .order("version", desc=False) \
+                .execute()
+
+        # Fetch user preferences using local transcription_id
+        # (preferences are always per-user, never global)
+        db_id = transcription_id or get_transcription_db_id(task_id)
         prefs_result = client.table("user_card_preferences") \
             .select("card_id, last_version") \
             .eq("transcription_id", db_id) \

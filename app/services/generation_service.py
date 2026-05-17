@@ -129,7 +129,7 @@ def generate_action_content(task_id: str, action_id: str) -> Dict[str, Any]:
         }
 
 
-def generate_content(task_id: str, action_type: GenerationType) -> Dict[str, Any]:
+def generate_content(task_id: str, action_type: GenerationType, canonical_video_id: Optional[str] = None) -> Dict[str, Any]:
     """Generate content from a completed transcription.
 
     Args:

@@ -67,6 +67,7 @@ def update_task_status(
     updated_balance: Optional[dict] = None,
     credits_cost: Optional[float] = None,
     created_via: Optional[str] = None,
+    canonical_video_id: Optional[str] = None,
 ) -> None:
     """Update task status in Redis.
 
@@ -114,6 +115,9 @@ def update_task_status(
             
         if updated_balance is not None:
             update_data["updated_balance"] = json.dumps(updated_balance)
+
+        if canonical_video_id is not None:
+            update_data["canonical_video_id"] = canonical_video_id
 
         if status == "completed":
             update_data["completed_at"] = str(time.time())
@@ -587,7 +591,8 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 source_name=source_name,
                 updated_balance=updated_balance,
                 credits_cost=cost,
-                created_via=created_via
+                created_via=created_via,
+                canonical_video_id=canonical_id
             )
 
             logger.info(

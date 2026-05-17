@@ -45,6 +45,7 @@ def extract_video_id(url: str) -> str:
         cached_id = redis_client.get(redis_cache_key)
         if cached_id:
             resolved = cached_id.decode() if isinstance(cached_id, bytes) else cached_id
+            redis_client.expire(redis_cache_key, 2592000)
             logger.info(f"Video ID cache hit: {resolved} for {url}")
             return resolved
     except Exception as e:
