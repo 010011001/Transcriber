@@ -1,0 +1,305 @@
+import { useState, useEffect } from 'react';
+import { Code2, Copy, Check, RefreshCw, Webhook, ChevronDown, ChevronUp, Lock } from 'lucide-react';
+import { SaaSCard } from '../components';
+import { useAuth } from '../contexts/AuthContext';
+import { api } from '../lib/api';
+import { useToast } from '../contexts/ToastContext';
+
+export default function Developer() {
+  const { user } = useAuth();
+  const { showToast, showSuccess } = useToast();
+
+  const isApiLocked = !['basic', 'pro'].includes(user?.subscription_tier || '');
+
+  // API Key state
+  const [apiKeyInfo, setApiKeyInfo] = useState<{ has_key: boolean; key_prefix?: string; created_at?: string; last_used_at?: string } | null>(null);
+  const [generatedKey, setGeneratedKey] = useState('');
+  const [keyLoading, setKeyLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  // Webhook state
+  const [webhookConfig, setWebhookConfig] = useState({
+    webhook_url: '',
+    webhook_transcript_enabled: false,
+    webhook_live_enabled: false,
+  });
+  const [webhookSaving, setWebhookSaving] = useState(false);
+
+  // Docs expand state
+  const [expandTranscript, setExpandTranscript] = useState(false);
+  const [expandLive, setExpandLive] = useState(false);
+
+  useEffect(() => {
+    if (isApiLocked) return;
+    const load = async () => {
+      try {
+        const key = await api.get('/api/v1/api-key');
+        setApiKeyInfo(key);
+      } catch { /* no key yet */ }
+      try {
+        const wh = await api.get('/api/v1/settings/webhook');
+        setWebhookConfig({
+          webhook_url: wh.webhook_url || '',
+          webhook_transcript_enabled: wh.webhook_transcript_enabled || false,
+          webhook_live_enabled: wh.webhook_live_enabled || false,
+        });
+      } catch { /* non-fatal */ }
+    };
+    load();
+  }, [isApiLocked]);
+
+  const handleGenerateKey = async () => {
+    setKeyLoading(true);
+    try {
+      const res = await api.post('/api/v1/api-key/generate', {});
+      setGeneratedKey(res.api_key);
+      setApiKeyInfo({ has_key: true, key_prefix: res.api_key.slice(0, 12), created_at: new Date().toISOString() });
+    } catch {
+      showToast({ type: 'error', message: 'Failed to generate API key' });
+    } finally {
+      setKeyLoading(false);
+    }
+  };
+
+  const handleCopy = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleSaveWebhook = async () => {
+    if (webhookConfig.webhook_url && !webhookConfig.webhook_url.startsWith('https://')) {
+      showToast({ type: 'error', message: 'Webhook URL must start with https://' });
+      return;
+    }
+    setWebhookSaving(true);
+    try {
+      await api.post('/api/v1/settings/webhook', webhookConfig);
+      showSuccess('Webhook settings saved');
+    } catch {
+      showToast({ type: 'error', message: 'Failed to save webhook settings' });
+    } finally {
+      setWebhookSaving(false);
+    }
+  };
+
+  const transcriptPayload = `{
+  "event": "transcription.completed",
+  "timestamp": 1716000000,
+  "task_id": "abc123",
+  "source_name": "My Video",
+  "source_url": "https://youtube.com/watch?v=...",
+  "transcript": "Full transcript text here...",
+  "duration_seconds": 120,
+  "groq_tokens": 4800
+}`;
+
+  const livePayload = `{
+  "event": "live.saved",
+  "timestamp": 1716000000,
+  "task_id": "xyz789",
+  "transcript": "Full live transcript text here...",
+  "duration_seconds": 95,
+  "segment_count": 12
+}`;
+
+  const verifySnippet = `import hmac, hashlib
+
+def verify(secret, payload_bytes, signature_header):
+    expected = "sha256=" + hmac.new(
+        secret.encode(), payload_bytes, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature_header)`;
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
+      <div>
+        <h1 className="text-[20px] font-semibold text-on-surface">Developer</h1>
+        <p className="text-[13px] text-on-surface-variant mt-1">API access and webhook configuration</p>
+      </div>
+
+      {/* API Access */}
+      <SaaSCard className="p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <Code2 size={16} className="text-on-surface-variant" />
+          <h3 className="text-[14px] font-semibold text-on-surface">API Access</h3>
+        </div>
+
+        {isApiLocked ? (
+          <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-container">
+            <Lock size={14} className="text-on-surface-variant shrink-0" />
+            <p className="text-[13px] text-on-surface-variant">API access requires a Basic or Pro plan.</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-[13px] text-on-surface-variant">
+              Use your API key to transcribe via HTTP requests. Keep it secret.
+            </p>
+
+            {generatedKey && (
+              <div className="p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
+                <p className="text-[11px] text-yellow-600 dark:text-yellow-400 mb-2 font-medium">
+                  Copy this key now — it won't be shown again.
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[12px] text-on-surface break-all">{generatedKey}</code>
+                  <button onClick={() => handleCopy(generatedKey)} className="shrink-0 p-1.5 rounded-md bg-surface-container hover:bg-surface-container-high transition-colors">
+                    {copied ? <Check size={13} className="text-green-500" /> : <Copy size={13} className="text-on-surface-variant" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {apiKeyInfo?.has_key && !generatedKey && (
+              <div className="p-3 rounded-lg bg-surface-container flex items-center justify-between">
+                <div>
+                  <p className="text-[13px] text-on-surface font-mono">{apiKeyInfo.key_prefix}••••••••••••••••</p>
+                  <p className="text-[11px] text-on-surface-variant mt-0.5">
+                    Created {apiKeyInfo.created_at ? new Date(apiKeyInfo.created_at).toLocaleDateString() : '—'}
+                    {apiKeyInfo.last_used_at && ` · Last used ${new Date(apiKeyInfo.last_used_at).toLocaleDateString()}`}
+                  </p>
+                </div>
+                <button onClick={() => handleCopy(apiKeyInfo.key_prefix + '...')} className="p-1.5 rounded-md hover:bg-surface-container-high transition-colors">
+                  <Copy size={13} className="text-on-surface-variant" />
+                </button>
+              </div>
+            )}
+
+            {!apiKeyInfo?.has_key && !generatedKey && (
+              <p className="text-[13px] text-on-surface-variant">No API key generated yet.</p>
+            )}
+
+            <button
+              onClick={handleGenerateKey}
+              disabled={keyLoading}
+              className="flex items-center gap-2 text-[13px] px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary/90 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw size={13} className={keyLoading ? 'animate-spin' : ''} />
+              {apiKeyInfo?.has_key ? 'Regenerate key' : 'Generate key'}
+            </button>
+
+            {/* Quick start */}
+            <div>
+              <p className="text-[12px] font-medium text-on-surface-variant mb-2">Quick start</p>
+              <pre className="text-[11px] bg-surface-container rounded-lg p-3 overflow-x-auto text-on-surface leading-relaxed whitespace-pre-wrap break-all">{`curl -X POST https://soundinked.com/api/v1/transcribe/url \\
+  -H "X-API-Key: sk_live_..." \\
+  -H "Content-Type: application/json" \\
+  -d '{"url": "https://youtube.com/watch?v=..."}'`}</pre>
+            </div>
+          </div>
+        )}
+      </SaaSCard>
+
+      {/* Webhooks */}
+      <SaaSCard className="p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <Webhook size={16} className="text-on-surface-variant" />
+          <h3 className="text-[14px] font-semibold text-on-surface">Webhooks</h3>
+        </div>
+
+        {isApiLocked ? (
+          <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-container">
+            <Lock size={14} className="text-on-surface-variant shrink-0" />
+            <p className="text-[13px] text-on-surface-variant">Webhooks require a Basic or Pro plan.</p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <p className="text-[13px] text-on-surface-variant">
+              SoundInked will POST to your URL when events occur. All requests are signed with HMAC-SHA256.
+            </p>
+
+            <div>
+              <label className="block text-[12px] text-on-surface-variant mb-1">Webhook URL</label>
+              <input
+                type="url"
+                placeholder="https://your-app.com/webhook"
+                value={webhookConfig.webhook_url}
+                onChange={e => setWebhookConfig(prev => ({ ...prev, webhook_url: e.target.value }))}
+                className="w-full text-[13px] bg-surface-container border border-outline/30 rounded-lg px-3 py-2 text-on-surface placeholder:text-on-surface-variant/50 focus:outline-none focus:border-primary/60"
+              />
+            </div>
+
+            <div className="space-y-3">
+              {/* Transcript toggle */}
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[13px] text-on-surface">Transcripts</p>
+                  <p className="text-[11px] text-on-surface-variant">Send completed transcripts</p>
+                </div>
+                <button
+                  onClick={() => setWebhookConfig(prev => ({ ...prev, webhook_transcript_enabled: !prev.webhook_transcript_enabled }))}
+                  className={`relative w-10 h-5 rounded-full transition-colors ${webhookConfig.webhook_transcript_enabled ? 'bg-primary' : 'bg-outline/40'}`}
+                >
+                  <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${webhookConfig.webhook_transcript_enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
+
+              {/* Live toggle */}
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[13px] text-on-surface">Live transcripts</p>
+                  <p className="text-[11px] text-on-surface-variant">Send when live session stops</p>
+                </div>
+                <button
+                  onClick={() => setWebhookConfig(prev => ({ ...prev, webhook_live_enabled: !prev.webhook_live_enabled }))}
+                  className={`relative w-10 h-5 rounded-full transition-colors ${webhookConfig.webhook_live_enabled ? 'bg-primary' : 'bg-outline/40'}`}
+                >
+                  <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${webhookConfig.webhook_live_enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
+            </div>
+
+            <button
+              onClick={handleSaveWebhook}
+              disabled={webhookSaving}
+              className="w-full text-[13px] py-2 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors disabled:opacity-50"
+            >
+              {webhookSaving ? 'Saving...' : 'Save webhook settings'}
+            </button>
+
+            {/* Payload docs */}
+            <div className="space-y-2 pt-2 border-t border-outline/20">
+              <p className="text-[12px] font-medium text-on-surface-variant">Payload reference</p>
+
+              {/* transcription.completed */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandTranscript(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <span className="text-[12px] font-mono text-on-surface">transcription.completed</span>
+                  {expandTranscript ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandTranscript && (
+                  <pre className="text-[11px] bg-surface p-3 overflow-x-auto text-on-surface leading-relaxed">{transcriptPayload}</pre>
+                )}
+              </div>
+
+              {/* live.saved */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandLive(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <span className="text-[12px] font-mono text-on-surface">live.saved</span>
+                  {expandLive ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandLive && (
+                  <pre className="text-[11px] bg-surface p-3 overflow-x-auto text-on-surface leading-relaxed">{livePayload}</pre>
+                )}
+              </div>
+
+              {/* Signature verification */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <div className="px-3 py-2 bg-surface-container">
+                  <span className="text-[12px] font-mono text-on-surface">Verify signature (Python)</span>
+                </div>
+                <pre className="text-[11px] bg-surface p-3 overflow-x-auto text-on-surface leading-relaxed">{verifySnippet}</pre>
+              </div>
+            </div>
+          </div>
+        )}
+      </SaaSCard>
+    </div>
+  );
+}
