@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
 
 export default function Developer() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const { showToast, showSuccess } = useToast();
 
   const isApiLocked = !['basic', 'pro'].includes(user?.subscription_tier || '');
@@ -30,23 +30,24 @@ export default function Developer() {
   const [expandLive, setExpandLive] = useState(false);
 
   useEffect(() => {
-    if (isApiLocked) return;
+    if (loading) return;        // auth not resolved yet
+    if (isApiLocked) return;    // free/trial — no API access
     const load = async () => {
       try {
-        const key = await api.get('/api/v1/api-key');
-        setApiKeyInfo(key);
+        const key = await api.get('/auth/api-keys/info');
+        setApiKeyInfo(key.data);
       } catch { /* no key yet */ }
       try {
         const wh = await api.get('/api/v1/settings/webhook');
         setWebhookConfig({
-          webhook_url: wh.webhook_url || '',
-          webhook_transcript_enabled: wh.webhook_transcript_enabled || false,
-          webhook_live_enabled: wh.webhook_live_enabled || false,
+          webhook_url: wh.data.webhook_url || '',
+          webhook_transcript_enabled: wh.data.webhook_transcript_enabled || false,
+          webhook_live_enabled: wh.data.webhook_live_enabled || false,
         });
       } catch { /* non-fatal */ }
     };
     load();
-  }, [isApiLocked]);
+  }, [loading, isApiLocked]);
 
   const handleGenerateKey = async () => {
     setKeyLoading(true);
