@@ -358,6 +358,23 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             except Exception:
                 pass
 
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.completed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "transcript": transcript,
+                        "duration_seconds": int(duration),
+                        "groq_tokens": task_groq_tokens,
+                    },
+                )
+            except Exception:
+                pass
+
             return {
                 "task_id": task_id,
                 "status": "completed",
@@ -609,6 +626,24 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     title="Transcription complete",
                     message=f'"{source_name or "Your video"}" is ready to view.',
                     link=f"/transcript/{task_id}",
+                )
+            except Exception:
+                pass
+
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.completed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "source_url": video_url,
+                        "transcript": transcript,
+                        "duration_seconds": int(duration),
+                        "groq_tokens": task_groq_tokens,
+                    },
                 )
             except Exception:
                 pass

@@ -253,3 +253,69 @@ async def api_transcribe_history_detail(
         created_at=str(row.get("created_at", "")),
         duration_seconds=float(row["duration_seconds"]) if row.get("duration_seconds") else None,
     )
+
+
+# ── 5. Webhook Settings ───────────────────────────────────────
+
+@router.get("/settings/webhook")
+def get_webhook_settings(user=Depends(require_api_key)):
+    """Get current webhook configuration for the authenticated user."""
+    from app.services.supabase_client import get_supabase_client
+    user_id = user["sub"]
+    client = get_supabase_client()
+
+    result = client.table("profiles").select(
+        "webhook_url, webhook_transcript_enabled, webhook_live_enabled"
+    ).eq("id", user_id).limit(1).execute()
+
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Profile not found")
+
+    data = result.data[0]
+    return {
+        "webhook_url": data.get("webhook_url") or "",
+        "webhook_transcript_enabled": data.get("webhook_transcript_enabled", False),
+        "webhook_live_enabled": data.get("webhook_live_enabled", False),
+    }
+
+
+@router.post("/settings/webhook")
+def update_webhook_settings(
+    body: dict,
+    user=Depends(require_api_key),
+):
+    """
+    Update webhook configuration.
+
+    Body fields (all optional):
+        webhook_url: str — must be https:// URL or empty string to clear
+        webhook_transcript_enabled: bool
+        webhook_live_enabled: bool
+    """
+    from app.services.supabase_client import get_supabase_client
+    user_id = user["sub"]
+    client = get_supabase_client()
+
+    update_data = {}
+
+    if "webhook_url" in body:
+        url = body["webhook_url"].strip()
+        if url and not url.startswith("https://"):
+            raise HTTPException(
+                status_code=400,
+                detail="webhook_url must start with https://"
+            )
+        update_data["webhook_url"] = url or None
+
+    if "webhook_transcript_enabled" in body:
+        update_data["webhook_transcript_enabled"] = bool(body["webhook_transcript_enabled"])
+
+    if "webhook_live_enabled" in body:
+        update_data["webhook_live_enabled"] = bool(body["webhook_live_enabled"])
+
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No valid fields provided")
+
+    client.table("profiles").update(update_data).eq("id", user_id).execute()
+
+    return {"status": "updated", **update_data}

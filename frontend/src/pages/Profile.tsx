@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError } from '../utils/errorMessages';
-import { User, Edit3, Clock, Lock, ShoppingBag, Code, Loader2 } from 'lucide-react';
+import { User, Edit3, Clock, Lock, ShoppingBag, Code, Loader2, Webhook } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 import AvatarCropModal from '../components/AvatarCropModal';
@@ -36,6 +36,15 @@ export default function Profile() {
   const [apiKeyLoading, setApiKeyLoading] = useState(false);
   const [apiKeyCopied, setApiKeyCopied] = useState(false);
 
+  // Webhook state
+  const [webhookConfig, setWebhookConfig] = useState({
+    webhook_url: '',
+    webhook_transcript_enabled: false,
+    webhook_live_enabled: false,
+  });
+  const [webhookLoading, setWebhookLoading] = useState(false);
+  const [webhookSaving, setWebhookSaving] = useState(false);
+
   useEffect(() => {
     if (user) {
       setFormData({
@@ -47,7 +56,7 @@ export default function Profile() {
     }
   }, [user]);
 
-  // Fetch API key info on load
+  // Fetch API key info and webhook config on load
   useEffect(() => {
     const fetchApiKeyInfo = async () => {
       try {
@@ -56,9 +65,23 @@ export default function Profile() {
       } catch {
         setApiKeyInfo({ has_key: false });
       }
+
+      // Fetch webhook config (only if user has API access)
+      if (!isApiLocked) {
+        try {
+          const wh = await api.get('/v1/settings/webhook');
+          setWebhookConfig({
+            webhook_url: wh.data.webhook_url || '',
+            webhook_transcript_enabled: wh.data.webhook_transcript_enabled || false,
+            webhook_live_enabled: wh.data.webhook_live_enabled || false,
+          });
+        } catch {
+          // Non-fatal — webhook config is optional
+        }
+      }
     };
     fetchApiKeyInfo();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -151,6 +174,22 @@ export default function Profile() {
     navigator.clipboard.writeText(generatedKey);
     setApiKeyCopied(true);
     setTimeout(() => setApiKeyCopied(false), 2000);
+  };
+
+  const handleSaveWebhook = async () => {
+    if (webhookConfig.webhook_url && !webhookConfig.webhook_url.startsWith('https://')) {
+      showToast({ type: 'error', message: 'Webhook URL must start with https://' });
+      return;
+    }
+    setWebhookSaving(true);
+    try {
+      await api.post('/v1/settings/webhook', webhookConfig);
+      showSuccess('Webhook settings saved');
+    } catch {
+      showToast({ type: 'error', message: 'Failed to save webhook settings' });
+    } finally {
+      setWebhookSaving(false);
+    }
   };
 
   const getPlanBadge = () => {
@@ -383,6 +422,79 @@ export default function Profile() {
                   </pre>
                 </div>
               </>
+            )}
+          </SaaSCard>
+
+          {/* Webhook Settings */}
+          <SaaSCard className="p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <Webhook size={16} className="text-on-surface-variant" />
+              <h3 className="text-[14px] font-semibold text-on-surface">Webhook</h3>
+            </div>
+
+            {isApiLocked ? (
+              <div className="text-[13px] text-on-surface-variant">
+                Webhooks require a Basic or Pro plan.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-[12px] text-on-surface-variant mb-1">
+                    Webhook URL
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://your-app.com/webhook"
+                    value={webhookConfig.webhook_url}
+                    onChange={e => setWebhookConfig(prev => ({ ...prev, webhook_url: e.target.value }))}
+                    className="w-full text-[13px] bg-surface-container border border-outline/30 rounded-lg px-3 py-2 text-on-surface placeholder:text-on-surface-variant/50 focus:outline-none focus:border-primary/60"
+                  />
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[13px] text-on-surface">Transcripts</p>
+                      <p className="text-[11px] text-on-surface-variant">Send completed transcripts</p>
+                    </div>
+                    <button
+                      onClick={() => setWebhookConfig(prev => ({ ...prev, webhook_transcript_enabled: !prev.webhook_transcript_enabled }))}
+                      className={`relative w-10 h-5 rounded-full transition-colors ${
+                        webhookConfig.webhook_transcript_enabled ? 'bg-primary' : 'bg-outline/40'
+                      }`}
+                    >
+                      <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${
+                        webhookConfig.webhook_transcript_enabled ? 'translate-x-5' : 'translate-x-0.5'
+                      }`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[13px] text-on-surface">Live transcripts</p>
+                      <p className="text-[11px] text-on-surface-variant">Send when live session stops</p>
+                    </div>
+                    <button
+                      onClick={() => setWebhookConfig(prev => ({ ...prev, webhook_live_enabled: !prev.webhook_live_enabled }))}
+                      className={`relative w-10 h-5 rounded-full transition-colors ${
+                        webhookConfig.webhook_live_enabled ? 'bg-primary' : 'bg-outline/40'
+                      }`}
+                    >
+                      <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${
+                        webhookConfig.webhook_live_enabled ? 'translate-x-5' : 'translate-x-0.5'
+                      }`} />
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleSaveWebhook}
+                  disabled={webhookSaving}
+                  className="w-full text-[13px] py-2 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors disabled:opacity-50"
+                >
+                  {webhookSaving ? 'Saving...' : 'Save webhook settings'}
+                </button>
+              </div>
             )}
           </SaaSCard>
 

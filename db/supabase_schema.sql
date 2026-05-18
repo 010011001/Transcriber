@@ -127,7 +127,10 @@ CREATE TABLE public.profiles (
     free_credits FLOAT DEFAULT 5.0,
     basic_credits FLOAT DEFAULT 0.0,
     pro_credits FLOAT DEFAULT 0.0,
-    terms_accepted_at TIMESTAMPTZ
+    terms_accepted_at TIMESTAMPTZ,
+    webhook_url text,
+    webhook_transcript_enabled boolean DEFAULT false,
+    webhook_live_enabled boolean DEFAULT false
 );
 
 
