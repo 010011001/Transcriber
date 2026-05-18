@@ -210,6 +210,28 @@ async def live_transcription_ws(websocket: WebSocket):
                     )
                 except Exception as e:
                     logger.warning(f"[LiveWS] Failed to create notification: {e}")
+
+                # Deliver webhook if configured
+                try:
+                    from app.services.webhook_service import deliver_webhook
+                    from app.services.supabase_client import get_supabase_client
+                    _client = get_supabase_client()
+                    _tr = _client.table("transcriptions").select(
+                        "transcript"
+                    ).eq("task_id", result["task_id"]).limit(1).execute()
+                    _transcript_text = _tr.data[0]["transcript"] if _tr.data else ""
+                    deliver_webhook(
+                        user_id=user_id,
+                        event="live.saved",
+                        payload={
+                            "task_id": result["task_id"],
+                            "transcript": _transcript_text,
+                            "duration_seconds": result["duration_seconds"],
+                            "segment_count": result["segment_count"],
+                        },
+                    )
+                except Exception as e:
+                    logger.warning(f"[LiveWS] Webhook delivery failed: {e}")
                 
                 session_id = None  # Mark as handled
                 
