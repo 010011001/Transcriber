@@ -52,9 +52,9 @@ export default function Developer() {
   const handleGenerateKey = async () => {
     setKeyLoading(true);
     try {
-      const res = await api.post('/api/v1/api-key/generate', {});
-      setGeneratedKey(res.api_key);
-      setApiKeyInfo({ has_key: true, key_prefix: res.api_key.slice(0, 12), created_at: new Date().toISOString() });
+      const res = await api.post('/auth/api-keys/generate', {});
+      setGeneratedKey(res.data.key);
+      setApiKeyInfo({ has_key: true, key_prefix: res.data.prefix, created_at: new Date().toISOString() });
     } catch {
       showToast({ type: 'error', message: 'Failed to generate API key' });
     } finally {
