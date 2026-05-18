@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from pydantic import BaseModel
 from urllib.parse import unquote
 
-from app.middleware.auth import require_api_key
+from app.middleware.auth import require_api_key, require_auth
 from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
     transcribe_file as service_transcribe_file,
@@ -258,7 +258,7 @@ async def api_transcribe_history_detail(
 # ── 5. Webhook Settings ───────────────────────────────────────
 
 @router.get("/settings/webhook")
-def get_webhook_settings(user=Depends(require_api_key)):
+def get_webhook_settings(user=Depends(require_auth)):
     """Get current webhook configuration for the authenticated user."""
     from app.services.supabase_client import get_supabase_client
     user_id = user["sub"]
@@ -282,7 +282,7 @@ def get_webhook_settings(user=Depends(require_api_key)):
 @router.post("/settings/webhook")
 def update_webhook_settings(
     body: dict,
-    user=Depends(require_api_key),
+    user=Depends(require_auth),
 ):
     """
     Update webhook configuration.
