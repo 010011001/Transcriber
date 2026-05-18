@@ -11,6 +11,7 @@ import LiveTranscription from './pages/LiveTranscription';
 import TranscriptView from './pages/TranscriptView';
 import Processing from './pages/Processing';
 import Profile from './pages/Profile';
+import Developer from './pages/Developer';
 import Pricing from './pages/Pricing';
 import PaymentSuccess from './pages/PaymentSuccess';
 import Privacy from './pages/Privacy';
@@ -102,15 +103,21 @@ export default function App() {
               </ProtectedRoute>
             } />
 
-            <Route path="/profile" element={
-              <ProtectedRoute>
-                <AppLayout><Profile /></AppLayout>
-              </ProtectedRoute>
-            } />
-
             <Route path="/live" element={
               <ProtectedRoute>
                 <AppLayout><LiveTranscription /></AppLayout>
+              </ProtectedRoute>
+            } />
+
+            <Route path="/developer" element={
+              <ProtectedRoute>
+                <AppLayout><Developer /></AppLayout>
+              </ProtectedRoute>
+            } />
+
+            <Route path="/profile" element={
+              <ProtectedRoute>
+                <AppLayout><Profile /></AppLayout>
               </ProtectedRoute>
             } />
 
