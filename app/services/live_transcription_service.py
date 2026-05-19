@@ -431,6 +431,55 @@ def convert_webm_to_wav(webm_bytes: bytes) -> bytes:
                 pass
 
 
+def is_silent_chunk(wav_data: bytes, rms_threshold: float = -35.0) -> bool:
+    """
+    Returns True if the audio chunk is below the RMS threshold (silence).
+    Uses ffmpeg volumedetect to measure mean volume.
+    Returns False (not silent) if detection fails — fail open to avoid dropping real audio.
+    """
+    try:
+        import subprocess
+        import tempfile
+        import re
+
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
+            f.write(wav_data)
+            tmp_path = f.name
+
+        result = subprocess.run(
+            [
+                "ffmpeg", "-i", tmp_path,
+                "-af", "volumedetect",
+                "-f", "null", "-"
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+        # volumedetect writes to stderr
+        output = result.stderr
+        match = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", output)
+
+        try:
+            import os
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+
+        if match:
+            mean_db = float(match.group(1))
+            logger.debug(f"Chunk mean volume: {mean_db:.1f} dB (threshold: {rms_threshold} dB)")
+            return mean_db < rms_threshold
+
+        return False  # Can't detect — assume not silent
+
+    except Exception as e:
+        logger.warning(f"Silence detection failed: {e}")
+        return False  # Fail open
+
+
+
 def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
     """Process a single audio chunk: convert → transcribe → store segments.
     
@@ -453,6 +502,15 @@ def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
     
     # Convert WebM → WAV
     wav_data = convert_webm_to_wav(audio_bytes)
+    
+    # Skip silent chunks to prevent Whisper hallucination
+    if is_silent_chunk(wav_data):
+        logger.debug(f"Skipping silent chunk for session {session_id}")
+        return {
+            "text": "",
+            "segments": [],
+            "elapsed_seconds": round(time.time() - started_at, 1),
+        }
     
     # Write to temp file for Groq (it needs a file path)
     tmp_dir = settings.UPLOAD_DIR / "live_chunks"
