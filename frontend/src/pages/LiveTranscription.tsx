@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useNavigate, useBlocker } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Mic, Radio, Square, Loader2, AlertTriangle, Zap, Clock, ChevronRight, Volume2 } from 'lucide-react';
 import { useLiveTranscription, LiveSegment } from '../hooks/useLiveTranscription';
 
@@ -72,15 +72,6 @@ export default function LiveTranscription() {
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [status]);
-
-  // React Router v6.8+ blocker for client-side navigation
-  useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      status === 'recording' &&
-      currentLocation.pathname !== nextLocation.pathname
-        ? !window.confirm('You are currently recording. Leaving will stop and discard your session. Leave anyway?')
-        : false
-  );
 
   const latestWarning = warnings.length > 0 ? warnings[warnings.length - 1] : null;
 
