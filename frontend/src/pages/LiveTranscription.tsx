@@ -96,13 +96,13 @@ export default function LiveTranscription() {
           </div>
 
           {/* Center — waveform */}
-          <div className="flex items-center gap-[2px] h-6">
+          <div className="flex items-center gap-[2px] h-8">
             {waveformBars.map((i) => (
               <div
                 key={i}
                 className="w-[2px] rounded-full bg-primary/60"
                 style={{
-                  height: status === 'recording' ? `${20 + Math.sin(i * 0.8) * 10}%` : '20%',
+                  height: status === 'recording' ? `${40 + Math.sin(i * 0.8) * 40}%` : '30%',
                   animation: status === 'recording' ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out infinite alternate` : 'none',
                   animationDelay: `${i * 0.04}s`,
                 }}
@@ -143,7 +143,7 @@ export default function LiveTranscription() {
 
       {/* ── PRE-SESSION SCREEN ── */}
       {(status === 'idle' || status === 'preflight') && (
-        <div className="flex-1 flex items-center justify-center p-8">
+        <div className="flex-1 flex items-start pt-16 md:items-center md:pt-0 justify-center p-8">
           <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-6">
 
             {/* Left — setup info */}
