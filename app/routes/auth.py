@@ -215,12 +215,12 @@ async def me(payload: dict = Depends(require_auth)):
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token payload")
 
-    result = get_supabase_client().from_("profiles").select("*").eq("id", user_id).maybe_single().execute()
+    result = get_supabase_client().from_("profiles").select("*").eq("id", user_id).execute()
 
-    if result.data is None:
+    if not result or not result.data:
         raise HTTPException(status_code=404, detail="Profile not found")
 
-    return ProfileResponse(**result.data)
+    return ProfileResponse(**result.data[0])
 
 @router.put("/me", response_model=ProfileResponse)
 async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_auth)):

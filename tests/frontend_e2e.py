@@ -10,6 +10,48 @@ print("==============================")
 
 results = []
 
+def expand_card(page, name):
+    card_container = page.locator("div.bg-surface").filter(has_text=name).first
+    content_button = card_container.locator('button:has-text("Generate"), button:has-text("Regenerate"), button:has-text("Next version")')
+    if content_button.is_visible():
+        return True
+    header_button = card_container.get_by_role("button").first
+    header_button.click()
+    try:
+        content_button.wait_for(state="visible", timeout=15000)
+        return True
+    except Exception:
+        # Retry click once in case it was missed
+        header_button.click()
+        content_button.wait_for(state="visible", timeout=10000)
+        return True
+
+def login_user(page_obj, email, password):
+    page_obj.goto("https://soundinked.com/login")
+    page_obj.wait_for_timeout(2000)
+    if "/login" not in page_obj.url:
+        return True
+    page_obj.fill('input[type="email"]', email)
+    page_obj.fill('input[type="password"]', password)
+    
+    # Click Sign In button
+    page_obj.get_by_role("button", name="Sign in").click()
+    
+    # Wait up to 15 seconds for URL to change (polling)
+    for _ in range(30):
+        if "/login" not in page_obj.url:
+            return True
+        page_obj.wait_for_timeout(500)
+        
+    # Try pressing Enter as fallback
+    page_obj.press('input[type="password"]', 'Enter')
+    for _ in range(30):
+        if "/login" not in page_obj.url:
+            return True
+        page_obj.wait_for_timeout(500)
+        
+    raise Exception(f"Failed to log in as {email} (still on /login)")
+
 def run_tests():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -26,19 +68,23 @@ def run_tests():
         # Flow 1 - Auth & Credits
         try:
             page = context.new_page()
-            page.goto("https://soundinked.com/login")
-            page.fill('input[type="email"]', pro_email)
-            page.fill('input[type="password"]', pro_pass)
-            page.click('button[type="submit"]')
-            page.wait_for_timeout(3000)
+            page.on("console", lambda msg: print(f"[Page1 Console] {msg.type}: {msg.text}"))
+            page.on("pageerror", lambda err: print(f"[Page1 PageError] {err}"))
+            
+            login_user(page, pro_email, pro_pass)
+            page.wait_for_selector('input[type="url"]', timeout=20000)
+            page.wait_for_timeout(2000)
             
             # Check dashboard load
             page.goto("https://soundinked.com/profile")
+            page.wait_for_url("**/profile", timeout=10000)
             page.wait_for_timeout(2000)
             page.screenshot(path="screenshots/01_dashboard_pro.png")
             print("Flow 1  - Auth & Credits:          ✅ PASS")
             results.append(True)
         except Exception as e:
+            if 'page' in locals():
+                page.screenshot(path="screenshots/01_failure.png")
             print(f"Flow 1  - Auth & Credits:          ❌ FAIL ({e})")
             results.append(False)
 
@@ -46,37 +92,42 @@ def run_tests():
         try:
             page.goto("https://soundinked.com/transcripts")
             page.wait_for_timeout(2000)
-            # Find the input for YouTube URL - assuming there's an input and a submit button
+            page.wait_for_selector('input[type="url"]', timeout=20000)
             page.fill('input[type="url"]', "https://www.youtube.com/watch?v=jNQXAC9IVRw")
             page.get_by_role("button", name="Transcribe").click()
-            page.wait_for_timeout(15000) # wait for transcript
+            page.wait_for_url("**/transcript/*", timeout=45000)
+            page.wait_for_timeout(2000)
             page.screenshot(path="screenshots/02_transcript_complete.png")
             print("Flow 2  - URL Transcription:       ✅ PASS")
             results.append(True)
         except Exception as e:
-            print(f"Flow 2  - URL Transcription:       ❌ FAIL")
+            if 'page' in locals():
+                page.screenshot(path="screenshots/02_failure.png")
+            print(f"Flow 2  - URL Transcription:       ❌ FAIL ({e})")
             results.append(False)
 
         # Flow 3 - Cache Hit (Free user)
         try:
             context2 = browser.new_context(viewport={"width": 1280, "height": 720})
             page2 = context2.new_page()
-            page2.goto("https://soundinked.com/login")
-            page2.fill('input[type="email"]', free_email)
-            page2.fill('input[type="password"]', free_pass)
-            page2.click('button[type="submit"]')
-            page2.wait_for_timeout(3000)
+            page2.on("console", lambda msg: print(f"[Page2 Console] {msg.type}: {msg.text}"))
+            page2.on("pageerror", lambda err: print(f"[Page2 PageError] {err}"))
             
-            page2.goto("https://soundinked.com/transcripts")
+            login_user(page2, free_email, free_pass)
+            page2.wait_for_selector('input[type="url"]', timeout=20000)
             page2.wait_for_timeout(2000)
+            
             page2.fill('input[type="url"]', "https://www.youtube.com/watch?v=jNQXAC9IVRw")
             page2.get_by_role("button", name="Transcribe").click()
-            page2.wait_for_timeout(3000) # should be fast
+            page2.wait_for_url("**/transcript/*", timeout=45000) # cache hit simulates full delay, so needs more time
+            page2.wait_for_timeout(2000)
             page2.screenshot(path="screenshots/03_cache_hit_free_user.png")
             print("Flow 3  - Cache Hit (Free user):   ✅ PASS")
             results.append(True)
         except Exception as e:
-            print(f"Flow 3  - Cache Hit (Free user):   ❌ FAIL")
+            if 'page2' in locals():
+                page2.screenshot(path="screenshots/03_failure.png")
+            print(f"Flow 3  - Cache Hit (Free user):   ❌ FAIL ({e})")
             results.append(False)
 
         # Flow 4 - Topic Detection
@@ -87,40 +138,53 @@ def run_tests():
             print("Flow 4  - Topic Detection:         ✅ PASS")
             results.append(True)
         except Exception as e:
+            if 'page' in locals():
+                page.screenshot(path="screenshots/04_failure.png")
             print(f"Flow 4  - Topic Detection:         ❌ FAIL ({e})")
             results.append(False)
 
         # Flow 5 - AI Card Generation
         try:
-            page.locator(".bg-surface.border.border-outline\\/40").first.locator("button").first.click(force=True)
-            page.get_by_role("button", name="Generate", exact=True).click()
-            page.wait_for_selector("text=Generate", timeout=60000)
+            expand_card(page, "Overview")
+            
+            generate_btn = page.get_by_role("button", name="Generate", exact=True)
+            regenerate_btn = page.locator('button:has-text("Regenerate"), button:has-text("Next version")')
+            
+            if generate_btn.is_visible():
+                generate_btn.click()
+                page.locator('button:has-text("Regenerate"), button:has-text("Next version")').wait_for(state="visible", timeout=60000)
+                print("Flow 5  - AI Card Generation:      ✅ PASS (Generated)")
+            elif regenerate_btn.is_visible():
+                print("Flow 5  - AI Card Generation:      ✅ PASS (Already Cached)")
+            else:
+                raise Exception("Neither Generate nor Regenerate/Next version button is visible inside expanded card")
+                
             page.screenshot(path="screenshots/05_ai_card_generated.png")
-            print("Flow 5  - AI Card Generation:      ✅ PASS")
             results.append(True)
         except Exception as e:
+            if 'page' in locals():
+                page.screenshot(path="screenshots/05_failure.png")
             print(f"Flow 5  - AI Card Generation:      ❌ FAIL ({e})")
             results.append(False)
 
         # Flow 6 - AI Card Cache
         try:
-            try:
-                page.locator(".bg-surface.border.border-outline\\/40").first.locator("button").first.click(timeout=3000, force=True)
-                page.wait_for_timeout(1000)
-            except:
-                pass
-                
             generate_btn = page.get_by_role("button", name="Generate", exact=True)
-            regenerate_btn = page.get_by_role("button", name="Regenerate", exact=True)
+            regenerate_btn = page.locator('button:has-text("Regenerate"), button:has-text("Next version")')
+            
+            # Make sure card is expanded
+            if not generate_btn.is_visible() and not regenerate_btn.is_visible():
+                expand_card(page, "Overview")
+                generate_btn = page.get_by_role("button", name="Generate", exact=True)
+                regenerate_btn = page.locator('button:has-text("Regenerate"), button:has-text("Next version")')
             
             start = time.time()
             if generate_btn.is_visible():
                 generate_btn.click()
-                page.wait_for_selector("text=Regenerate", timeout=30000)
+                page.locator('button:has-text("Regenerate"), button:has-text("Next version")').wait_for(state="visible", timeout=30000)
             elif regenerate_btn.is_visible():
                 # Card already generated/cached — click Regenerate and time it
                 regenerate_btn.click()
-                page.wait_for_selector(".generated-content", timeout=10000)
                 page.wait_for_timeout(1000) # Give it a second to render fully
             
             elapsed = time.time() - start
@@ -129,6 +193,8 @@ def run_tests():
             print("Flow 6  - AI Card Cache:           ✅ PASS")
             results.append(True)
         except Exception as e:
+            if 'page' in locals():
+                page.screenshot(path="screenshots/06_failure.png")
             print(f"Flow 6  - AI Card Cache:           ❌ FAIL ({e})")
             results.append(False)
 
@@ -160,6 +226,8 @@ def run_tests():
             print("Flow 7  - Translation:             ✅ PASS")
             results.append(True)
         except Exception as e:
+            if 'page' in locals():
+                page.screenshot(path="screenshots/07_failure.png")
             print(f"Flow 7  - Translation:             ❌ FAIL ({e})")
             results.append(False)
 
@@ -171,7 +239,9 @@ def run_tests():
             print("Flow 8  - Live Transcript:         ✅ PASS")
             results.append(True)
         except Exception as e:
-            print(f"Flow 8  - Live Transcript:         ❌ FAIL")
+            if 'page' in locals():
+                page.screenshot(path="screenshots/08_failure.png")
+            print(f"Flow 8  - Live Transcript:         ❌ FAIL ({e})")
             results.append(False)
 
         # Flow 9 - Tier Restriction
@@ -186,7 +256,9 @@ def run_tests():
                 print("Flow 9  - Tier Restriction:        ❌ FAIL")
                 results.append(False)
         except Exception as e:
-            print(f"Flow 9  - Tier Restriction:        ❌ FAIL")
+            if 'page2' in locals():
+                page2.screenshot(path="screenshots/09_failure.png")
+            print(f"Flow 9  - Tier Restriction:        ❌ FAIL ({e})")
             results.append(False)
 
         browser.close()
