@@ -36,6 +36,8 @@ from app.services.exceptions import (
     AudioExtractorError,
     DownloaderError,
     GroqWhisperError,
+    ProcessingError,
+    NetworkError,
 )
 
 # Import Supabase storage service
@@ -191,6 +193,19 @@ class TranscriptionTask(Task):
 
 class ProcessFileTranscriptionTask(TranscriptionTask):
     """Celery task for processing file transcription."""
+
+    autoretry_for = (
+        ProcessingError,
+        NetworkError,
+        DownloaderError,
+        ConnectionError,
+        TimeoutError,
+        OSError,
+    )
+    max_retries = 3
+    retry_backoff = 30
+    retry_backoff_max = 120
+    retry_jitter = False
 
     def run(self, task_id: str, file_path: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
         """Execute file transcription.
@@ -447,6 +462,19 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
 
 class ProcessURLTranscriptionTask(TranscriptionTask):
     """Celery task for processing URL transcription."""
+
+    autoretry_for = (
+        ProcessingError,
+        NetworkError,
+        DownloaderError,
+        ConnectionError,
+        TimeoutError,
+        OSError,
+    )
+    max_retries = 3
+    retry_backoff = 30
+    retry_backoff_max = 120
+    retry_jitter = False
 
     def run(self, task_id: str, video_url: str, canonical_id: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
         """Execute URL transcription.

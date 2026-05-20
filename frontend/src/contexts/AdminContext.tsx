@@ -91,7 +91,7 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       // First, we need to ensure the user is logged in as admin
       // This will be handled by the backend - user JWT + admin credentials
       const userToken = localStorage.getItem('soundink_token');
-      const response = await axios.post('/admin/auth/login',
+      const response = await axios.post(`${import.meta.env.VITE_API_URL || ''}/admin/auth/login`,
         { username, password },
         {
           headers: {
@@ -138,7 +138,7 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
 
     // Also logout from main auth if needed
     try {
-      axios.post('/admin/auth/logout');
+      axios.post(`${import.meta.env.VITE_API_URL || ''}/admin/auth/logout`);
     } catch (error) {
       // Ignore logout errors
     }

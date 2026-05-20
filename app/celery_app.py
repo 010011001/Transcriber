@@ -60,6 +60,8 @@ celery_app.conf.update(
         "queue_max_priority": 10,
         "priority_levels": 10,
     },
+    task_queue_max_priority=10,
+    task_default_priority=1,
 )
 
 # Auto-discover tasks in app.worker module
