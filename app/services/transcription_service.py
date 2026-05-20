@@ -211,6 +211,21 @@ def simulate_processing_delay(task_id: str, video_url: str, cached_data: dict, u
 
 from fastapi import UploadFile
 
+def _get_priority_for_user(user_id: Optional[str]) -> int:
+    """
+    Return task priority based on subscription tier.
+    Pro=9, Basic=5, Free=1. Fails safe to 1 — never blocks a job.
+    """
+    if not user_id:
+        return 1
+    try:
+        from app.services.user_service import get_user_profile
+        profile = get_user_profile(user_id)
+        tier = (profile.get('subscription_tier', 'free') if profile else 'free')
+        return {'pro': 9, 'basic': 5, 'free': 1}.get(tier, 1)
+    except Exception:
+        return 1
+
 def transcribe_file(
     upload_file: UploadFile,
     source_name: Optional[str] = None,
@@ -272,12 +287,9 @@ def transcribe_file(
 
         # Submit to Celery queue
         from app.worker.tasks import process_file_task
-        process_file_task.delay(
-            task_id,
-            str(temp_file_path),
-            source_name,
-            client_ip,
-            user_id
+        process_file_task.apply_async(
+            args=[task_id, str(temp_file_path), source_name, client_ip, user_id],
+            priority=_get_priority_for_user(user_id),
         )
 
         return {
@@ -384,13 +396,9 @@ def transcribe_url(
         # Submit to Celery queue if no cache
         logger.info(f"SUBMIT URL TASK: task_id={task_id}, canonical_id={canonical_id}, video_url={video_url}, source_name={source_name}")
         from app.worker.tasks import process_url_task
-        process_url_task.delay(
-            task_id,
-            video_url,
-            canonical_id,
-            source_name,
-            client_ip,
-            user_id
+        process_url_task.apply_async(
+            args=[task_id, video_url, canonical_id, source_name, client_ip, user_id],
+            priority=_get_priority_for_user(user_id),
         )
 
     return {
