@@ -4,7 +4,7 @@ import json
 import subprocess
 import os
 
-BASE_URL = "http://localhost:8002"
+BASE_URL = "https://api.soundinked.com"
 YOUTUBE_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 
 # Load accounts
