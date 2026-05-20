@@ -5,7 +5,7 @@ import os
 os.makedirs("screenshots", exist_ok=True)
 
 print("==============================")
-print("FRONTEND E2E TEST RESULTS")
+print("FRONTEND E2E TEST RESULTS (13 flows)")
 print("==============================")
 
 results = []
@@ -25,12 +25,15 @@ def expand_card(page, name):
         header_button.click()
         content_button.wait_for(state="visible", timeout=10000)
         return True
-
 def login_user(page_obj, email, password):
     page_obj.goto("https://soundinked.com/login")
     page_obj.wait_for_timeout(2000)
     if "/login" not in page_obj.url:
-        return True
+        page_obj.evaluate("localStorage.clear();")
+        page_obj.context.clear_cookies()
+        page_obj.goto("https://soundinked.com/login")
+        page_obj.wait_for_timeout(2000)
+    
     page_obj.fill('input[type="email"]', email)
     page_obj.fill('input[type="password"]', password)
     
@@ -259,6 +262,102 @@ def run_tests():
             if 'page2' in locals():
                 page2.screenshot(path="screenshots/09_failure.png")
             print(f"Flow 9  - Tier Restriction:        ❌ FAIL ({e})")
+            results.append(False)
+
+        # Flow 10 - Developer Page Load
+        try:
+            # Re-authenticate in case the Pro session was lost during Flows 1-9
+            # (a transient /auth/me 500 can cause AuthContext to wipe localStorage)
+            login_user(page, pro_email, pro_pass)
+            page.goto("https://soundinked.com/developer")
+            page.wait_for_timeout(2000)
+            # API Access card should be visible
+            page.wait_for_selector("text=API Access", timeout=10000)
+            # Webhook card should be visible
+            page.wait_for_selector("text=Webhooks", timeout=10000)
+            page.screenshot(path="screenshots/10_developer_page.png")
+            print("Flow 10 - Developer Page Load:     ✅ PASS")
+            results.append(True)
+        except Exception as e:
+            page.screenshot(path="screenshots/10_failure.png")
+            print(f"Flow 10 - Developer Page Load:     ❌ FAIL ({e})")
+            results.append(False)
+
+        # Flow 11 - API Key Generation
+        try:
+            page.goto("https://soundinked.com/developer")
+            page.wait_for_timeout(2000)
+            # Click Generate or Regenerate key button
+            gen_btn = page.get_by_role("button", name="Generate key")
+            regen_btn = page.get_by_role("button", name="Regenerate key")
+            if gen_btn.is_visible():
+                gen_btn.click()
+            elif regen_btn.is_visible():
+                regen_btn.click()
+            else:
+                raise Exception("No generate/regenerate button found")
+            # Yellow banner with key should appear
+            page.wait_for_selector("text=Copy this key now", timeout=15000)
+            page.screenshot(path="screenshots/11_api_key_generated.png")
+            print("Flow 11 - API Key Generation:      ✅ PASS")
+            results.append(True)
+        except Exception as e:
+            page.screenshot(path="screenshots/11_failure.png")
+            print(f"Flow 11 - API Key Generation:      ❌ FAIL ({e})")
+            results.append(False)
+
+        # Flow 12 - Webhook Settings Save/Load
+        try:
+            page.goto("https://soundinked.com/developer")
+            page.wait_for_timeout(2000)
+            # Fill webhook URL
+            webhook_input = page.locator('input[type="url"]')
+            webhook_input.wait_for(timeout=10000)
+            webhook_input.fill("https://webhook.site/test-soundinked")
+            # Enable transcript toggle
+            toggles = page.locator('button[class*="rounded-full"]')
+            if toggles.count() > 0:
+                toggles.first.click()
+            page.wait_for_timeout(500)
+            # Save
+            page.get_by_role("button", name="Save webhook settings").click()
+            page.wait_for_timeout(2000)
+            # Verify persistence by reloading and checking input value
+            page.reload()
+            page.wait_for_timeout(3000)
+            if "/developer" not in page.url:
+                login_user(page, pro_email, pro_pass)
+                page.goto("https://soundinked.com/developer")
+                page.wait_for_timeout(3000)
+            saved_input = page.locator('input[type="url"]')
+            expect(saved_input).to_have_value("https://webhook.site/test-soundinked", timeout=15000)
+            page.screenshot(path="screenshots/12_webhook_saved.png")
+            print("Flow 12 - Webhook Settings:        ✅ PASS")
+            results.append(True)
+        except Exception as e:
+            page.screenshot(path="screenshots/12_failure.png")
+            print(f"Flow 12 - Webhook Settings:        ❌ FAIL ({e})")
+            results.append(False)
+
+        # Flow 13 - Notification Bell
+        try:
+            page.goto("https://soundinked.com/transcripts")
+            page.wait_for_timeout(2000)
+            if "/transcripts" not in page.url:
+                login_user(page, pro_email, pro_pass)
+                page.goto("https://soundinked.com/transcripts")
+                page.wait_for_timeout(2000)
+            # Bell should exist in the nav (rendered by AppLayout for authed users)
+            bell = page.locator("#notification-bell")
+            bell.wait_for(timeout=10000)
+            bell.click()
+            page.wait_for_timeout(1000)
+            page.screenshot(path="screenshots/13_notifications.png")
+            print("Flow 13 - Notification Bell:       ✅ PASS")
+            results.append(True)
+        except Exception as e:
+            page.screenshot(path="screenshots/13_failure.png")
+            print(f"Flow 13 - Notification Bell:       ❌ FAIL ({e})")
             results.append(False)
 
         browser.close()

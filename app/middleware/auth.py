@@ -87,10 +87,8 @@ async def require_auth(request: Request) -> dict:
 
     try:
         payload = decode_token(credentials.credentials)
-    except jose_jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token has expired")
-    except JWTError:
-        raise HTTPException(status_code=401, detail="Invalid token")
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
 
     request.state.user = payload
     return payload
