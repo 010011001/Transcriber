@@ -623,3 +623,22 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON T
 
 \unrestrict j1jBu9krn4i6zgAuqrMCvHj5Iy44QnU1ODhvCYCjzG7PJipedpnEW45RYh56xHr
 
+
+-- Payments history table
+CREATE TABLE IF NOT EXISTS public.payments (
+    id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    stripe_session_id text UNIQUE NOT NULL,
+    stripe_event_id text,
+    type text NOT NULL,
+    pack text NOT NULL,
+    label text NOT NULL,
+    amount_usd numeric(10,2),
+    credits_added numeric(10,2),
+    credit_column text,
+    status text NOT NULL DEFAULT 'succeeded',
+    created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payments_user_id_idx ON public.payments(user_id);
+CREATE INDEX IF NOT EXISTS payments_created_at_idx ON public.payments(created_at DESC);
+

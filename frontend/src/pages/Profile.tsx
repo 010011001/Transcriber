@@ -24,6 +24,15 @@ export default function Profile() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [activeTab, setActiveTab] = useState<'info' | 'password'>('info');
+  const [payments, setPayments] = useState<any[]>([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(true);
+
+  useEffect(() => {
+    api.get('/api/payments/history')
+      .then(res => setPayments(res.data.payments || []))
+      .catch(() => setPayments([]))
+      .finally(() => setPaymentsLoading(false));
+  }, []);
 
 
   useEffect(() => {
@@ -322,6 +331,46 @@ export default function Profile() {
                 <button className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all">
                   Update password
                 </button>
+              </div>
+            )}
+          </SaaSCard>
+
+          {/* Payment History */}
+          <SaaSCard className="p-6">
+            <p className="text-[13px] font-semibold text-on-surface mb-4">Payment history</p>
+            {paymentsLoading ? (
+              <div className="text-[12px] text-on-surface-variant">Loading...</div>
+            ) : payments.length === 0 ? (
+              <div className="text-[12px] text-on-surface-variant">No payments yet.</div>
+            ) : (
+              <div className="divide-y divide-outline/20">
+                {payments.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between py-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[13px] font-medium text-on-surface">{p.label}</span>
+                      <span className="text-[11px] text-on-surface-variant">
+                        {new Date(p.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-4">
+                      {p.status === 'succeeded' && p.credits_added > 0 && (
+                        <span className="text-[11px] text-green-600 font-medium">+{p.credits_added} credits</span>
+                      )}
+                      <span className="text-[12px] font-semibold text-on-surface">
+                        {p.amount_usd ? `$${Number(p.amount_usd).toFixed(2)}` : '—'}
+                      </span>
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                        p.status === 'succeeded'
+                          ? 'bg-green-500/10 text-green-600'
+                          : p.status === 'failed'
+                          ? 'bg-red-500/10 text-red-500'
+                          : 'bg-yellow-500/10 text-yellow-600'
+                      }`}>
+                        {p.status === 'succeeded' ? 'Paid' : p.status === 'failed' ? 'Failed' : 'Expired'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </SaaSCard>

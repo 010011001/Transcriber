@@ -79,6 +79,16 @@ PACKS = {
 }
 
 
+PACK_AMOUNTS = {
+    "basic": 9.99,
+    "pro": 24.99,
+    "starter": 3.00,
+    "standard": 6.00,
+    "plus": 10.00,
+    "bulk": 40.00,
+}
+
+
 class CheckoutRequest(BaseModel):
     pack: str
 
@@ -243,16 +253,54 @@ async def stripe_webhook(request: Request):
             sig_header,
             settings.STRIPE_WEBHOOK_SECRET
         )
-    except ValueError:
+    except ValueError as e:
+        logger.error(f"Webhook ValueError: {e}")
         raise HTTPException(status_code=400, detail="Invalid payload")
-    except stripe.SignatureVerificationError:
+    except stripe.SignatureVerificationError as e:
+        logger.error(f"Webhook SignatureVerificationError: {e}")
         raise HTTPException(status_code=400, detail="Invalid signature")
 
     if event["type"] == "checkout.session.completed":
         session = event["data"]["object"]
         await _handle_successful_payment(session)
 
+    elif event["type"] in ("checkout.session.async_payment_failed", "checkout.session.expired"):
+        session = event["data"]["object"]
+        await _handle_failed_payment(session, event["type"])
+
     return {"status": "ok"}
+
+
+async def _handle_failed_payment(session: dict, event_type: str):
+    """Record failed or expired payment — no credit changes."""
+    session_dict = session.to_dict() if hasattr(session, "to_dict") else dict(session)
+    metadata = session_dict.get("metadata", {})
+    user_id = metadata.get("user_id")
+    pack_key = metadata.get("pack") or metadata.get("bundle")
+
+    if not user_id or not pack_key:
+        logger.warning(f"Failed payment missing metadata: {event_type}")
+        return
+
+    pack = PACKS.get(pack_key)
+    if not pack:
+        logger.error(f"Unknown pack in failed payment: {pack_key}")
+        return
+
+    status = "expired" if event_type == "checkout.session.expired" else "failed"
+    credit_column = pack.get("credit_column") or "basic_credits"
+
+    _insert_payment_record(
+        user_id=user_id,
+        session_id=session_dict.get("id", ""),
+        event_id="",
+        pack_key=pack_key,
+        pack=pack,
+        credits_added=0,
+        credit_column=credit_column,
+        status=status,
+    )
+    logger.info(f"Recorded {status} payment: user={user_id} pack={pack_key}")
 
 
 async def _handle_successful_payment(session: dict):
@@ -292,6 +340,16 @@ async def _handle_successful_payment(session: dict):
                 f"Plan purchase: user={user_id} pack={pack_key} "
                 f"credits=+{pack['added_credits']}"
             )
+            _insert_payment_record(
+                user_id=user_id,
+                session_id=session_dict.get("id", ""),
+                event_id="",
+                pack_key=pack_key,
+                pack=pack,
+                credits_added=pack["added_credits"],
+                credit_column=credit_column,
+                status="succeeded",
+            )
 
         # ── Bundle purchase ───────────────────────────────────────────
         elif bundle_key:
@@ -316,6 +374,16 @@ async def _handle_successful_payment(session: dict):
                 f"Bundle purchase: user={user_id} bundle={bundle_key} "
                 f"credits=+{bundle['added_credits']} column={credit_column}"
             )
+            _insert_payment_record(
+                user_id=user_id,
+                session_id=session_dict.get("id", ""),
+                event_id="",
+                pack_key=bundle_key,
+                pack=bundle,
+                credits_added=bundle["added_credits"],
+                credit_column=credit_column,
+                status="succeeded",
+            )
 
         if update_data:
             update_user_profile(user_id, update_data)
@@ -323,6 +391,37 @@ async def _handle_successful_payment(session: dict):
 
     except Exception as e:
         logger.error(f"Failed to process payment for user {user_id}: {e}")
+
+
+def _insert_payment_record(
+    user_id: str,
+    session_id: str,
+    event_id: str,
+    pack_key: str,
+    pack: dict,
+    credits_added: float,
+    credit_column: str,
+    status: str,
+):
+    """Insert a payment record into the payments table."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        sb = get_supabase_client()
+        sb.table("payments").insert({
+            "user_id": user_id,
+            "stripe_session_id": session_id,
+            "stripe_event_id": event_id,
+            "type": "plan" if pack.get("is_plan") else "bundle",
+            "pack": pack_key,
+            "label": pack.get("label", pack_key),
+            "amount_usd": PACK_AMOUNTS.get(pack_key),
+            "credits_added": credits_added,
+            "credit_column": credit_column,
+            "status": status,
+        }).execute()
+        logger.info(f"Payment record inserted: user={user_id} pack={pack_key} status={status}")
+    except Exception as e:
+        logger.error(f"Failed to insert payment record: {e}")
 
 
 def _is_subscription_active(subscription_ends_at) -> bool:
@@ -344,6 +443,28 @@ async def get_stripe_config():
     return {
         "publishable_key": settings.STRIPE_PUBLISHABLE_KEY
     }
+
+
+@router.get("/history")
+async def get_payment_history(payload: dict = Depends(require_auth)):
+    """Return authenticated user's payment history."""
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    try:
+        from app.services.supabase_client import get_supabase_client
+        sb = get_supabase_client()
+        result = sb.table("payments") \
+            .select("id,type,pack,label,amount_usd,credits_added,credit_column,status,created_at") \
+            .eq("user_id", user_id) \
+            .order("created_at", desc=True) \
+            .limit(50) \
+            .execute()
+        return {"payments": result.data or []}
+    except Exception as e:
+        logger.error(f"Failed to fetch payment history: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch payment history")
 
 
 @router.get("/verify/{session_id}")
