@@ -28,6 +28,9 @@ export default function Developer() {
   // Docs expand state
   const [expandTranscript, setExpandTranscript] = useState(false);
   const [expandLive, setExpandLive] = useState(false);
+  const [expandUrl, setExpandUrl] = useState(false);
+  const [expandFile, setExpandFile] = useState(false);
+  const [expandHistory, setExpandHistory] = useState(false);
 
   useEffect(() => {
     if (loading) return;        // auth not resolved yet
@@ -179,13 +182,121 @@ def verify(secret, payload_bytes, signature_header):
               {apiKeyInfo?.has_key ? 'Regenerate key' : 'Generate key'}
             </button>
 
-            {/* Quick start */}
-            <div>
-              <p className="text-[12px] font-medium text-on-surface-variant mb-2">Quick start</p>
-              <pre className="text-[11px] bg-surface-container rounded-lg p-3 overflow-x-auto text-on-surface leading-relaxed whitespace-pre-wrap break-all">{`curl -X POST https://soundinked.com/api/v1/transcribe/url \\
-  -H "X-API-Key: sk_live_..." \\
+            {/* API Reference */}
+            <div className="space-y-2 pt-2 border-t border-outline/20">
+              <p className="text-[12px] font-medium text-on-surface-variant">API Reference</p>
+
+              {/* Transcribe URL */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandUrl(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded">POST</span>
+                    <span className="text-[12px] font-mono text-on-surface">/api/v1/transcribe/url</span>
+                  </div>
+                  {expandUrl ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandUrl && (
+                  <div className="bg-surface p-3 space-y-2">
+                    <p className="text-[11px] text-on-surface-variant">Transcribe any YouTube, podcast, or public video URL.</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/transcribe/url \\
+  -H "X-API-Key: sk_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"url": "https://youtube.com/watch?v=..."}'`}</pre>
+  -d '{"url": "https://youtube.com/watch?v=dQw4w9WgXcQ"}'`}</pre>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">Parameters</p>
+                    <div className="rounded border border-outline/20 divide-y divide-outline/20">
+                      <div className="flex gap-3 px-3 py-2">
+                        <code className="text-[11px] text-primary w-16 shrink-0">url</code>
+                        <span className="text-[11px] text-on-surface-variant">string · required · Public video or audio URL</span>
+                      </div>
+                      <div className="flex gap-3 px-3 py-2">
+                        <code className="text-[11px] text-primary w-16 shrink-0">source_name</code>
+                        <span className="text-[11px] text-on-surface-variant">string · optional · Custom label for this transcript</span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">Response</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`{
+  "task_id": "abc123",
+  "status": "queued"
+}`}</pre>
+                  </div>
+                )}
+              </div>
+
+              {/* Transcribe File */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandFile(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded">POST</span>
+                    <span className="text-[12px] font-mono text-on-surface">/api/v1/transcribe/file</span>
+                  </div>
+                  {expandFile ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandFile && (
+                  <div className="bg-surface p-3 space-y-2">
+                    <p className="text-[11px] text-on-surface-variant">Upload an audio or video file for transcription. Max 500MB.</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/transcribe/file \\
+  -H "X-API-Key: sk_live_YOUR_KEY" \\
+  -F "file=@/path/to/audio.mp3" \\
+  -F "source_name=My Recording"`}</pre>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">Parameters</p>
+                    <div className="rounded border border-outline/20 divide-y divide-outline/20">
+                      <div className="flex gap-3 px-3 py-2">
+                        <code className="text-[11px] text-primary w-16 shrink-0">file</code>
+                        <span className="text-[11px] text-on-surface-variant">file · required · Audio or video file (mp3, mp4, wav, m4a, webm…)</span>
+                      </div>
+                      <div className="flex gap-3 px-3 py-2">
+                        <code className="text-[11px] text-primary w-16 shrink-0">source_name</code>
+                        <span className="text-[11px] text-on-surface-variant">string · optional · Custom label for this transcript</span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">Response</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`{
+  "task_id": "abc123",
+  "status": "queued"
+}`}</pre>
+                  </div>
+                )}
+              </div>
+
+              {/* Fetch History */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandHistory(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-green-600 bg-green-500/10 px-1.5 py-0.5 rounded">GET</span>
+                    <span className="text-[12px] font-mono text-on-surface">/api/v1/transcribe/history</span>
+                  </div>
+                  {expandHistory ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandHistory && (
+                  <div className="bg-surface p-3 space-y-2">
+                    <p className="text-[11px] text-on-surface-variant">List your transcript history. Append a task ID to fetch a single transcript.</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`# List all transcripts
+curl https://soundinked.com/api/v1/transcribe/history \\
+  -H "X-API-Key: sk_live_YOUR_KEY"
+
+# Fetch a single transcript
+curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
+  -H "X-API-Key: sk_live_YOUR_KEY"`}</pre>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">Response (single)</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`{
+  "task_id": "abc123",
+  "status": "completed",
+  "source_name": "My Video",
+  "transcript": "Full transcript text...",
+  "duration_seconds": 120
+}`}</pre>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}

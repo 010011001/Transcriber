@@ -174,7 +174,7 @@ async def create_bundle_checkout(
 
     # Check subscription is active
     subscription_ends_at = profile.get("subscription_ends_at")
-    if tier not in ("basic", "pro") or not _is_subscription_active(subscription_ends_at):
+    if tier not in ("basic", "pro"):
         raise HTTPException(
             status_code=403,
             detail={
@@ -286,10 +286,6 @@ async def _handle_successful_payment(session: dict):
             update_data = {
                 credit_column: current_credits + pack["added_credits"],
                 "subscription_tier": pack["tier"],
-                "subscription_ends_at": (
-                    now_utc + timedelta(days=30)
-                ).isoformat(),
-                "trial_ends_at": None,
             }
 
             logger.info(

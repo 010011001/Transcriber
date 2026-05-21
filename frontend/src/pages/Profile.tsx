@@ -23,6 +23,7 @@ export default function Profile() {
   const [message, setMessage] = useState({ type: '', text: '' });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
+  const [activeTab, setActiveTab] = useState<'info' | 'password'>('info');
 
 
   useEffect(() => {
@@ -197,35 +198,32 @@ export default function Profile() {
             
             <hr className="border-outline/30 my-1" />
             
-            <div>
-              <div className="text-[13px] font-semibold text-on-surface mb-3">Credit balance</div>
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
-                    <div className="w-2 h-2 rounded-full bg-green"></div>
-                    Free credits
-                  </div>
-                  <div className="text-[13px] font-bold text-on-surface">{user?.free_credits ?? 5}</div>
+              <div>
+                <div className="text-[13px] font-semibold text-on-surface mb-3">Credit balance</div>
+                <div className="space-y-2.5">
+                  {[
+                    { label: 'Free credits', value: user?.free_credits ?? 5, max: 5, color: 'bg-green-500' },
+                    { label: 'Basic credits', value: user?.basic_credits ?? 0, max: 500, color: 'bg-blue-500' },
+                    { label: 'Pro credits', value: user?.pro_credits ?? 0, max: 500, color: 'bg-primary' },
+                  ].map(({ label, value, max, color }) => (
+                    <div key={label}>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[11px] text-on-surface-variant">{label}</span>
+                        <span className="text-[11px] font-semibold text-on-surface">{value}</span>
+                      </div>
+                      <div className="h-1.5 bg-surface-container-high rounded-full overflow-hidden">
+                        <div
+                          className={`h-full ${color} rounded-full transition-all`}
+                          style={{ width: `${Math.min((value / max) * 100, 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
-                    <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-                    Basic credits
-                  </div>
-                  <div className="text-[13px] font-bold text-on-surface">{user?.basic_credits ?? 0}</div>
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
-                    <div className="w-2 h-2 rounded-full bg-primary"></div>
-                    Pro credits
-                  </div>
-                  <div className="text-[13px] font-bold text-on-surface">{user?.pro_credits ?? 0}</div>
-                </div>
+                <p className="text-[10px] text-on-surface-variant/70 mt-4 leading-relaxed">
+                  Credits used in order: Free → Basic → Pro. Free credits reset daily at noon UTC.
+                </p>
               </div>
-              <p className="text-[10px] text-on-surface-variant mt-4 leading-relaxed">
-                Credits used in order: Free Plan &rarr; Basic Plan &rarr; Pro Plan. Free Plan credits reset daily at 12:00 PM UTC (noon).
-              </p>
-            </div>
           </SaaSCard>
 
 
@@ -233,90 +231,112 @@ export default function Profile() {
 
         {/* Right Column */}
         <div className="col-span-2 flex flex-col gap-4">
-          
-          {/* Personal Information */}
+
+          {/* Personal Info + Password — tabbed card */}
           <SaaSCard className="p-6">
-             <h3 className="font-semibold text-on-surface mb-5 flex items-center gap-2 text-[15px]">
-               <Clock size={16} className="text-on-surface-variant" /> Personal information
-             </h3>
-             
-             <div className="grid grid-cols-2 gap-4 mb-5">
-               <div>
-                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Full Name</label>
-                 <input name="full_name" type="text" value={formData.full_name} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
-               </div>
-               <div>
-                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Email Address</label>
-                 <input type="text" disabled value={user?.email || 'reymark.fallorina@gmail.com'} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface opacity-70 cursor-not-allowed" />
-               </div>
-               <div>
-                  <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Birthdate</label>
-                  <input name="birthdate" type="date" value={formData.birthdate || '1993-10-19'} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+            {/* Tab switcher */}
+            <div className="flex gap-1 mb-6 bg-surface-container rounded-lg p-1 w-fit">
+              <button
+                onClick={() => setActiveTab('info')}
+                className={`px-4 py-1.5 rounded-md text-[13px] font-medium transition-all ${
+                  activeTab === 'info'
+                    ? 'bg-background text-on-surface shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Personal info
+              </button>
+              <button
+                onClick={() => setActiveTab('password')}
+                className={`px-4 py-1.5 rounded-md text-[13px] font-medium transition-all ${
+                  activeTab === 'password'
+                    ? 'bg-background text-on-surface shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Change password
+              </button>
+            </div>
+
+            {/* Personal Information tab */}
+            {activeTab === 'info' && (
+              <div>
+                <div className="grid grid-cols-2 gap-4 mb-5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Full Name</label>
+                    <input name="full_name" type="text" value={formData.full_name} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Email Address</label>
+                    <input type="text" disabled value={user?.email || ''} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface opacity-70 cursor-not-allowed" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Birthdate</label>
+                    <input name="birthdate" type="date" value={formData.birthdate} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Gender</label>
+                    <select name="gender" value={formData.gender} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors capitalize appearance-none">
+                      <option value="male">Male</option>
+                      <option value="female">Female</option>
+                      <option value="other">Other</option>
+                      <option value="">Not specified</option>
+                    </select>
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Phone (Optional)</label>
+                    <input name="phone" type="text" value={formData.phone} onChange={handleInputChange} placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                  </div>
                 </div>
-               <div>
-                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Gender</label>
-                 <select name="gender" value={formData.gender || 'male'} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors capitalize appearance-none">
-                    <option value="male">Male</option>
-                    <option value="female">Female</option>
-                    <option value="other">Other</option>
-                    <option value="">Not specified</option>
-                 </select>
-               </div>
-               <div className="col-span-2">
-                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Phone (Optional)</label>
-                 <input name="phone" type="text" value={formData.phone} onChange={handleInputChange} placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
-               </div>
-             </div>
-             
-             {message.text && (
-               <div className={`mb-4 px-4 py-2 rounded-md text-sm font-semibold ${message.type === 'success' ? 'bg-green/10 text-green border border-green/20' : 'bg-red-500/10 text-red-500 border border-red-500/20'}`}>
-                 {message.text}
-               </div>
-             )}
-             <button onClick={handleProfileUpdate} disabled={isSaving} className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all disabled:opacity-50">
-               {isSaving ? 'Saving...' : 'Save changes'}
-             </button>
+
+                {message.text && (
+                  <div className={`mb-4 px-4 py-2 rounded-md text-sm font-semibold ${message.type === 'success' ? 'bg-green/10 text-green border border-green/20' : 'bg-red-500/10 text-red-500 border border-red-500/20'}`}>
+                    {message.text}
+                  </div>
+                )}
+                <button onClick={handleProfileUpdate} disabled={isSaving} className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all disabled:opacity-50">
+                  {isSaving ? 'Saving...' : 'Save changes'}
+                </button>
+              </div>
+            )}
+
+            {/* Change Password tab */}
+            {activeTab === 'password' && (
+              <div>
+                <div className="flex flex-col gap-4 mb-5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Current Password</label>
+                    <input type="password" placeholder="••••••••" autoComplete="current-password" className="w-full max-w-sm px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 max-w-sm">
+                    <div>
+                      <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">New Password</label>
+                      <input type="password" placeholder="••••••••" autoComplete="new-password" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Confirm Password</label>
+                      <input type="password" placeholder="••••••••" autoComplete="new-password" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                    </div>
+                  </div>
+                </div>
+                <button className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all">
+                  Update password
+                </button>
+              </div>
+            )}
           </SaaSCard>
 
-          {/* Change Password */}
-          <SaaSCard className="p-6">
-             <h3 className="font-semibold text-on-surface mb-5 flex items-center gap-2 text-[15px]">
-               <Lock size={16} className="text-on-surface-variant" /> Change password
-             </h3>
-             
-             <div className="flex flex-col gap-4 mb-5">
-               <div>
-                 <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Current Password</label>
-                 <input type="password" placeholder="••••••••" autoComplete="current-password" className="w-full max-w-sm px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
-               </div>
-               <div className="grid grid-cols-2 gap-4 max-w-sm">
-                 <div>
-                   <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">New Password</label>
-                   <input type="password" placeholder="••••••••" autoComplete="new-password" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
-                 </div>
-                 <div>
-                   <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Confirm Password</label>
-                   <input type="password" placeholder="••••••••" autoComplete="new-password" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
-                 </div>
-               </div>
-             </div>
-             
-             <button className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all">
-               Update password
-             </button>
-          </SaaSCard>
-
-          {/* Danger Zone */}
-          <div className="border border-red-500/30 bg-red-500/5 rounded-2xl p-6">
-             <h3 className="font-semibold text-red-500 mb-2 text-[15px]">
-               Danger zone
-             </h3>
-             <p className="text-[12px] text-on-surface-variant mb-5 leading-relaxed max-w-sm">
-               Permanently delete your account and all associated data. This action cannot be undone.
-             </p>
-             <button className="px-5 py-2 bg-transparent border border-red-500/50 hover:bg-red-500/10 text-on-surface text-[13px] font-semibold rounded-lg transition-all">
-               Delete account
-             </button>
+          {/* Danger Zone — de-emphasized */}
+          <div className="border border-outline/20 rounded-2xl p-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[13px] font-medium text-on-surface-variant">Delete account</p>
+                <p className="text-[11px] text-on-surface-variant/60 mt-0.5">Permanently delete your account and all associated data.</p>
+              </div>
+              <button className="px-4 py-1.5 bg-transparent border border-red-500/30 hover:bg-red-500/10 hover:border-red-500/60 text-red-500/70 hover:text-red-500 text-[12px] font-medium rounded-lg transition-all">
+                Delete account
+              </button>
+            </div>
           </div>
 
         </div>
