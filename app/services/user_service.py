@@ -17,7 +17,21 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
     try:
         result = client.from_("profiles").select("*").eq("id", user_id).execute()
         if result.data:
-            return result.data[0]
+            profile = result.data[0]
+            # Compute real tier from credit balances — self-heal if stored tier is wrong
+            computed_tier = _compute_tier(
+                float(profile.get("pro_credits", 0.0)),
+                float(profile.get("basic_credits", 0.0)),
+            )
+            if profile.get("subscription_tier") != computed_tier:
+                try:
+                    client.from_("profiles").update(
+                        {"subscription_tier": computed_tier}
+                    ).eq("id", user_id).execute()
+                except Exception:
+                    pass  # Non-blocking — computed tier still returned correctly
+            profile["subscription_tier"] = computed_tier
+            return profile
     except Exception as e:
         import sys; sys.stderr.write(f"get_user_profile exception for {user_id}: {e}\n"); sys.stderr.flush()
 
@@ -43,26 +57,17 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
         except Exception as auth_err:
             import sys; sys.stderr.write(f"supabase auth fetch error: {auth_err}\n"); sys.stderr.flush()
 
-        if "freetrial" in email:
-            tier = "free_trial"
-        elif "basic" in email:
-            tier = "basic"
-        elif "gmail.com" in email:
-            tier = "pro"
-
-        from datetime import datetime, timezone, timedelta
-        trial_value = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+        from datetime import datetime, timezone
         insert_payload = {
             "id": user_id,
             "email": email,
             "full_name": full_name,
             "birthdate": birthdate,
             "gender": gender,
-            "subscription_tier": tier,
-            "free_credits": 500.0,
-            "basic_credits": 500.0,
-            "pro_credits": 500.0,
-            "trial_ends_at": trial_value,
+            "subscription_tier": "free",
+            "free_credits": 5.0,
+            "basic_credits": 0.0,
+            "pro_credits": 0.0,
             "terms_accepted_at": datetime.now(timezone.utc).isoformat()
         }
         insert_res = client.from_("profiles").insert(insert_payload).execute()
@@ -260,19 +265,19 @@ def consume_transcription_credit(
                         f"Buy more credits to continue."
                     )
 
-            # Deduct from basic first, then pro
+            # Deduct from pro first, then basic
             remaining_paid = float(paid_cost)
-            if basic_credits > 0:
-                deduct = min(basic_credits, remaining_paid)
-                basic_credits -= deduct
-                remaining_paid -= deduct
-                update_data["basic_credits"] = basic_credits
-
-            if remaining_paid > 0 and pro_credits > 0:
+            if pro_credits > 0:
                 deduct = min(pro_credits, remaining_paid)
                 pro_credits -= deduct
                 remaining_paid -= deduct
                 update_data["pro_credits"] = pro_credits
+
+            if remaining_paid > 0 and basic_credits > 0:
+                deduct = min(basic_credits, remaining_paid)
+                basic_credits -= deduct
+                remaining_paid -= deduct
+                update_data["basic_credits"] = basic_credits
 
         total_cost = free_cost + paid_cost
 
@@ -580,6 +585,15 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
                 redis_client.delete(lock_key)
             except Exception:
                 pass
+
+
+def _compute_tier(pro_credits: float, basic_credits: float) -> str:
+    """Derive subscription tier from credit balances. Source of truth."""
+    if pro_credits > 0:
+        return "pro"
+    elif basic_credits > 0:
+        return "basic"
+    return "free"
 
 
 def update_user_profile(user_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:
