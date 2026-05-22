@@ -9,6 +9,7 @@ import stripe
 from app.config import settings
 from app.middleware.auth import require_auth
 from app.services.user_service import get_user_profile, update_user_profile
+from app.services.supabase_client import get_supabase_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["payments"])
@@ -405,7 +406,6 @@ def _insert_payment_record(
 ):
     """Insert a payment record into the payments table."""
     try:
-        from app.services.supabase_client import get_supabase_client
         sb = get_supabase_client()
         sb.table("payments").insert({
             "user_id": user_id,
@@ -453,7 +453,6 @@ async def get_payment_history(payload: dict = Depends(require_auth)):
         raise HTTPException(status_code=401, detail="Invalid token")
 
     try:
-        from app.services.supabase_client import get_supabase_client
         sb = get_supabase_client()
         result = sb.table("payments") \
             .select("id,type,pack,label,amount_usd,credits_added,credit_column,status,created_at") \
