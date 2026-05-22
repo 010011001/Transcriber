@@ -9,7 +9,9 @@ from app.middleware.auth import require_api_key, require_auth
 from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
     transcribe_file as service_transcribe_file,
+    extract_video_id,
 )
+from app.services.supabase_storage_service import check_url_cache
 from app.services.redis_service import get_task
 from app.services.supabase_client import get_supabase_client
 
@@ -50,6 +52,7 @@ class TranscribeResponse(BaseModel):
     duration_seconds: Optional[float] = None
     task_id: Optional[str] = None
     status: Optional[str] = None
+    estimated_seconds: Optional[int] = None
 
 
 class HistoryItem(BaseModel):
@@ -76,24 +79,59 @@ async def api_transcribe_url(
     request: Request,
     background_tasks: BackgroundTasks,
     user=Depends(require_api_key),
-    wait: bool = True,
 ):
     """
     Submit a YouTube or video URL for transcription.
-    Waits for the transcription to complete and returns the transcript.
-    Timeout: 10 minutes.
-    """
-    import asyncio
-    from urllib.parse import urlparse
 
+    - Cache hit: returns transcript immediately (status: completed).
+    - Cache miss: queues job, returns task_id + estimated_seconds for polling.
+    """
+    from urllib.parse import urlparse
     parsed = urlparse(body.url)
     if not parsed.scheme or not parsed.netloc:
         raise HTTPException(status_code=400, detail="Invalid URL format")
 
+    # ── Step 1: Check global cache ─────────────────────────────────────────
+    try:
+        canonical_id = extract_video_id(body.url)
+        cached = check_url_cache(canonical_id)
+    except Exception:
+        canonical_id = None
+        cached = None
+
+    if cached:
+        # Transcript already exists — return immediately, no polling needed
+        dur = cached.get("duration_seconds")
+        return TranscribeResponse(
+            status="completed",
+            transcript=_clean_transcript(cached.get("transcript", "")),
+            source_name=cached.get("source_name") or None,
+            duration_seconds=float(dur) if dur else None,
+        )
+
+    # ── Step 2: Cache miss — fetch metadata + queue job ───────────────────
+    duration_seconds = None
+    source_name = body.source_name or None
+
+    try:
+        import yt_dlp
+        with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True}) as ydl:
+            info = ydl.extract_info(body.url, download=False)
+            duration_seconds = info.get("duration")
+            if not source_name:
+                source_name = info.get("title") or None
+    except Exception:
+        pass  # metadata fetch failed — queue anyway, estimated_seconds will be None
+
+    # Calculate estimated processing time (Groq Whisper ≈ 10x realtime)
+    estimated_seconds = None
+    if duration_seconds:
+        estimated_seconds = max(15, int(duration_seconds * 0.1))
+
     try:
         result = service_transcribe_url(
             video_url=body.url,
-            source_name=body.source_name,
+            source_name=source_name,
             client_ip=request.client.host if request.client else "api",
             user_id=user["sub"],
             via_api=True,
@@ -105,30 +143,13 @@ async def api_transcribe_url(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-    if not wait:
-        return TranscribeResponse(task_id=task_id, status="processing")
-
-    # Poll until completed or failed (max 10 minutes)
-    for _ in range(120):  # 120 × 5s = 600s
-        await asyncio.sleep(5)
-        task = get_task(task_id)
-        if not task:
-            continue
-        status = task.get("status", "pending")
-        if status == "completed":
-            dur = task.get("duration_seconds")
-            return TranscribeResponse(
-                transcript=_clean_transcript(task.get("transcript", "")),
-                source_name=task.get("source_name") or None,
-                duration_seconds=float(dur) if dur is not None else None,
-            )
-        if status == "failed":
-            raise HTTPException(
-                status_code=500,
-                detail=task.get("error", "Transcription failed"),
-            )
-
-    raise HTTPException(status_code=504, detail="Transcription timed out after 10 minutes")
+    return TranscribeResponse(
+        status="processing",
+        task_id=task_id,
+        source_name=source_name,
+        duration_seconds=float(duration_seconds) if duration_seconds else None,
+        estimated_seconds=estimated_seconds,
+    )
 
 
 # ── 2. Transcribe File ────────────────────────────────────────
