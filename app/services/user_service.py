@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional
 
-from app.services.supabase_client import get_supabase_client
+from app.services.supabase_client import get_supabase_client, get_auth_client
 from app.services.redis_service import get_redis_client
 from app.services.exceptions import ValidationError, NotFoundError, ServiceUnavailableError, ProcessingError, StorageError
 
@@ -688,7 +688,7 @@ def change_user_password(user_id: str, email: str, current_password: str, new_pa
 
     # Verify current password by attempting to sign in
     try:
-        verify = client.auth.sign_in_with_password(
+        verify = get_auth_client().auth.sign_in_with_password(
             {"email": email, "password": current_password}
         )
         if verify.user is None:

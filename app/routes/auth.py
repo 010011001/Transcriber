@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr
 
 from app.middleware.auth import require_auth
-from app.services.supabase_client import get_supabase_client
+from app.services.supabase_client import get_supabase_client, get_auth_client
 
 router = APIRouter(tags=["auth"])
 
@@ -78,7 +78,7 @@ def _session_to_dict(session):
 async def register(body: RegisterRequest):
     """Register a new user with email and password."""
     try:
-        result = get_supabase_client().auth.sign_up(
+        result = get_auth_client().auth.sign_up(
             {
                 "email": body.email,
                 "password": body.password,
@@ -150,7 +150,7 @@ async def register(body: RegisterRequest):
 async def login(body: LoginRequest):
     """Login with email and password."""
     try:
-        result = get_supabase_client().auth.sign_in_with_password(
+        result = get_auth_client().auth.sign_in_with_password(
             {"email": body.email, "password": body.password}
         )
     except Exception as e:
@@ -202,7 +202,7 @@ async def login(body: LoginRequest):
 async def logout(payload: dict = Depends(require_auth)):
     """Logout the current user (invalidate session)."""
     try:
-        get_supabase_client().auth.sign_out()
+        get_auth_client().auth.sign_out()
     except Exception as e:
         print(f"[auth] Logout error: {e}")
     return MessageResponse(message="Logged out successfully")
