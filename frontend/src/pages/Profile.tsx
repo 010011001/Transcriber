@@ -24,15 +24,22 @@ export default function Profile() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [activeTab, setActiveTab] = useState<'info' | 'password'>('info');
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [payments, setPayments] = useState<any[]>([]);
-  const [paymentsLoading, setPaymentsLoading] = useState(true);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
 
-  useEffect(() => {
-    api.get('/api/payments/history')
-      .then(res => setPayments(res.data.payments || []))
-      .catch(() => setPayments([]))
-      .finally(() => setPaymentsLoading(false));
-  }, []);
+  const openPaymentHistory = async () => {
+    setShowPaymentModal(true);
+    setPaymentsLoading(true);
+    try {
+      const res = await api.get('/api/payments/history');
+      setPayments(res.data.payments || []);
+    } catch {
+      setPayments([]);
+    } finally {
+      setPaymentsLoading(false);
+    }
+  };
 
 
   useEffect(() => {
@@ -335,45 +342,77 @@ export default function Profile() {
             )}
           </SaaSCard>
 
-          {/* Payment History */}
+          {/* Payment History Button + Modal */}
           <SaaSCard className="p-6">
-            <p className="text-[13px] font-semibold text-on-surface mb-4">Payment history</p>
-            {paymentsLoading ? (
-              <div className="text-[12px] text-on-surface-variant">Loading...</div>
-            ) : payments.length === 0 ? (
-              <div className="text-[12px] text-on-surface-variant">No payments yet.</div>
-            ) : (
-              <div className="divide-y divide-outline/20">
-                {payments.map((p) => (
-                  <div key={p.id} className="flex items-center justify-between py-3">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[13px] font-medium text-on-surface">{p.label}</span>
-                      <span className="text-[11px] text-on-surface-variant">
-                        {new Date(p.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      {p.status === 'succeeded' && p.credits_added > 0 && (
-                        <span className="text-[11px] text-green-600 font-medium">+{p.credits_added} credits</span>
-                      )}
-                      <span className="text-[12px] font-semibold text-on-surface">
-                        {p.amount_usd ? `$${Number(p.amount_usd).toFixed(2)}` : '—'}
-                      </span>
-                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                        p.status === 'succeeded'
-                          ? 'bg-green-500/10 text-green-600'
-                          : p.status === 'failed'
-                          ? 'bg-red-500/10 text-red-500'
-                          : 'bg-yellow-500/10 text-yellow-600'
-                      }`}>
-                        {p.status === 'succeeded' ? 'Paid' : p.status === 'failed' ? 'Failed' : 'Expired'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="flex items-center justify-between">
+              <p className="text-[13px] font-semibold text-on-surface">Payment history</p>
+              <button
+                onClick={openPaymentHistory}
+                className="text-[12px] font-medium text-primary hover:underline"
+              >
+                View history
+              </button>
+            </div>
           </SaaSCard>
+
+          {showPaymentModal && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+              onClick={() => setShowPaymentModal(false)}
+            >
+              <div
+                className="bg-surface rounded-2xl shadow-xl w-full max-w-lg mx-4 p-6 max-h-[80vh] flex flex-col"
+                onClick={e => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between mb-5">
+                  <p className="text-[15px] font-semibold text-on-surface">Payment history</p>
+                  <button
+                    onClick={() => setShowPaymentModal(false)}
+                    className="text-on-surface-variant hover:text-on-surface text-[20px] leading-none"
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="overflow-y-auto flex-1">
+                  {paymentsLoading ? (
+                    <div className="text-[12px] text-on-surface-variant py-8 text-center">Loading...</div>
+                  ) : payments.length === 0 ? (
+                    <div className="text-[12px] text-on-surface-variant py-8 text-center">No payments yet.</div>
+                  ) : (
+                    <div className="divide-y divide-outline/20">
+                      {payments.map((p) => (
+                        <div key={p.id} className="flex items-center justify-between py-3">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[13px] font-medium text-on-surface">{p.label}</span>
+                            <span className="text-[11px] text-on-surface-variant">
+                              {new Date(p.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-4">
+                            {p.status === 'succeeded' && p.credits_added > 0 && (
+                              <span className="text-[11px] text-green-600 font-medium">+{p.credits_added} credits</span>
+                            )}
+                            <span className="text-[12px] font-semibold text-on-surface">
+                              {p.amount_usd ? `$${Number(p.amount_usd).toFixed(2)}` : '—'}
+                            </span>
+                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                              p.status === 'succeeded'
+                                ? 'bg-green-500/10 text-green-600'
+                                : p.status === 'failed'
+                                ? 'bg-red-500/10 text-red-500'
+                                : 'bg-yellow-500/10 text-yellow-600'
+                            }`}>
+                              {p.status === 'succeeded' ? 'Paid' : p.status === 'failed' ? 'Failed' : 'Expired'}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Danger Zone — de-emphasized */}
           <div className="border border-outline/20 rounded-2xl p-5">
