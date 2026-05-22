@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from celery import Task
+from celery.exceptions import Ignore
 
 from app.config import settings
 from app.celery_app import STALE_TASK_TIMEOUT_SECONDS
@@ -162,6 +163,14 @@ class TranscriptionTask(Task):
         # Get current task data
         task_data = client.hgetall(task_key)
         if task_data:
+            # Check if task was cancelled before worker picked it up
+            status_raw = task_data.get(b"status") or task_data.get("status")
+            if status_raw:
+                status_str = status_raw.decode('utf-8') if isinstance(status_raw, bytes) else status_raw
+                if status_str == "cancelled":
+                    logger.info(f"Task {api_task_id} was cancelled before worker started. Skipping.")
+                    raise Ignore()
+
             started_at = None
             for key, value in task_data.items():
                 key_str = key.decode('utf-8') if isinstance(key, bytes) else key

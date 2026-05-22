@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError, sanitizeErrorMessage } from '../utils/errorMessages';
-import { AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu } from 'lucide-react';
+import { AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu, XCircle } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { useTaskPolling } from '../hooks';
 import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
@@ -16,6 +16,7 @@ export default function Processing() {
   const { updateCredits } = useAuth();
   const { showToast } = useToast();
   const { pushLocalNotification } = useNotificationContext();
+  const [cancelling, setCancelling] = useState(false);
 
   // Upload state (only used when id === 'uploading')
   const [uploadPhase, setUploadPhase] = useState<'uploading' | 'processing' | null>(
@@ -100,6 +101,21 @@ export default function Processing() {
 
     doUpload();
   }, []);
+
+  // Cancel handler
+  const handleCancel = async () => {
+    if (!realTaskId || cancelling) return;
+    setCancelling(true);
+    try {
+      await api.post(`/api/transcripts/${realTaskId}/cancel`);
+      showToast({ type: 'success', message: 'Transcription cancelled.' });
+      navigate('/transcripts');
+    } catch (err: any) {
+      const msg = err.response?.data?.detail || 'Failed to cancel.';
+      showToast({ type: 'error', message: msg });
+      setCancelling(false);
+    }
+  };
 
   // Navigate to transcript on completion
   useEffect(() => {
@@ -266,6 +282,20 @@ export default function Processing() {
                <span className="opacity-40">•</span>
                <span className="flex items-center gap-1"><Save size={14}/> Save</span>
             </div>
+
+            {/* Cancel Button — only show when actively processing, not during upload or after completion */}
+            {!uploadPhase && task?.status !== 'completed' && realTaskId && (
+              <div className="flex justify-center mb-8">
+                <button
+                  onClick={handleCancel}
+                  disabled={cancelling}
+                  className="flex items-center gap-2 px-5 py-2 text-[13px] font-semibold text-on-surface-variant hover:text-error border border-outline/40 hover:border-error/40 rounded-xl transition-all duration-200 hover:bg-error/5 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <XCircle size={15} />
+                  {cancelling ? 'Cancelling...' : 'Cancel transcription'}
+                </button>
+              </div>
+            )}
 
             {/* Divider */}
             <div className="w-full h-px bg-gradient-to-r from-transparent via-outline to-transparent mb-8" />
