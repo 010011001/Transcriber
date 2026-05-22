@@ -45,9 +45,11 @@ class TranscribeUrlRequest(BaseModel):
 
 class TranscribeResponse(BaseModel):
     """Returned after a successful transcription."""
-    transcript: str
+    transcript: Optional[str] = None
     source_name: Optional[str] = None
     duration_seconds: Optional[float] = None
+    task_id: Optional[str] = None
+    status: Optional[str] = None
 
 
 class HistoryItem(BaseModel):
@@ -74,6 +76,7 @@ async def api_transcribe_url(
     request: Request,
     background_tasks: BackgroundTasks,
     user=Depends(require_api_key),
+    wait: bool = True,
 ):
     """
     Submit a YouTube or video URL for transcription.
@@ -101,6 +104,9 @@ async def api_transcribe_url(
         raise HTTPException(status_code=402, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+    if not wait:
+        return TranscribeResponse(task_id=task_id, status="processing")
 
     # Poll until completed or failed (max 10 minutes)
     for _ in range(120):  # 120 × 5s = 600s
@@ -178,7 +184,48 @@ async def api_transcribe_file(
     raise HTTPException(status_code=504, detail="Transcription timed out after 10 minutes")
 
 
-# ── 3. Transcript History (titles only) ───────────────────────
+# ── 3. Get Task Status ─────────────────────────────────────────────────────
+
+@router.get("/status/{task_id}")
+async def api_get_status(
+    task_id: str,
+    user=Depends(require_api_key),
+):
+    """
+    Poll the status of a transcription task submitted via the API.
+    Returns status, and transcript/source_name/duration when completed.
+    """
+    from app.routes.status import _get_task_from_supabase
+
+    task = get_task(task_id)
+    if task is None:
+        task = _get_task_from_supabase(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
+
+    status = task.get("status", "pending")
+    if status == "completed":
+        dur = task.get("duration_seconds")
+        return {
+            "task_id": task_id,
+            "status": "completed",
+            "transcript": _clean_transcript(task.get("transcript", "")),
+            "source_name": task.get("source_name") or None,
+            "duration_seconds": float(dur) if dur is not None else None,
+        }
+    if status == "failed":
+        return {
+            "task_id": task_id,
+            "status": "failed",
+            "error": task.get("error", "Transcription failed"),
+        }
+    return {
+        "task_id": task_id,
+        "status": status,
+    }
+
+
+# ── 4. Transcript History (titles only) ───────────────────────
 
 @router.get("/transcribe/history")
 async def api_transcribe_history(
