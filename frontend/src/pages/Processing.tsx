@@ -92,8 +92,8 @@ export default function Processing() {
           navigate('/pricing');
         } else {
           const toastData = parseApiError(err);
-          setUploadError(toastData.message);
           showToast(toastData);
+          setTimeout(() => navigate('/transcripts'), 2000);
         }
       }
     };
