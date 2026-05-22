@@ -68,6 +68,8 @@ def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
 
             # Find active tasks (only include tasks younger than 10 minutes)
             if status_val in ("pending", "processing"):
+                if task.get("source") == "api":
+                    continue
                 created_at = task.get("created_at")
                 age_seconds = 0
                 has_created_at = False
