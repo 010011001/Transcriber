@@ -43,6 +43,7 @@ class Settings:
     # Supabase configuration
     SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
     SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    SUPABASE_ANON_KEY: str = os.getenv("SUPABASE_ANON_KEY", "")
 
     # Admin configuration
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")
