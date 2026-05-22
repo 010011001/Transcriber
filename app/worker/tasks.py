@@ -133,6 +133,18 @@ def update_task_status(
     except Exception as e:
         logger.error(f"Failed to update task status in Redis: {e}")
 
+def check_if_cancelled(task_id: str) -> bool:
+    """Check Redis to see if the task has been cancelled mid-processing."""
+    try:
+        client = get_redis_client()
+        status_raw = client.hget(f"task:{task_id}", "status")
+        if status_raw:
+            status_str = status_raw.decode('utf-8') if isinstance(status_raw, bytes) else status_raw
+            return status_str == "cancelled"
+    except Exception as e:
+        logger.error(f"Failed to check if task {task_id} is cancelled: {e}")
+    return False
+
 
 class TranscriptionTask(Task):
     """Base task class for transcription tasks."""
@@ -266,6 +278,10 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             
             # Loop and process
             for index, chunk in enumerate(chunks, 1):
+                if check_if_cancelled(task_id):
+                    logger.info(f"Task {task_id} was cancelled mid-processing. Exiting.")
+                    raise Ignore()
+
                 update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
                 logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
                 chunk_segments = whisper_service.transcribe_audio(
@@ -536,6 +552,10 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             
             # Loop and process
             for index, chunk in enumerate(chunks, 1):
+                if check_if_cancelled(task_id):
+                    logger.info(f"Task {task_id} was cancelled mid-processing. Exiting.")
+                    raise Ignore()
+
                 update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
                 logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
                 chunk_segments = whisper_service.transcribe_audio(
