@@ -297,6 +297,58 @@ async def recent_transcriptions(limit: int = 10, skip: int = 0, user=Depends(req
     from app.services.stats_service import get_recent_transcriptions
     return get_recent_transcriptions(user_id=user["sub"], limit=limit, skip=skip)
 
+@app.post("/api/transcripts/{task_id}/cancel", tags=["monitoring"])
+async def cancel_transcription(task_id: str, user=Depends(require_auth)):
+    """Cancel a pending or processing transcription task.
+
+    Marks the task as 'cancelled' in Redis so the worker will skip it
+    when it picks it up (via the before_start guard). If the worker is
+    already processing, it will finish the current chunk but the task
+    will not be saved as completed.
+    """
+    from fastapi import HTTPException
+    from app.services.redis_service import get_redis_client
+
+    user_id = user["sub"]
+    r = get_redis_client()
+    task_key = f"task:{task_id}"
+
+    # Verify the task exists and belongs to this user
+    task_data = r.hgetall(task_key)
+    if not task_data:
+        raise HTTPException(status_code=404, detail="Task not found.")
+
+    task_user = task_data.get(b"user_id") or task_data.get("user_id")
+    if task_user:
+        task_user_str = task_user.decode("utf-8") if isinstance(task_user, bytes) else task_user
+        if task_user_str != user_id:
+            raise HTTPException(status_code=403, detail="Not your task.")
+
+    status_raw = task_data.get(b"status") or task_data.get("status")
+    status_str = status_raw.decode("utf-8") if isinstance(status_raw, bytes) else (status_raw or "")
+
+    if status_str in ("completed", "failed", "cancelled"):
+        raise HTTPException(status_code=409, detail=f"Task already {status_str}.")
+
+    # Mark as cancelled in Redis — worker will see this in before_start
+    r.hset(task_key, mapping={
+        "status": "cancelled",
+        "error": "Cancelled by user",
+        "completed_at": str(time.time()),
+    })
+
+    # Best-effort: update Supabase if a record exists
+    try:
+        from app.services.supabase_client import get_supabase_client
+        sb = get_supabase_client()
+        sb.table("transcriptions").update({
+            "status": "failed",
+        }).eq("task_id", task_id).eq("user_id", user_id).execute()
+    except Exception:
+        pass
+
+    return {"status": "cancelled", "task_id": task_id}
+
 @app.delete("/api/transcripts/{task_id}", tags=["monitoring"])
 async def delete_transcription(task_id: str, user=Depends(require_auth)):
     """Delete a transcript permanently (Supabase + Redis).

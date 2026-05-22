@@ -33,4 +33,6 @@ export interface RecentTask {
   time?: string | number;
   credits_cost?: number;
   created_via?: string;
+  created_at?: string;
+  age_seconds?: number;
 }

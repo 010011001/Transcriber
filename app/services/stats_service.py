@@ -87,7 +87,9 @@ def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
                     "id": task_id,
                     "filename": filename,
                     "status": status_val,
-                    "worker": task.get("worker")
+                    "worker": task.get("worker"),
+                    "created_at": created_at,
+                    "age_seconds": age_seconds
                 })
 
     except Exception as e:

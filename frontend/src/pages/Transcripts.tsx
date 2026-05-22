@@ -373,7 +373,9 @@ export default function Transcripts() {
 
                   {/* DATE column */}
                   <div className="col-span-3">
-                    <span className="text-[12px] font-semibold text-on-surface-variant">{formatDate(task.time || '--')}</span>
+                    <span className="text-[12px] font-semibold text-on-surface-variant">
+                      {isProcessing ? 'Just now' : formatDate(task.time || '--')}
+                    </span>
                   </div>
 
                   {/* CREDITS column */}
@@ -397,7 +399,9 @@ export default function Transcripts() {
                     {isProcessing && (
                       <div className="flex items-center gap-1.5 px-3 py-1 bg-orange-500/10 border border-orange-500/20 text-orange-600 rounded-full">
                         <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
-                        <span className="text-[11px] font-bold tracking-wide">Processing</span>
+                        <span className="text-[11px] font-bold tracking-wide">
+                          Processing {task.age_seconds ? `· ${Math.floor(task.age_seconds)}s` : ''}
+                        </span>
                       </div>
                     )}
                     {task.status === 'failed' && (
