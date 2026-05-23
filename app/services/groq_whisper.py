@@ -18,6 +18,43 @@ MUSIC_LYRICS_PROMPT = (
     "Include all vocals even if mixed with background music or instruments."
 )
 
+# Whisper hallucinations on near-silent audio — filter these out
+# before returning results to callers.
+HALLUCINATION_PHRASES = {
+    "thank you",
+    "thanks for watching",
+    "thanks for watching!",
+    "thank you for watching",
+    "thank you for watching!",
+    "thank you.",
+    "thanks.",
+    "gracias",
+    "gracias.",
+    "obrigado",
+    "obrigado.",
+    "merci",
+    "merci.",
+    "danke",
+    "danke.",
+    "arigato",
+    "bye",
+    "bye.",
+    "bye bye",
+    "bye bye.",
+    "you",
+    ".",
+    "...",
+    "[ silence ]",
+    "[silence]",
+    "[ blank_audio ]",
+    "[blank_audio]",
+}
+
+
+def is_hallucination(text: str) -> bool:
+    """Return True if text is a known Whisper hallucination on silent audio."""
+    return text.strip().lower() in HALLUCINATION_PHRASES
+
 
 class GroqWhisperService:
     """Service for transcribing audio using Groq's cloud Whisper API.
@@ -36,7 +73,12 @@ class GroqWhisperService:
         """
         self._pool = GroqKeyPool()
 
-    def transcribe_audio(self, audio_path: str, time_offset: float = 0.0) -> List[Dict]:
+    def transcribe_audio(
+        self,
+        audio_path: str,
+        time_offset: float = 0.0,
+        context_prompt: Optional[str] = None,
+    ) -> List[Dict]:
         """Transcribe audio file using Groq's cloud Whisper API (verbose_json).
 
         Returns timed segments so callers can build a timeline across chunks.
@@ -54,8 +96,8 @@ class GroqWhisperService:
         Raises:
             ProcessingError: If transcription fails.
         """
-        # First pass: standard transcription (no prompt)
-        segments = self._call_whisper(audio_path, time_offset, prompt=None)
+        # First pass: use context from previous chunk if available
+        segments = self._call_whisper(audio_path, time_offset, prompt=context_prompt)
 
         if segments:
             return segments
@@ -138,12 +180,17 @@ class GroqWhisperService:
                         end = float(getattr(seg, "end", 0))
                         text = str(getattr(seg, "text", "")).strip()
 
-                    if text:
+                    if text and not is_hallucination(text):
                         segments.append({
                             "start": round(start + time_offset, 2),
                             "end": round(end + time_offset, 2),
                             "text": text,
                         })
+                    elif text and is_hallucination(text):
+                        logger.info(
+                            f"Filtered hallucination: '{text}' "
+                            f"in {Path(audio_path).name}"
+                        )
 
                 logger.info(
                     f"Groq transcription complete ({pass_label}). "
