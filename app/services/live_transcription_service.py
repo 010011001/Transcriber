@@ -431,7 +431,7 @@ def convert_webm_to_wav(webm_bytes: bytes) -> bytes:
                 pass
 
 
-def is_silent_chunk(wav_data: bytes, rms_threshold: float = -35.0) -> bool:
+def is_silent_chunk(wav_data: bytes, rms_threshold: float = -45.0) -> bool:
     """
     Returns True if the audio chunk is below the RMS threshold (silence).
     Uses ffmpeg volumedetect to measure mean volume.
@@ -505,12 +505,8 @@ def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
     
     # Skip silent chunks to prevent Whisper hallucination
     if is_silent_chunk(wav_data):
-        logger.debug(f"Skipping silent chunk for session {session_id}")
-        return {
-            "text": "",
-            "segments": [],
-            "elapsed_seconds": round(time.time() - started_at, 1),
-        }
+        logger.info(f"[LiveWS] Skipping silent chunk for session {session_id}")
+        return {"text": "", "segments": [], "elapsed_seconds": elapsed, "silent": True}
     
     # Write to temp file for Groq (it needs a file path)
     tmp_dir = settings.UPLOAD_DIR / "live_chunks"
@@ -523,9 +519,16 @@ def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
         # Calculate time offset for segment timestamps
         time_offset = chunk_count * settings.LIVE_CHUNK_DURATION_SEC
         
+        # Build context prompt from previous chunk for continuity
+        context_prompt = session.get("last_text") or None
+
         # Transcribe via Groq
         whisper = GroqWhisperService()
-        segments = whisper.transcribe_audio(str(chunk_file), time_offset=time_offset)
+        segments = whisper.transcribe_audio(
+            str(chunk_file),
+            time_offset=time_offset,
+            context_prompt=context_prompt,
+        )
         
         # Store segments in Redis
         redis_client = get_redis_client()
@@ -536,14 +539,17 @@ def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
                 redis_client.rpush(segments_key, json.dumps(seg))
             redis_client.expire(segments_key, settings.LIVE_MAX_DURATION_SEC + 300)
         
-        # Update chunk count
+        text = " ".join(s["text"] for s in segments) if segments else ""
+
+        # Update chunk count and store last text for Whisper context
+        last_text = text[-200:] if text else ""  # last 200 chars as context
         redis_client.hset(
             f"{SESSION_PREFIX}{session_id}",
-            "chunk_count",
-            str(chunk_count + 1),
+            mapping={
+                "chunk_count": str(chunk_count + 1),
+                "last_text": last_text,
+            },
         )
-        
-        text = " ".join(s["text"] for s in segments) if segments else ""
         
         return {
             "text": text,
