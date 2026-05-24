@@ -47,6 +47,33 @@ from app.services.supabase_storage_service import save_transcription, save_url_c
 logger = logging.getLogger(__name__)
 
 
+def get_media_duration_seconds(audio_path: str) -> float:
+    """Return media duration in seconds via ffprobe (fallback 60s)."""
+    import subprocess
+
+    try:
+        res = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "quiet",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+                audio_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if res.stdout.strip():
+            return max(1.0, float(res.stdout.strip()))
+    except Exception as e:
+        logger.warning(f"ffprobe duration failed for {audio_path}: {e}")
+    return 60.0
+
+
 def get_redis_client():
     """Get Redis client for task status updates."""
     import redis
@@ -257,22 +284,33 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
 
             from app.services.audio_chunker import process_audio_to_chunks
             from app.services.transcript_stitcher import stitch_transcripts
-            from app.services.user_service import get_available_credits, consume_transcription_credit
+            from app.services.user_service import (
+                get_available_credits,
+                consume_transcription_credit,
+                estimate_transcription_credits_for_user,
+            )
 
             # Pre-Process & Chunk
             update_task_status(task_id, "processing", step="chunking")
             chunks = process_audio_to_chunks(extracted_path, task_id, settings.UPLOAD_DIR)
             total_chunks = len(chunks)
 
-            if get_available_credits(user_id) < total_chunks:
-                # Cleanup chunks
+            media_duration_seconds = get_media_duration_seconds(extracted_path)
+            actual_duration_minutes = media_duration_seconds / 60.0
+            estimated_credits = estimate_transcription_credits_for_user(
+                user_id, actual_duration_minutes
+            )
+            if get_available_credits(user_id) < estimated_credits:
                 for c in chunks:
                     try:
                         if os.path.exists(c["file"]):
                             os.remove(c["file"])
                     except OSError:
                         pass
-                raise ValueError(f"Insufficient credits. This operation requires {total_chunks} credits.")
+                raise ValueError(
+                    f"Insufficient credits. This operation requires {int(estimated_credits)} "
+                    f"credit(s) for ~{int(media_duration_seconds // 60)} min of audio."
+                )
 
             transcripts = []
             
@@ -297,24 +335,6 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             update_task_status(task_id, "processing", step="stitching")
             transcript = stitch_transcripts(transcripts)
 
-            # Deduct Credits — duration-based
-            import math
-
-            # Get actual duration from audio file
-            try:
-                import subprocess
-                res = subprocess.run(
-                    ["ffprobe", "-v", "quiet", "-show_entries",
-                     "format=duration", "-of", "csv=p=0", extracted_path],
-                    capture_output=True, text=True, timeout=10
-                )
-                actual_duration_minutes = float(res.stdout.strip()) / 60 if res.stdout.strip() else 1.0
-            except Exception:
-                actual_duration_minutes = 1.0
-
-            # Duration calculation happens here but we delay credit deduction until AFTER processing is successful
-            # to prevent deducting credits on failed transcriptions.
-            # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
             if not source_name:
                 source_name = Path(file_path).stem
@@ -331,8 +351,8 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             except OSError:
                 pass
 
-            # Calculate duration
-            duration = time.time() - start_time
+            processing_seconds = time.time() - start_time
+            media_duration_int = int(round(media_duration_seconds))
 
             # Save to Supabase (don't fail task if Supabase is down)
             # Now that processing succeeded, deduct credits
@@ -357,7 +377,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     "source_type": "file",
                     "source_name": source_name,
                     "transcript": transcript,
-                    "duration_seconds": int(duration),
+                    "duration_seconds": media_duration_int,
                     "groq_tokens": task_groq_tokens,
                     "content_type": "audio",
                     "credits_cost": cost,
@@ -372,7 +392,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 task_id,
                 "completed",
                 transcript=transcript,
-                duration_seconds=int(duration),
+                duration_seconds=media_duration_int,
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
                 updated_balance=updated_balance,
@@ -381,8 +401,8 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             )
 
             logger.info(
-                f"Task {task_id} completed successfully in {duration:.2f}s "
-                f"with Groq: {task_groq_tokens} tokens"
+                f"Task {task_id} completed successfully in {processing_seconds:.2f}s "
+                f"(media {media_duration_int}s) with Groq: {task_groq_tokens} tokens"
             )
 
             # Send success notification
@@ -408,7 +428,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                         "task_id": task_id,
                         "source_name": source_name,
                         "transcript": transcript,
-                        "duration_seconds": int(duration),
+                        "duration_seconds": media_duration_int,
                         "groq_tokens": task_groq_tokens,
                     },
                 )
@@ -419,7 +439,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 "task_id": task_id,
                 "status": "completed",
                 "transcript": transcript,
-                "duration_seconds": int(duration),
+                "duration_seconds": media_duration_int,
                 "groq_tokens": task_groq_tokens,
                 "updated_balance": updated_balance,
             }
@@ -436,6 +456,22 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
+                )
+            except Exception:
+                pass
+
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.failed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
                 )
             except Exception:
                 pass
@@ -456,6 +492,22 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 )
             except Exception:
                 pass
+
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.failed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
+                )
+            except Exception:
+                pass
             raise
 
         except Exception as e:
@@ -470,6 +522,22 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message="Something went wrong processing your file. Please try again.",
                     link="/transcripts",
+                )
+            except Exception:
+                pass
+
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.failed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
                 )
             except Exception:
                 pass
@@ -531,22 +599,33 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
 
             from app.services.audio_chunker import process_audio_to_chunks
             from app.services.transcript_stitcher import stitch_transcripts
-            from app.services.user_service import get_available_credits, consume_transcription_credit
+            from app.services.user_service import (
+                get_available_credits,
+                consume_transcription_credit,
+                estimate_transcription_credits_for_user,
+            )
 
             # Pre-Process & Chunk
             update_task_status(task_id, "processing", step="chunking")
             chunks = process_audio_to_chunks(audio_path, task_id, settings.UPLOAD_DIR)
             total_chunks = len(chunks)
 
-            if get_available_credits(user_id) < total_chunks:
-                # Cleanup chunks
+            media_duration_seconds = get_media_duration_seconds(audio_path)
+            actual_duration_minutes = media_duration_seconds / 60.0
+            estimated_credits = estimate_transcription_credits_for_user(
+                user_id, actual_duration_minutes
+            )
+            if get_available_credits(user_id) < estimated_credits:
                 for c in chunks:
                     try:
                         if os.path.exists(c["file"]):
                             os.remove(c["file"])
                     except OSError:
                         pass
-                raise ValueError(f"Insufficient credits. This operation requires {total_chunks} credits.")
+                raise ValueError(
+                    f"Insufficient credits. This operation requires {int(estimated_credits)} "
+                    f"credit(s) for ~{int(media_duration_seconds // 60)} min of audio."
+                )
 
             transcripts = []
             
@@ -570,24 +649,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             update_task_status(task_id, "processing", step="stitching")
             transcript = stitch_transcripts(transcripts)
 
-            # Deduct Credits — duration-based
-            import math
-
-            # Get actual duration from audio file
-            try:
-                import subprocess
-                res = subprocess.run(
-                    ["ffprobe", "-v", "quiet", "-show_entries",
-                     "format=duration", "-of", "csv=p=0", audio_path],
-                    capture_output=True, text=True, timeout=10
-                )
-                actual_duration_minutes = float(res.stdout.strip()) / 60 if res.stdout.strip() else 1.0
-            except Exception:
-                actual_duration_minutes = 1.0
-
-            # Duration calculation happens here but we delay credit deduction until AFTER processing is successful
-            # to prevent deducting credits on failed transcriptions.
-            # Save transcript only (no summary - generated on-demand)
             update_task_status(task_id, "processing", step="saving")
 
             # Clean up audio chunks and original download file
@@ -600,8 +661,8 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             except OSError:
                 pass
 
-            # Calculate duration
-            duration = time.time() - start_time
+            processing_seconds = time.time() - start_time
+            media_duration_int = int(round(media_duration_seconds))
 
             # Now that processing succeeded, deduct credits
             updated_profile, cost = consume_transcription_credit(
@@ -629,7 +690,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     "source_name": source_name,
                     "source_url": video_url,
                     "transcript": transcript,
-                    "duration_seconds": int(duration),
+                    "duration_seconds": media_duration_int,
                     "groq_tokens": task_groq_tokens,
                     "content_type": "video",
                     "credits_cost": cost,
@@ -638,7 +699,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 # Also save to URL cache for future reuse caching against the canonical ID
                 save_url_cache(source_url=canonical_id, data={
                     "transcript": transcript,
-                    "duration_seconds": int(duration),
+                    "duration_seconds": media_duration_int,
                     "groq_tokens": task_groq_tokens,
                     "source_name": source_name,
                     "content_type": "video"
@@ -660,7 +721,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 task_id,
                 "completed",
                 transcript=transcript,
-                duration_seconds=int(duration),
+                duration_seconds=media_duration_int,
                 groq_tokens=task_groq_tokens,
                 source_name=source_name,
                 updated_balance=updated_balance,
@@ -670,8 +731,8 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             )
 
             logger.info(
-                f"Task {task_id} completed successfully in {duration:.2f}s "
-                f"with Groq: {task_groq_tokens} tokens"
+                f"Task {task_id} completed successfully in {processing_seconds:.2f}s "
+                f"(media {media_duration_int}s) with Groq: {task_groq_tokens} tokens"
             )
 
             # Send success notification
@@ -698,7 +759,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                         "source_name": source_name,
                         "source_url": video_url,
                         "transcript": transcript,
-                        "duration_seconds": int(duration),
+                        "duration_seconds": media_duration_int,
                         "groq_tokens": task_groq_tokens,
                     },
                 )
@@ -709,7 +770,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 "task_id": task_id,
                 "status": "completed",
                 "transcript": transcript,
-                "duration_seconds": int(duration),
+                "duration_seconds": media_duration_int,
                 "groq_tokens": task_groq_tokens,
                 "updated_balance": updated_balance,
             }
@@ -726,6 +787,22 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
+                )
+            except Exception:
+                pass
+
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.failed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
                 )
             except Exception:
                 pass
@@ -746,6 +823,23 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 )
             except Exception:
                 pass
+
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.failed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "source_url": video_url,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
+                )
+            except Exception:
+                pass
             raise
 
         except Exception as e:
@@ -760,6 +854,23 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message=f"Something went wrong with \"{source_name or 'your video'}\". Please try again.",
                     link="/transcripts",
+                )
+            except Exception:
+                pass
+
+            # Deliver webhook if configured
+            try:
+                from app.services.webhook_service import deliver_webhook
+                deliver_webhook(
+                    user_id=user_id,
+                    event="transcription.failed",
+                    payload={
+                        "task_id": task_id,
+                        "source_name": source_name,
+                        "source_url": video_url,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
                 )
             except Exception:
                 pass
