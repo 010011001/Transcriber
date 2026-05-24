@@ -217,9 +217,22 @@ def verify(secret, payload_bytes, signature_header):
                       </div>
                     </div>
                     <p className="text-[11px] font-medium text-on-surface-variant mt-1">Response</p>
-                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`{
-  "task_id": "abc123",
-  "status": "queued"
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`// Cache hit (already transcribed):
+{
+    "status": "completed",
+    "source_name": "Rick Astley - Never Gonna Give You Up",
+    "transcript": "Full transcript text...",
+    "duration_seconds": 212,
+    "task_id": null
+}
+
+// Cache miss (new transcription queued):
+{
+    "status": "processing",
+    "task_id": "abc123",
+    "source_name": null,
+    "transcript": null,
+    "estimated_seconds": 45
 }`}</pre>
                   </div>
                 )}
@@ -257,8 +270,10 @@ def verify(secret, payload_bytes, signature_header):
                     </div>
                     <p className="text-[11px] font-medium text-on-surface-variant mt-1">Response</p>
                     <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`{
-  "task_id": "abc123",
-  "status": "queued"
+    "status": "processing",
+    "task_id": "abc125",
+    "transcript": null,
+    "estimated_seconds": 30
 }`}</pre>
                   </div>
                 )}
@@ -288,14 +303,54 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
   -H "X-API-Key: sk_live_YOUR_KEY"`}</pre>
                     <p className="text-[11px] font-medium text-on-surface-variant mt-1">Response (single)</p>
                     <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`{
-  "task_id": "abc123",
-  "status": "completed",
-  "source_name": "My Video",
-  "transcript": "Full transcript text...",
-  "duration_seconds": 120
+    "titles": [
+        {
+            "source_name": "My Video Title",
+            "created_at": "2026-05-24T00:00:00.000Z"
+        }
+    ]
 }`}</pre>
                   </div>
                 )}
+              </div>
+
+              {/* Status endpoint */}
+              <div className="border border-outline/20 rounded-lg overflow-hidden">
+                <div className="flex items-center gap-2 px-3 py-2 bg-surface-container">
+                  <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-green-500/10 text-green-600">GET</span>
+                  <span className="text-[12px] font-mono text-on-surface">/api/v1/status/{'{task_id}'}</span>
+                </div>
+                <div className="px-3 py-3 space-y-3">
+                  <p className="text-[12px] text-on-surface-variant">Poll the status of a queued transcription.</p>
+                  <div className="bg-surface-container rounded-lg p-3 font-mono text-[11px] text-on-surface whitespace-pre">
+{`curl https://soundinked.com/api/v1/status/TASK_ID \\
+  -H "X-API-Key: sk_live_YOUR_KEY"`}
+                  </div>
+                  <p className="text-[12px] text-on-surface-variant">Response</p>
+                  <div className="bg-surface-container rounded-lg p-3 font-mono text-[11px] text-on-surface whitespace-pre">
+{`// Processing:
+{
+  "task_id": "abc123",
+  "status": "processing"
+}
+
+// Completed:
+{
+  "task_id": "abc123",
+  "status": "completed",
+  "transcript": "Full transcript text...",
+  "source_name": "My Video",
+  "duration_seconds": 120
+}
+
+// Failed:
+{
+  "task_id": "abc123",
+  "status": "failed",
+  "error": "Failed to download video"
+}`}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -340,9 +395,9 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                 </div>
                 <button
                   onClick={() => setWebhookConfig(prev => ({ ...prev, webhook_transcript_enabled: !prev.webhook_transcript_enabled }))}
-                  className={`relative w-10 h-5 rounded-full transition-colors ${webhookConfig.webhook_transcript_enabled ? 'bg-primary' : 'bg-outline/40'}`}
+                  className={`relative inline-flex items-center w-12 h-6 rounded-full transition-colors duration-200 focus:outline-none ${webhookConfig.webhook_transcript_enabled ? 'bg-primary' : 'bg-gray-300'}`}
                 >
-                  <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${webhookConfig.webhook_transcript_enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                  <span className={`inline-block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-200 ${webhookConfig.webhook_transcript_enabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
                 </button>
               </div>
 
@@ -354,9 +409,9 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                 </div>
                 <button
                   onClick={() => setWebhookConfig(prev => ({ ...prev, webhook_live_enabled: !prev.webhook_live_enabled }))}
-                  className={`relative w-10 h-5 rounded-full transition-colors ${webhookConfig.webhook_live_enabled ? 'bg-primary' : 'bg-outline/40'}`}
+                  className={`relative inline-flex items-center w-12 h-6 rounded-full transition-colors duration-200 focus:outline-none ${webhookConfig.webhook_live_enabled ? 'bg-primary' : 'bg-gray-300'}`}
                 >
-                  <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${webhookConfig.webhook_live_enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                  <span className={`inline-block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-200 ${webhookConfig.webhook_live_enabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
                 </button>
               </div>
             </div>
@@ -385,6 +440,25 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                 {expandTranscript && (
                   <pre className="text-[11px] bg-surface p-3 overflow-x-auto text-on-surface leading-relaxed">{transcriptPayload}</pre>
                 )}
+              </div>
+
+              {/* transcription.failed */}
+              <div className="border border-outline/20 rounded-lg overflow-hidden">
+                <div className="px-3 py-2 bg-surface-container">
+                  <span className="text-[12px] font-mono text-on-surface">transcription.failed</span>
+                </div>
+                <div className="px-3 py-3">
+                  <div className="bg-surface-container rounded-lg p-3 font-mono text-[11px] text-on-surface whitespace-pre">
+{`{
+  "event": "transcription.failed",
+  "timestamp": 1716998400,
+  "task_id": "abc123",
+  "source_name": "My Video",
+  "error": "Failed to download video",
+  "error_type": "DownloaderError"
+}`}
+                  </div>
+                </div>
               </div>
 
               {/* live.saved */}
