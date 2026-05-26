@@ -50,6 +50,7 @@ from app.services.synthesis_service import (
     record_user_paid_translation,
     save_translation_cache,
     save_user_card_preference,
+    transcript_text_for_detection,
     translate_transcript_to_english,
 )
 from app.services.user_service import consume_transcription_credit, get_available_credits
@@ -111,7 +112,7 @@ def require_paid_tier(user=Depends(require_auth)):
             status_code=403,
             detail={
                 "error": "free_tier_locked",
-                "message": "Studio AI cards are available on Basic and Pro plans. Upgrade to unlock."
+                "message": "Studio AI cards are available on Basic, Pro, or during your free trial. Upgrade to unlock."
             }
         )
     return user
@@ -189,7 +190,8 @@ def get_analysis(task_id: str):
 _VALID_DETECTED_TYPES = {
     "meeting", "podcast", "interview", "lecture", "tutorial",
     "blog", "news", "documentary", "sales_pitch", "client_discovery",
-    "legal_financial", "coaching", "reaction", "sermon", "music", "generic",
+    "legal_financial", "coaching", "reaction", "sermon", "music",
+    "casual_call", "generic",
 }
 
 
@@ -214,13 +216,14 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
         if db_row.data and db_row.data[0].get("content_type") in _VALID_DETECTED_TYPES:
             cached_type = db_row.data[0]["content_type"]
             cached_confidence = float(db_row.data[0].get("content_type_confidence") or 0.0)
-            cards = get_cards_for_content_type(cached_type)
-            return ContentTypeDetectionResponse(
-                content_type=cached_type,
-                confidence=cached_confidence,
-                cached=True,
-                cards=[CardDefinition(id=c["id"], label=c["label"]) for c in cards],
-            )
+            if cached_confidence >= 0.6:
+                cards = get_cards_for_content_type(cached_type)
+                return ContentTypeDetectionResponse(
+                    content_type=cached_type,
+                    confidence=cached_confidence,
+                    cached=True,
+                    cards=[CardDefinition(id=c["id"], label=c["label"]) for c in cards],
+                )
     except Exception as cache_err:
         logger.warning(f"DB cache lookup failed for task {task_id}: {cache_err}")
 
@@ -260,7 +263,7 @@ def get_content_type(task_id: str, user=Depends(require_auth)):
     if not transcript:
         raise HTTPException(status_code=404, detail="Transcript not found")
 
-    return _resolve_content_type(task_id, transcript)
+    return _resolve_content_type(task_id, transcript_text_for_detection(transcript))
 
 
 
@@ -290,7 +293,9 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
 
     # Detect content type to get card definitions (using consistent shared cache)
     try:
-        detection_result = _resolve_content_type(task_id, transcript)
+        detection_result = _resolve_content_type(
+            task_id, transcript_text_for_detection(transcript)
+        )
         content_type = detection_result.content_type
         cards = detection_result.cards
     except Exception as e:
@@ -400,7 +405,9 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
         raise HTTPException(status_code=400, detail="User ID not found in task")
 
     try:
-        detection_result = _resolve_content_type(task_id, transcript)
+        detection_result = _resolve_content_type(
+            task_id, transcript_text_for_detection(transcript)
+        )
         content_type = detection_result.content_type
         card_label = next((c.label for c in detection_result.cards if c.id == card_id), card_id)
     except Exception:

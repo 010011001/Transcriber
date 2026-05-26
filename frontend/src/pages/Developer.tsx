@@ -9,7 +9,9 @@ export default function Developer() {
   const { user, loading } = useAuth();
   const { showToast, showSuccess } = useToast();
 
-  const isApiLocked = !['basic', 'pro'].includes(user?.subscription_tier || '');
+  const isApiLocked = !['basic', 'pro'].includes(user?.subscription_tier || '') && 
+    !(user?.subscription_tier === 'free' && user?.trial_ends_at && 
+      new Date(user.trial_ends_at) > new Date());
 
   // API Key state
   const [apiKeyInfo, setApiKeyInfo] = useState<{ has_key: boolean; key_prefix?: string; created_at?: string; last_used_at?: string } | null>(null);
@@ -31,6 +33,8 @@ export default function Developer() {
   const [expandUrl, setExpandUrl] = useState(false);
   const [expandFile, setExpandFile] = useState(false);
   const [expandHistory, setExpandHistory] = useState(false);
+  const [expandStatus, setExpandStatus] = useState(false);
+  const [expandFailedWebhook, setExpandFailedWebhook] = useState(false);
 
   useEffect(() => {
     if (loading) return;        // auth not resolved yet
@@ -315,11 +319,18 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
               </div>
 
               {/* Status endpoint */}
-              <div className="border border-outline/20 rounded-lg overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2 bg-surface-container">
-                  <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-green-500/10 text-green-600">GET</span>
-                  <span className="text-[12px] font-mono text-on-surface">/api/v1/status/{'{task_id}'}</span>
-                </div>
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandStatus(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-green-600 bg-green-500/10 px-1.5 py-0.5 rounded">GET</span>
+                    <span className="text-[12px] font-mono text-on-surface">/api/v1/status/{'{task_id}'}</span>
+                  </div>
+                  {expandStatus ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandStatus && (
                 <div className="px-3 py-3 space-y-3">
                   <p className="text-[12px] text-on-surface-variant">Poll the status of a queued transcription.</p>
                   <div className="bg-surface-container rounded-lg p-3 font-mono text-[11px] text-on-surface whitespace-pre">
@@ -351,6 +362,7 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
 }`}
                   </div>
                 </div>
+                )}
               </div>
             </div>
           </div>
@@ -443,10 +455,15 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
               </div>
 
               {/* transcription.failed */}
-              <div className="border border-outline/20 rounded-lg overflow-hidden">
-                <div className="px-3 py-2 bg-surface-container">
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandFailedWebhook(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
                   <span className="text-[12px] font-mono text-on-surface">transcription.failed</span>
-                </div>
+                  {expandFailedWebhook ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandFailedWebhook && (
                 <div className="px-3 py-3">
                   <div className="bg-surface-container rounded-lg p-3 font-mono text-[11px] text-on-surface whitespace-pre">
 {`{
@@ -459,6 +476,7 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
 }`}
                   </div>
                 </div>
+                )}
               </div>
 
               {/* live.saved */}
