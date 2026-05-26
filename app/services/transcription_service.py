@@ -36,16 +36,33 @@ TIER_CONCURRENT_LIMITS = {
 
 
 def get_user_active_task_count(user_id: str) -> int:
-    """Return number of currently processing/pending tasks for a user."""
+    """Return number of currently processing/pending tasks for a user.
+
+    Scans Redis task:* hashes (created at submission time) rather than
+    Supabase (written asynchronously by Celery workers).
+    """
     try:
-        from app.services.supabase_client import get_supabase_client
-        sb = get_supabase_client()
-        result = sb.table('transcriptions') \
-            .select('id', count='exact') \
-            .eq('user_id', user_id) \
-            .in_('status', ['processing', 'pending']) \
-            .execute()
-        return result.count or 0
+        r = redis.from_url(settings.REDIS_URL)
+        count = 0
+        cursor = 0
+        while True:
+            cursor, keys = r.scan(cursor, match="task:*", count=200)
+            for key in keys:
+                try:
+                    data = r.hgetall(key)
+                except redis.exceptions.ResponseError:
+                    continue  # Skip non-hash keys like task:id:analysis
+                if not data:
+                    continue
+                uid = data.get(b"user_id", b"").decode() if isinstance(
+                    data.get(b"user_id", b""), bytes) else data.get("user_id", "")
+                status = data.get(b"status", b"").decode() if isinstance(
+                    data.get(b"status", b""), bytes) else data.get("status", "")
+                if uid == user_id and status in ("pending", "processing"):
+                    count += 1
+            if cursor == 0:
+                break
+        return count
     except Exception as e:
         logger.warning(f"Failed to check active task count for {user_id}: {e}")
         return 0  # fail open — don't block on count failure
@@ -61,6 +78,9 @@ def check_concurrent_limit(user_id: str, tier: str) -> None:
     """
     limit = TIER_CONCURRENT_LIMITS.get(tier, 1)
     active = get_user_active_task_count(user_id)
+    import sys
+    sys.stderr.write(f"[DEBUG LIMIT] user_id={user_id}, tier={tier}, limit={limit}, active={active}\n")
+    sys.stderr.flush()
     if active >= limit:
         raise ValueError(
             f"You have {active} transcription{'s' if active > 1 else ''} already "
