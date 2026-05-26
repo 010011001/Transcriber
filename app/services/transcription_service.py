@@ -27,6 +27,49 @@ import hashlib
 
 logger = logging.getLogger(__name__)
 
+# Per-user concurrent transcription limits by tier
+TIER_CONCURRENT_LIMITS = {
+    "free": 1,
+    "basic": 3,
+    "pro": 5,
+}
+
+
+def get_user_active_task_count(user_id: str) -> int:
+    """Return number of currently processing/pending tasks for a user."""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        sb = get_supabase_client()
+        result = sb.table('transcriptions') \
+            .select('id', count='exact') \
+            .eq('user_id', user_id) \
+            .in_('status', ['processing', 'pending']) \
+            .execute()
+        return result.count or 0
+    except Exception as e:
+        logger.warning(f"Failed to check active task count for {user_id}: {e}")
+        return 0  # fail open — don't block on count failure
+
+
+def check_concurrent_limit(user_id: str, tier: str) -> None:
+    """Raise ValueError if user has hit their concurrent task limit.
+
+    Limits by tier:
+        free  → 1 concurrent task
+        basic → 3 concurrent tasks
+        pro   → 5 concurrent tasks
+    """
+    limit = TIER_CONCURRENT_LIMITS.get(tier, 1)
+    active = get_user_active_task_count(user_id)
+    if active >= limit:
+        raise ValueError(
+            f"You have {active} transcription{'s' if active > 1 else ''} already "
+            f"in progress. Your {tier.capitalize()} plan allows {limit} concurrent "
+            f"transcription{'s' if limit > 1 else ''} at a time. "
+            f"Please wait for one to complete before submitting another."
+        )
+
+
 def extract_video_id(url: str) -> str:
     """Use yt-dlp to extract precisely the core video ID before interacting with the cache.
 

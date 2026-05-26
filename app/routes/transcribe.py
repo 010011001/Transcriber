@@ -17,9 +17,14 @@ from app.models import (
 from app.services.transcription_service import (
     transcribe_file as service_transcribe_file,
     transcribe_url as service_transcribe_url,
-    process_transcript as service_process_transcript
+    process_transcript as service_process_transcript,
+    check_concurrent_limit,
 )
-from app.services.user_service import get_available_credits, get_user_profile
+from app.services.user_service import (
+    get_available_credits,
+    get_user_profile,
+    estimate_transcription_credits,
+)
 from app.services.exceptions import NotFoundError, ServiceUnavailableError
 from app.middleware.auth import require_auth
 
@@ -136,13 +141,12 @@ def transcribe_file(
         # Estimate duration from file size (1MB ≈ 1 min)
         estimated_minutes = max(1.0, file_size_mb)
 
-        free_cost = math.ceil(estimated_minutes / 10)
-        free_used = min(free_credits, free_cost)
-        minutes_after_free = max(0, estimated_minutes - (free_used * 10))
-        paid_cost = math.ceil(minutes_after_free / 30) if minutes_after_free > 0 else 0
+        total_cost = estimate_transcription_credits(
+            estimated_minutes, free_credits, basic_credits, pro_credits
+        )
         paid_available = basic_credits + pro_credits
 
-        if free_credits < free_cost and paid_available < paid_cost:
+        if get_available_credits(user_id) < total_cost:
             # Send notification for insufficient credits
             try:
                 from app.services.notification_service import create_notification
@@ -158,9 +162,19 @@ def transcribe_file(
             return JSONResponse(status_code=402, content={
                 "error": "insufficient_credits",
                 "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining. Buy more credits or wait for your daily reset at 12:00 PM UTC.",
-                "credits_required": free_cost + paid_cost,
+                "credits_required": total_cost,
                 "free_credits_available": int(free_credits),
                 "paid_credits_available": int(paid_available),
+            })
+
+        # Concurrent task limit check
+        tier = balance_profile.get("subscription_tier", "free")
+        try:
+            check_concurrent_limit(user_id, tier)
+        except ValueError as e:
+            return JSONResponse(status_code=429, content={
+                "error": "concurrent_limit",
+                "message": str(e),
             })
 
         # Process file through service (streaming to disk instead of full memory read)
@@ -257,21 +271,12 @@ def transcribe_url(
         basic_credits = float(balance_profile.get("basic_credits", 0.0))
         pro_credits = float(balance_profile.get("pro_credits", 0.0))
 
-        # Calculate cost using split logic
-        # Step 1: How many free credits will be used?
-        free_cost = math.ceil(duration_minutes / 10)
-        free_used = min(free_credits, free_cost)
-        minutes_after_free = max(0, duration_minutes - (free_used * 10))
-
-        # Step 2: How many paid credits needed for remainder?
-        paid_cost = math.ceil(minutes_after_free / 30) if minutes_after_free > 0 else 0
+        total_cost = estimate_transcription_credits(
+            duration_minutes, free_credits, basic_credits, pro_credits
+        )
         paid_available = basic_credits + pro_credits
 
-        # Check if enough total credits
-        total_cost_display = free_used + paid_cost
-
-        if free_credits < free_cost and paid_available < paid_cost:
-            # Not enough of either — send notification
+        if get_available_credits(user_id) < total_cost:
             try:
                 from app.services.notification_service import create_notification
                 create_notification(
@@ -286,31 +291,19 @@ def transcribe_url(
             return JSONResponse(status_code=402, content={
                 "error": "insufficient_credits",
                 "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining. Buy more credits or wait for your daily reset at 12:00 PM UTC.",
-                "credits_required": total_cost_display,
+                "credits_required": total_cost,
                 "free_credits_available": int(free_credits),
                 "paid_credits_available": int(paid_available),
                 "duration_seconds": duration_seconds,
             })
 
-        if paid_cost > 0 and paid_available < paid_cost:
-            # Send notification for insufficient paid credits
-            try:
-                from app.services.notification_service import create_notification
-                create_notification(
-                    user_id=user_id,
-                    type="transcription",
-                    title="Transcription failed",
-                    message="Not enough credits. Please purchase more to continue.",
-                    link="/pricing",
-                )
-            except Exception:
-                pass
-            return JSONResponse(status_code=402, content={
-                "error": "insufficient_credits",
-                "message": f"Not enough credits. You need {paid_cost} paid credit(s) but have {int(paid_available)} remaining. Buy more credits.",
-                "credits_required": paid_cost,
-                "paid_credits_available": int(paid_available),
-                "duration_seconds": duration_seconds,
+        # Concurrent task limit check
+        try:
+            check_concurrent_limit(user_id, tier)
+        except ValueError as e:
+            return JSONResponse(status_code=429, content={
+                "error": "concurrent_limit",
+                "message": str(e),
             })
 
         # Process URL through service
