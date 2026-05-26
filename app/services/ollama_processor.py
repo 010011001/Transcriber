@@ -12,6 +12,30 @@ from app.services.ollama_key_pool import get_ollama_key_pool
 
 logger = logging.getLogger(__name__)
 
+# Max chars to send to Ollama — ~24k tokens, leaves room for prompt + response
+_MAX_TRANSCRIPT_CHARS = 96_000
+
+
+def _truncate_transcript(transcript: str, max_chars: int = _MAX_TRANSCRIPT_CHARS) -> str:
+    """Truncate transcript to fit within model context window.
+
+    Takes the first 60% and last 40% to preserve intro and conclusion context.
+    Inserts a marker so the model knows content was omitted.
+    """
+    if len(transcript) <= max_chars:
+        return transcript
+
+    head = int(max_chars * 0.6)
+    tail = int(max_chars * 0.4)
+    omitted_chars = len(transcript) - head - tail
+    omitted_words = omitted_chars // 5
+
+    return (
+        transcript[:head]
+        + f"\n\n[... {omitted_words:,} words omitted for length ...]\n\n"
+        + transcript[-tail:]
+    )
+
 # Limit concurrent Ollama calls to prevent rate limiting
 _ollama_semaphore = threading.Semaphore(4)
 
@@ -277,7 +301,7 @@ Please analyze the following transcript and create a detailed, well-structured s
 Be thorough and capture nuances. Do not summarize briefly - provide depth on each point.
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 Detailed Summary:"""
 
@@ -317,7 +341,7 @@ Format the output with:
 - Preserved meaning and intent of the original
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 Cleaned and Organized Transcript:"""
 
@@ -354,7 +378,7 @@ For each action item, provide:
 Format each action item clearly. If no action items are found, state "No action items identified in this transcript."
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 Action Items:"""
 
@@ -390,7 +414,7 @@ Maintain the original meaning, tone, and formatting.
 If there are multiple speakers, maintain the same structure.
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 Translation in {language}:"""
 
@@ -435,7 +459,7 @@ Any planned future actions, meetings, or deadlines mentioned.
 Be thorough but well-organized. Use markdown formatting.
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 Meeting Summary:"""
 
@@ -488,7 +512,7 @@ Potential challenges or risks identified and how to mitigate them.
 Use professional, persuasive language. Format as a complete proposal document.
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 Business Proposal:"""
 
@@ -541,7 +565,7 @@ Identified risks and planned responses.
 Be concise and actionable. This brief should serve as a quick reference for anyone needing to understand the project's essence.
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 Project Brief:"""
 
@@ -681,7 +705,7 @@ All action IDs and their labels:
 - risk_points: "⚠️ Risk Points"
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 JSON:"""
 
@@ -997,6 +1021,42 @@ For each quote:
 "[Exact quote from the transcript]"
 **Context**: one sentence explaining when/why this was said
 Select the most memorable or significant statements.""",
+
+            "conversation_recap": """Summarize this casual conversation between friends or acquaintances.
+Structure your response as:
+**Vibe** (1-2 sentences on the tone — relaxed, excited, nostalgic, etc.)
+**What You Talked About** (3-5 bullet points on the main threads of conversation)
+**Who Was Involved** (names or roles mentioned, if any)
+**Wrap-Up** (how the call ended or what lingered)
+Write in a warm, informal tone — like a friend catching you up. Do not use corporate meeting language.""",
+
+            "topics_discussed": """List everything discussed in this casual call.
+Return 5-10 bullet points covering:
+- Life updates and personal news shared
+- Stories, anecdotes, or experiences told
+- Hobbies, entertainment, games, food, travel, or recommendations
+- Opinions or debates (lighthearted or serious)
+Each bullet should be specific — include names, places, or details from the transcript.
+Do not invent topics not mentioned.""",
+
+            "plans_mentioned": """Extract informal plans or ideas mentioned in this casual conversation.
+For each item provide:
+**Idea or Plan**: what was suggested (e.g. "grab dinner", "watch that show", "try that game")
+**Who**: who brought it up or who is involved (if mentioned)
+**When**: timeframe if mentioned (otherwise "Not specified")
+Rules:
+- Only include loose social plans — NOT work tasks, deadlines, or formal action items
+- If nothing was planned, say: "No specific plans were mentioned — mostly open-ended chat."
+Group under **Soon** and **Someday / Maybe** when timing is clear.""",
+
+            "highlights": """Extract the best moments from this casual conversation.
+Return 4-6 highlights.
+For each:
+**Moment**: one sentence describing what happened (funny story, hot take, emotional beat, etc.)
+**Quote** (if applicable): "[Exact memorable line from the transcript]"
+**Why It Stands Out**: one sentence on why this was memorable
+Prioritize humor, strong opinions, surprises, and emotionally meaningful exchanges.
+Use the exact words from the transcript for any quotes.""",
 
             "reactor_opinions": """Summarize the reactor's opinions and reactions in this video.
 Structure as:
@@ -1329,7 +1389,7 @@ Be specific, use details from the transcript, and format clearly with markdown."
         prompt = f"""{card_prompt}
 
 Transcript:
-{transcript}"""
+{_truncate_transcript(transcript)}"""
 
         result_text, _, _ = self._generate_with_model(self.SYNTHESIS_MODEL, prompt, SYSTEM_PROMPT)
         return result_text.strip()
@@ -1348,7 +1408,7 @@ Use markdown formatting where it aids clarity.
 Be specific — include names, quotes, numbers, and details from the transcript.
 
 Transcript:
-{transcript}"""
+{_truncate_transcript(transcript)}"""
 
         system = """You are an expert analyst answering specific questions about transcript content.
 Rules:
@@ -1400,7 +1460,7 @@ Return format (JSON only, no explanation, no markdown, no code blocks):
         prompt = f"""Analyze this transcript and identify the real names of each speaker. Return ONLY a JSON object with the speaker ID mappings.
 
 Transcript:
-{transcript}
+{_truncate_transcript(transcript)}
 
 JSON:"""
 
@@ -1437,7 +1497,7 @@ JSON:"""
 Question: {question}
 
 Transcript:
-{transcript}"""
+{_truncate_transcript(transcript)}"""
 
         system = "You are a helpful assistant answering questions based solely on the provided context."
 
