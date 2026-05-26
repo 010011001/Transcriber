@@ -151,7 +151,7 @@ async def require_api_key(request: Request) -> dict:
             status_code=403,
             detail={
                 "error": "api_access_denied",
-                "message": "API access requires Basic or Pro plan."
+                "message": "API access requires Basic or Pro plan, or an active free trial."
             }
         )
 

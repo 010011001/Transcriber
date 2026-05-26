@@ -11,6 +11,33 @@ from app.services.redis_service import get_redis_client
 from app.services.exceptions import ValidationError, NotFoundError, ServiceUnavailableError, ProcessingError, StorageError
 
 
+def has_active_trial(profile: dict) -> bool:
+    """Return True if user is on free tier with an active trial."""
+    if profile.get("subscription_tier") != "free":
+        return False
+    trial_ends_at = profile.get("trial_ends_at")
+    if not trial_ends_at:
+        return False
+    try:
+        from datetime import datetime, timezone
+        trial_dt = datetime.fromisoformat(
+            str(trial_ends_at).replace("Z", "+00:00")
+        )
+        return trial_dt > datetime.now(timezone.utc)
+    except Exception:
+        return False
+
+def is_premium_or_trial(profile: dict) -> bool:
+    """Return True if user has access to premium features.
+    
+    Premium = basic, pro, or free with active trial.
+    """
+    tier = profile.get("subscription_tier", "free")
+    if tier in ("basic", "pro"):
+        return True
+    return has_active_trial(profile)
+
+
 def get_user_profile(user_id: str) -> Dict[str, Any]:
     """Get user profile from Supabase."""
     client = get_supabase_client()
@@ -111,6 +138,53 @@ def get_available_credits(user_id: str) -> float:
             free_credits = float(profile.get("max_free_credits", 5.0))
 
     return free_credits + basic_credits + pro_credits
+
+
+def estimate_transcription_credits(
+    duration_minutes: float,
+    free_credits: float,
+    basic_credits: float,
+    pro_credits: float,
+) -> float:
+    """
+    Estimate credits required for a transcription (matches consume_transcription_credit).
+
+    Free pool: ceil(duration_minutes / 10), each credit covers 10 minutes.
+    Remainder: ceil(remaining_minutes / 30) from basic + pro pools.
+    """
+    import math
+
+    if duration_minutes <= 0:
+        duration_minutes = 1.0
+
+    remaining_minutes = duration_minutes
+    free_cost = 0.0
+
+    if free_credits > 0:
+        required_free = math.ceil(remaining_minutes / 10)
+        if free_credits >= required_free:
+            free_cost = float(required_free)
+            remaining_minutes = 0.0
+        else:
+            free_cost = float(free_credits)
+            minutes_covered = free_credits * 10
+            remaining_minutes = max(0.0, duration_minutes - minutes_covered)
+
+    paid_cost = math.ceil(remaining_minutes / 30) if remaining_minutes > 0 else 0
+    return free_cost + float(paid_cost)
+
+
+def estimate_transcription_credits_for_user(
+    user_id: str, duration_minutes: float
+) -> float:
+    """Estimate credits for user_id using current profile balances."""
+    profile = get_user_profile(user_id)
+    return estimate_transcription_credits(
+        duration_minutes,
+        float(profile.get("free_credits", 0.0)),
+        float(profile.get("basic_credits", 0.0)),
+        float(profile.get("pro_credits", 0.0)),
+    )
 
 
 def consume_transcription_credit(
