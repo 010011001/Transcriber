@@ -128,6 +128,17 @@ async def api_transcribe_url(
     if duration_seconds:
         estimated_seconds = max(15, int(duration_seconds * 0.1))
 
+    user_id = user["sub"]
+    from app.services.user_service import get_user_profile
+    from app.services.transcription_service import check_concurrent_limit
+
+    profile = get_user_profile(user_id)
+    tier = profile.get("subscription_tier", "free")
+    try:
+        check_concurrent_limit(user_id, tier)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
     try:
         result = service_transcribe_url(
             video_url=body.url,
