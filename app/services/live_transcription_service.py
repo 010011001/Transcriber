@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import math
+import re
 import subprocess
 import time
 import uuid
@@ -18,7 +19,7 @@ from typing import Dict, Any, Optional, List, Tuple
 
 from app.config import settings
 from app.services.redis_service import get_redis_client
-from app.services.groq_whisper import GroqWhisperService
+from app.services.groq_whisper import GroqWhisperService, is_hallucination
 from app.services.exceptions import ProcessingError
 
 logger = logging.getLogger(__name__)
@@ -137,19 +138,27 @@ def deduct_single_credit(user_id: str) -> Dict[str, Any]:
             free -= 1
             update_data["free_credits"] = free
             credit_type = "free"
-        elif basic >= 1:
-            basic -= 1
-            update_data["basic_credits"] = basic
-            credit_type = "basic"
         elif pro >= 1:
             pro -= 1
             update_data["pro_credits"] = pro
             credit_type = "pro"
+        elif basic >= 1:
+            basic -= 1
+            update_data["basic_credits"] = basic
+            credit_type = "basic"
         else:
             raise ValueError("No credits available. Please purchase more credits.")
         
         update_user_profile(user_id, update_data)
-        
+
+        # Recalculate tier based on remaining paid pools
+        from app.services.user_service import recalculate_subscription_tier
+        recalculate_subscription_tier(user_id, {
+            "pro_credits": pro,
+            "basic_credits": basic,
+            "subscription_tier": profile.get("subscription_tier", "free"),
+        })
+
         remaining = free + basic + pro
         return {
             "credit_type": credit_type,
@@ -183,6 +192,30 @@ def get_active_session_count() -> int:
     return int(count) if count else 0
 
 
+def get_user_active_session(user_id: str) -> Optional[str]:
+    """Return session_id if user already has an active live session, else None."""
+    redis_client = get_redis_client()
+    # Scan all active session keys and check user_id
+    pattern = f"{SESSION_PREFIX}*"
+    cursor = 0
+    while True:
+        cursor, keys = redis_client.scan(cursor, match=pattern, count=100)
+        for key in keys:
+            data = redis_client.hgetall(key)
+            if not data:
+                continue
+            uid = data.get(b"user_id", b"").decode() if isinstance(
+                data.get(b"user_id", b""), bytes) else data.get("user_id", "")
+            status = data.get(b"status", b"").decode() if isinstance(
+                data.get(b"status", b""), bytes) else data.get("status", "")
+            if uid == user_id and status == "recording":
+                key_str = key.decode() if isinstance(key, bytes) else key
+                return key_str.replace(SESSION_PREFIX, "")
+        if cursor == 0:
+            break
+    return None
+
+
 def can_start_session() -> bool:
     """Check if we have capacity for a new live session."""
     return get_active_session_count() < settings.MAX_LIVE_SESSIONS
@@ -208,6 +241,14 @@ def create_session(user_id: str) -> Dict[str, Any]:
         raise ValueError(
             f"Server is at capacity ({active}/{settings.MAX_LIVE_SESSIONS} sessions). "
             f"Please try again in a few minutes."
+        )
+    
+    # NEW: block duplicate sessions for same user
+    existing_session = get_user_active_session(user_id)
+    if existing_session:
+        raise ValueError(
+            "You already have an active live session on another device. "
+            "Please stop that session before starting a new one."
         )
     
     # Check credits
@@ -528,18 +569,21 @@ def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
             str(chunk_file),
             time_offset=time_offset,
             context_prompt=context_prompt,
+            skip_lyrics_retry=True,
         )
         
         # Store segments in Redis
         redis_client = get_redis_client()
         segments_key = f"{SEGMENTS_PREFIX}{session_id}"
         
-        if segments:
-            for seg in segments:
+        sentence_segments = expand_segments_to_sentences(segments) if segments else []
+
+        if sentence_segments:
+            for seg in sentence_segments:
                 redis_client.rpush(segments_key, json.dumps(seg))
             redis_client.expire(segments_key, settings.LIVE_MAX_DURATION_SEC + 300)
-        
-        text = " ".join(s["text"] for s in segments) if segments else ""
+
+        text = " ".join(s["text"] for s in sentence_segments) if sentence_segments else ""
 
         # Update chunk count and store last text for Whisper context
         last_text = text[-200:] if text else ""  # last 200 chars as context
@@ -553,7 +597,7 @@ def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
         
         return {
             "text": text,
-            "segments": segments,
+            "segments": sentence_segments,
             "elapsed_seconds": round(elapsed, 1),
         }
     finally:
@@ -573,6 +617,75 @@ def get_all_segments(session_id: str) -> List[Dict]:
         seg_str = raw.decode() if isinstance(raw, bytes) else raw
         segments.append(json.loads(seg_str))
     return segments
+
+
+# Split on sentence-ending punctuation (keep delimiter on prior part)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
+
+
+def expand_segments_to_sentences(segments: List[Dict]) -> List[Dict]:
+    """Split Whisper phrase segments into one row per sentence with interpolated times."""
+    result: List[Dict] = []
+
+    for seg in segments:
+        text = (seg.get("text") or "").strip()
+        if not text or is_hallucination(text):
+            continue
+
+        start = float(seg.get("start", 0))
+        end = float(seg.get("end", start))
+        if end <= start:
+            word_count = max(1, len(text.split()))
+            end = start + word_count * 0.35
+
+        parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(text) if p.strip()]
+        if len(parts) <= 1:
+            result.append({"start": round(start, 2), "end": round(end, 2), "text": text})
+            continue
+
+        total_chars = sum(len(p) for p in parts) or 1
+        duration = max(0.1, end - start)
+        cursor = start
+        for i, part in enumerate(parts):
+            if is_hallucination(part):
+                continue
+            share = len(part) / total_chars
+            part_end = end if i == len(parts) - 1 else cursor + duration * share
+            result.append({
+                "start": round(cursor, 2),
+                "end": round(part_end, 2),
+                "text": part,
+            })
+            cursor = part_end
+
+    return result
+
+
+def clean_live_segments(segments: List[Dict]) -> List[Dict]:
+    """Filter hallucinations, sort by time, expand to one segment per sentence."""
+    filtered: List[Dict] = []
+    for s in segments:
+        text = (s.get("text") or "").strip()
+        if not text or is_hallucination(text):
+            continue
+        filtered.append({
+            "start": float(s.get("start", 0)),
+            "end": float(s.get("end", 0)),
+            "text": text,
+        })
+
+    if not filtered:
+        return []
+
+    filtered.sort(key=lambda x: x["start"])
+
+    for i in range(1, len(filtered)):
+        if filtered[i]["start"] < filtered[i - 1]["start"]:
+            filtered[i]["start"] = filtered[i - 1]["end"]
+
+    sentences = expand_segments_to_sentences(filtered)
+    sentences.sort(key=lambda x: x["start"])
+    return sentences
 
 
 # ── Session Finalization ──────────────────────────────────────────────
@@ -598,15 +711,33 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
     # Mark as stopping
     redis_client.hset(session_key, "status", "stopping")
     
-    # Gather all segments
-    segments = get_all_segments(session_id)
+    # Gather, filter hallucinations, merge into paragraph segments
+    raw_segments = get_all_segments(session_id)
+    segments = clean_live_segments(raw_segments)
     
-    # Stitch into full transcript text
+    # One timestamp per sentence (single line each)
     transcript_text = "\n".join(
-        f"[{_format_timestamp(s.get('start', 0))}] {s['text']}"
+        f"[{_format_timestamp(s['start'])}] {s['text']}"
         for s in segments
     ) if segments else "(No audio was captured)"
-    
+
+    content_type = "generic"
+    content_type_confidence = 0.0
+    if segments:
+        from app.services.synthesis_service import (
+            detect_content_type,
+            transcript_text_for_detection,
+        )
+
+        plain_text = transcript_text_for_detection(transcript_text)
+        detection = detect_content_type(plain_text)
+        content_type = detection.get("type", "generic")
+        content_type_confidence = float(detection.get("confidence", 0.0))
+        logger.info(
+            f"[LiveService] Content type for session {session_id}: "
+            f"{content_type} ({content_type_confidence:.2f})"
+        )
+
     # Save to Supabase
     task_id = save_live_transcription(
         user_id=user_id,
@@ -616,6 +747,8 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
         duration_seconds=duration_seconds,
         credits_used=credits_consumed,
         source_name=session.get("source_name", "Live session"),
+        content_type=content_type,
+        content_type_confidence=content_type_confidence,
     )
     
     # Cleanup Redis
@@ -679,6 +812,8 @@ def save_live_transcription(
     duration_seconds: float,
     credits_used: int,
     source_name: str = "Live session",
+    content_type: str = "generic",
+    content_type_confidence: float = 0.0,
 ) -> str:
     """Save a finalized live transcription to Supabase.
     
@@ -698,7 +833,8 @@ def save_live_transcription(
         "transcript": transcript,
         "source_type": "live",
         "source_name": source_name,
-        "content_type": "meeting",
+        "content_type": content_type,
+        "content_type_confidence": content_type_confidence,
         "status": "completed",
         "duration_seconds": int(duration_seconds),
         "credits_cost": credits_used,
@@ -722,7 +858,8 @@ def save_live_transcription(
         "transcript": transcript,
         "source_type": "live",
         "source_name": source_name,
-        "content_type": "meeting",
+        "content_type": content_type,
+        "content_type_confidence": str(content_type_confidence),
         "duration_seconds": str(int(duration_seconds)),
         "credits_cost": str(credits_used),
         "created_at": str(time.time()),
@@ -752,6 +889,22 @@ def preflight_check(user_id: str) -> Dict[str, Any]:
     """
     credit_info = _get_user_credit_info(user_id)
     active_count = get_active_session_count()
+    
+    # NEW: check for existing session
+    existing_session = get_user_active_session(user_id)
+    if existing_session:
+        return {
+            "can_start": False,
+            "reason": "You already have an active live session on another device. "
+                      "Please stop that session before starting a new one.",
+            "credits_available": credit_info["total_credits"],
+            "credit_type": credit_info["credit_type"],
+            "minutes_available": 0,
+            "minutes_per_credit": credit_info["minutes_per_credit"],
+            "active_sessions": active_count,
+            "max_sessions": settings.MAX_LIVE_SESSIONS,
+            "tier": credit_info["tier"],
+        }
     
     can_start = (
         credit_info["can_use_live"]

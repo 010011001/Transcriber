@@ -277,22 +277,28 @@ def consume_transcription_credit(
                     free_credits -= deduct
                     remaining -= deduct
                     update_data["free_credits"] = free_credits
-                elif basic_credits >= 1.0:
-                    deduct = min(basic_credits, remaining)
-                    basic_credits -= deduct
-                    remaining -= deduct
-                    update_data["basic_credits"] = basic_credits
                 elif pro_credits >= 1.0:
                     deduct = min(pro_credits, remaining)
                     pro_credits -= deduct
                     remaining -= deduct
                     update_data["pro_credits"] = pro_credits
+                elif basic_credits >= 1.0:
+                    deduct = min(basic_credits, remaining)
+                    basic_credits -= deduct
+                    remaining -= deduct
+                    update_data["basic_credits"] = basic_credits
                 else:
                     raise ValueError(
                         f"Insufficient credits. Please purchase more credits "
                         f"or wait for your daily reset at 12:00 PM UTC."
                     )
-            return update_user_profile(user_id, update_data), float(amount)
+            updated_profile = update_user_profile(user_id, update_data)
+            recalculate_subscription_tier(user_id, {
+                "pro_credits": pro_credits,
+                "basic_credits": basic_credits,
+                "subscription_tier": profile.get("subscription_tier", "free"),
+            })
+            return updated_profile, float(amount)
 
         # ── New split path: duration_minutes based ────────────────────
         if duration_minutes <= 0:
@@ -355,7 +361,16 @@ def consume_transcription_credit(
 
         total_cost = free_cost + paid_cost
 
-        return update_user_profile(user_id, update_data), float(total_cost)
+        updated_profile = update_user_profile(user_id, update_data)
+
+        # Recalculate tier based on remaining paid credit pools
+        recalculate_subscription_tier(user_id, {
+            "pro_credits": pro_credits,
+            "basic_credits": basic_credits,
+            "subscription_tier": profile.get("subscription_tier", "free"),
+        })
+
+        return updated_profile, float(total_cost)
 
     finally:
         if redis_client:
@@ -363,6 +378,39 @@ def consume_transcription_credit(
                 redis_client.delete(lock_key)
             except Exception:
                 pass
+
+
+def recalculate_subscription_tier(user_id: str, profile: Dict[str, Any]) -> None:
+    """Recalculate and update subscription_tier based on remaining credit pools.
+
+    Priority:
+        pro_credits > 0              → tier = pro
+        pro_credits = 0, basic > 0   → tier = basic
+        both = 0                     → tier = free
+
+    Free credits never affect tier — they're a daily bonus for all tiers.
+    Only called after a credit deduction, not on every request.
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+
+    pro = float(profile.get("pro_credits", 0.0))
+    basic = float(profile.get("basic_credits", 0.0))
+    current_tier = profile.get("subscription_tier", "free")
+
+    if pro > 0:
+        new_tier = "pro"
+    elif basic > 0:
+        new_tier = "basic"
+    else:
+        new_tier = "free"
+
+    if new_tier != current_tier:
+        update_user_profile(user_id, {"subscription_tier": new_tier})
+        logger.info(
+            f"Tier downgrade: user={user_id} {current_tier} → {new_tier} "
+            f"(pro={pro}, basic={basic})"
+        )
 
 
 def check_ai_card_limit(user_id: str) -> None:
