@@ -1,13 +1,16 @@
-"""Auth routes: register, login, logout, me."""
+"""Auth routes: register, login, logout, me, forgot/reset/change password, delete account."""
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from pydantic import BaseModel, EmailStr
 
 from app.middleware.auth import require_auth
 from app.services.supabase_client import get_supabase_client, get_auth_client
+from app.config import settings
 
 router = APIRouter(tags=["auth"])
 
+
+# ── Request / Response models ──────────────────────────────────────────────────
 
 class RegisterRequest(BaseModel):
     email: EmailStr
@@ -29,10 +32,19 @@ class ProfileUpdateRequest(BaseModel):
     phone: str | None = None
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ChangePasswordRequest(BaseModel):
+    password: str
+
+
 class AuthResponse(BaseModel):
     user: dict
     session: dict | None = None
     access_token: str | None = None
+    email_confirmation_required: bool = False
 
 
 class MessageResponse(BaseModel):
@@ -58,6 +70,8 @@ class ProfileResponse(BaseModel):
     terms_accepted_at: str | None = None
 
 
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
 def _user_to_dict(user):
     if user is None:
         return None
@@ -74,9 +88,11 @@ def _session_to_dict(session):
     return vars(session)
 
 
+# ── Routes ─────────────────────────────────────────────────────────────────────
+
 @router.post("/register", response_model=AuthResponse)
 async def register(body: RegisterRequest):
-    """Register a new user with email and password."""
+    """Register a new user. Returns email_confirmation_required=True when confirm-on-signup is enabled."""
     try:
         result = get_auth_client().auth.sign_up(
             {
@@ -94,36 +110,23 @@ async def register(body: RegisterRequest):
     except Exception as e:
         error_msg = str(e)
         print(f"[auth] Registration error: {error_msg}")
-        
         err_lower = error_msg.lower()
-        if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower or "network" in err_lower:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Registration service temporarily unavailable"
-            )
+        if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower:
+            raise HTTPException(status_code=503, detail="Registration service temporarily unavailable")
         elif any(c in error_msg for c in ["400", "401", "403", "422"]) or "invalid" in err_lower or "already" in err_lower:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Email already exists or invalid registration data"
-            )
+            raise HTTPException(status_code=400, detail="Email already exists or invalid registration data")
         else:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="An unexpected error occurred. Please try again."
-            )
+            raise HTTPException(status_code=502, detail="An unexpected error occurred. Please try again.")
 
     if result.user is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email already exists or invalid registration data",
-        )
+        raise HTTPException(status_code=400, detail="Email already exists or invalid registration data")
 
-    # The trigger fires synchronously inside Postgres, so the profile row exists immediately.
+    # Patch profile regardless of confirmation state
     user_id = result.user.id
     try:
         svc = get_supabase_client()
         trial_value = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-        update_payload = {
+        patch_result = svc.from_("profiles").update({
             "full_name": body.full_name,
             "birthdate": body.birthdate,
             "gender": body.gender,
@@ -133,16 +136,28 @@ async def register(body: RegisterRequest):
             "pro_credits": 0.0,
             "trial_ends_at": trial_value,
             "terms_accepted_at": datetime.now(timezone.utc).isoformat(),
-        }
-        patch_result = svc.from_("profiles").update(update_payload).eq("id", str(user_id)).execute()
-        import sys; sys.stderr.write(f"[auth] Profile patch OK for {user_id}: trial_ends_at={trial_value}, rows={len(patch_result.data or [])}\n"); sys.stderr.flush()
+        }).eq("id", str(user_id)).execute()
+        import sys
+        sys.stderr.write(f"[auth] Profile patch OK for {user_id}, rows={len(patch_result.data or [])}\n")
     except Exception as e:
-        import sys; sys.stderr.write(f"[auth] Profile patch error: {e}\n"); sys.stderr.flush()
+        import sys
+        sys.stderr.write(f"[auth] Profile patch error: {e}\n")
 
+    # If session is None, Supabase requires email confirmation before login
+    if result.session is None:
+        return AuthResponse(
+            user=_user_to_dict(result.user),
+            session=None,
+            access_token=None,
+            email_confirmation_required=True,
+        )
+
+    session_dict = _session_to_dict(result.session)
     return AuthResponse(
         user=_user_to_dict(result.user),
-        session=_session_to_dict(result.session),
-        access_token=_session_to_dict(result.session).get("access_token") if result.session else None,
+        session=session_dict,
+        access_token=session_dict.get("access_token") if session_dict else None,
+        email_confirmation_required=False,
     )
 
 
@@ -156,35 +171,20 @@ async def login(body: LoginRequest):
     except Exception as e:
         error_msg = str(e)
         print(f"[auth] Login error: {error_msg}")
-        
         err_lower = error_msg.lower()
-        if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower or "network" in err_lower:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Authentication service is temporarily unavailable. \n    Please try again in a moment.",
-            )
+        if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower:
+            raise HTTPException(status_code=503, detail="Authentication service is temporarily unavailable.\nPlease try again in a moment.")
         elif any(c in error_msg for c in ["400", "401", "403", "422"]) or "invalid" in err_lower or "credential" in err_lower:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password",
-            )
+            raise HTTPException(status_code=401, detail="Invalid email or password")
         else:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="An unexpected error occurred. Please try again.",
-            )
+            raise HTTPException(status_code=502, detail="An unexpected error occurred. Please try again.")
 
     if result.user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
-        )
+        raise HTTPException(status_code=401, detail="Invalid email or password")
 
     session_dict = _session_to_dict(result.session)
 
-    # Update last_login_at timestamp in profiles
     try:
-        from datetime import datetime, timezone
         get_supabase_client().from_("profiles").update(
             {"last_login_at": datetime.now(timezone.utc).isoformat()}
         ).eq("id", str(result.user.id)).execute()
@@ -200,7 +200,6 @@ async def login(body: LoginRequest):
 
 @router.post("/logout", response_model=MessageResponse)
 async def logout(payload: dict = Depends(require_auth)):
-    """Logout the current user (invalidate session)."""
     try:
         get_auth_client().auth.sign_out()
     except Exception as e:
@@ -209,29 +208,45 @@ async def logout(payload: dict = Depends(require_auth)):
 
 
 @router.get("/me", response_model=ProfileResponse)
-async def me(payload: dict = Depends(require_auth)):
-    """Get the current user's profile."""
+async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_auth)):
+    """Get profile. Fires welcome email on first authenticated load after confirmation."""
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token payload")
 
     result = get_supabase_client().from_("profiles").select("*").eq("id", user_id).execute()
-
     if not result or not result.data:
         raise HTTPException(status_code=404, detail="Profile not found")
 
-    return ProfileResponse(**result.data[0])
+    profile = result.data[0]
+
+    # Send welcome email once — on the first authenticated /me call
+    if not profile.get("welcome_email_sent", True):
+        email = profile.get("email") or payload.get("email")
+        full_name = profile.get("full_name", "")
+        if email:
+            async def _send_and_mark():
+                from app.services.email_service import send_welcome_email
+                sent = await send_welcome_email(email, full_name)
+                if sent:
+                    try:
+                        get_supabase_client().from_("profiles").update(
+                            {"welcome_email_sent": True}
+                        ).eq("id", user_id).execute()
+                    except Exception as e:
+                        print(f"[auth] Failed to mark welcome_email_sent: {e}")
+            background_tasks.add_task(_send_and_mark)
+
+    return ProfileResponse(**profile)
+
 
 @router.put("/me", response_model=ProfileResponse)
 async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_auth)):
-    """Update the current user's profile."""
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token payload")
 
-    # Filter out None values to only update provided fields
     update_data = {k: v for k, v in body.model_dump().items() if v is not None}
-    
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields provided for update")
 
@@ -239,8 +254,58 @@ async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_
         result = get_supabase_client().from_("profiles").update(update_data).eq("id", user_id).execute()
         if not result.data:
             raise HTTPException(status_code=404, detail="Profile not found or update failed")
-        
         return ProfileResponse(**result.data[0])
     except Exception as e:
         print(f"[auth] Update profile error: {e}")
         raise HTTPException(status_code=500, detail="Failed to update profile")
+
+
+@router.post("/forgot-password", response_model=MessageResponse)
+async def forgot_password(body: ForgotPasswordRequest):
+    """Send a password reset email via Supabase Auth."""
+    try:
+        get_auth_client().auth.reset_password_for_email(
+            body.email,
+            {"redirect_to": f"{settings.FRONTEND_URL}/reset-password"},
+        )
+    except Exception as e:
+        print(f"[auth] Forgot password error: {e}")
+    # Always return success to avoid email enumeration
+    return MessageResponse(message="If an account exists with that email, a reset link has been sent.")
+
+
+@router.post("/change-password", response_model=MessageResponse)
+async def change_password(body: ChangePasswordRequest, payload: dict = Depends(require_auth)):
+    """Change password for the authenticated user."""
+    if len(body.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    try:
+        get_supabase_client().auth.admin.update_user_by_id(
+            user_id, {"password": body.password}
+        )
+    except Exception as e:
+        print(f"[auth] Change password error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update password")
+
+    return MessageResponse(message="Password updated successfully")
+
+
+@router.delete("/me", response_model=MessageResponse)
+async def delete_account(payload: dict = Depends(require_auth)):
+    """Permanently delete account and all associated data."""
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    try:
+        get_supabase_client().auth.admin.delete_user(user_id)
+    except Exception as e:
+        print(f"[auth] Delete account error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to delete account")
+
+    return MessageResponse(message="Account deleted successfully")

@@ -77,6 +77,12 @@ export default function Login() {
             </div>
           </div>
           
+          <div className="flex justify-end -mt-2">
+            <Link to="/forgot-password" className="text-primary text-[13px] font-semibold hover:underline">
+              Forgot password?
+            </Link>
+          </div>
+
           {error && <div className="text-sm text-error mt-1">{error}</div>}
           
           <button 

@@ -70,6 +70,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const wsRef = useRef<WebSocket | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chunkTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
@@ -98,6 +99,10 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(t => t.stop());
       streamRef.current = null;
+    }
+    if (recordingStreamRef.current) {
+      recordingStreamRef.current.getTracks().forEach(t => t.stop());
+      recordingStreamRef.current = null;
     }
     if (wsRef.current) {
       try { wsRef.current.close(); } catch {}
@@ -174,6 +179,13 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       // Mix streams if both available
       if (systemStream && micStream) {
         const ctx = new AudioContext({ sampleRate: 16000 });
+
+        // CRITICAL: resume AudioContext — browsers suspend it after async
+        // permission prompts. Without this, MediaRecorder records silence.
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+
         const dest = ctx.createMediaStreamDestination();
 
         const systemAudioTracks = systemStream.getAudioTracks();
@@ -189,12 +201,14 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
         combinedStream = dest.stream;
 
-        // Keep references so we can stop them later
+        // Store ALL tracks for cleanup, plus a ref to combinedStream for
+        // the recorder guard (streamRef holds the physical tracks,
+        // recordingStreamRef holds what MediaRecorder actually uses)
         streamRef.current = new MediaStream([
           ...systemStream.getTracks(),
           ...micStream.getTracks(),
-          ...combinedStream.getTracks(),
         ]);
+        recordingStreamRef.current = combinedStream;
       } else if (systemStream) {
         const audioTracks = systemStream.getAudioTracks();
         if (audioTracks.length === 0) {
@@ -205,9 +219,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         }
         combinedStream = new MediaStream(audioTracks);
         streamRef.current = systemStream;
+        recordingStreamRef.current = combinedStream;
       } else if (micStream) {
         combinedStream = micStream;
         streamRef.current = micStream;
+        recordingStreamRef.current = micStream;
       } else {
         setError('No audio source available. Please allow microphone or system audio access.');
         setStatus('error');
@@ -403,7 +419,8 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       const CHUNK_INTERVAL_MS = 5000; // 5 seconds per chunk
 
       const startRecording = () => {
-        if (!streamRef.current || streamRef.current.getTracks().every(t => t.readyState === 'ended')) {
+        const guardStream = recordingStreamRef.current || streamRef.current;
+        if (!guardStream || guardStream.getTracks().every(t => t.readyState === 'ended')) {
           return; // Stream was stopped
         }
 

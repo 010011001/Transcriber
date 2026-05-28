@@ -3,6 +3,7 @@
 Uses GroqKeyPool for round-robin key rotation with automatic 429 failover.
 """
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Optional, List, Dict
@@ -41,8 +42,6 @@ HALLUCINATION_PHRASES = {
     "bye.",
     "bye bye",
     "bye bye.",
-    "you",
-    ".",
     "...",
     "[ silence ]",
     "[silence]",
@@ -50,10 +49,47 @@ HALLUCINATION_PHRASES = {
     "[blank_audio]",
 }
 
+# Substring / multilingual patterns (YouTube-style outros on quiet chunks)
+HALLUCINATION_SUBSTRINGS = (
+    "subscribe",
+    "subscrib",  # common partial
+    "thanks for watching",
+    "thank you for watching",
+    "like and subscribe",
+    "hit the bell",
+    "перегляд",  # e.g. дякую за перегляд
+    "ご視聴",
+    "視聴ありがとう",
+    "gracias por ver",
+    "merci d'avoir",
+    "obrigado por assistir",
+)
+
 
 def is_hallucination(text: str) -> bool:
-    """Return True if text is a known Whisper hallucination on silent audio."""
-    return text.strip().lower() in HALLUCINATION_PHRASES
+    """Return True if text matches known Whisper hallucination patterns."""
+    t = text.strip()
+    if not t:
+        return True
+
+    lower = t.lower()
+    if lower in HALLUCINATION_PHRASES:
+        return True
+
+    for phrase in HALLUCINATION_SUBSTRINGS:
+        if phrase in lower:
+            return True
+
+    # Emoji-heavy or symbol-only lines (e.g. 💬Subscribe🐻)
+    letters = sum(1 for c in t if c.isalpha())
+    if len(t) >= 3 and letters / len(t) < 0.25:
+        return True
+
+    # Subscribe CTAs with little prose
+    if re.search(r"subscribe", lower) and letters < 40:
+        return True
+
+    return False
 
 
 class GroqWhisperService:
@@ -78,6 +114,7 @@ class GroqWhisperService:
         audio_path: str,
         time_offset: float = 0.0,
         context_prompt: Optional[str] = None,
+        skip_lyrics_retry: bool = False,
     ) -> List[Dict]:
         """Transcribe audio file using Groq's cloud Whisper API (verbose_json).
 
@@ -99,10 +136,10 @@ class GroqWhisperService:
         # First pass: use context from previous chunk if available
         segments = self._call_whisper(audio_path, time_offset, prompt=context_prompt)
 
-        if segments:
+        if segments or skip_lyrics_retry:
             return segments
 
-        # Second pass: retry with music/lyrics prompt
+        # Second pass: retry with music/lyrics prompt (batch/music only; not live)
         logger.info(
             f"First pass returned empty for {Path(audio_path).name}. "
             f"Retrying with lyrics prompt..."

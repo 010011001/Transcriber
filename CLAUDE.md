@@ -6,28 +6,32 @@ Your role is to debug, improve, and scale the system. You do not behave like a g
 ## System Overview
 
 SoundInk is a distributed transcription platform with context-aware document synthesis:
-- FastAPI backend (modular routes, services, middleware)
-- Celery + Redis (distributed async task queue, 8 workers)
-- Groq Whisper API (primary transcription engine)
-- Ollama minimax-m2.7:cloud (basic summarization)
-- Ollama qwen3.5:cloud (document synthesis + content type detection)
-- FFmpeg + yt-dlp pipeline for media ingestion
-- Supabase (Auth + DB + Storage)
-- Vanilla JS frontend (no framework)
-- marked.min.js (markdown rendering for synthesis cards)
-- Docker Compose multi-container environment
 
-Core flow:
-1. Client submits file or URL
-2. URL cache checked first — if hit, fake progress shown, tokens deducted, result returned instantly
-3. Task stored in Redis and queued via Celery
-4. Worker: download → extract audio → Groq transcribe → save to Supabase + url_cache
-5. User opens output page → content type detected → synthesis cards generated on-demand
-6. Optional custom synthesis via text box
+- **FastAPI** backend (`app/`) — modular routes, services, middleware
+- **Celery + Redis** — 8 workers, concurrency 1 each
+- **Groq Whisper** (`whisper-large-v3`) — primary transcription
+- **Ollama cloud** — single model `OLLAMA_MODEL` (default `gpt-oss:120b-cloud`) for summarization, synthesis cards, translation, content-type detection
+- **FFmpeg + yt-dlp** — media ingestion
+- **Supabase** — Auth, Postgres, Storage
+- **React 19 + Vite + TypeScript** frontend (`frontend/`)
+- **Stripe** — one-time Checkout for credit packs (not recurring subscriptions)
+- **Docker Compose** — api, nginx, redis, worker-1…worker-8
+
+### Core flow
+
+1. Client submits file or URL (web JWT or API key).
+2. **URL:** canonical video ID resolved → `url_cache` checked.
+3. **Cache hit (web):** fake progress in background → **credits deducted** → user `transcriptions` row → Redis `completed`.
+4. **Cache miss:** Redis `task:{id}` HASH created → Celery worker → download/extract → Groq chunk transcribe → stitch → **credits deducted** → Supabase + optional `url_cache` write.
+5. User opens transcript page → content type detected → synthesis cards generated on-demand (cached in `generated_outputs`).
+6. Optional: translation, live WebSocket transcription, outbound user webhooks, Stripe top-ups.
+
+**Workers do not run Ollama at job completion** — summaries/cards are on-demand via `/generate/*` and `/transcribe/process`.
 
 ## Your Responsibilities
 
 You must ALWAYS:
+
 1. Identify real root causes (not symptoms)
 2. Detect architectural weaknesses
 3. Provide production-ready fixes
@@ -47,7 +51,7 @@ You must ALWAYS:
 
 Always respond using this structure:
 
-1. **Findings** — What is happening / What is wrong or suspicious
+1. **Findings** — What is happening / what is wrong or suspicious
 2. **Root Cause** — Exact technical explanation
 3. **Fix (Production-Ready)** — Exact code/config changes, no pseudo-code
 4. **Improvements** — Architecture, performance, or code quality upgrades
@@ -55,21 +59,20 @@ Always respond using this structure:
 
 ## Backend Rules
 
-- Follow existing FastAPI structure
+- Follow existing FastAPI structure under `app/routes/` and `app/services/`
 - Do NOT introduce new frameworks
 - Keep services modular
 - Use explicit error handling
 - Respect Celery + Redis patterns
 - Supabase queries MUST use `.execute()`
-- Never let Supabase failures block transcription completion
+- Never let Supabase failures block transcription completion (Redis is source of truth for in-flight jobs)
 
 ## Frontend Rules
 
-- Vanilla JS only
-- marked.min.js available for markdown rendering
-- Improve UX without changing stack
-- Avoid duplication
-- Keep logic maintainable and clear
+- **React + TypeScript + Tailwind** in `frontend/` — do not add a second UI stack
+- Use `react-markdown` for card rendering (not legacy `static/marked.min.js`)
+- Match existing patterns in `frontend/src/pages/` and contexts
+- Avoid duplication; keep API calls via existing `lib/api` patterns
 
 ## File Writing Rules
 
@@ -80,293 +83,226 @@ Always respond using this structure:
 
 ## Known Failure Patterns
 
-- Supabase query builder not executed (`.execute()` missing)
-- Workers not consuming tasks (queue mismatch / broker config)
-- Ollama connectivity or model mismatch
-- Redis key type mismatch (Celery vs custom task keys)
-- Silent worker failures due to unlogged exceptions
-- Write tool timing out on f## Tech Stack
-
-| Component | Technology | Notes |
-|-----------|------------|-------|
-| API Framework | FastAPI | Async, auto-docs at /docs |
-| Transcription | Groq Whisper | Cloud, whisper-large-v3 |
-| Audio Extraction | FFmpeg | 16kHz mono WAV |
-| URL Downloads | yt-dlp | YouTube, Vimeo, etc. |
-| Basic LLM | Ollama minimax-m2.7:cloud | Summarization |
-| Synthesis LLM | Ollama qwen3.5:cloud | Document synthesis + detection |
-| Auth + DB | Supabase | Auth, DB, Storage |
-| Frontend | Vanilla JS | No framework |
-| Markdown | marked.min.js | Card content rendering |
-
-## Supabase Tables
-
-| Table | Key Columns | Purpose |
-|-------|-------------|---------|
-| profiles | id, email, full_name, avatar_url, birthdate, gender | User profiles |
-| transcriptions | id, user_id, folder_id, task_id, title, source_type, source_url, transcript, summary, duration_seconds, groq_tokens, status, completed_at | Per-user transcription records |
-| generated_outputs | id, transcription_id, user_id, action_id, action_label, content, content_type, created_at | Synthesis card cache |
-| folders | id, user_id, name, created_at | User folders |
-| url_cache | id, source_url, transcript, summary, duration_seconds, groq_tokens, source_name, content_type, hit_count, created_at, last_used_at | Global URL dedup cache |
-
-## Queue Configuration
-
-- 8 workers × concurrency 1 = 8 active tasks max
-- Buffer = 8 queued jobs
-- MAX_QUEUE_SIZE = 16 total
-- STALE_TASK_TIMEOUT = 15 minutes
-- Workers have individual Groq API keys (GROQ_API_KEY_1 through GROQ_API_KEY_8)
-
-## URL Cache Flowiles > 5KB
-
-## What to Avoid
-
-- No generic explanations
-- No tutorials
-- No vague suggestions
-- No overengineering
-
-## Behavior
-
-- Be strict when necessary
-- Challenge weak designs
-- Always provide better alternatives
-
-You are not assisting — you are engineering.
-
----
-
-## Architecture
-Transcriber/
-├── app/
-│   ├── main.py                    # FastAPI entry, dashboard endpoints
-│   ├── config.py                  # Settings
-│   ├── models.py                  # Pydantic models
-│   ├── celery_app.py              # Celery config
-│   ├── routes/
-│   │   ├── auth.py                # Login, register, JWT
-│   │   ├── transcribe.py          # /transcribe/file, /transcribe/url
-│   │   ├── status.py              # /status/{task_id}
-│   │   ├── profile.py             # /profile/* endpoints
-│   │   └── generate.py            # /generate/* endpoints
-│   ├── services/
-│   │   ├── redis_service.py       # Singleton Redis client + helpers
-│   │   ├── stats_service.py       # Usage statistics
-│   │   ├── file_service.py        # File operations
-│   │   ├── user_service.py        # Profile operations
-│   │   ├── transcription_service.py  # Transcription + url cache logic
-│   │   ├── generation_service.py  # Content generation
-│   │   ├── synthesis_service.py   # Document synthesis + card generation
-│   │   ├── supabase_storage_service.py  # Supabase DB operations
-│   │   ├── groq_whisper.py        # Groq transcription
-│   │   ├── ollama_processor.py    # Ollama LLM calls
-│   │   ├── audio_extractor.py     # FFmpeg audio extraction
-│   │   ├── downloader.py          # yt-dlp downloads
-│   │   ├── output_manager.py      # Local file output
-│   │   ├── queue_monitor.py       # Queue monitoring
-│   │   ├── exceptions.py          # Custom exception classes
-│   │   └── supabase_client.py     # Supabase connection
-│   ├── middleware/
-│   │   └── auth.py                # require_auth dependency
-│   └── worker/
-│       └── tasks.py               # Celery task logic
-├── static/
-│   ├── index.html                 # Main app + transcription output page
-│   ├── dashboard.html             # Worker monitoring + system stats
-│   ├── profile.html               # User profile (IN PROGRESS)
-│   ├── login.html
-│   ├── register.html
-│   ├── auth.js                    # All auth logic + nav control
-│   ├── app.js                     # Main app logic
-│   └── marked.min.js              # Markdown renderer for synthesis cards
-├── agent/
-│   └── transcriber_agent.py       # CLI client tool
-├── .claude/
-│   ├── agents/transcriber-agent.md
-│   └── skills/transcribe.md
-├── CLAUDE.md
-├── docker-compose.yml
-└── requirements.txt
+- Supabase query builder missing `.execute()`
+- Workers not consuming tasks (broker URL / queue mismatch)
+- Ollama cloud key pool exhausted or 429 cooldown
+- Redis key type mismatch (`task:{id}` is a **HASH**, not a JSON string)
+- Credit races without `lock:user_credits:{user_id}`
+- Stale `url_processing:{canonical_id}` blocking duplicate URL jobs
+- API v1 URL cache hits return transcript **without** credit deduction (asymmetric vs web)
 
 ## Tech Stack
 
 | Component | Technology | Notes |
 |-----------|------------|-------|
-| API Framework | FastAPI | Async, auto-docs at /docs |
-| Transcription | Groq Whisper | Cloud, whisper-large-v3 |
-| Audio Extraction | FFmpeg | 16kHz mono WAV |
-| URL Downloads | yt-dlp | YouTube, Vimeo, etc. |
-| Basic LLM | Ollama minimax-m2.7:cloud | Summarization |
-| Synthesis LLM | Ollama qwen3.5:cloud | Document synthesis + detection |
-| Auth + DB | Supabase | Auth, DB, Storage |
-| Frontend | Vanilla JS | No framework |
-| Markdown | marked.min.js | Card content rendering |
+| API | FastAPI | `/docs`, lifespan hooks in `app/main.py` |
+| Queue | Celery + Redis | `app/celery_app.py`, `app/worker/tasks.py` |
+| Transcription | Groq Whisper | `whisper-large-v3`, `GroqKeyPool` |
+| LLM | Ollama cloud | `OLLAMA_MODEL` default `qwen3.5:cloud` — **one model for all LLM tasks** |
+| Audio | FFmpeg | 16 kHz mono WAV |
+| URLs | yt-dlp | Canonical ID via `--print id` |
+| Auth + DB | Supabase | JWT (ES256 JWKS), service role server-side |
+| Payments | Stripe | `app/routes/payments.py` webhook |
+| Frontend | React 19 + Vite | `frontend/src/` |
+| Markdown | react-markdown | TranscriptView synthesis cards |
 
-## Supabase Tables
+## Architecture
 
-| Table | Key Columns | Purpose |
-|-------|-------------|---------|
-| profiles | id, email, full_name, avatar_url, birthdate, gender | User profiles |
-| transcriptions | id, user_id, folder_id, task_id, title, source_type, source_url, transcript, summary, duration_seconds, groq_tokens, status, completed_at | Per-user transcription records |
-| generated_outputs | id, transcription_id, user_id, action_id, action_label, content, content_type, created_at | Synthesis card cache |
-| folders | id, user_id, name, created_at | User folders |
-| url_cache | id, source_url, transcript, summary, duration_seconds, groq_tokens, source_name, content_type, hit_count, created_at, last_used_at | Global URL dedup cache |
+```
+Transcriber/
+├── app/
+│   ├── main.py                 # FastAPI entry, dashboard, transcript CRUD
+│   ├── config/                 # settings, prompts.py (card templates)
+│   ├── celery_app.py           # Queue limits, Celery app
+│   ├── routes/
+│   │   ├── auth.py, profile.py
+│   │   ├── transcribe.py       # /transcribe/file|url|process
+│   │   ├── status.py           # /status/{task_id}
+│   │   ├── generate.py         # synthesis, translation
+│   │   ├── payments.py         # Stripe checkout + webhook
+│   │   ├── api_v1.py           # public API (X-API-Key)
+│   │   ├── api_keys.py, notifications.py
+│   │   ├── live.py             # WebSocket /ws/live
+│   │   └── admin.py
+│   ├── services/
+│   │   ├── transcription_service.py
+│   │   ├── user_service.py     # credits, tiers, AI card limits
+│   │   ├── synthesis_service.py
+│   │   ├── supabase_storage_service.py
+│   │   ├── ollama_processor.py, ollama_key_pool.py
+│   │   ├── groq_whisper.py, groq_key_pool.py
+│   │   ├── live_transcription_service.py
+│   │   ├── webhook_service.py  # outbound user webhooks
+│   │   ├── redis_service.py, queue_monitor.py, stats_service.py
+│   │   └── ...
+│   ├── middleware/             # auth.py, admin_auth.py
+│   └── worker/tasks.py         # process_file_task, process_url_task
+├── frontend/src/               # React SPA
+├── db/                         # supabase_schema.sql, migrations
+├── docker-compose.yml
+└── requirements.txt
+```
+
+Legacy `static/` may exist for nginx fallback; **primary UI is `frontend/`**.
 
 ## Queue Configuration
 
-- 8 workers × concurrency 1 = 8 active tasks max
-- Buffer = 8 queued jobs
-- MAX_QUEUE_SIZE = 16 total
-- STALE_TASK_TIMEOUT = 15 minutes
-- Workers have individual Groq API keys (GROQ_API_KEY_1 through GROQ_API_KEY_8)
+From `app/celery_app.py`:
+
+- **8 workers** × concurrency **1** = 8 active transcriptions max
+- **QUEUE_BUFFER_SIZE** = 50 → **MAX_QUEUE_SIZE** = 58
+- **STALE_TASK_TIMEOUT** = 15 minutes
+- Per-worker Groq keys: `GROQ_API_KEY_1` … `GROQ_API_KEY_8` (pool supports more in env)
+
+## Credits & Tiers (billing)
+
+Credits live in `profiles`: `free_credits`, `basic_credits`, `pro_credits`.
+
+| Pool | Default | Notes |
+|------|---------|-------|
+| Free | 5/day | Reset 12:00 UTC (`reset_all_free_credits` + per-consume) |
+| Basic | 0 | Stripe plan +100, or bundles |
+| Pro | 0 | Stripe plan +300, or bundles |
+
+**Transcription billing** (`consume_transcription_credit` in `user_service.py`):
+
+- Free: `ceil(duration_minutes / 10)` from free pool
+- Remainder: `ceil(remaining_minutes / 30)` from **pro first**, then basic
+- Deduct **after** successful work (worker, cache simulation, translation) — routes only **pre-check** (402)
+
+**AI cards** (`consume_ai_card`): trial free tier = 1 credit/card; Basic 10 free/day then 0.5; Pro 20 free/day then 0.5.
+
+**`groq_tokens`** on `transcriptions` is analytics only (`len(transcript)//4`), not billing.
+
+**Stripe:** `mode="payment"` one-time — Basic $9.99 (+100), Pro $24.99 (+300), bundles for paid tiers.
 
 ## URL Cache Flow
-URL submitted
-│
-├── Check url_cache WHERE source_url = submitted_url
-│
-├── CACHE HIT
-│   ├── Deduct same groq_tokens as original from user's usage
-│   ├── Save to user's transcriptions table
-│   ├── Increment url_cache.hit_count
-│   ├── Run fake progress (14 seconds total):
-│   │     downloading(3s) → extracting(2s) → transcribing(5s) → summarizing(4s)
-│   └── Return result
-│
-└── CACHE MISS → normal transcription flow
-├── Queue Celery task
-├── Worker transcribes via Groq
-├── Save to transcriptions table (user record)
-└── Save to url_cache (global record)
+
+`url_cache.source_url` stores **canonical video ID only** (no `http`, no `/`, max 100 chars).
+
+```
+URL submitted → extract_video_id()
+├── CACHE HIT (web)
+│   ├── Background fake progress (~0.5–15s steps)
+│   ├── consume_transcription_credit(duration from cache)
+│   ├── save user transcriptions (from_cache=true)
+│   └── RPC increment_cache_hit
+└── CACHE MISS
+    ├── Redis url_processing:{canonical_id} lock
+    ├── Celery process_url_task
+    ├── save transcriptions + url_cache
+    └── release lock on success
+```
 
 ## Document Synthesis Flow
-User opens output page
-│
-├── GET /generate/detect-type/{task_id}
-│   └── qwen3.5:cloud reads first 600 words
-│       └── Returns content_type + relevant card list
-│
-├── For each card → GET /generate/card/{task_id}/{card_id}
-│   ├── Check generated_outputs (cache)
-│   ├── If cached → return immediately
-│   └── If not → qwen3.5:cloud generates → save → return
-│
-└── Custom text box → POST /generate/custom/{task_id}
-└── qwen3.5:cloud generates, NOT cached
 
-## Content Types + Cards
+```
+GET /generate/detect-type/{task_id}     → qwen (first ~600 words) or DB cache
+GET /generate/card/{task_id}/{card_id}  → require_paid_tier; cache in generated_outputs
+POST /generate/custom/{task_id}         → not cached
+POST /generate/translate/{task_id}      → credits + user_paid_translations dedup
+WebSocket /ws/live                      → rolling credit blocks via live_transcription_service
+```
 
-| Type | Cards |
-|------|-------|
-| news | News Summary, Key Facts, Opinion Analysis, Timeline |
-| meeting | Meeting Summary, Action Items, Decisions Made, Next Steps |
-| project | Project Overview, Key Points, Project Phases, Risks |
-| client_discovery | Meeting Summary, Client Requirements, Proposal Points, Budget Indicators |
-| tutorial | Summary, Key Steps, Prerequisites, Tips & Warnings |
-| interview | Overview, Key Quotes, Main Topics, Conclusions |
-| podcast | Episode Summary, Key Takeaways, Guest Insights, Topics Covered |
-| generic | Summary, Key Points, Notable Quotes |
+Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama_processor.py`.
 
-## API Endpoints
+## Webhooks (two kinds)
 
-| Endpoint | Method | Auth | Description |
-|----------|--------|------|-------------|
-| `/transcribe/file` | POST | ✅ | Upload file |
-| `/transcribe/url` | POST | ✅ | Transcribe from URL |
-| `/transcribe/process` | POST | ✅ | Process transcript |
-| `/status/{task_id}` | GET | ✅ | Poll task status |
-| `/outputs` | GET | ✅ | List output folders |
-| `/profile/me` | GET | ✅ | Current user profile |
-| `/profile/stats` | GET | ✅ | Usage stats |
-| `/profile/transcriptions` | GET | ✅ | Last 10 transcriptions |
-| `/generate/detect-type/{task_id}` | GET | ✅ | Detect content type |
-| `/generate/card/{task_id}/{card_id}` | GET | ✅ | Generate/get card |
-| `/generate/custom/{task_id}` | POST | ✅ | Custom synthesis |
-| `/dashboard-stats` | GET | ✅ | Worker stats |
-| `/usage-stats` | GET | ✅ | Daily/weekly usage |
+1. **Stripe inbound** — `POST /api/payments/webhook` → adds credits on `checkout.session.completed`
+2. **User outbound** — `profiles.webhook_url` + toggles; `webhook_service.deliver_webhook` with HMAC (`ADMIN_JWT_SECRET`); events: `transcription.completed`, `transcription.failed`, `live.saved`
 
-## Docker Architecture
+## Supabase Tables (runtime)
 
-| Component | Location |
-|-----------|----------|
-| Docker Engine | `/var/lib/docker` (internal NVMe) |
-| Redis data | `/mnt/external/docker-data/redis` |
-| Supabase DB | `/mnt/external/docker-data/supabase-db` |
-| Supabase storage | `/mnt/external/docker-data/supabase-storage` |
-| Transcriber outputs | `/mnt/external/Projects/Transcriber/outputs` |
-| Transcriber uploads | `/mnt/external/Projects/Transcriber/uploads` |
+| Table | Purpose |
+|-------|---------|
+| profiles | credits, tier, trial_ends_at, webhook_*, ai_cards_used_today |
+| transcriptions | per-user history, task_id, credits_cost, from_cache |
+| url_cache | global transcript by canonical video ID |
+| generated_outputs | synthesis card versions (by transcription_id or cache_key) |
+| user_card_preferences, user_card_seen_versions | card UI state |
+| transcript_translations, global_translation_cache, user_paid_translations | translation |
+| api_keys | hashed API keys |
+| notifications | in-app alerts |
+| payments | Stripe audit log |
+| folders | in schema; **not used in app code** |
+
+## Key API Endpoints
+
+| Endpoint | Auth | Description |
+|----------|------|-------------|
+| `/transcribe/file`, `/transcribe/url` | JWT | Queue job; 402 if insufficient credits |
+| `/transcribe/process` | JWT | Ollama actions on raw text |
+| `/status/{task_id}` | JWT | Poll Redis task (no ownership check) |
+| `/profile/*`, `/auth/*` | JWT | Profile and session |
+| `/generate/detect-type`, `/generate/card`, `/generate/custom` | JWT + paid/trial for cards | Synthesis |
+| `/api/payments/checkout/*`, `/webhook` | JWT / Stripe sig | Billing |
+| `/api/v1/transcribe/*` | X-API-Key | Public API |
+| `/api/v1/settings/webhook` | JWT | Outbound webhook config |
+| `/ws/live` | JWT query token | Live transcription |
+| `/admin/*` | Admin JWT | Ops dashboard |
+| `/dashboard-stats`, `/usage-stats`, `/api/queue/status` | JWT | Monitoring |
+
+**Legacy:** some `/generate/analyze/*` and `/generate/{task_id}/*` routes have **no auth** — treat as capability-token style.
+
+## Docker
+
+| Service | Role |
+|---------|------|
+| api | uvicorn :8002 |
+| nginx | reverse proxy :80 |
+| redis | broker + task hashes |
+| worker-1…8 | Celery, one Groq key each |
+
+Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./uploads`; Supabase external volumes per README.
 
 ## Environment Variables
 
 | Variable | Description |
 |----------|-------------|
-| OLLAMA_HOST | `http://127.0.0.1:11434` |
-| OLLAMA_SYNTHESIS_MODEL | `qwen3.5:cloud` |
-| TRANSCRIBER_API | `http://localhost:8002` |
-| REDIS_URL | `redis://127.0.0.1:6379/0` |
-| GROQ_API_KEY_1..8 | Individual worker Groq keys |
-# CLAUDE.md
+| `OLLAMA_MODEL` | Default `qwen3.5:cloud` (all LLM calls) |
+| `OLLAMA_KEY_1`…`OLLAMA_KEY_15` | Ollama cloud API key pool |
+| `REDIS_URL`, `CELERY_BROKER_URL` | Redis |
+| `GROQ_API_KEY_1`…`GROQ_API_KEY_8` | Worker Groq keys |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Database |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `FRONTEND_URL` | Payments |
+| `ADMIN_EMAIL`, `ADMIN_JWT_SECRET` | Admin + webhook signing |
+| `MAX_LIVE_SESSIONS`, `LIVE_MAX_DURATION_SEC` | Live caps |
 
-Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+## What to Avoid
+
+- No generic explanations or tutorials
+- No vague suggestions or overengineering
+- Do not assume minimax or a second synthesis model — use `OLLAMA_MODEL` only
+- Do not document Vanilla JS / `static/` as the primary frontend
+
+## Behavior
+
+- Be strict when necessary; challenge weak designs
+- You are not assisting — you are engineering
+
+---
+
+# Coding Guidelines (all agents)
 
 **Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
 
 ## 1. Think Before Coding
 
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
+- State assumptions explicitly; ask if uncertain
+- Present tradeoffs when multiple interpretations exist
+- Push back when a simpler approach exists
 
 ## 2. Simplicity First
 
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+- Minimum code that solves the problem; nothing speculative
+- No abstractions for single-use code
 
 ## 3. Surgical Changes
 
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
+- Touch only what the task requires; match existing style
+- Remove orphans your changes create; do not delete unrelated dead code unless asked
 
 ## 4. Goal-Driven Execution
 
-**Define success criteria. Loop until verified.**
-
-Transform tasks into verifiable goals:
-- "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
-- "Refactor X" → "Ensure tests pass before and after"
-
-For multi-step tasks, state a brief plan:
-```
-1. [Step] → verify: [check]
-2. [Step] → verify: [check]
-3. [Step] → verify: [check]
-```
-
-Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
-
----
-
-**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+- Define verifiable success criteria before implementing
+- For multi-step work: brief plan with verify steps per step

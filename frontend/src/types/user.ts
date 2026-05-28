@@ -28,6 +28,9 @@ export interface AuthContextType {
   refreshUser: () => Promise<void>;
   updateProfile: (data: any) => Promise<any>;
   updateCredits: (credits: { free_credits: number, basic_credits: number, pro_credits: number }) => void;
+  forgotPassword: (email: string) => Promise<void>;
+  changePassword: (password: string) => Promise<void>;
+  deleteAccount: () => Promise<void>;
 }
 
 export interface AdminUser {

@@ -254,7 +254,7 @@ export default function LiveTranscription() {
           )}
 
           {/* Transcript segments */}
-          <div className="space-y-1 max-w-3xl mx-auto">
+          <div className="space-y-0.5 max-w-3xl mx-auto">
             {segments.length === 0 ? (
               <div className="flex items-center justify-center h-32">
                 <p className="text-[13px] text-on-surface-variant animate-pulse">Listening...</p>
@@ -266,7 +266,7 @@ export default function LiveTranscription() {
                   className="flex gap-4 px-3 py-2 rounded-lg hover:bg-surface-container transition-colors group"
                 >
                   <span className="text-[11px] font-mono text-on-surface-variant shrink-0 pt-0.5 w-10 text-right">
-                    {seg.timestamp || `${String(Math.floor(i * 3 / 60)).padStart(2, '0')}:${String((i * 3) % 60).padStart(2, '0')}`}
+                    {formatTimestamp(seg.start ?? 0)}
                   </span>
                   <p className="text-[14px] text-on-surface leading-relaxed">{seg.text}</p>
                 </div>

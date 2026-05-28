@@ -118,3 +118,4 @@ app/check_db_*.py
 # Vite
 frontend/dist/
 frontend/node_modules/
+.env.test

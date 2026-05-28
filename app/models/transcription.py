@@ -103,6 +103,7 @@ class TaskStatusResponse(BaseModel):
     output_folder: Optional[str] = Field(None, description="Output folder path if completed")
     error: Optional[str] = Field(None, description="Error message if failed")
     source_name: Optional[str] = Field(None, description="Source name for output folder")
+    source_type: Optional[str] = Field(None, description="Source type: file, url, live")
     created_at: Optional[float] = Field(None, description="Task creation timestamp")
     started_at: Optional[float] = Field(None, description="Task started processing timestamp")
     completed_at: Optional[float] = Field(None, description="Task completion timestamp")

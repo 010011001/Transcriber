@@ -13,9 +13,9 @@ import { useNotificationContext } from '../contexts/NotificationContext';
 export default function Processing() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { updateCredits } = useAuth();
+  const { updateCredits, refreshUser } = useAuth();
   const { showToast } = useToast();
-  const { pushLocalNotification } = useNotificationContext();
+  const { pushLocalNotification, fetchNotifications } = useNotificationContext();
   const [cancelling, setCancelling] = useState(false);
 
   // Upload state (only used when id === 'uploading')
@@ -83,17 +83,20 @@ export default function Processing() {
         if (err.response?.status === 401) {
           navigate('/login');
         } else if (err.response?.status === 402) {
-          showToast(parseApiError(err));
-          pushLocalNotification({
-            type: 'transcription',
-            title: 'Transcription failed',
-            message: 'Not enough credits. Please purchase more to continue.',
-            link: '/pricing',
-          });
+          const toastData = parseApiError(err);
+          showToast(toastData);
+          // Backend already created a notification for 402
+          fetchNotifications();
           navigate('/pricing');
         } else {
           const toastData = parseApiError(err);
           showToast(toastData);
+          pushLocalNotification({
+            type: 'transcription',
+            title: 'Transcription failed',
+            message: toastData.message,
+            link: '/transcripts',
+          });
           setTimeout(() => navigate('/transcripts'), 2000);
         }
       }
@@ -123,13 +126,12 @@ export default function Processing() {
       if (task.updated_balance) {
         updateCredits(task.updated_balance);
       }
+      // Refresh user profile to get latest tier and credits from backend
+      refreshUser();
       setTimeout(() => navigate(`/transcript/${realTaskId}`), 1000);
-      pushLocalNotification({
-        type: 'transcription',
-        title: 'Transcription complete',
-        message: `"${task.source_name || 'Your file'}" is ready to view.`,
-        link: `/transcript/${realTaskId}`,
-      });
+      
+      // Backend already creates a notification upon success, so we just fetch it
+      fetchNotifications();
     }
   }, [task?.status]);
 

@@ -1,6 +1,7 @@
 """Document synthesis service for context-aware content generation."""
 import json as _json
 import logging
+import re
 from typing import Dict, Any, List, Optional
 
 from app.config import settings
@@ -10,6 +11,27 @@ from app.services.redis_service import get_redis_client
 from app.services.exceptions import ProcessingError, NotFoundError
 
 logger = logging.getLogger(__name__)
+
+# Live transcripts store one sentence per line: [MM:SS] or [HH:MM:SS] text
+_LIVE_TIMESTAMP_LINE = re.compile(
+    r"^\[\d{1,2}:\d{2}(?::\d{2})?\]\s*",
+    re.MULTILINE,
+)
+
+
+def transcript_text_for_detection(transcript: str) -> str:
+    """Plain text for content-type classifiers (strips live timestamp prefixes)."""
+    if not transcript or not transcript.strip():
+        return transcript
+    lines: List[str] = []
+    for line in transcript.splitlines():
+        cleaned = _LIVE_TIMESTAMP_LINE.sub("", line).strip()
+        if cleaned:
+            lines.append(cleaned)
+    if lines:
+        return " ".join(lines)
+    return transcript
+
 
 # Card templates per content type
 CARD_TEMPLATES = {
@@ -54,6 +76,12 @@ CARD_TEMPLATES = {
         {"id": "key_takeaways",    "label": "Key Takeaways"},
         {"id": "guest_insights",   "label": "Guest Insights"},
         {"id": "topics",           "label": "Topics Covered"},
+    ],
+    "casual_call": [
+        {"id": "conversation_recap", "label": "Conversation Recap"},
+        {"id": "topics_discussed",   "label": "Topics Discussed"},
+        {"id": "plans_mentioned",    "label": "Plans Mentioned"},
+        {"id": "highlights",         "label": "Highlights"},
     ],
     "generic": [
         {"id": "summary",          "label": "Summary"},
@@ -115,6 +143,13 @@ CARD_TEMPLATES = {
         {"id": "song_structure",   "label": "Song structure"},
         {"id": "key_lines",        "label": "Key lines"},
     ],
+}
+
+# Types returned by detect_content_type (must match classifier prompt + generate._VALID_DETECTED_TYPES)
+_DETECTABLE_CONTENT_TYPES = {
+    "meeting", "podcast", "interview", "lecture", "tutorial", "blog", "news",
+    "documentary", "sales_pitch", "client_discovery", "legal_financial", "coaching",
+    "reaction", "sermon", "music", "casual_call", "generic",
 }
 
 
@@ -186,15 +221,17 @@ def detect_content_type(transcript: str) -> dict:
     try:
         processor = OllamaProcessor()
 
-        # Use first 800 words of transcript
-        words = transcript.split()
-        excerpt = " ".join(words[:800]) if len(words) > 800 else transcript
+        # Use first 800 words (strip live [MM:SS] lines so classifiers see prose)
+        plain = transcript_text_for_detection(transcript)
+        words = plain.split()
+        excerpt = " ".join(words[:800]) if len(words) > 800 else plain
 
         prompt = f"""Read this transcript excerpt and classify it into exactly one of these categories:
 
-  meeting          - team calls, standups, 1:1s, board meetings
-  podcast          - interview shows, solo podcasts, audio shows
-  interview        - job interviews, press interviews, profiles
+  meeting          - team calls, standups, 1:1s, board meetings, work planning
+  podcast          - interview shows, solo podcasts, hosted episodes, long-form conversation for an audience
+  casual_call      - friends catching up, gaming calls, personal hangouts, informal Zoom with no work agenda
+  interview        - job interviews, press interviews, profiles, Q&A with a guest
   lecture          - university lectures, online courses, lessons
   tutorial         - how-to videos, walkthroughs, step-by-step demos
   blog             - video essays, article readings, opinion pieces
@@ -207,7 +244,7 @@ def detect_content_type(transcript: str) -> dict:
   reaction         - react videos, commentary, reviews
   sermon           - religious talks, motivational speeches
   music            - songs, music videos, sung lyrics, rap, vocal performances
-  generic          - anything that does not clearly fit above
+  generic          - anything that does not clearly fit above (use casual_call for friend hangouts, not generic)
 
 Return ONLY a JSON object like:
 {{"type": "meeting", "confidence": 0.92}}
@@ -241,6 +278,11 @@ No markdown, no code blocks, no explanation, no <think> tags."""
                 json_str = json_str[start:end]
 
         result = _json.loads(json_str)
+
+        detected_type = result.get("type", "generic")
+        if detected_type not in _DETECTABLE_CONTENT_TYPES:
+            detected_type = "generic"
+        result["type"] = detected_type
 
         # Low-confidence guard
         if result.get("confidence", 0.0) < 0.6:

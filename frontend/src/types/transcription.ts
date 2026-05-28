@@ -10,6 +10,7 @@ export interface TaskStatus {
   status: string;
   step?: string;
   source_name?: string;
+  source_type?: string;
   transcript?: string;
   duration?: string;
   completed_at?: number;
