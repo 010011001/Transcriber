@@ -1,0 +1,17 @@
+{
+  "tier": "free",
+  "email": "e2e_free_prod20260523121906@soundinked-test.com",
+  "testUrl": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+  "creditsStart": 100,
+  "creditsAfterMiss": 99,
+  "creditsAfterHit": 98,
+  "missDurationSec": 19.275,
+  "hitDurationSec": 16.883,
+  "missFromCache": null,
+  "hitFromCache": null,
+  "missStatus": "completed",
+  "hitStatus": "completed",
+  "bugs": [
+    "Cache hit not significantly faster than miss (hit=16.883s vs miss=19.275s)"
+  ]
+}

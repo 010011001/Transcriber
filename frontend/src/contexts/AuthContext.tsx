@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { User, AuthContextType } from '../types';
 
@@ -7,6 +8,8 @@ const AuthContext = createContext<AuthContextType | null>(null);
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
+  const hashHandled = useRef(false);
 
   const checkAuth = async () => {
     const token = localStorage.getItem('soundink_token');
@@ -15,7 +18,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setLoading(false);
       return;
     }
-
     try {
       const response = await api.get('/auth/me');
       const userData = response.data;
@@ -23,7 +25,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         id: userData.id,
         email: userData.email,
         full_name: userData.full_name,
-        initials: userData.full_name ? userData.full_name.charAt(0).toUpperCase() : userData.email.charAt(0).toUpperCase(),
+        initials: userData.full_name
+          ? userData.full_name.charAt(0).toUpperCase()
+          : userData.email.charAt(0).toUpperCase(),
         avatar_url: userData.avatar_url,
         birthdate: userData.birthdate,
         gender: userData.gender,
@@ -35,13 +39,41 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         ai_cards_used_today: userData.ai_cards_used_today ?? 0,
         ai_cards_reset_date: userData.ai_cards_reset_date || null,
       });
-    } catch (error) {
+    } catch {
       localStorage.removeItem('soundink_token');
       setUser(null);
     } finally {
       setLoading(false);
     }
   };
+
+  // Handle Supabase email confirmation and password reset redirects
+  useEffect(() => {
+    if (hashHandled.current) return;
+    const hash = window.location.hash;
+    if (!hash) return;
+
+    const params = new URLSearchParams(hash.replace('#', ''));
+    const accessToken = params.get('access_token');
+    // const refreshToken = params.get('refresh_token');
+    const type = params.get('type');
+
+    if (!accessToken || !type) return;
+
+    hashHandled.current = true;
+
+    // Clear hash from URL
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+
+    if (type === 'recovery') {
+      // Store token so reset-password page can use it
+      localStorage.setItem('soundink_token', accessToken);
+      navigate('/reset-password', { replace: true });
+    } else if (type === 'signup') {
+      localStorage.setItem('soundink_token', accessToken);
+      checkAuth().then(() => navigate('/transcripts', { replace: true }));
+    }
+  }, [navigate]);
 
   useEffect(() => {
     checkAuth();
@@ -58,7 +90,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const register = async (payload: any) => {
     const response = await api.post('/auth/register', payload);
-    if (response.data.access_token) {
+    // If confirmation required, do NOT store token or call checkAuth
+    if (response.data.access_token && !response.data.email_confirmation_required) {
       localStorage.setItem('soundink_token', response.data.access_token);
       await checkAuth();
     }
@@ -81,23 +114,48 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const updateProfile = async (data: any) => {
     const response = await api.put('/auth/me', data);
     if (response.data) {
-      // Re-fetch user to reflect changes nicely, or just update the user object locally
       await checkAuth();
     }
     return response.data;
   };
 
-  const updateCredits = (credits: { free_credits: number, basic_credits: number, pro_credits: number }) => {
-    setUser(prev => prev ? ({
-      ...prev,
-      free_credits: credits.free_credits,
-      basic_credits: credits.basic_credits,
-      pro_credits: credits.pro_credits,
-    }) : null);
+  const forgotPassword = async (email: string) => {
+    await api.post('/auth/forgot-password', { email });
+  };
+
+  const changePassword = async (password: string) => {
+    await api.post('/auth/change-password', { password });
+  };
+
+  const deleteAccount = async () => {
+    await api.delete('/auth/me');
+    localStorage.removeItem('soundink_token');
+    setUser(null);
+  };
+
+  const updateCredits = (credits: { free_credits: number; basic_credits: number; pro_credits: number }) => {
+    setUser(prev =>
+      prev ? { ...prev, ...credits } : null
+    );
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth, refreshUser: checkAuth, updateProfile, updateCredits }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        login,
+        register,
+        logout,
+        checkAuth,
+        refreshUser: checkAuth,
+        updateProfile,
+        updateCredits,
+        forgotPassword,
+        changePassword,
+        deleteAccount,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

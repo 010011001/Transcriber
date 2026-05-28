@@ -1,0 +1,26 @@
+{
+  "tier": "basic",
+  "email": "e2e_basic_prod20260523121906@soundinked-test.com",
+  "password": "E2eTest_Tier100!",
+  "user_id": "1a4081c9-dd1f-472b-9e96-2eaea2abcc42",
+  "token": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExNDk2ODY0LTMwY2UtNDMwNy1iNjUwLWM3MmVjMTc0N2JkZSIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3JsbXZ3cWJubXFscW9qZHhycHpyLnN1cGFiYXNlLmNvL2F1dGgvdjEiLCJzdWIiOiIxYTQwODFjOS1kZDFmLTQ3MmItOWU5Ni0yZWFlYTJhYmNjNDIiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjoxNzc5NTQyMzUxLCJpYXQiOjE3Nzk1Mzg3NTEsImVtYWlsIjoiZTJlX2Jhc2ljX3Byb2QyMDI2MDUyMzEyMTkwNkBzb3VuZGlua2VkLXRlc3QuY29tIiwicGhvbmUiOiIiLCJhcHBfbWV0YWRhdGEiOnsicHJvdmlkZXIiOiJlbWFpbCIsInByb3ZpZGVycyI6WyJlbWFpbCJdfSwidXNlcl9tZXRhZGF0YSI6eyJiaXJ0aGRhdGUiOiIyMDAwLTAxLTAxIiwiZW1haWwiOiJlMmVfYmFzaWNfcHJvZDIwMjYwNTIzMTIxOTA2QHNvdW5kaW5rZWQtdGVzdC5jb20iLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiZnVsbF9uYW1lIjoiRTJFIEJhc2ljIFVzZXIiLCJnZW5kZXIiOiJPdGhlciIsInBob25lX3ZlcmlmaWVkIjpmYWxzZSwic3ViIjoiMWE0MDgxYzktZGQxZi00NzJiLTllOTYtMmVhZWEyYWJjYzQyIn0sInJvbGUiOiJhdXRoZW50aWNhdGVkIiwiYWFsIjoiYWFsMSIsImFtciI6W3sibWV0aG9kIjoicGFzc3dvcmQiLCJ0aW1lc3RhbXAiOjE3Nzk1Mzg3NTF9XSwic2Vzc2lvbl9pZCI6IjM4MTAzYTlmLWM5OTItNDkzNC05ZTkyLTI5MzZiZDQ2ZDg4YiIsImlzX2Fub255bW91cyI6ZmFsc2V9.QzrbL8Hs8fFr56E7hz75ppJx4dJBNKbFM6BgmYKyLGoXupuL1jyBtoVIjjcKuDsj6trUFapCELcL4IndH6p00w",
+  "profile": {
+    "id": "1a4081c9-dd1f-472b-9e96-2eaea2abcc42",
+    "email": "e2e_basic_prod20260523121906@soundinked-test.com",
+    "full_name": "E2E Basic User",
+    "avatar_url": null,
+    "birthdate": "2000-01-01",
+    "gender": "Other",
+    "subscription_tier": "basic",
+    "free_credits": 0.0,
+    "basic_credits": 100.0,
+    "pro_credits": 0.0,
+    "last_reset_date": "2026-05-23T12:19:11.270632+00:00",
+    "trial_ends_at": "2026-05-22T12:19:10.506517+00:00",
+    "subscription_ends_at": null,
+    "ai_cards_used_today": 0,
+    "ai_cards_reset_date": null,
+    "terms_accepted_at": "2026-05-23T12:19:11.382575+00:00"
+  },
+  "total_credits": 100.0
+}

@@ -52,7 +52,7 @@ export default function TranscriptView() {
   const { id } = useParams<{ id: string }>();
   const { task, loading, error } = useTaskPolling(id, { pollInterval: 0 });
 
-  const { user, checkAuth } = useAuth();
+  const { user, checkAuth, refreshUser } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { pushLocalNotification } = useNotificationContext();
@@ -99,6 +99,17 @@ export default function TranscriptView() {
     return task?.transcript || '';
   }, [showingTranslation, translatedText, task?.transcript]);
 
+  /** Live-only layout (timestamp per line). Never use bracket heuristic for url/file. */
+  const isLiveTranscript = useMemo(() => {
+    const sourceType = task?.source_type;
+    const raw = task?.transcript || '';
+    if (sourceType === 'live') return true;
+    if (sourceType === 'url' || sourceType === 'file') return false;
+    if (!raw.trim()) return false;
+    // Fallback when API omits source_type: live saves "[MM:SS] sentence" per line
+    return /^\[\d{1,2}:\d{2}(?::\d{2})?\]\s+\S/m.test(raw.trim());
+  }, [task?.source_type, task?.transcript]);
+
   // Compute lock state: free tier with no active trial = locked
   const isLocked = useMemo(() => {
     if (forceLocked) return true;
@@ -130,6 +141,11 @@ export default function TranscriptView() {
 
   // ── HELPER: preference debounce ref ────────────────
   const prefDebounceRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  // Refresh credits/tier on mount — deduction happened in worker, UI may be stale
+  useEffect(() => {
+    refreshUser();
+  }, []);
 
   // ── Detection useEffect ────────────────────────────────────────────
   useEffect(() => {
@@ -600,15 +616,62 @@ export default function TranscriptView() {
 
   type Segment = { start: number; end: number; text: string };
 
-  const parseTranscript = (raw: string): Segment[] => {
+  const parseTimestampToSeconds = (hOrM: string, mOrS: string, sOpt?: string): number => {
+    if (sOpt !== undefined) {
+      return parseInt(hOrM, 10) * 3600 + parseInt(mOrS, 10) * 60 + parseInt(sOpt, 10);
+    }
+    return parseInt(hOrM, 10) * 60 + parseInt(mOrS, 10);
+  };
+
+  const parseTranscript = (raw: string, liveMode = false): Segment[] => {
     if (!raw) return [];
+
+    // ── Live path: never parse as URL JSON segments ──
+    if (liveMode) {
+      if (/\[\d{1,2}:\d{2}(?::\d{2})?\]/.test(raw)) {
+        const segments: Segment[] = [];
+        const lines = raw.includes('\n')
+          ? raw.split(/\n+/).map((l) => l.trim()).filter(Boolean)
+          : raw.split(/(?=\[\d{1,2}:\d{2}(?::\d{2})?\])/).map((p) => p.trim()).filter(Boolean);
+
+        for (const line of lines) {
+          const m = line.match(/^\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*([\s\S]*)$/);
+          if (m && m[4].trim()) {
+            const start = parseTimestampToSeconds(m[1], m[2], m[3]);
+            segments.push({ start, end: start, text: m[4].trim() });
+          }
+        }
+        if (segments.length > 0) return segments;
+      }
+
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0 && 'text' in parsed[0]) {
+          return parsed.map((s: Segment) => ({
+            start: Number(s.start) || 0,
+            end: Number(s.end) || Number(s.start) || 0,
+            text: String(s.text).trim(),
+          }));
+        }
+      } catch {
+        /* plain text */
+      }
+      return [];
+    }
+
+    // ── URL / file / YouTube: JSON segments → paragraph grouping ──
     try {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0 && 'text' in parsed[0]) {
-        // Clean each segment's text
-        return parsed.map((s: Segment) => ({ ...s, text: s.text.trim() })) as Segment[];
+        return parsed.map((s: Segment) => ({
+          ...s,
+          start: Number(s.start) || 0,
+          end: Number(s.end) || Number(s.start) || 0,
+          text: s.text.trim(),
+        })) as Segment[];
       }
     } catch {}
+
     // Plain text fallback: split into ~4-sentence chunks
     const sentences = raw.match(/[^.!?]+[.!?]+/g) || [raw];
     const segments: Segment[] = [];
@@ -623,52 +686,62 @@ export default function TranscriptView() {
     return segments;
   };
 
-  const groupIntoParagraphs = (segments: any[]) => {
-    if (!segments || segments.length === 0) return [];
-    if (segments.length === 1) return [segments[0].text];
-
-    const paragraphs: string[] = [];
-    let currentGroup: string[] = [];
-    let currentWordCount = 0;
-
-    for (let i = 0; i < segments.length; i++) {
-      const text = segments[i].text.trim();
-      currentGroup.push(text);
-      currentWordCount += text.split(/\s+/).length;
-
-      const endsWithPunctuation = /[.!?]$/.test(text);
-      let significantPause = false;
-      
-      if (i < segments.length - 1) {
-        // Guard against negative gaps or missing timestamps
-        const startNext = segments[i + 1].start || 0;
-        const endCurrent = segments[i].end || 0;
-        const gap = startNext - endCurrent;
-        if (gap > 1.5) significantPause = true;
-      }
-
-      if ((currentWordCount >= 50 && endsWithPunctuation) || significantPause) {
-        paragraphs.push(currentGroup.join(' '));
-        currentGroup = [];
-        currentWordCount = 0;
-      }
+  const formatSegmentTimestamp = (seconds: number) => {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    if (h > 0) {
+      return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     }
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
 
-    if (currentGroup.length > 0) {
-      paragraphs.push(currentGroup.join(' '));
+  /**
+   * URL / file / YouTube: flowing article-style paragraphs (matches plain-text cache output).
+   * Ignores Whisper phrase boundaries — those create choppy blocks when read from Redis JSON.
+   */
+  const formatMediaTranscriptParagraphs = (segments: Segment[]): string[] => {
+    const fullText = segments
+      .map((s) => s.text.trim())
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ');
+
+    if (!fullText) return [];
+
+    const sentences =
+      fullText.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g)?.map((s) => s.trim()).filter(Boolean) ||
+      [fullText];
+
+    const SENTENCES_PER_PARAGRAPH = 5;
+    const paragraphs: string[] = [];
+    for (let i = 0; i < sentences.length; i += SENTENCES_PER_PARAGRAPH) {
+      paragraphs.push(sentences.slice(i, i + SENTENCES_PER_PARAGRAPH).join(' '));
     }
     return paragraphs;
   };
 
+  const capitalizeParagraph = (text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned) return '';
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  };
+
   const getFormattedTranscript = (rawTranscript: string) => {
     try {
-      const segments = parseTranscript(rawTranscript);
+      const segments = parseTranscript(rawTranscript, isLiveTranscript);
       if (!segments || segments.length === 0) return rawTranscript;
-      const paragraphs = groupIntoParagraphs(segments);
-      return paragraphs.map((para: string) => {
-        const cleaned = para.trim();
-        return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-      }).join('\n\n');
+      if (isLiveTranscript) {
+        return segments
+          .map((seg) => {
+            const cleaned = seg.text.trim();
+            const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+            return `[${formatSegmentTimestamp(seg.start)}] ${display}`;
+          })
+          .join('\n');
+      }
+      const paragraphs = formatMediaTranscriptParagraphs(segments);
+      return paragraphs.map((para) => capitalizeParagraph(para)).join('\n\n');
     } catch (e) {
       return rawTranscript;
     }
@@ -696,13 +769,13 @@ export default function TranscriptView() {
   // ── Card icon mapping ──────────────────────────────────────────────
   const getCardIcon = (cardId: string) => {
     const id = cardId.toLowerCase();
-    if (id.startsWith('summary') || id.startsWith('summarise') || id.startsWith('overview') || id.startsWith('episode') || id.startsWith('message') || id.startsWith('pitch') || id.startsWith('document') || id.startsWith('session') || id.startsWith('news') || id.startsWith('blog') || id.startsWith('interview') || id.startsWith('meeting'))
+    if (id.startsWith('summary') || id.startsWith('summarise') || id.startsWith('overview') || id.startsWith('episode') || id.startsWith('message') || id.startsWith('pitch') || id.startsWith('document') || id.startsWith('session') || id.startsWith('news') || id.startsWith('blog') || id.startsWith('interview') || id.startsWith('meeting') || id.startsWith('conversation'))
       return <Sparkles size={16} />;
     if (id.startsWith('action') || id.startsWith('tasks') || id.startsWith('steps') || id.startsWith('key_steps') || id.startsWith('decisions') || id.startsWith('action_plan') || id.startsWith('action_required') || id.startsWith('application'))
       return <CheckSquare size={16} />;
     if (id.startsWith('email') || id.startsWith('draft') || id.startsWith('followup') || id.startsWith('follow'))
       return <Mail size={16} />;
-    if (id.startsWith('quote') || id.startsWith('notable') || id.startsWith('key_quotes') || id.startsWith('reactor'))
+    if (id.startsWith('quote') || id.startsWith('notable') || id.startsWith('key_quotes') || id.startsWith('reactor') || id.startsWith('highlight'))
       return <MessageSquare size={16} />;
     if (id.startsWith('key') || id.startsWith('takeaway') || id.startsWith('core') || id.startsWith('verdict') || id.startsWith('key_insights') || id.startsWith('key_themes') || id.startsWith('key_points') || id.startsWith('key_concepts') || id.startsWith('key_facts') || id.startsWith('key_moments') || id.startsWith('key_clauses'))
       return <Star size={16} />;
@@ -710,7 +783,7 @@ export default function TranscriptView() {
       return <Share2 size={16} />;
     if (id.startsWith('guest') || id.startsWith('bio') || id.startsWith('profile') || id.startsWith('reflection'))
       return <User size={16} />;
-    if (id.startsWith('client') || id.startsWith('proposal') || id.startsWith('cost') || id.startsWith('objection') || id.startsWith('competitor') || id.startsWith('risk') || id.startsWith('next'))
+    if (id.startsWith('client') || id.startsWith('proposal') || id.startsWith('cost') || id.startsWith('objection') || id.startsWith('competitor') || id.startsWith('risk') || id.startsWith('next') || id.startsWith('plans_'))
       return <Target size={16} />;
     if (id.startsWith('timeline') || id.startsWith('prerequisites') || id.startsWith('phases') || id.startsWith('study') || id.startsWith('quiz') || id.startsWith('tips'))
       return <Clock size={16} />;
@@ -892,17 +965,41 @@ export default function TranscriptView() {
            ) : displayedTranscript ? (
              <div className="w-full flex flex-col gap-6">
                {(() => {
-                  const segments = parseTranscript(displayedTranscript);
-                  const paragraphs = groupIntoParagraphs(segments);
-                  return paragraphs.map((para: string, idx: number) => {
-                    const cleaned = para.trim();
-                    const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+                  if (isLiveTranscript) {
+                    const liveSegments = parseTranscript(displayedTranscript, true);
+                    if (liveSegments.length > 0) {
+                      return liveSegments.map((seg, idx) => {
+                        const cleaned = seg.text.trim();
+                        const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+                        return (
+                          <div key={idx} className="flex gap-4 py-0.5">
+                            <span className="text-[11px] font-mono text-on-surface-variant shrink-0 pt-1 w-12 text-right tabular-nums">
+                              {formatSegmentTimestamp(seg.start)}
+                            </span>
+                            <p className="text-[15px] text-on-surface leading-[1.85] tracking-[0.01em] flex-1">
+                              {display}
+                            </p>
+                          </div>
+                        );
+                      });
+                    }
                     return (
-                      <p key={idx} className="text-[15px] text-on-surface leading-[1.85] tracking-[0.01em]">
-                        {display}
+                      <p className="text-[15px] text-on-surface leading-[1.85] whitespace-pre-wrap">
+                        {displayedTranscript}
                       </p>
                     );
-                  });
+                  }
+
+                  const segments = parseTranscript(displayedTranscript, false);
+                  const paragraphs = formatMediaTranscriptParagraphs(segments);
+                  return paragraphs.map((para, idx) => (
+                    <p
+                      key={idx}
+                      className="text-[15px] text-on-surface leading-[1.85] tracking-[0.01em] mb-6 last:mb-0"
+                    >
+                      {capitalizeParagraph(para)}
+                    </p>
+                  ));
                })()}
              </div>
            ) : (

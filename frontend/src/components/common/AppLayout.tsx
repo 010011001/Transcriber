@@ -32,7 +32,49 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     return 'FREE';
   };
 
-  const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
+  const freeCredits = user?.free_credits ?? 0;
+  const basicCredits = user?.basic_credits ?? 0;
+  const proCredits = user?.pro_credits ?? 0;
+  const totalCredits = freeCredits + basicCredits + proCredits;
+
+  /** Nominal plan caps for "X of Y" copy — only when balance is within the daily/plan allowance. */
+  const NOMINAL_CAP = { free: 5, basic: 100, pro: 300 } as const;
+
+  const creditsWidget = (() => {
+    const tier = user?.subscription_tier || 'free';
+    if (tier === 'pro') {
+      const amount = proCredits;
+      const capacity = Math.max(amount, NOMINAL_CAP.pro);
+      const sublabel =
+        amount <= NOMINAL_CAP.pro
+          ? `${amount} of ${NOMINAL_CAP.pro} Pro credits`
+          : `${amount} Pro credits`;
+      return { amount, capacity, sublabel };
+    }
+    if (tier === 'basic') {
+      const amount = basicCredits;
+      const capacity = Math.max(amount, NOMINAL_CAP.basic);
+      const sublabel =
+        amount <= NOMINAL_CAP.basic
+          ? `${amount} of ${NOMINAL_CAP.basic} Basic credits`
+          : `${amount} Basic credits`;
+      return { amount, capacity, sublabel };
+    }
+    const amount = freeCredits;
+    const capacity = Math.max(amount, NOMINAL_CAP.free);
+    const sublabel =
+      amount <= NOMINAL_CAP.free
+        ? `${amount} of ${NOMINAL_CAP.free} daily credits`
+        : `${amount} credits`;
+    return { amount, capacity, sublabel };
+  })();
+
+  const progressPct = Math.min(
+    100,
+    creditsWidget.capacity > 0
+      ? (creditsWidget.amount / creditsWidget.capacity) * 100
+      : 0
+  );
 
   return (
     <div className="flex h-screen bg-background text-on-surface overflow-hidden">
@@ -89,17 +131,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 r="40" 
                 fill="transparent" 
                 strokeDasharray="251.2" 
-                strokeDashoffset={251.2 - (251.2 * Math.min((totalCredits / (user?.subscription_tier === 'pro' ? 255 : user?.subscription_tier === 'basic' ? 105 : 5)) * 100, 100)) / 100}
+                strokeDashoffset={251.2 - (251.2 * progressPct) / 100}
                 style={{ filter: 'drop-shadow(0px 2px 4px rgba(90, 85, 209, 0.3))' }}
               ></circle>
             </svg>
             <div className="absolute inset-2 rounded-full shadow-[inset_0_0_15px_rgba(90,85,209,0.05)] bg-gradient-to-br from-white to-primary/5"></div>
-            <span className="text-3xl font-extrabold text-primary relative z-10 drop-shadow-sm">{totalCredits}</span>
+            <span className="text-3xl font-extrabold text-primary relative z-10 drop-shadow-sm">
+              {creditsWidget.amount}
+            </span>
           </div>
 
           <div className="text-center relative z-10 w-full">
             <div className="text-[12px] text-on-surface-variant font-medium">
-              {totalCredits} of {user?.subscription_tier === 'pro' ? 255 : user?.subscription_tier === 'basic' ? 105 : 5} remaining
+              {creditsWidget.sublabel}
             </div>
             
             <button 

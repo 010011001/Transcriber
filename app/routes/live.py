@@ -139,6 +139,13 @@ async def live_transcription_ws(websocket: WebSocket):
                             "segments": result["segments"],
                             "elapsed_seconds": result["elapsed_seconds"],
                         })
+                    elif result.get("silent"):
+                        # Chunk was silent — send interim so user knows
+                        # we're receiving audio but not detecting speech
+                        await websocket.send_json({
+                            "type": "interim",
+                            "text": "Listening...",
+                        })
                     
                     # Check credit timer
                     credit_event = await asyncio.get_event_loop().run_in_executor(

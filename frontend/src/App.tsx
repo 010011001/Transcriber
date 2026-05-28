@@ -17,6 +17,8 @@ import PaymentSuccess from './pages/PaymentSuccess';
 import Privacy from './pages/Privacy';
 import Terms from './pages/Terms';
 import Cookies from './pages/Cookies';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 import { AdminProvider } from './contexts/AdminContext';
 import AdminLogin from './pages/admin/AdminLogin';
 import AdminLayout from './pages/admin/AdminLayout';
@@ -79,6 +81,8 @@ const router = createBrowserRouter([
       { index: true, element: <PublicRoute><Layout><Home /></Layout></PublicRoute> },
       { path: 'login', element: <PublicRoute><Layout><Login /></Layout></PublicRoute> },
       { path: 'register', element: <PublicRoute><Layout><Register /></Layout></PublicRoute> },
+      { path: 'forgot-password', element: <PublicRoute><Layout><ForgotPassword /></Layout></PublicRoute> },
+      { path: 'reset-password', element: <Layout><ResetPassword /></Layout> },
       { path: 'pricing', element: <PricingRoute /> },
       { path: 'privacy', element: <Layout><Privacy /></Layout> },
       { path: 'terms', element: <Layout><Terms /></Layout> },
