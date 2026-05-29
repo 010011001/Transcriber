@@ -85,16 +85,25 @@ async def live_transcription_ws(websocket: WebSocket):
         # ── Connect to AssemblyAI ─────────────────────────────────────────────
         from app.services.assemblyai_service import AssemblyAIRealtimeSession
 
+        import time
+        session_start = time.time()
+
         def on_partial(text: str):
             asyncio.create_task(websocket.send_json({
                 "type": "partial",
                 "text": text,
             }))
 
-        def on_final(text: str, audio_start: float):
+        def on_final(text: str, audio_start: float, audio_end: float = 0.0):
+            # Use wall-clock elapsed time for display timestamps
+            now = time.time()
+            elapsed = round(now - session_start, 2)
+            # audio_start from AssemblyAI is ms from stream start — convert to seconds
+            start_sec = round(audio_start, 2) if audio_start > 0 else round(elapsed, 2)
+            end_sec = round(audio_end, 2) if audio_end > start_sec else round(start_sec + max(1.0, len(text.split()) * 0.35), 2)
             seg = {
-                "start": round(audio_start, 2),
-                "end": round(audio_start + max(1.0, len(text.split()) * 0.35), 2),
+                "start": start_sec,
+                "end": end_sec,
                 "text": text,
             }
             segments.append(seg)
@@ -102,7 +111,7 @@ async def live_transcription_ws(websocket: WebSocket):
                 "type": "transcript",
                 "text": text,
                 "segments": [seg],
-                "elapsed_seconds": round(audio_start, 1),
+                "elapsed_seconds": elapsed,
             }))
 
         def on_aai_error(msg: str):
@@ -135,8 +144,7 @@ async def live_transcription_ws(websocket: WebSocket):
 
         logger.info(f"[LiveWS] AssemblyAI session {session_id} started for user {user_id}")
 
-        import time
-        session_start = time.time()
+
 
         # ── Main loop: receive PCM audio from client ───────────────────────────
         while True:

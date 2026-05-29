@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 _PARAMS = urlencode({
     "sample_rate": 16000,
     "encoding": "pcm_s16le",
-    "speech_model": "universal-streaming-english",
+    "speech_model": "universal-streaming-multilingual",
 })
 ASSEMBLYAI_RT_URL = f"wss://streaming.assemblyai.com/v3/ws?{_PARAMS}"
 
@@ -26,7 +26,7 @@ class AssemblyAIRealtimeSession:
     def __init__(
         self,
         on_partial: Callable[[str], None],
-        on_final: Callable[[str, float], None],
+        on_final: Callable[[str, float, float], None],
         on_error: Callable[[str], None],
     ):
         self.on_partial = on_partial
@@ -111,19 +111,25 @@ class AssemblyAIRealtimeSession:
                         utterance = msg.get("utterance", "").strip()
                         words = msg.get("words", [])
 
-                        # Get audio start from first word
+                        # Get audio start from first word (ms → seconds)
                         audio_start = 0.0
                         if words:
                             audio_start = words[0].get("start", 0) / 1000.0
 
+                        # Get audio end from last final word
+                        audio_end = audio_start
+                        final_words = [w for w in words if w.get("word_is_final", False)]
+                        if final_words:
+                            audio_end = final_words[-1].get("end", 0) / 1000.0
+
                         if end_of_turn:
-                            # Committed final — use utterance if available (has punctuation),
-                            # fall back to transcript
-                            final_text = utterance or transcript
+                            # Use utterance (has punctuation + capitalization)
+                            # Fall back to transcript only if utterance is empty
+                            final_text = utterance if utterance else transcript
                             if final_text:
-                                self.on_final(final_text, audio_start)
+                                self.on_final(final_text, audio_start, audio_end)
                         else:
-                            # Partial — only show words not yet final (in-progress words)
+                            # Show only non-final words as interim
                             non_final_words = [
                                 w.get("text", "") for w in words
                                 if not w.get("word_is_final", False)
