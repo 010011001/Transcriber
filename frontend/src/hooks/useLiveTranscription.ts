@@ -5,6 +5,7 @@ export interface LiveSegment {
   start: number;
   end: number;
   text: string;
+  _interim?: boolean;
 }
 
 export interface CreditInfo {
@@ -104,6 +105,15 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       recordingStreamRef.current.getTracks().forEach(t => t.stop());
       recordingStreamRef.current = null;
     }
+    // Clean up AudioContext nodes
+    try {
+      const ctx = (wsRef as any)?._audioContext;
+      const proc = (wsRef as any)?._processor;
+      const src = (wsRef as any)?._source;
+      if (proc) proc.disconnect();
+      if (src) src.disconnect();
+      if (ctx && ctx.state !== 'closed') ctx.close();
+    } catch {}
     if (wsRef.current) {
       try { wsRef.current.close(); } catch {}
       wsRef.current = null;
@@ -316,9 +326,30 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
           const data = JSON.parse(event.data);
 
           switch (data.type) {
+            case 'partial':
+              // Update interim text in place — don't append as a new segment
+              setSegments(prev => {
+                if (prev.length === 0) return prev;
+                const last = prev[prev.length - 1];
+                // If last segment is interim, replace it
+                if (last._interim) {
+                  return [...prev.slice(0, -1), { ...last, text: data.text, _interim: true }];
+                }
+                // Otherwise add a new interim segment
+                return [...prev, { start: 0, end: 0, text: data.text, _interim: true } as any];
+              });
+              break;
+
             case 'transcript':
+              // Final transcript — replace any interim and commit permanently
               if (data.segments && data.segments.length > 0) {
-                setSegments(prev => [...prev, ...data.segments]);
+                setSegments(prev => {
+                  // Remove trailing interim segment if present
+                  const withoutInterim = prev.length > 0 && (prev[prev.length - 1] as any)._interim
+                    ? prev.slice(0, -1)
+                    : prev;
+                  return [...withoutInterim, ...data.segments];
+                });
               }
               if (data.elapsed_seconds !== undefined) {
                 setElapsed(data.elapsed_seconds);
@@ -401,81 +432,48 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         setError('WebSocket error occurred.');
       };
 
-      // ── Step 4: Start MediaRecorder with stop/restart cycle ──
-      // MediaRecorder.start(timeslice) produces chunks where only the first
-      // has a valid WebM EBML header. Subsequent chunks can't be decoded
-      // independently. Instead, we use stop→collect→restart cycles so each
-      // blob is a complete, standalone WebM file.
+      // ── Step 4: Stream raw PCM16 audio via ScriptProcessor ──
+      // AssemblyAI real-time API expects raw PCM16 mono 16kHz audio.
+      // We use AudioContext + ScriptProcessorNode to capture and convert.
       setStatus('recording');
       startTimeRef.current = Date.now();
 
-      // Determine supported mime type
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : 'audio/ogg';
+      const audioContext = new AudioContext({ sampleRate: 16000 });
+      if (audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
 
-      const CHUNK_INTERVAL_MS = 5000; // 5 seconds per chunk
+      const source = audioContext.createMediaStreamSource(combinedStream);
+      
+      // ScriptProcessorNode: bufferSize 4096 = ~256ms at 16kHz
+      const processor = audioContext.createScriptProcessor(4096, 1, 1);
+      
+      processor.onaudioprocess = (event) => {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
 
-      const startRecording = () => {
-        const guardStream = recordingStreamRef.current || streamRef.current;
-        if (!guardStream || guardStream.getTracks().every(t => t.readyState === 'ended')) {
-          return; // Stream was stopped
+        const float32 = event.inputBuffer.getChannelData(0);
+        
+        // Convert Float32 [-1, 1] to Int16 PCM
+        const pcm16 = new Int16Array(float32.length);
+        for (let i = 0; i < float32.length; i++) {
+          const s = Math.max(-1, Math.min(1, float32[i]));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
         }
-
-        const recorder = new MediaRecorder(combinedStream, {
-          mimeType,
-          audioBitsPerSecond: 64000,
-        });
-        recorderRef.current = recorder;
-
-        const chunks: Blob[] = [];
-
-        recorder.ondataavailable = (event) => {
-          if (event.data.size > 0) {
-            chunks.push(event.data);
-          }
-        };
-
-        recorder.onstop = () => {
-          // Combine all chunks into a single complete WebM blob
-          if (chunks.length > 0 && ws2.readyState === WebSocket.OPEN) {
-            const blob = new Blob(chunks, { type: mimeType });
-            blob.arrayBuffer().then(buffer => {
-              if (ws2.readyState === WebSocket.OPEN) {
-                ws2.send(buffer);
-              }
-            });
-          }
-        };
-
-        recorder.onerror = (event: any) => {
-          console.error('[LiveHook] MediaRecorder error:', event);
-        };
-
-        recorder.start(); // No timeslice — we'll stop it manually
+        
+        ws2.send(pcm16.buffer);
       };
 
-      // Start the first recording
-      startRecording();
+      source.connect(processor);
+      processor.connect(audioContext.destination);
 
-      // Set up the cycle timer: stop → send → restart
-      chunkTimerRef.current = setInterval(() => {
-        const recorder = recorderRef.current;
-        if (recorder && recorder.state === 'recording') {
-          recorder.stop(); // Triggers ondataavailable + onstop
-          // Start a new recorder after a brief delay
-          setTimeout(() => {
-            startRecording();
-          }, 50);
-        }
-      }, CHUNK_INTERVAL_MS);
+      // Store refs for cleanup
+      (wsRef as any)._audioContext = audioContext;
+      (wsRef as any)._processor = processor;
+      (wsRef as any)._source = source;
 
-      // Start elapsed timer (client-side for smooth UI)
+      // Start elapsed timer
       timerRef.current = setInterval(() => {
-        const now = Date.now();
-        setElapsed(Math.floor((now - startTimeRef.current) / 1000));
+        setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
       }, 1000);
 
     } catch (err: any) {
@@ -489,22 +487,21 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const stop = useCallback(() => {
     setStatus('stopping');
 
-    // Stop chunk cycle timer
-    if (chunkTimerRef.current) {
-      clearInterval(chunkTimerRef.current);
-      chunkTimerRef.current = null;
-    }
-
-    // Stop recorder
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
-
     // Stop elapsed timer
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+
+    // Disconnect audio nodes
+    try {
+      const proc = (wsRef as any)?._processor;
+      const src = (wsRef as any)?._source;
+      const ctx = (wsRef as any)?._audioContext;
+      if (proc) proc.disconnect();
+      if (src) src.disconnect();
+      if (ctx && ctx.state !== 'closed') ctx.close();
+    } catch {}
 
     // Stop tracks
     if (streamRef.current) {

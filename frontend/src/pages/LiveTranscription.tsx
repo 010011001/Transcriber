@@ -263,12 +263,20 @@ export default function LiveTranscription() {
               segments.map((seg, i) => (
                 <div
                   key={i}
-                  className="flex gap-4 px-3 py-2 rounded-lg hover:bg-surface-container transition-colors group"
+                  className={`flex gap-4 px-3 py-2 rounded-lg transition-colors group ${
+                    (seg as any)._interim
+                      ? 'opacity-50'
+                      : 'hover:bg-surface-container'
+                  }`}
                 >
                   <span className="text-[11px] font-mono text-on-surface-variant shrink-0 pt-0.5 w-10 text-right">
                     {formatTimestamp(seg.start ?? 0)}
                   </span>
-                  <p className="text-[14px] text-on-surface leading-relaxed">{seg.text}</p>
+                  <p className={`text-[14px] leading-relaxed ${
+                    (seg as any)._interim ? 'text-on-surface-variant italic' : 'text-on-surface'
+                  }`}>
+                    {seg.text}
+                  </p>
                 </div>
               ))
             )}
