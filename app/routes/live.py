@@ -94,7 +94,7 @@ async def live_transcription_ws(websocket: WebSocket):
                 "text": text,
             }))
 
-        def on_final(text: str, audio_start: float, audio_end: float = 0.0):
+        def on_final(text: str, audio_start: float, audio_end: float = 0.0, speaker: Optional[str] = None):
             # Use wall-clock elapsed time for display timestamps
             now = time.time()
             elapsed = round(now - session_start, 2)
@@ -105,6 +105,8 @@ async def live_transcription_ws(websocket: WebSocket):
                 "start": start_sec,
                 "end": end_sec,
                 "text": text,
+                "speaker": speaker,
+                "elapsed": elapsed,
             }
             segments.append(seg)
             asyncio.create_task(websocket.send_json({
@@ -112,6 +114,7 @@ async def live_transcription_ws(websocket: WebSocket):
                 "text": text,
                 "segments": [seg],
                 "elapsed_seconds": elapsed,
+                "speaker": speaker,
             }))
 
         def on_aai_error(msg: str):
@@ -163,6 +166,12 @@ async def live_transcription_ws(websocket: WebSocket):
                     text_data = json.loads(message["text"])
                     if text_data.get("type") == "stop":
                         logger.info(f"[LiveWS] Session {session_id}: stop requested")
+                        speaker_names = text_data.get("speaker_names")
+                        if speaker_names and isinstance(speaker_names, dict):
+                            for seg in segments:
+                                raw_spk = seg.get("speaker")
+                                if raw_spk and raw_spk in speaker_names:
+                                    seg["speaker"] = speaker_names[raw_spk]
                         break
                 except (json.JSONDecodeError, TypeError):
                     pass

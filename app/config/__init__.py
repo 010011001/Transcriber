@@ -66,6 +66,7 @@ class Settings:
 
     # AssemblyAI configuration
     ASSEMBLYAI_API_KEY: str = os.getenv("ASSEMBLYAI_API_KEY", "")
+    ASSEMBLYAI_LIVE_MODEL: str = os.getenv("ASSEMBLYAI_LIVE_MODEL", "universal-streaming-multilingual")
 
     # Resend email configuration
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
