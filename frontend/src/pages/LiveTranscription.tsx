@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useBlocker } from 'react-router-dom';
 import { Mic, Radio, Square, Loader2, AlertTriangle, Zap, Clock, ChevronRight, Volume2 } from 'lucide-react';
 import { useLiveTranscription, LiveSegment } from '../hooks/useLiveTranscription';
@@ -6,7 +6,7 @@ import { useLiveTranscription, LiveSegment } from '../hooks/useLiveTranscription
 function formatTime(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
+  const s = Math.floor(seconds % 60);
   if (h > 0) return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
@@ -34,7 +34,30 @@ export default function LiveTranscription() {
   } = useLiveTranscription();
 
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const hasCheckedRef = useRef(false);
+  const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
+  const [editingSpeaker, setEditingSpeaker] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState('');
+  const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
+  const activeSpeakerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const getSpeakerDisplayName = (spk: string | null) => {
+    if (!spk) return 'Unknown Speaker';
+    if (speakerNames[spk]) return speakerNames[spk];
+    return `Speaker ${spk.charCodeAt(0) - 64}`;
+  };
+
+  const getSpeakerInitials = (spk: string | null) => {
+    if (!spk) return 'S?';
+    if (speakerNames[spk]) {
+      const parts = speakerNames[spk].trim().split(/\s+/);
+      return parts.length >= 2
+        ? (parts[0][0] + parts[1][0]).toUpperCase()
+        : speakerNames[spk].slice(0, 2).toUpperCase();
+    }
+    return `S${spk.charCodeAt(0) - 64}`;
+  };
 
   // Run preflight check on mount
   useEffect(() => {
@@ -44,10 +67,38 @@ export default function LiveTranscription() {
     }
   }, [checkPreflight]);
 
-  // Auto-scroll transcript to bottom
+  // Auto-scroll transcript to bottom only if user is near the bottom
   useEffect(() => {
-    if (transcriptEndRef.current) {
+    if (transcriptEndRef.current && scrollContainerRef.current) {
+      const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef.current;
+      const isNearBottom = scrollHeight - scrollTop - clientHeight < 250; // 250px threshold
+      
+      if (isNearBottom) {
+        transcriptEndRef.current.scrollIntoView({ behavior: 'smooth' });
+      }
+    } else if (transcriptEndRef.current && !scrollContainerRef.current) {
+      // Fallback if ref isn't attached yet
       transcriptEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [segments]);
+
+  // Track active speaker with a 4-second decay so "Speaking..." persists
+  useEffect(() => {
+    if (segments.length === 0) return;
+    const interimSeg = segments.find(s => (s as any)._interim);
+    const lastFinal = [...segments].reverse().find(s => !(s as any)._interim);
+    const currentSpk = interimSeg?.speaker || lastFinal?.speaker || null;
+
+    if (currentSpk) {
+      setActiveSpeaker(currentSpk);
+      // Clear any existing decay timer
+      if (activeSpeakerTimerRef.current) {
+        clearTimeout(activeSpeakerTimerRef.current);
+      }
+      // Set a decay timer — after 4s of no new segments, clear
+      activeSpeakerTimerRef.current = setTimeout(() => {
+        setActiveSpeaker(null);
+      }, 4000);
     }
   }, [segments]);
 
@@ -77,7 +128,7 @@ export default function LiveTranscription() {
   // Format elapsed time
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0');
-    const s = (seconds % 60).toString().padStart(2, '0');
+    const s = Math.floor(seconds % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
   };
 
@@ -138,7 +189,7 @@ export default function LiveTranscription() {
               ↓ Latest
             </button>
             <button
-              onClick={stop}
+              onClick={() => stop(speakerNames)}
               disabled={status === 'stopping'}
               className="flex items-center gap-1.5 text-[13px] px-4 py-1.5 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-50"
             >
@@ -240,47 +291,221 @@ export default function LiveTranscription() {
 
       {/* ── ACTIVE RECORDING — TRANSCRIPT ── */}
       {(status === 'recording' || status === 'stopping') && (
-        <div className="flex-1 overflow-y-auto px-6 py-4">
-
-          {/* Warnings */}
-          {warnings.length > 0 && (
-            <div className="mb-4 space-y-2">
-              {warnings.map((w, i) => (
-                <div key={i} className="px-4 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-[13px] text-yellow-600">
-                  {w.message}
+        <div className="flex-1 overflow-hidden bg-background">
+          <div className="max-w-6xl mx-auto w-full h-full flex flex-col md:flex-row gap-6 p-4 md:p-6">
+            
+            {/* Left Column (Transcript) */}
+            <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pr-2 pb-20 space-y-4 scrollbar-thin">
+              {/* Warnings */}
+              {warnings.length > 0 && (
+                <div className="mb-4 space-y-2">
+                  {warnings.map((w, i) => (
+                    <div key={i} className="px-4 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-[13px] text-yellow-600">
+                      {w.message}
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+
+              {segments.length === 0 ? (
+                <div className="flex items-center justify-center h-32">
+                  <p className="text-[13px] text-on-surface-variant animate-pulse">Listening...</p>
+                </div>
+              ) : (() => {
+                // Group consecutive finals by speaker, interleave with interim
+                const groups: { speaker: string | null; texts: string[]; elapsed: number }[] = [];
+                segments.forEach((seg) => {
+                  if ((seg as any)._interim) return;
+                  const spk = seg.speaker || null;
+                  const last = groups[groups.length - 1];
+                  if (last && last.speaker === spk) {
+                    last.texts.push(seg.text);
+                  } else {
+                    groups.push({ speaker: spk, texts: [seg.text], elapsed: seg.elapsed ?? seg.start ?? 0 });
+                  }
+                });
+
+                const interimSeg = segments.find(s => (s as any)._interim);
+                const activeSpeaker = interimSeg?.speaker || (groups.length > 0 ? groups[groups.length - 1].speaker : null);
+
+                // Speaker color mappings (text colors only)
+                const speakerColors: Record<string, string> = {
+                  'A': 'text-blue-600',
+                  'B': 'text-purple-600',
+                  'C': 'text-green-600',
+                  'D': 'text-orange-600',
+                  'E': 'text-pink-600',
+                };
+
+                const getSpkColor = (spk: string | null) => spk && speakerColors[spk] ? speakerColors[spk] : 'text-primary';
+
+                return (
+                  <>
+                    {groups.map((group, i) => {
+                      const isLast = i === groups.length - 1;
+                      const hasInterimHere = isLast && interimSeg && (interimSeg.speaker === group.speaker || !interimSeg.speaker);
+
+                      return (
+                        <div key={i} className="flex gap-5 py-4">
+                          {/* Left — Speaker label + timestamp */}
+                          <div className="shrink-0 w-24 text-left pt-0.5 space-y-0.5">
+                            <div className={`text-[11px] font-bold uppercase tracking-wider ${getSpkColor(group.speaker)}`}>
+                              {getSpeakerDisplayName(group.speaker)}
+                            </div>
+                            <div className="text-[11px] font-mono text-on-surface-variant">
+                              {formatTimestamp(group.elapsed)}
+                            </div>
+                          </div>
+                          {/* Right — Text */}
+                          <p className="text-[15px] text-on-surface leading-7 flex-1">
+                            {group.texts.join(' ')}
+                            {hasInterimHere && (
+                              <span className="text-on-surface-variant italic opacity-60 ml-1">
+                                {interimSeg.text}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      );
+                    })}
+                    
+                    {/* If interim belongs to a completely new speaker not yet in groups, or first utterance */}
+                    {interimSeg && (!groups.length || (interimSeg.speaker && interimSeg.speaker !== groups[groups.length - 1].speaker)) && (
+                      <div className="flex gap-5 py-4">
+                        <div className="shrink-0 w-24 text-left pt-0.5 space-y-0.5">
+                          <div className={`text-[11px] font-bold uppercase tracking-wider ${getSpkColor(interimSeg.speaker || null)}`}>
+                            {getSpeakerDisplayName(interimSeg.speaker || null)}
+                          </div>
+                          <div className="text-[11px] font-mono text-on-surface-variant">
+                            {formatTimestamp(interimSeg.elapsed ?? elapsed)}
+                          </div>
+                        </div>
+                        <p className="text-[15px] text-on-surface-variant italic opacity-60 leading-7 flex-1">
+                          {interimSeg.text}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+              <div ref={transcriptEndRef} className="h-4" />
             </div>
-          )}
 
-          {/* Transcript segments */}
-          <div className="space-y-0.5 max-w-3xl mx-auto">
-            {segments.length === 0 ? (
-              <div className="flex items-center justify-center h-32">
-                <p className="text-[13px] text-on-surface-variant animate-pulse">Listening...</p>
-              </div>
-            ) : (
-              segments.map((seg, i) => (
-                <div
-                  key={i}
-                  className={`flex gap-4 px-3 py-2 rounded-lg transition-colors group ${
-                    (seg as any)._interim
-                      ? 'opacity-50'
-                      : 'hover:bg-surface-container'
-                  }`}
-                >
-                  <span className="text-[11px] font-mono text-on-surface-variant shrink-0 pt-0.5 w-10 text-right">
-                    {formatTimestamp(seg.start ?? 0)}
-                  </span>
-                  <p className={`text-[14px] leading-relaxed ${
-                    (seg as any)._interim ? 'text-on-surface-variant italic' : 'text-on-surface'
-                  }`}>
-                    {seg.text}
-                  </p>
+            {/* Right Column (Sidebar) */}
+            <div className="w-[300px] shrink-0 hidden md:flex flex-col gap-5 overflow-y-auto pb-6 scrollbar-none">
+              
+              {/* SESSION DETAILS */}
+              <div className="p-5 rounded-xl border border-outline/20 bg-surface">
+                <h3 className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider mb-4">Session Details</h3>
+                <div className="space-y-4">
+                  <div>
+                    <p className="text-[12px] text-on-surface-variant mb-1">Language</p>
+                    <div className="flex items-center gap-2 text-[13px] text-on-surface font-medium">
+                      <span>🌐</span> English (US)
+                    </div>
+                  </div>
                 </div>
-              ))
-            )}
-            <div ref={transcriptEndRef} />
+              </div>
+
+              {/* DETECTED VOICES */}
+              <div className="p-5 rounded-xl border border-outline/20 bg-surface">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Detected Voices</h3>
+                  {(() => {
+                    const uniqueSpeakers = Array.from(new Set(segments.map(s => s.speaker).filter(Boolean))) as string[];
+                    return (
+                      <div className="w-5 h-5 rounded-full bg-primary/10 flex items-center justify-center text-[11px] text-primary font-bold">
+                        {uniqueSpeakers.length}
+                      </div>
+                    );
+                  })()}
+                </div>
+                
+                <div className="space-y-4">
+                  {(() => {
+                    const uniqueSpeakers = Array.from(new Set(segments.map(s => s.speaker).filter(Boolean))) as string[];
+                    const activeSpk = activeSpeaker;
+                    
+                    const speakerStyles: Record<string, string> = {
+                      'A': 'bg-blue-500/10 text-blue-600 border-blue-500/20',
+                      'B': 'bg-purple-500/10 text-purple-600 border-purple-500/20',
+                      'C': 'bg-green-500/10 text-green-600 border-green-500/20',
+                      'D': 'bg-orange-500/10 text-orange-600 border-orange-500/20',
+                      'E': 'bg-pink-500/10 text-pink-600 border-pink-500/20',
+                    };
+                    const getSpkStyle = (spk: string) => speakerStyles[spk] || 'bg-primary/10 text-primary border-primary/20';
+                    const getSpkInit = (spk: string) => `S${spk.charCodeAt(0) - 64}`;
+
+                    if (uniqueSpeakers.length === 0) {
+                      return (
+                        <p className="text-[13px] text-on-surface-variant italic text-center py-2">
+                          Waiting for speech...
+                        </p>
+                      );
+                    }
+
+                    return uniqueSpeakers.map((spk) => (
+                      <div key={spk} className="flex items-center justify-between group">
+                        <div className="flex items-center gap-2">
+                          <div>
+                            {editingSpeaker === spk ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (editValue.trim()) {
+                                    setSpeakerNames(prev => ({ ...prev, [spk]: editValue.trim() }));
+                                  }
+                                  setEditingSpeaker(null);
+                                  setEditValue('');
+                                }}
+                                className="flex items-center gap-1.5"
+                              >
+                                <input
+                                  autoFocus
+                                  type="text"
+                                  value={editValue}
+                                  onChange={(e) => setEditValue(e.target.value)}
+                                  onBlur={() => {
+                                    if (editValue.trim()) {
+                                      setSpeakerNames(prev => ({ ...prev, [spk]: editValue.trim() }));
+                                    }
+                                    setEditingSpeaker(null);
+                                    setEditValue('');
+                                  }}
+                                  placeholder={`Speaker ${spk.charCodeAt(0) - 64}`}
+                                  className="w-[130px] text-[13px] font-semibold text-on-surface bg-surface-container border border-primary/40 rounded-md px-2 py-0.5 outline-none focus:ring-1 focus:ring-primary/50"
+                                />
+                              </form>
+                            ) : (
+                              <p className="text-[14px] font-semibold text-on-surface">{getSpeakerDisplayName(spk)}</p>
+                            )}
+                            {spk === activeSpk ? (
+                              <p className="text-[12px] text-green-500 flex items-center gap-1.5 mt-0.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" /> Speaking...
+                              </p>
+                            ) : (
+                              <p className="text-[12px] text-on-surface-variant mt-0.5">Detected</p>
+                            )}
+                          </div>
+                        </div>
+                        {editingSpeaker !== spk && (
+                          <button
+                            onClick={() => {
+                              setEditingSpeaker(spk);
+                              setEditValue(speakerNames[spk] || '');
+                            }}
+                            className="text-[12px] font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity"
+                          >
+                            {speakerNames[spk] ? 'Rename' : 'Identify'}
+                          </button>
+                        )}
+                      </div>
+                    ));
+                  })()}
+                </div>
+              </div>
+
+            </div>
           </div>
         </div>
       )}

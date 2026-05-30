@@ -15,7 +15,9 @@ logger = logging.getLogger(__name__)
 _PARAMS = urlencode({
     "sample_rate": 16000,
     "encoding": "pcm_s16le",
-    "speech_model": "universal-streaming-multilingual",
+    "speech_model": settings.ASSEMBLYAI_LIVE_MODEL,
+    "speaker_labels": "true",
+    "max_speakers": 10,
 })
 ASSEMBLYAI_RT_URL = f"wss://streaming.assemblyai.com/v3/ws?{_PARAMS}"
 
@@ -26,7 +28,7 @@ class AssemblyAIRealtimeSession:
     def __init__(
         self,
         on_partial: Callable[[str], None],
-        on_final: Callable[[str, float, float], None],
+        on_final: Callable[[str, float, float, Optional[str]], None],
         on_error: Callable[[str], None],
     ):
         self.on_partial = on_partial
@@ -110,6 +112,7 @@ class AssemblyAIRealtimeSession:
                         end_of_turn = msg.get("end_of_turn", False)
                         utterance = msg.get("utterance", "").strip()
                         words = msg.get("words", [])
+                        speaker_label = msg.get("speaker_label") or None
 
                         # Get audio start from first word (ms → seconds)
                         audio_start = 0.0
@@ -123,20 +126,39 @@ class AssemblyAIRealtimeSession:
                             audio_end = final_words[-1].get("end", 0) / 1000.0
 
                         if end_of_turn:
-                            # Use utterance (has punctuation + capitalization)
-                            # Fall back to transcript only if utterance is empty
-                            final_text = utterance if utterance else transcript
-                            if final_text:
-                                self.on_final(final_text, audio_start, audio_end)
+                            final_words = [w for w in words if w.get("word_is_final", False)]
+                            if not final_words:
+                                final_text = utterance if utterance else transcript
+                                if final_text:
+                                    self.on_final(final_text, audio_start, audio_end, speaker_label)
+                            else:
+                                current_speaker = None
+                                current_chunk = []
+                                
+                                for w in final_words:
+                                    w_speaker = w.get("speaker") or speaker_label
+                                    if current_speaker is None:
+                                        current_speaker = w_speaker
+                                        
+                                    if w_speaker != current_speaker:
+                                        if current_chunk:
+                                            chunk_text = " ".join(cw.get("text", "") for cw in current_chunk).strip()
+                                            c_start = current_chunk[0].get("start", 0) / 1000.0
+                                            c_end = current_chunk[-1].get("end", 0) / 1000.0
+                                            self.on_final(chunk_text, c_start, c_end, current_speaker)
+                                        current_chunk = [w]
+                                        current_speaker = w_speaker
+                                    else:
+                                        current_chunk.append(w)
+                                        
+                                if current_chunk:
+                                    chunk_text = " ".join(cw.get("text", "") for cw in current_chunk).strip()
+                                    c_start = current_chunk[0].get("start", 0) / 1000.0
+                                    c_end = current_chunk[-1].get("end", 0) / 1000.0
+                                    self.on_final(chunk_text, c_start, c_end, current_speaker)
                         else:
-                            # Show only non-final words as interim
-                            non_final_words = [
-                                w.get("text", "") for w in words
-                                if not w.get("word_is_final", False)
-                            ]
-                            partial_text = " ".join(non_final_words).strip()
-                            if partial_text:
-                                self.on_partial(partial_text)
+                            if transcript:
+                                self.on_partial(transcript)
 
                     elif msg_type in ("SessionTerminated", "session_terminated"):
                         logger.info("[AssemblyAI] Session terminated by server")

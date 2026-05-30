@@ -614,7 +614,7 @@ export default function TranscriptView() {
     return null;
   };
 
-  type Segment = { start: number; end: number; text: string };
+  type Segment = { start: number; end: number; text: string; speaker?: string | null };
 
   const parseTimestampToSeconds = (hOrM: string, mOrS: string, sOpt?: string): number => {
     if (sOpt !== undefined) {
@@ -651,6 +651,7 @@ export default function TranscriptView() {
             start: Number(s.start) || 0,
             end: Number(s.end) || Number(s.start) || 0,
             text: String(s.text).trim(),
+            speaker: s.speaker || null,
           }));
         }
       } catch {
@@ -736,7 +737,9 @@ export default function TranscriptView() {
           .map((seg) => {
             const cleaned = seg.text.trim();
             const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-            return `[${formatSegmentTimestamp(seg.start)}] ${display}`;
+            const isSingleLetter = seg.speaker && seg.speaker.length === 1 && /^[A-Za-z]$/.test(seg.speaker);
+            const spk = seg.speaker ? (isSingleLetter ? `SPEAKER ${seg.speaker.toUpperCase()} ` : `${seg.speaker.toUpperCase()} `) : '';
+            return `[${formatSegmentTimestamp(seg.start)}] ${spk}${display}`;
           })
           .join('\n');
       }
@@ -968,20 +971,52 @@ export default function TranscriptView() {
                   if (isLiveTranscript) {
                     const liveSegments = parseTranscript(displayedTranscript, true);
                     if (liveSegments.length > 0) {
-                      return liveSegments.map((seg, idx) => {
-                        const cleaned = seg.text.trim();
-                        const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-                        return (
-                          <div key={idx} className="flex gap-4 py-0.5">
-                            <span className="text-[11px] font-mono text-on-surface-variant shrink-0 pt-1 w-12 text-right tabular-nums">
-                              {formatSegmentTimestamp(seg.start)}
-                            </span>
-                            <p className="text-[15px] text-on-surface leading-[1.85] tracking-[0.01em] flex-1">
-                              {display}
-                            </p>
-                          </div>
-                        );
+                      // Group segments by speaker
+                      const groups: { speaker: string | null; segments: Segment[] }[] = [];
+                      liveSegments.forEach((seg) => {
+                        const spk = seg.speaker || null;
+                        const last = groups[groups.length - 1];
+                        if (last && last.speaker === spk) {
+                          last.segments.push(seg);
+                        } else {
+                          groups.push({ speaker: spk, segments: [seg] });
+                        }
                       });
+
+                      const speakerColors: Record<string, string> = {
+                        'A': 'text-blue-600',
+                        'B': 'text-purple-600',
+                        'C': 'text-green-600',
+                        'D': 'text-orange-600',
+                        'E': 'text-pink-600',
+                      };
+                      const getSpkColor = (spk: string | null) => spk && speakerColors[spk] ? speakerColors[spk] : 'text-primary';
+                      const getSpkName = (spk: string | null) => {
+                        if (!spk) return 'UNKNOWN SPEAKER';
+                        const isSingleLetter = spk.length === 1 && /^[A-Za-z]$/.test(spk);
+                        return isSingleLetter ? `SPEAKER ${spk.toUpperCase()}` : spk.toUpperCase();
+                      };
+
+                      return groups.map((group, idx) => (
+                        <div key={idx} className="flex gap-5 py-4">
+                          {/* Left — Speaker label + timestamp */}
+                          <div className="shrink-0 w-24 text-left pt-0.5 space-y-0.5">
+                            <div className={`text-[11px] font-bold uppercase tracking-wider ${getSpkColor(group.speaker)}`}>
+                              {getSpkName(group.speaker)}
+                            </div>
+                            <div className="text-[11px] font-mono text-on-surface-variant">
+                              {formatSegmentTimestamp(group.segments[0].start)}
+                            </div>
+                          </div>
+                          {/* Right — Text */}
+                          <p className="text-[15px] text-on-surface leading-7 flex-1">
+                            {group.segments.map((seg) => {
+                              const cleaned = seg.text.trim();
+                              return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+                            }).join(' ')}
+                          </p>
+                        </div>
+                      ));
                     }
                     return (
                       <p className="text-[15px] text-on-surface leading-[1.85] whitespace-pre-wrap">

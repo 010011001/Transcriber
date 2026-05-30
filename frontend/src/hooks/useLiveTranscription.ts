@@ -5,6 +5,8 @@ export interface LiveSegment {
   start: number;
   end: number;
   text: string;
+  speaker?: string | null;
+  elapsed?: number;
   _interim?: boolean;
 }
 
@@ -55,7 +57,7 @@ export interface UseLiveTranscriptionResult {
   preflight: PreflightResult | null;
   checkPreflight: () => Promise<PreflightResult | null>;
   start: () => Promise<void>;
-  stop: () => void;
+  stop: (speakerNames?: Record<string, string>) => void;
 }
 
 export function useLiveTranscription(): UseLiveTranscriptionResult {
@@ -484,7 +486,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     }
   }, [cleanup]);
 
-  const stop = useCallback(() => {
+  const stop = useCallback((speakerNames?: Record<string, string>) => {
     setStatus('stopping');
 
     // Stop elapsed timer
@@ -510,7 +512,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
     // Send stop command to server
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'stop' }));
+      wsRef.current.send(JSON.stringify({ type: 'stop', speaker_names: speakerNames }));
     }
   }, []);
 
