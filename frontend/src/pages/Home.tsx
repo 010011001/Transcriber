@@ -134,11 +134,66 @@ const mockData = {
         ]
       }
     ]
+  },
+  'Live Transcript': {
+    filename: 'live-session-recording',
+    transcript: [
+      "Good morning everyone, welcome to today's product review session. We'll be going through the Q2 roadmap and I want to get everyone's thoughts on the prioritization.",
+      "So the first item on the agenda is the new onboarding flow. Design has put together three concepts and we need to align on which direction to take before the end of this week."
+    ],
+    results: [
+      {
+        title: "Live summary",
+        items: [
+          "Q2 roadmap review in progress",
+          "Onboarding flow — 3 concepts under review",
+          "Decision needed by end of week"
+        ]
+      },
+      {
+        title: "Real-time speaker labels",
+        badge: "live",
+        isChecklist: false,
+        items: [
+          { label: "Host:", text: '"Welcome to today\'s product review..."' },
+          { label: "Designer:", text: '"Three concepts ready for review..."' }
+        ]
+      }
+    ]
+  },
+  'API & Webhooks': {
+    filename: 'POST /api/v1/transcribe/url',
+    transcript: [
+      `curl -X POST https://soundinked.com/api/v1/transcribe/url \\`,
+      `  -H "X-API-Key: sk_live_YOUR_KEY" \\`,
+      `  -H "Content-Type: application/json" \\`,
+      `  -d '{"url": "https://youtube.com/watch?v=abc123"}'`,
+    ],
+    results: [
+      {
+        title: "Webhook delivered",
+        items: [
+          'event: "transcription.completed"',
+          'task_id: "abc-123-xyz"',
+          'transcript: "Full text here..."',
+          'duration_seconds: 212'
+        ]
+      },
+      {
+        title: "Status polling",
+        isChecklist: true,
+        items: [
+          "Submit URL → get task_id instantly",
+          "Poll GET /api/v1/status/{task_id}",
+          "Webhook fires on completion"
+        ]
+      }
+    ]
   }
 };
 
 type TabType = keyof typeof mockData;
-const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview'];
+const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview', 'Live Transcript', 'API & Webhooks'];
 
 export default function Home() {
   const { user } = useAuth();
