@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check, FileText, Clock, Activity, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
+import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check, FileText, Clock, Activity, Settings, Pencil, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useTranscripts } from '../hooks';
@@ -86,6 +86,24 @@ export default function Transcripts() {
 
   const processFile = async (file: File) => {
     if (!file) return;
+
+    const MAX_FILE_SIZE_MB = 500;
+    const fileSizeMB = file.size / (1024 * 1024);
+
+    if (fileSizeMB > MAX_FILE_SIZE_MB) {
+      const isVideo = file.type.startsWith('video/') ||
+        ['.mp4', '.mov', '.avi', '.mkv', '.webm'].some(ext =>
+          file.name.toLowerCase().endsWith(ext)
+        );
+
+      setError(
+        isVideo
+          ? `File too large (${Math.round(fileSizeMB)}MB). For large video files, paste the YouTube or Google Drive URL instead — it's faster and has no size limit.`
+          : `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is 500MB. Try compressing your audio file first.`
+      );
+      return;
+    }
+
     setError(null);
     setPendingUpload(file);
     navigate('/processing/uploading');
@@ -186,7 +204,7 @@ export default function Transcripts() {
 
 
       {/* Upload Box */}
-      <div className="bg-gradient-to-br from-white to-[#f8f9fc] border border-outline/30 rounded-2xl p-8 flex flex-col md:flex-row items-center gap-8 justify-center shadow-[0_2px_10px_rgba(0,0,0,0.02)]">
+      <div className="bg-gradient-to-br from-white to-[#f8f9fc] border border-outline/30 rounded-2xl p-8 flex flex-col lg:flex-row items-center gap-8 justify-center shadow-[0_2px_10px_rgba(0,0,0,0.02)]">
         
         {/* Drag & Drop Area */}
         <div 
@@ -209,7 +227,7 @@ export default function Transcripts() {
           </div>
           <div className="flex flex-col">
             <span className="text-[14px] font-bold text-on-surface leading-snug">Drop audio or video here</span>
-            <span className="text-[11px] font-medium text-on-surface-variant mt-0.5 leading-snug">MP3, WAV, MP4, MOV<br/>&mdash; up to 500 MB</span>
+            <span className="text-[11px] font-medium text-on-surface-variant mt-0.5 leading-snug">MP3, WAV, MP4, MOV — up to 500MB<br/><span style={{color: 'var(--color-on-surface-variant)', opacity: 0.7}}>Large video? Paste a URL instead</span></span>
           </div>
         </div>
 
@@ -218,7 +236,7 @@ export default function Transcripts() {
         {/* URL Input */}
         <div className="flex-1 w-full max-w-sm">
           <form onSubmit={processUrl} className="flex flex-col sm:flex-row items-center gap-3 w-full">
-            <div className="relative w-full group">
+            <div className="relative w-full group min-w-0 flex-1">
               <LinkIcon size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant group-focus-within:text-[#5a55d1] transition-colors" />
               <input 
                 type="url"
@@ -299,7 +317,7 @@ export default function Transcripts() {
         </div>
 
         {/* Column Headers */}
-        <div className="grid grid-cols-12 px-6 py-3 border-b border-outline/30 bg-[#f8f9fc] text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
+        <div className="hidden lg:grid grid-cols-12 px-6 py-3 border-b border-outline/30 bg-[#f8f9fc] text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
           <div className="col-span-5">FILE</div>
           <div className="col-span-3 text-left">DATE</div>
           <div className="col-span-1 text-left">CREDITS</div>
@@ -327,10 +345,10 @@ export default function Transcripts() {
                     if (isRenaming || openMenuId === taskId) return;
                     navigate(isDone ? `/transcript/${taskId}` : `/processing/${taskId}`);
                   }}
-                  className="grid grid-cols-12 items-center px-6 py-4 border-b border-outline/10 hover:bg-[#f8f9fc] transition-colors duration-200 group cursor-pointer relative"
+                  className="flex flex-col lg:grid lg:grid-cols-12 lg:items-center px-4 lg:px-6 py-3 lg:py-4 border-b border-outline/10 hover:bg-[#f8f9fc] transition-colors duration-200 group cursor-pointer relative gap-2 lg:gap-0"
                 >
                   {/* FILE column */}
-                  <div className="col-span-5 pr-4 flex items-center gap-2 min-w-0">
+                  <div className="lg:col-span-5 pr-8 lg:pr-4 flex items-center gap-2 min-w-0 w-full">
                     {isRenaming ? (
                       <form
                         className="flex items-center gap-1.5 w-full"
@@ -342,13 +360,13 @@ export default function Transcripts() {
                           value={renameValue}
                           onChange={(e) => setRenameValue(e.target.value)}
                           onKeyDown={(e) => { if (e.key === 'Escape') setRenamingId(null); }}
-                          className="flex-1 text-[13px] font-semibold bg-white border border-[#5a55d1] rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-[#5a55d1]/30 text-on-surface"
+                          className="flex-1 text-[13px] font-semibold bg-white border border-[#5a55d1] rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-[#5a55d1]/30 text-on-surface min-w-0"
                           disabled={actionLoading}
                         />
-                        <button type="submit" disabled={actionLoading} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded">
+                        <button type="submit" disabled={actionLoading} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded shrink-0">
                           <Check size={14} strokeWidth={3} />
                         </button>
-                        <button type="button" onClick={() => setRenamingId(null)} className="p-1 text-gray-400 hover:bg-gray-100 rounded">
+                        <button type="button" onClick={() => setRenamingId(null)} className="p-1 text-gray-400 hover:bg-gray-100 rounded shrink-0">
                           <X size={14} />
                         </button>
                       </form>
@@ -371,55 +389,58 @@ export default function Transcripts() {
                     )}
                   </div>
 
-                  {/* DATE column */}
-                  <div className="col-span-3">
-                    <span className="text-[12px] font-semibold text-on-surface-variant">
-                      {isProcessing ? 'Just now' : formatDate(task.time || '--')}
-                    </span>
-                  </div>
+                  {/* Desktop columns / Mobile flex container */}
+                  <div className="flex items-center gap-4 w-full lg:contents mt-1 lg:mt-0">
+                    {/* DATE column */}
+                    <div className="lg:col-span-3">
+                      <span className="text-[12px] font-semibold text-on-surface-variant">
+                        {isProcessing ? 'Just now' : formatDate(task.time || '--')}
+                      </span>
+                    </div>
 
-                  {/* CREDITS column */}
-                  <div className="col-span-1 flex items-center">
-                    <div className="flex items-center gap-1.5 text-primary">
-                      <div className="w-3 h-3 rounded-full border border-primary flex items-center justify-center shrink-0">
-                        <span className="text-[8px] font-bold">i</span>
+                    {/* CREDITS column */}
+                    <div className="lg:col-span-1 flex items-center">
+                      <div className="flex items-center gap-1.5 text-primary">
+                        <div className="w-3 h-3 rounded-full border border-primary flex items-center justify-center shrink-0">
+                          <span className="text-[8px] font-bold">i</span>
+                        </div>
+                        <span className="text-[12px] font-bold">{task.credits_cost ?? 1}</span>
                       </div>
-                      <span className="text-[12px] font-bold">{task.credits_cost ?? 1}</span>
+                    </div>
+
+                    {/* STATUS column */}
+                    <div className="lg:col-span-2 flex items-center lg:justify-center">
+                      {isDone && (
+                        <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-100/80 border border-emerald-200/50 text-emerald-700 rounded-full shadow-sm shrink-0">
+                          <Check size={12} strokeWidth={3} className="text-emerald-600" />
+                          <span className="text-[11px] font-bold tracking-wide">Done</span>
+                        </div>
+                      )}
+                      {isProcessing && (
+                        <div className="flex items-center gap-1.5 px-3 py-1 bg-orange-500/10 border border-orange-500/20 text-orange-600 rounded-full shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
+                          <span className="text-[11px] font-bold tracking-wide">
+                            Processing {task.age_seconds ? `· ${Math.floor(task.age_seconds)}s` : ''}
+                          </span>
+                        </div>
+                      )}
+                      {task.status === 'failed' && (
+                        <div className="flex items-center gap-1.5 px-3 py-1 bg-error/10 border border-error/20 text-error rounded-full shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-error"></span>
+                          <span className="text-[11px] font-bold tracking-wide">Failed</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* STATUS column */}
-                  <div className="col-span-2 flex items-center justify-center">
-                    {isDone && (
-                      <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-100/80 border border-emerald-200/50 text-emerald-700 rounded-full shadow-sm">
-                        <Check size={12} strokeWidth={3} className="text-emerald-600" />
-                        <span className="text-[11px] font-bold tracking-wide">Done</span>
-                      </div>
-                    )}
-                    {isProcessing && (
-                      <div className="flex items-center gap-1.5 px-3 py-1 bg-orange-500/10 border border-orange-500/20 text-orange-600 rounded-full">
-                        <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
-                        <span className="text-[11px] font-bold tracking-wide">
-                          Processing {task.age_seconds ? `· ${Math.floor(task.age_seconds)}s` : ''}
-                        </span>
-                      </div>
-                    )}
-                    {task.status === 'failed' && (
-                      <div className="flex items-center gap-1.5 px-3 py-1 bg-error/10 border border-error/20 text-error rounded-full">
-                        <span className="w-1.5 h-1.5 rounded-full bg-error"></span>
-                        <span className="text-[11px] font-bold tracking-wide">Failed</span>
-                      </div>
-                    )}
-                  </div>
-
                   {/* ACTIONS column */}
-                  <div className="col-span-1 flex items-center justify-end relative" onClick={(e) => e.stopPropagation()}>
+                  <div className="absolute right-3 top-2.5 lg:static lg:col-span-1 flex items-center justify-end z-10 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => setOpenMenuId(openMenuId === taskId ? null : taskId)}
-                      className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 opacity-0 group-hover:opacity-100 transition-all duration-200"
-                      title="Actions"
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-all duration-200"
+                      title="Settings"
                     >
-                      <MoreHorizontal size={16} />
+                      <Settings size={16} />
                     </button>
 
                     {openMenuId === taskId && (
