@@ -379,7 +379,6 @@ def check_credit_timer(session_id: str, user_id: str) -> Optional[Dict[str, Any]
                 "credits_remaining": deduction["credits_remaining"],
                 "next_credit_minutes": new_minutes,
                 "credit_type": new_credit_type,
-                "message": f"Credit #{credits_consumed} applied. {int(deduction['credits_remaining'])} credits remaining.",
             }
         except ValueError:
             # No credits left — session must stop
@@ -404,18 +403,12 @@ def check_credit_timer(session_id: str, user_id: str) -> Optional[Dict[str, Any]
                 f"{mins_remaining} minutes remaining. No credits left after this. "
                 f"Session will end automatically. Add credits to continue."
             )
-        else:
-            msg = (
-                f"{mins_remaining} minutes remaining on current credit. "
-                f"{int(remaining_credits)} credit(s) available after."
-            )
-        
-        return {
-            "type": "credit_warning",
-            "message": msg,
-            "minutes_remaining": mins_remaining,
-            "credits_remaining": remaining_credits,
-        }
+            return {
+                "type": "credit_warning",
+                "message": msg,
+                "minutes_remaining": mins_remaining,
+                "credits_remaining": remaining_credits,
+            }
     
     return None
 

@@ -432,74 +432,80 @@ export default function Home() {
           From solo researchers to startup teams — here's what they say.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left relative">
+          {/* Subtle background glow for the whole section */}
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-3/4 h-3/4 bg-primary/5 rounded-full blur-[100px] pointer-events-none -z-10"></div>
+
           {/* Card 1 */}
-          <div className="bg-[#fcfcfd] border border-[#e0e7ff] rounded-2xl p-8 flex flex-col gap-6 shadow-sm transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
-            <div className="flex gap-1 text-[#5a55d1] text-sm">
+          <div className="relative group bg-surface/60 backdrop-blur-xl border border-outline/30 rounded-3xl p-8 flex flex-col gap-6 shadow-ambient transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl hover:border-primary/50 overflow-hidden">
+            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
+            <div className="flex gap-1 text-primary text-sm relative z-10">
               ★★★★★
             </div>
-            <p className="text-[15px] text-[#374151] leading-relaxed italic font-medium flex-1">
+            <p className="text-[15px] text-on-surface-variant leading-relaxed italic font-medium flex-1 relative z-10">
               "I record every client call. SoundInked turns them into CRM notes in under a minute. I've saved at least 5 hours a week since switching."
             </p>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#eef2ff] text-[#5a55d1] flex items-center justify-center font-bold text-sm">
+            <div className="flex items-center gap-4 relative z-10">
+              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-primary to-primary-fixed text-on-primary flex items-center justify-center font-extrabold text-sm shadow-md">
                 JK
               </div>
               <div className="flex flex-col">
-                <span className="text-[14px] font-bold text-[#111827]">Jordan Kim</span>
-                <span className="text-[12px] text-[#6b7280]">Sales Lead, Vercel</span>
+                <span className="text-[14px] font-bold text-on-surface">Jordan Kim</span>
+                <span className="text-[12px] text-on-surface-variant">Sales Lead, Vercel</span>
               </div>
             </div>
-            <div className="mt-2">
-              <span className="inline-block text-[11px] font-semibold text-[#5a55d1] bg-[#eef2ff] px-3 py-1.5 rounded-full">
+            <div className="mt-2 relative z-10">
+              <span className="inline-block text-[11px] font-bold text-primary bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-full shadow-sm">
                 Saves 5 hrs/week
               </span>
             </div>
           </div>
 
           {/* Card 2 */}
-          <div className="bg-[#fcfcfd] border border-[#e0e7ff] rounded-2xl p-8 flex flex-col gap-6 shadow-sm transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
-            <div className="flex gap-1 text-[#5a55d1] text-sm">
+          <div className="relative group bg-surface/60 backdrop-blur-xl border border-outline/30 rounded-3xl p-8 flex flex-col gap-6 shadow-ambient transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl hover:border-primary/50 overflow-hidden">
+            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
+            <div className="flex gap-1 text-primary text-sm relative z-10">
               ★★★★★
             </div>
-            <p className="text-[15px] text-[#374151] leading-relaxed italic font-medium flex-1">
+            <p className="text-[15px] text-on-surface-variant leading-relaxed italic font-medium flex-1 relative z-10">
               "We process 30+ podcast episodes a month. The speaker labels alone are worth the price — I used to spend hours on that manually."
             </p>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#ecfdf5] text-[#059669] flex items-center justify-center font-bold text-sm">
+            <div className="flex items-center gap-4 relative z-10">
+              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#0ea5e9] to-[#38bdf8] text-white flex items-center justify-center font-extrabold text-sm shadow-md">
                 MR
               </div>
               <div className="flex flex-col">
-                <span className="text-[14px] font-bold text-[#111827]">Maya Reyes</span>
-                <span className="text-[12px] text-[#6b7280]">Podcast Producer</span>
+                <span className="text-[14px] font-bold text-on-surface">Maya Reyes</span>
+                <span className="text-[12px] text-on-surface-variant">Podcast Producer</span>
               </div>
             </div>
-            <div className="mt-2">
-              <span className="inline-block text-[11px] font-semibold text-[#5a55d1] bg-[#eef2ff] px-3 py-1.5 rounded-full">
+            <div className="mt-2 relative z-10">
+              <span className="inline-block text-[11px] font-bold text-[#0ea5e9] bg-[#0ea5e9]/10 border border-[#0ea5e9]/20 px-3 py-1.5 rounded-full shadow-sm">
                 30+ eps/month processed
               </span>
             </div>
           </div>
 
           {/* Card 3 */}
-          <div className="bg-[#fcfcfd] border border-[#e0e7ff] rounded-2xl p-8 flex flex-col gap-6 shadow-sm transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
-            <div className="flex gap-1 text-[#5a55d1] text-sm">
+          <div className="relative group bg-surface/60 backdrop-blur-xl border border-outline/30 rounded-3xl p-8 flex flex-col gap-6 shadow-ambient transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl hover:border-primary/50 overflow-hidden">
+            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
+            <div className="flex gap-1 text-primary text-sm relative z-10">
               ★★★★★
             </div>
-            <p className="text-[15px] text-[#374151] leading-relaxed italic font-medium flex-1">
+            <p className="text-[15px] text-on-surface-variant leading-relaxed italic font-medium flex-1 relative z-10">
               "My PhD interviews used to take days to transcribe and code. SoundInked does it in minutes with accuracy better than anything I've tried."
             </p>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#f3e8ff] text-[#7e22ce] flex items-center justify-center font-bold text-sm">
+            <div className="flex items-center gap-4 relative z-10">
+              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#8b5cf6] to-[#a78bfa] text-white flex items-center justify-center font-extrabold text-sm shadow-md">
                 AT
               </div>
               <div className="flex flex-col">
-                <span className="text-[14px] font-bold text-[#111827]">Alex Torres</span>
-                <span className="text-[12px] text-[#6b7280]">PhD Researcher, UCL</span>
+                <span className="text-[14px] font-bold text-on-surface">Alex Torres</span>
+                <span className="text-[12px] text-on-surface-variant">PhD Researcher, UCL</span>
               </div>
             </div>
-            <div className="mt-2">
-              <span className="inline-block text-[11px] font-semibold text-[#5a55d1] bg-[#eef2ff] px-3 py-1.5 rounded-full">
+            <div className="mt-2 relative z-10">
+              <span className="inline-block text-[11px] font-bold text-[#8b5cf6] bg-[#8b5cf6]/10 border border-[#8b5cf6]/20 px-3 py-1.5 rounded-full shadow-sm">
                 Days &rarr; minutes
               </span>
             </div>

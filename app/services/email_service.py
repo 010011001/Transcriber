@@ -23,12 +23,12 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
         <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;max-width:560px;width:100%;box-shadow:0 4px 6px -1px rgba(0,0,0,0.05);">
           <!-- Header -->
           <tr>
-            <td style="background:#4f46e5;padding:40px 40px 32px;text-align:center;">
+            <td style="background:#f97316;padding:40px 40px 32px;text-align:center;">
               <div style="margin-bottom:16px;">
                 <img src="{settings.FRONTEND_URL}/favicon.svg" alt="SoundInked" width="48" height="48" style="background:#ffffff;border-radius:12px;padding:8px;" />
               </div>
               <h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:700;letter-spacing:-0.5px;">Welcome to SoundInked</h1>
-              <p style="margin:8px 0 0;color:rgba(255,255,255,0.85);font-size:15px;">Your audio, transformed into intelligence</p>
+              <p style="margin:8px 0 0;color:rgba(255,255,255,0.9);font-size:15px;">Your audio, transformed into intelligence</p>
             </td>
           </tr>
           <!-- Body -->
@@ -42,9 +42,9 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
               <table width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0;">
                 <tr>
                   <td style="padding:4px;">
-                    <table cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;width:100%;">
+                    <table cellpadding="0" cellspacing="0" style="background:#fff7ed;border:1px solid #ffedd5;border-radius:10px;width:100%;">
                       <tr>
-                        <td style="padding:14px 18px;color:#4f46e5;font-size:20px;width:44px;">🎯</td>
+                        <td style="padding:14px 18px;color:#f97316;font-size:20px;width:44px;">✨</td>
                         <td style="padding:14px 18px 14px 0;text-align:left;">
                           <div style="color:#0f172a;font-size:14px;font-weight:600;margin-bottom:2px;">Accurate Transcription</div>
                           <div style="color:#64748b;font-size:13px;">Industry-leading accuracy with speaker detection</div>
@@ -55,9 +55,9 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
                 </tr>
                 <tr>
                   <td style="padding:4px;">
-                    <table cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;width:100%;">
+                    <table cellpadding="0" cellspacing="0" style="background:#f0fdfa;border:1px solid #ccfbf1;border-radius:10px;width:100%;">
                       <tr>
-                        <td style="padding:14px 18px;color:#0ea5e9;font-size:20px;width:44px;">🧠</td>
+                        <td style="padding:14px 18px;color:#14b8a6;font-size:20px;width:44px;">🧠</td>
                         <td style="padding:14px 18px 14px 0;text-align:left;">
                           <div style="color:#0f172a;font-size:14px;font-weight:600;margin-bottom:2px;">AI Summaries & Insights</div>
                           <div style="color:#64748b;font-size:13px;">Key points, action items, and smart cards</div>
@@ -68,9 +68,9 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
                 </tr>
                 <tr>
                   <td style="padding:4px;">
-                    <table cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;width:100%;">
+                    <table cellpadding="0" cellspacing="0" style="background:#fefce8;border:1px solid #fef08a;border-radius:10px;width:100%;">
                       <tr>
-                        <td style="padding:14px 18px;color:#f59e0b;font-size:20px;width:44px;">⚡</td>
+                        <td style="padding:14px 18px;color:#eab308;font-size:20px;width:44px;">⚡</td>
                         <td style="padding:14px 18px 14px 0;text-align:left;">
                           <div style="color:#0f172a;font-size:14px;font-weight:600;margin-bottom:2px;">5 Free Credits Waiting</div>
                           <div style="color:#64748b;font-size:13px;">Start transcribing right now, no card needed</div>
@@ -85,7 +85,7 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
                 <tr>
                   <td align="center">
                     <a href="{settings.FRONTEND_URL}/transcripts"
-                       style="display:inline-block;background:#4f46e5;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;padding:14px 36px;border-radius:8px;letter-spacing:0.2px;">
+                       style="display:inline-block;background:#f97316;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;padding:14px 36px;border-radius:8px;letter-spacing:0.2px;">
                       Start Transcribing →
                     </a>
                   </td>
@@ -98,7 +98,7 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
             <td style="background:#f1f5f9;padding:20px 40px;text-align:center;">
               <p style="margin:0;color:#64748b;font-size:13px;line-height:1.6;">
                 You're receiving this because you created a SoundInked account.<br/>
-                © 2026 SoundInked · <a href="{settings.FRONTEND_URL}/privacy" style="color:#4f46e5;text-decoration:none;">Privacy</a> · <a href="{settings.FRONTEND_URL}/terms" style="color:#4f46e5;text-decoration:none;">Terms</a>
+                © 2026 SoundInked · <a href="{settings.FRONTEND_URL}/privacy" style="color:#f97316;text-decoration:none;">Privacy</a> · <a href="{settings.FRONTEND_URL}/terms" style="color:#f97316;text-decoration:none;">Terms</a>
               </p>
             </td>
           </tr>
@@ -120,7 +120,7 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
                 json={
                     "from": f"SoundInked <{settings.RESEND_FROM_EMAIL}>",
                     "to": [to_email],
-                    "subject": "Welcome to SoundInked 🎙️",
+                    "subject": "Welcome to SoundInked ✨",
                     "html": html,
                 },
             )

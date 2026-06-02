@@ -56,41 +56,8 @@ async def generate_key(user=Depends(require_auth)):
         )
 
     def _has_tools_access(prof: dict) -> bool:
-        """
-        Returns True if user has access to Studio AI and API tools.
-        Rules:
-        - basic/pro with active subscription_ends_at → True
-        - basic/pro with expired/null subscription_ends_at → False (downgraded)
-        - free with active trial → True
-        - free with no/expired trial → False
-        """
-        tier = prof.get("subscription_tier", "free")
-
-        if tier in ("basic", "pro"):
-            subscription_ends_at = prof.get("subscription_ends_at")
-            if not subscription_ends_at:
-                return True  # No expiry set yet — allow (legacy accounts)
-            try:
-                ends_dt = datetime.fromisoformat(
-                    str(subscription_ends_at).replace("Z", "+00:00")
-                )
-                return datetime.now(timezone.utc) < ends_dt
-            except Exception:
-                return True  # Parse error — fail open
-
-        if tier == "free":
-            trial_ends_at = prof.get("trial_ends_at")
-            if not trial_ends_at:
-                return False
-            try:
-                trial_dt = datetime.fromisoformat(
-                    str(trial_ends_at).replace("Z", "+00:00")
-                )
-                return datetime.now(timezone.utc) < trial_dt
-            except Exception:
-                return False
-
-        return False
+        from app.services.user_service import is_premium_or_trial
+        return is_premium_or_trial(prof)
 
     if not _has_tools_access(profile):
         raise HTTPException(

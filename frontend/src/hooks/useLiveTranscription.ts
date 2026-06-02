@@ -112,9 +112,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       const ctx = (wsRef as any)?._audioContext;
       const proc = (wsRef as any)?._processor;
       const src = (wsRef as any)?._source;
+      const url = (wsRef as any)?._workletUrl;
       if (proc) proc.disconnect();
       if (src) src.disconnect();
       if (ctx && ctx.state !== 'closed') ctx.close();
+      if (url) URL.revokeObjectURL(url);
     } catch {}
     if (wsRef.current) {
       try { wsRef.current.close(); } catch {}
@@ -331,7 +333,10 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
             case 'partial':
               // Update interim text in place — don't append as a new segment
               setSegments(prev => {
-                if (prev.length === 0) return prev;
+                if (prev.length === 0) {
+                  // First partial — create a new interim segment
+                  return [{ start: 0, end: 0, text: data.text, _interim: true } as any];
+                }
                 const last = prev[prev.length - 1];
                 // If last segment is interim, replace it
                 if (last._interim) {
@@ -358,13 +363,17 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               }
               break;
 
-            case 'credit_warning':
+            case 'credit_warning': {
+              const warnId = ++warningIdRef.current;
               setWarnings(prev => [...prev, {
-                id: ++warningIdRef.current,
+                id: warnId,
                 message: data.message,
                 type: 'credit_warning',
                 timestamp: Date.now(),
               }]);
+              setTimeout(() => {
+                setWarnings(prev => prev.filter(w => w.id !== warnId));
+              }, 8000);
               if (data.credits_remaining !== undefined) {
                 setCreditInfo(prev => prev ? {
                   ...prev,
@@ -372,6 +381,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
                 } : prev);
               }
               break;
+            }
 
             case 'credit_consumed':
               setCreditInfo(prev => prev ? {
@@ -381,22 +391,21 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
                 minutesPerCredit: data.next_credit_minutes,
                 creditType: data.credit_type,
               } : prev);
-              setWarnings(prev => [...prev, {
-                id: ++warningIdRef.current,
-                message: data.message,
-                type: 'credit_consumed',
-                timestamp: Date.now(),
-              }]);
               break;
 
-            case 'credit_depleted':
+            case 'credit_depleted': {
+              const depId = ++warningIdRef.current;
               setWarnings(prev => [...prev, {
-                id: ++warningIdRef.current,
+                id: depId,
                 message: data.message,
                 type: 'credit_depleted',
                 timestamp: Date.now(),
               }]);
+              setTimeout(() => {
+                setWarnings(prev => prev.filter(w => w.id !== depId));
+              }, 12000);
               break;
+            }
 
             case 'complete':
               setCompletedTaskId(data.task_id);
@@ -434,9 +443,8 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         setError('WebSocket error occurred.');
       };
 
-      // ── Step 4: Stream raw PCM16 audio via ScriptProcessor ──
+      // ── Step 4: Stream raw PCM16 audio via AudioWorkletNode ──
       // AssemblyAI real-time API expects raw PCM16 mono 16kHz audio.
-      // We use AudioContext + ScriptProcessorNode to capture and convert.
       setStatus('recording');
       startTimeRef.current = Date.now();
 
@@ -447,22 +455,49 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
       const source = audioContext.createMediaStreamSource(combinedStream);
       
-      // ScriptProcessorNode: bufferSize 4096 = ~256ms at 16kHz
-      const processor = audioContext.createScriptProcessor(4096, 1, 1);
-      
-      processor.onaudioprocess = (event) => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+      const workletCode = `
+class PCMProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.bufferSize = 4096;
+    this.buffer = new Float32Array(this.bufferSize);
+    this.bytesWritten = 0;
+  }
 
-        const float32 = event.inputBuffer.getChannelData(0);
+  process(inputs, outputs, parameters) {
+    const input = inputs[0];
+    if (input && input.length > 0) {
+      const channelData = input[0];
+      
+      for (let i = 0; i < channelData.length; i++) {
+        this.buffer[this.bytesWritten++] = channelData[i];
         
-        // Convert Float32 [-1, 1] to Int16 PCM
-        const pcm16 = new Int16Array(float32.length);
-        for (let i = 0; i < float32.length; i++) {
-          const s = Math.max(-1, Math.min(1, float32[i]));
-          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        if (this.bytesWritten >= this.bufferSize) {
+          const pcm16 = new Int16Array(this.bufferSize);
+          for (let j = 0; j < this.bufferSize; j++) {
+            const s = Math.max(-1, Math.min(1, this.buffer[j]));
+            pcm16[j] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+          }
+          this.port.postMessage(pcm16.buffer, [pcm16.buffer]);
+          
+          this.buffer = new Float32Array(this.bufferSize);
+          this.bytesWritten = 0;
         }
-        
-        ws2.send(pcm16.buffer);
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('pcm-processor', PCMProcessor);
+`;
+      const blob = new Blob([workletCode], { type: 'application/javascript' });
+      const workletUrl = URL.createObjectURL(blob);
+      await audioContext.audioWorklet.addModule(workletUrl);
+
+      const processor = new AudioWorkletNode(audioContext, 'pcm-processor');
+      processor.port.onmessage = (event) => {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        ws2.send(event.data);
       };
 
       source.connect(processor);
@@ -472,6 +507,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       (wsRef as any)._audioContext = audioContext;
       (wsRef as any)._processor = processor;
       (wsRef as any)._source = source;
+      (wsRef as any)._workletUrl = workletUrl;
 
       // Start elapsed timer
       timerRef.current = setInterval(() => {
@@ -486,7 +522,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     }
   }, [cleanup]);
 
-  const stop = useCallback((speakerNames?: Record<string, string>) => {
+  const stop = useCallback((speakerNames?: Record<string, string>, currentSegments?: LiveSegment[]) => {
     setStatus('stopping');
 
     // Stop elapsed timer
@@ -500,9 +536,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       const proc = (wsRef as any)?._processor;
       const src = (wsRef as any)?._source;
       const ctx = (wsRef as any)?._audioContext;
+      const url = (wsRef as any)?._workletUrl;
       if (proc) proc.disconnect();
       if (src) src.disconnect();
       if (ctx && ctx.state !== 'closed') ctx.close();
+      if (url) URL.revokeObjectURL(url);
     } catch {}
 
     // Stop tracks
@@ -512,7 +550,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
     // Send stop command to server
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'stop', speaker_names: speakerNames }));
+      wsRef.current.send(JSON.stringify({ type: 'stop', speaker_names: speakerNames, final_segments: currentSegments }));
     }
   }, []);
 

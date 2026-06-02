@@ -45,7 +45,7 @@ const PublicRoute = ({ children }: { children: React.ReactNode }) => {
 };
 
 const Layout = ({ children }: { children: React.ReactNode }) => (
-  <div className="min-h-screen flex flex-col bg-background text-on-surface">
+  <div className="min-h-screen flex flex-col bg-background text-on-surface overflow-x-hidden w-full">
     <Navbar />
     <main className="flex-1 pt-16 flex flex-col">
       {children}
