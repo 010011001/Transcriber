@@ -48,7 +48,7 @@ from app.services.synthesis_service import (
     get_user_card_preference,
     has_user_paid_translation,
     record_user_paid_translation,
-    save_translation_cache,
+
     save_user_card_preference,
     transcript_text_for_detection,
     translate_transcript_to_english,
@@ -71,34 +71,8 @@ router = APIRouter(prefix="/generate", tags=["generation"])
 
 def _has_tools_access(profile: dict) -> bool:
     """Check if user has access to Studio AI and API tools."""
-    from datetime import datetime, timezone
-    tier = profile.get("subscription_tier", "free")
-
-    if tier in ("basic", "pro"):
-        subscription_ends_at = profile.get("subscription_ends_at")
-        if not subscription_ends_at:
-            return True  # No expiry set yet — allow (legacy accounts)
-        try:
-            ends_dt = datetime.fromisoformat(
-                str(subscription_ends_at).replace("Z", "+00:00")
-            )
-            return datetime.now(timezone.utc) < ends_dt
-        except Exception:
-            return True  # Parse error — fail open
-
-    if tier == "free":
-        trial_ends_at = profile.get("trial_ends_at")
-        if not trial_ends_at:
-            return False
-        try:
-            trial_dt = datetime.fromisoformat(
-                str(trial_ends_at).replace("Z", "+00:00")
-            )
-            return datetime.now(timezone.utc) < trial_dt
-        except Exception:
-            return False
-
-    return False
+    from app.services.user_service import is_premium_or_trial
+    return is_premium_or_trial(profile)
 
 
 def require_paid_tier(user=Depends(require_auth)):
@@ -624,13 +598,18 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
             })
 
     # ── Check cache — return immediately if found ─────────────────────
-    cached_translation = get_cached_translation(shared_db_id)
+    cached_translation = get_cached_translation(shared_db_id, canonical_video_id, user["sub"])
     if cached_translation:
         actual_credits_used = 0.0
         if not user_already_paid:
             try:
                 consume_transcription_credit(user["sub"], amount=credits_cost)
-                record_user_paid_translation(user["sub"], shared_db_id, credits_cost)
+                record_user_paid_translation(
+                    user["sub"], shared_db_id, credits_cost,
+                    translated_text=cached_translation,
+                    source_language=source_language,
+                    source_language_code=source_language_code
+                )
                 actual_credits_used = credits_cost
             except ValueError as e:
                 raise HTTPException(status_code=402, detail={
@@ -677,12 +656,6 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
 
             logger.info(f"[translate] AI translation done for task {task_id}, length={len(translated) if translated else 0}")
 
-            save_translation_cache(
-                transcription_id=shared_db_id,
-                source_language=source_language,
-                source_language_code=source_language_code,
-                translated_text=translated,
-            )
 
             # Also save to global translation cache if we have a canonical video ID
             if canonical_video_id:
@@ -705,7 +678,12 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
             try:
                 consume_transcription_credit(user_sub, amount=credits_cost)
                 # Record that this user has paid for this translation
-                record_user_paid_translation(user_sub, shared_db_id, credits_cost)
+                record_user_paid_translation(
+                    user_sub, shared_db_id, credits_cost,
+                    translated_text=translated,
+                    source_language=source_language,
+                    source_language_code=source_language_code
+                )
             except Exception as credit_err:
                 logger.warning(f"Credit deduction failed after successful translation: {credit_err}")
             r = get_redis_client()
@@ -765,7 +743,8 @@ def get_translation_status(task_id: str, user=Depends(require_auth)):
 
     if not data:
         shared_db_id = get_transcription_db_id(task_id)
-        cached = get_cached_translation(shared_db_id)
+        canonical_video_id = _get_canonical_video_id(task_id)
+        cached = get_cached_translation(shared_db_id, canonical_video_id, user["sub"])
         if cached:
             return TranslationResponse(
                 translated_text=cached, cached=True, status="completed",
@@ -837,7 +816,7 @@ def restore_transcript_state(task_id: str, user=Depends(require_auth)):
 
         # Fall back to per-user paid translation record
         if not t and has_user_paid_translation(user_id, shared_db_id):
-            t = get_translation_with_language(shared_db_id)
+            t = get_translation_with_language(user_id, shared_db_id)
 
         if t and t.get("translated_text"):
             translation_data = {

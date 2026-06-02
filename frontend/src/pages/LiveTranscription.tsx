@@ -37,26 +37,72 @@ export default function LiveTranscription() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const hasCheckedRef = useRef(false);
   const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
+  const [speakerAliases, setSpeakerAliases] = useState<Record<string, string>>({});
+  const [mergePrompt, setMergePrompt] = useState<{fromSpk: string, toSpk: string, name: string} | null>(null);
   const [editingSpeaker, setEditingSpeaker] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
   const activeSpeakerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Visual-only overrides: maps segment index → overridden speaker letter.
+  // Only affects transcript grouping, NOT detected voices or future detection.
+  const [blockOverrides, setBlockOverrides] = useState<Record<number, string>>({});
+  const [mobileTab, setMobileTab] = useState<'transcript' | 'details'>('transcript');
+
+  const getEffectiveSpeaker = (spk: string | null) => {
+    if (!spk) return null;
+    let current = spk;
+    while (speakerAliases[current]) {
+      current = speakerAliases[current];
+    }
+    return current;
+  };
 
   const getSpeakerDisplayName = (spk: string | null) => {
-    if (!spk) return 'Unknown Speaker';
-    if (speakerNames[spk]) return speakerNames[spk];
-    return `Speaker ${spk.charCodeAt(0) - 64}`;
+    const effectiveSpk = getEffectiveSpeaker(spk);
+    if (!effectiveSpk) return 'Unknown Speaker';
+    if (speakerNames[effectiveSpk]) return speakerNames[effectiveSpk];
+    return `Speaker ${effectiveSpk.charCodeAt(0) - 64}`;
   };
 
   const getSpeakerInitials = (spk: string | null) => {
-    if (!spk) return 'S?';
-    if (speakerNames[spk]) {
-      const parts = speakerNames[spk].trim().split(/\s+/);
+    const effectiveSpk = getEffectiveSpeaker(spk);
+    if (!effectiveSpk) return 'S?';
+    if (speakerNames[effectiveSpk]) {
+      const parts = speakerNames[effectiveSpk].trim().split(/\s+/);
       return parts.length >= 2
         ? (parts[0][0] + parts[1][0]).toUpperCase()
-        : speakerNames[spk].slice(0, 2).toUpperCase();
+        : speakerNames[effectiveSpk].slice(0, 2).toUpperCase();
     }
-    return `S${spk.charCodeAt(0) - 64}`;
+    return `S${effectiveSpk.charCodeAt(0) - 64}`;
+  };
+
+  const handleRenameSubmit = (spk: string, newName: string) => {
+    if (!newName.trim()) {
+      setEditingSpeaker(null);
+      return;
+    }
+    const cleanName = newName.trim();
+    
+    const uniqueSpeakers = Array.from(new Set(segments.map(s => getEffectiveSpeaker(s.speaker)).filter(Boolean))) as string[];
+    let matchSpk: string | null = null;
+    
+    for (const otherSpk of uniqueSpeakers) {
+      if (otherSpk === spk) continue;
+      const otherName = getSpeakerDisplayName(otherSpk);
+      if (otherName.toLowerCase() === cleanName.toLowerCase() || `Speaker ${otherSpk.charCodeAt(0) - 64}`.toLowerCase() === cleanName.toLowerCase()) {
+        matchSpk = otherSpk;
+        break;
+      }
+    }
+
+    if (matchSpk) {
+      setMergePrompt({ fromSpk: spk, toSpk: matchSpk, name: cleanName });
+      setEditingSpeaker(null);
+      return;
+    }
+
+    setSpeakerNames(prev => ({ ...prev, [spk]: cleanName }));
+    setEditingSpeaker(null);
   };
 
   // Run preflight check on mount
@@ -155,7 +201,7 @@ export default function LiveTranscription() {
           </div>
 
           {/* Center — waveform */}
-          <div className="flex items-center gap-[2px] h-8">
+          <div className="hidden sm:flex items-center gap-[2px] h-8">
             {waveformBars.map((i) => (
               <div
                 key={i}
@@ -172,7 +218,7 @@ export default function LiveTranscription() {
           {/* Right — credits + auto-scroll + stop */}
           <div className="flex items-center gap-3">
             {creditInfo && (
-              <span className="text-[12px] text-on-surface-variant">
+              <span className="hidden sm:inline text-[12px] text-on-surface-variant whitespace-nowrap">
                 <span className="text-on-surface font-medium">{creditInfo.creditsUsed}</span> used
                 &nbsp;·&nbsp;
                 <span className="text-on-surface font-medium">{creditInfo.creditsRemaining}</span> left
@@ -183,13 +229,23 @@ export default function LiveTranscription() {
                 const el = transcriptEndRef.current;
                 if (el) el.scrollIntoView({ behavior: 'smooth' });
               }}
-              className="text-[11px] px-2 py-1 rounded-md bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors"
+              className="hidden sm:block text-[11px] px-2 py-1 rounded-md bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap"
               title="Scroll to latest"
             >
               ↓ Latest
             </button>
             <button
-              onClick={() => stop(speakerNames)}
+              onClick={() => {
+                // Apply block overrides to create final segments for saving
+                const finalSegments = segments.map((seg, idx) => {
+                  const override = blockOverrides[idx];
+                  if (override) {
+                    return { ...seg, speaker: override };
+                  }
+                  return seg;
+                }).filter(s => !(s as any)._interim);
+                stop(speakerNames, finalSegments);
+              }}
               disabled={status === 'stopping'}
               className="flex items-center gap-1.5 text-[13px] px-4 py-1.5 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-50"
             >
@@ -291,11 +347,28 @@ export default function LiveTranscription() {
 
       {/* ── ACTIVE RECORDING — TRANSCRIPT ── */}
       {(status === 'recording' || status === 'stopping') && (
-        <div className="flex-1 overflow-hidden bg-background">
-          <div className="max-w-6xl mx-auto w-full h-full flex flex-col md:flex-row gap-6 p-4 md:p-6">
+        <div className="flex-1 flex flex-col overflow-hidden bg-background">
+          
+          {/* Mobile Tabs */}
+          <div className="flex lg:hidden bg-surface-container p-1 shrink-0 border-b border-outline/30">
+            <button
+              onClick={() => setMobileTab('transcript')}
+              className={`flex-1 py-2 text-[13px] font-bold transition-all ${mobileTab === 'transcript' ? 'bg-primary/10 text-primary border-b-2 border-primary' : 'text-on-surface-variant'}`}
+            >
+              Transcript
+            </button>
+            <button
+              onClick={() => setMobileTab('details')}
+              className={`flex-1 py-2 text-[13px] font-bold transition-all ${mobileTab === 'details' ? 'bg-primary/10 text-primary border-b-2 border-primary' : 'text-on-surface-variant'}`}
+            >
+              Speakers & Details
+            </button>
+          </div>
+
+          <div className="w-full h-full flex flex-col lg:flex-row gap-6 p-4 md:p-5 min-h-0">
             
             {/* Left Column (Transcript) */}
-            <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pr-2 pb-20 space-y-4 scrollbar-thin">
+            <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto pr-2 pb-20 space-y-4 scrollbar-thin ${mobileTab !== 'transcript' ? 'hidden lg:block' : 'block'}`}>
               {/* Warnings */}
               {warnings.length > 0 && (
                 <div className="mb-4 space-y-2">
@@ -313,20 +386,26 @@ export default function LiveTranscription() {
                 </div>
               ) : (() => {
                 // Group consecutive finals by speaker, interleave with interim
-                const groups: { speaker: string | null; texts: string[]; elapsed: number }[] = [];
-                segments.forEach((seg) => {
+                // Use blockOverrides for visual speaker (transcript view)
+                // but raw speaker stays intact for detection
+                const groups: { speaker: string | null; texts: string[]; elapsed: number; startIndex: number; endIndex: number }[] = [];
+                segments.forEach((seg, idx) => {
                   if ((seg as any)._interim) return;
-                  const spk = seg.speaker || null;
+                  const rawSpk = seg.speaker || null;
+                  const overriddenSpk = blockOverrides[idx] || rawSpk;
+                  const spk = getEffectiveSpeaker(overriddenSpk);
                   const last = groups[groups.length - 1];
                   if (last && last.speaker === spk) {
                     last.texts.push(seg.text);
+                    last.endIndex = idx;
                   } else {
-                    groups.push({ speaker: spk, texts: [seg.text], elapsed: seg.elapsed ?? seg.start ?? 0 });
+                    groups.push({ speaker: spk, texts: [seg.text], elapsed: seg.elapsed ?? seg.start ?? 0, startIndex: idx, endIndex: idx });
                   }
                 });
 
                 const interimSeg = segments.find(s => (s as any)._interim);
-                const activeSpeaker = interimSeg?.speaker || (groups.length > 0 ? groups[groups.length - 1].speaker : null);
+                const interimEffectiveSpk = interimSeg ? getEffectiveSpeaker(interimSeg.speaker || null) : null;
+                const activeSpeaker = interimEffectiveSpk || (groups.length > 0 ? groups[groups.length - 1].speaker : null);
 
                 // Speaker color mappings (text colors only)
                 const speakerColors: Record<string, string> = {
@@ -343,17 +422,36 @@ export default function LiveTranscription() {
                   <>
                     {groups.map((group, i) => {
                       const isLast = i === groups.length - 1;
-                      const hasInterimHere = isLast && interimSeg && (interimSeg.speaker === group.speaker || !interimSeg.speaker);
+                      const hasInterimHere = isLast && interimSeg && (interimEffectiveSpk === group.speaker || !interimEffectiveSpk);
 
                       return (
                         <div key={i} className="flex gap-5 py-4">
                           {/* Left — Speaker label + timestamp */}
-                          <div className="shrink-0 w-24 text-left pt-0.5 space-y-0.5">
+                          <div className="shrink-0 w-24 text-left pt-0.5 space-y-0.5 relative group/spk">
                             <div className={`text-[11px] font-bold uppercase tracking-wider ${getSpkColor(group.speaker)}`}>
                               {getSpeakerDisplayName(group.speaker)}
                             </div>
-                            <div className="text-[11px] font-mono text-on-surface-variant">
-                              {formatTimestamp(group.elapsed)}
+                            <div className="text-[11px] font-mono text-on-surface-variant flex items-center justify-between pr-2">
+                              <span>{formatTimestamp(group.elapsed)}</span>
+                              {i > 0 && groups[i - 1].speaker !== group.speaker && (
+                                <button
+                                  onClick={() => {
+                                    if (groups[i - 1].speaker) {
+                                      setBlockOverrides(prev => {
+                                        const next = { ...prev };
+                                        for (let idx = group.startIndex; idx <= group.endIndex; idx++) {
+                                          next[idx] = groups[i - 1].speaker as string;
+                                        }
+                                        return next;
+                                      });
+                                    }
+                                  }}
+                                  title={`Merge with ${getSpeakerDisplayName(groups[i - 1].speaker)}`}
+                                  className="p-0.5 rounded hover:bg-surface-container opacity-0 group-hover/spk:opacity-100 transition-opacity text-primary"
+                                >
+                                  ↑
+                                </button>
+                              )}
                             </div>
                           </div>
                           {/* Right — Text */}
@@ -370,11 +468,11 @@ export default function LiveTranscription() {
                     })}
                     
                     {/* If interim belongs to a completely new speaker not yet in groups, or first utterance */}
-                    {interimSeg && (!groups.length || (interimSeg.speaker && interimSeg.speaker !== groups[groups.length - 1].speaker)) && (
+                    {interimSeg && (!groups.length || (interimEffectiveSpk && interimEffectiveSpk !== groups[groups.length - 1].speaker)) && (
                       <div className="flex gap-5 py-4">
                         <div className="shrink-0 w-24 text-left pt-0.5 space-y-0.5">
-                          <div className={`text-[11px] font-bold uppercase tracking-wider ${getSpkColor(interimSeg.speaker || null)}`}>
-                            {getSpeakerDisplayName(interimSeg.speaker || null)}
+                          <div className={`text-[11px] font-bold uppercase tracking-wider ${getSpkColor(interimEffectiveSpk || null)}`}>
+                            {getSpeakerDisplayName(interimEffectiveSpk || null)}
                           </div>
                           <div className="text-[11px] font-mono text-on-surface-variant">
                             {formatTimestamp(interimSeg.elapsed ?? elapsed)}
@@ -392,7 +490,7 @@ export default function LiveTranscription() {
             </div>
 
             {/* Right Column (Sidebar) */}
-            <div className="w-[300px] shrink-0 hidden md:flex flex-col gap-5 overflow-y-auto pb-6 scrollbar-none">
+            <div className={`w-full lg:w-[300px] shrink-0 flex-col gap-5 overflow-y-auto pb-6 scrollbar-none ${mobileTab !== 'details' ? 'hidden lg:flex' : 'flex'}`}>
               
               {/* SESSION DETAILS */}
               <div className="p-5 rounded-xl border border-outline/20 bg-surface">
@@ -412,10 +510,10 @@ export default function LiveTranscription() {
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Detected Voices</h3>
                   {(() => {
-                    const uniqueSpeakers = Array.from(new Set(segments.map(s => s.speaker).filter(Boolean))) as string[];
+                    const activeCount = Array.from(new Set(segments.map(s => getEffectiveSpeaker(s.speaker)).filter(Boolean))).length;
                     return (
                       <div className="w-5 h-5 rounded-full bg-primary/10 flex items-center justify-center text-[11px] text-primary font-bold">
-                        {uniqueSpeakers.length}
+                        {activeCount}
                       </div>
                     );
                   })()}
@@ -423,8 +521,8 @@ export default function LiveTranscription() {
                 
                 <div className="space-y-4">
                   {(() => {
-                    const uniqueSpeakers = Array.from(new Set(segments.map(s => s.speaker).filter(Boolean))) as string[];
-                    const activeSpk = activeSpeaker;
+                    const allRawSpeakers = Array.from(new Set(segments.map(s => s.speaker).filter(Boolean))) as string[];
+                    const activeRawSpk = activeSpeaker;
                     
                     const speakerStyles: Record<string, string> = {
                       'A': 'bg-blue-500/10 text-blue-600 border-blue-500/20',
@@ -436,7 +534,7 @@ export default function LiveTranscription() {
                     const getSpkStyle = (spk: string) => speakerStyles[spk] || 'bg-primary/10 text-primary border-primary/20';
                     const getSpkInit = (spk: string) => `S${spk.charCodeAt(0) - 64}`;
 
-                    if (uniqueSpeakers.length === 0) {
+                    if (allRawSpeakers.length === 0) {
                       return (
                         <p className="text-[13px] text-on-surface-variant italic text-center py-2">
                           Waiting for speech...
@@ -444,19 +542,59 @@ export default function LiveTranscription() {
                       );
                     }
 
-                    return uniqueSpeakers.map((spk) => (
-                      <div key={spk} className="flex items-center justify-between group">
-                        <div className="flex items-center gap-2">
-                          <div>
-                            {editingSpeaker === spk ? (
+                    return allRawSpeakers.map((spk) => {
+                      const isMerged = !!speakerAliases[spk];
+                      const effectiveSpk = getEffectiveSpeaker(spk);
+
+                      if (isMerged) {
+                        return (
+                          <div key={spk} className="flex items-center justify-between group opacity-60 hover:opacity-100 transition-opacity">
+                            <div className="flex items-center gap-2">
+                              <div>
+                                <p className="text-[14px] font-semibold text-on-surface line-through">
+                                  {`Speaker ${spk.charCodeAt(0) - 64}`}
+                                </p>
+                                {spk === activeRawSpk ? (
+                                  <p className="text-[12px] text-green-500 flex items-center gap-1.5 mt-0.5">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" /> Speaking...
+                                  </p>
+                                ) : (
+                                  <p className="text-[12px] text-on-surface-variant mt-0.5">
+                                    Merged into {getSpeakerDisplayName(effectiveSpk)}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                setSpeakerAliases(prev => {
+                                  const next = { ...prev };
+                                  delete next[spk];
+                                  return next;
+                                });
+                                setSpeakerNames(prev => {
+                                  const next = { ...prev };
+                                  delete next[spk];
+                                  return next;
+                                });
+                              }}
+                              className="text-[12px] font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity"
+                            >
+                              Undo Merge
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div key={spk} className="flex items-center justify-between group">
+                          <div className="flex items-center gap-2">
+                            <div>
+                              {editingSpeaker === spk ? (
                               <form
                                 onSubmit={(e) => {
                                   e.preventDefault();
-                                  if (editValue.trim()) {
-                                    setSpeakerNames(prev => ({ ...prev, [spk]: editValue.trim() }));
-                                  }
-                                  setEditingSpeaker(null);
-                                  setEditValue('');
+                                  handleRenameSubmit(spk, editValue);
                                 }}
                                 className="flex items-center gap-1.5"
                               >
@@ -465,13 +603,7 @@ export default function LiveTranscription() {
                                   type="text"
                                   value={editValue}
                                   onChange={(e) => setEditValue(e.target.value)}
-                                  onBlur={() => {
-                                    if (editValue.trim()) {
-                                      setSpeakerNames(prev => ({ ...prev, [spk]: editValue.trim() }));
-                                    }
-                                    setEditingSpeaker(null);
-                                    setEditValue('');
-                                  }}
+                                  onBlur={() => handleRenameSubmit(spk, editValue)}
                                   placeholder={`Speaker ${spk.charCodeAt(0) - 64}`}
                                   className="w-[130px] text-[13px] font-semibold text-on-surface bg-surface-container border border-primary/40 rounded-md px-2 py-0.5 outline-none focus:ring-1 focus:ring-primary/50"
                                 />
@@ -479,7 +611,7 @@ export default function LiveTranscription() {
                             ) : (
                               <p className="text-[14px] font-semibold text-on-surface">{getSpeakerDisplayName(spk)}</p>
                             )}
-                            {spk === activeSpk ? (
+                            {spk === activeRawSpk ? (
                               <p className="text-[12px] text-green-500 flex items-center gap-1.5 mt-0.5">
                                 <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" /> Speaking...
                               </p>
@@ -500,8 +632,9 @@ export default function LiveTranscription() {
                           </button>
                         )}
                       </div>
-                    ));
-                  })()}
+                    );
+                  });
+                })()}
                 </div>
               </div>
 
@@ -524,6 +657,50 @@ export default function LiveTranscription() {
             >
               Try again
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── MERGE PROMPT MODAL ── */}
+      {mergePrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-surface rounded-2xl p-6 shadow-xl max-w-sm w-full border border-outline/20">
+            <h3 className="text-[18px] font-semibold text-on-surface mb-2">Merge Speakers?</h3>
+            <p className="text-[14px] text-on-surface-variant mb-6">
+              You renamed this to <strong>{mergePrompt.name}</strong>, which already exists. 
+              Do you want to merge these speakers into one?
+            </p>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                onClick={() => setMergePrompt(null)}
+                className="text-[13px] px-4 py-2 font-medium text-on-surface-variant hover:text-on-surface transition-colors rounded-lg hover:bg-surface-container"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setSpeakerNames(prev => ({ ...prev, [mergePrompt.fromSpk]: mergePrompt.name }));
+                  setMergePrompt(null);
+                }}
+                className="text-[13px] px-4 py-2 font-medium bg-surface-container-high text-on-surface rounded-lg hover:bg-surface-container-highest transition-colors"
+              >
+                Keep Separate
+              </button>
+              <button
+                onClick={() => {
+                  setSpeakerAliases(prev => ({ ...prev, [mergePrompt.fromSpk]: mergePrompt.toSpk }));
+                  setSpeakerNames(prev => ({ 
+                    ...prev, 
+                    [mergePrompt.fromSpk]: mergePrompt.name, 
+                    [mergePrompt.toSpk]: mergePrompt.name 
+                  }));
+                  setMergePrompt(null);
+                }}
+                className="text-[13px] px-4 py-2 font-medium bg-primary text-on-primary rounded-lg hover:bg-primary/90 transition-colors"
+              >
+                Merge Speakers
+              </button>
+            </div>
           </div>
         </div>
       )}

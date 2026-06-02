@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Activity, UploadCloud, Server, Cpu, Check, Lock, Sparkles, FileAudio } from 'lucide-react';
+import { Activity, UploadCloud, Server, Cpu, Check, Lock, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -29,20 +29,23 @@ export default function ProcessingFeature() {
   const currentState = processingStates[currentIndex];
 
   return (
-    <section className="w-full max-w-5xl pt-6 pb-12 lg:py-20 flex flex-col lg:flex-row gap-16 items-start text-left mx-auto">
+    <section className="relative w-full max-w-5xl pt-6 pb-12 lg:py-20 flex flex-col lg:flex-row gap-16 items-start text-left mx-auto">
+      {/* Background Glow */}
+      <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-primary/10 rounded-full blur-[100px] pointer-events-none -z-10"></div>
+
       {/* Left Column */}
-      <div className="flex-1 flex flex-col items-start">
+      <div className="flex-1 flex flex-col items-start z-10">
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 text-primary text-sm font-semibold mb-6">
           <div className="w-2 h-2 rounded-full bg-primary animate-pulse"></div>
           SoundInked AI
         </div>
         
         <h2 className="text-4xl sm:text-5xl font-extrabold text-on-surface tracking-tight mb-6 leading-tight font-display">
-          Turn speech into <span className="text-primary">structured text</span>
+          Turn audio into <span className="text-primary">decisions.</span><br />Instantly.
         </h2>
         
         <p className="text-lg text-on-surface-variant leading-relaxed mb-8 max-w-lg">
-          Drop any audio or video and get an accurate transcript in seconds. Then unlock summaries, speaker labels, and insights with SoundInked AI.
+          Don't just transcribe. Extract action items, summaries, and speaker insights in seconds. Built for teams who can't afford to miss a detail.
         </p>
 
         <div className="flex flex-wrap gap-4 items-center mb-4">
@@ -57,25 +60,28 @@ export default function ProcessingFeature() {
           </button>
         </div>
         
-        <p className="text-sm text-on-surface-variant mb-12">No credit card required</p>
+        <p className="text-sm text-on-surface-variant mb-12">No credit card required. 5 free credits daily.</p>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 w-full border-t border-outline/30 pt-8">
-          <div>
-            <div className="text-xl font-extrabold text-on-surface">50k+</div>
-            <div className="text-xs text-on-surface-variant uppercase tracking-wider mt-1">Transcripts</div>
-          </div>
-          <div>
-            <div className="text-xl font-extrabold text-on-surface">98%</div>
-            <div className="text-xs text-on-surface-variant uppercase tracking-wider mt-1">Accuracy</div>
-          </div>
-          <div>
-            <div className="text-xl font-extrabold text-on-surface">40+</div>
-            <div className="text-xs text-on-surface-variant uppercase tracking-wider mt-1">Languages</div>
-          </div>
-          <div>
-            <div className="text-xl font-extrabold text-on-surface">&lt;60s</div>
-            <div className="text-xs text-on-surface-variant uppercase tracking-wider mt-1">Turnaround</div>
+        {/* Trusted By Strip */}
+        <div className="w-full border-t border-outline/30 pt-8">
+          <p className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest mb-5">
+            Trusted by modern teams
+          </p>
+          <div className="flex flex-wrap items-center gap-8 opacity-60 grayscale hover:grayscale-0 transition-all duration-500">
+            {/* Vercel Placeholder */}
+            <div className="flex items-center gap-2 font-bold text-lg font-display">
+              <svg width="24" height="24" viewBox="0 0 76 65" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M37.5274 0L75.0548 65H0L37.5274 0Z"/></svg>
+              <span>Vercel</span>
+            </div>
+            {/* Stripe Placeholder */}
+            <div className="flex items-center gap-1.5 font-bold text-lg font-display tracking-tighter">
+              <span className="text-xl">st</span>ripe
+            </div>
+            {/* Supabase Placeholder */}
+            <div className="flex items-center gap-2 font-bold text-lg font-display">
+              <div className="w-5 h-5 rounded-full bg-current"></div>
+              <span>Supabase</span>
+            </div>
           </div>
         </div>
       </div>

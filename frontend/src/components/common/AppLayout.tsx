@@ -37,42 +37,30 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const proCredits = user?.pro_credits ?? 0;
   const totalCredits = freeCredits + basicCredits + proCredits;
 
+  const activeCreditsBreakdown = totalCredits > 0 ? (
+    <>
+      {freeCredits > 0 && <div>{freeCredits} Free credit{freeCredits !== 1 ? 's' : ''}</div>}
+      {basicCredits > 0 && <div>{basicCredits} Basic credit{basicCredits !== 1 ? 's' : ''}</div>}
+      {proCredits > 0 && <div>{proCredits} Pro credit{proCredits !== 1 ? 's' : ''}</div>}
+    </>
+  ) : (
+    <div>0 credits</div>
+  );
+
   /** Nominal plan caps for "X of Y" copy — only when balance is within the daily/plan allowance. */
   const NOMINAL_CAP = { free: 5, basic: 100, pro: 300 } as const;
 
-  const creditsWidget = (() => {
+  const capacity = (() => {
     const tier = user?.subscription_tier || 'free';
-    if (tier === 'pro') {
-      const amount = proCredits;
-      const capacity = Math.max(amount, NOMINAL_CAP.pro);
-      const sublabel =
-        amount <= NOMINAL_CAP.pro
-          ? `${amount} of ${NOMINAL_CAP.pro} Pro credits`
-          : `${amount} Pro credits`;
-      return { amount, capacity, sublabel };
-    }
-    if (tier === 'basic') {
-      const amount = basicCredits;
-      const capacity = Math.max(amount, NOMINAL_CAP.basic);
-      const sublabel =
-        amount <= NOMINAL_CAP.basic
-          ? `${amount} of ${NOMINAL_CAP.basic} Basic credits`
-          : `${amount} Basic credits`;
-      return { amount, capacity, sublabel };
-    }
-    const amount = freeCredits;
-    const capacity = Math.max(amount, NOMINAL_CAP.free);
-    const sublabel =
-      amount <= NOMINAL_CAP.free
-        ? `${amount} of ${NOMINAL_CAP.free} daily credits`
-        : `${amount} credits`;
-    return { amount, capacity, sublabel };
+    if (tier === 'pro') return Math.max(totalCredits, NOMINAL_CAP.pro);
+    if (tier === 'basic') return Math.max(totalCredits, NOMINAL_CAP.basic);
+    return Math.max(totalCredits, NOMINAL_CAP.free);
   })();
 
   const progressPct = Math.min(
     100,
-    creditsWidget.capacity > 0
-      ? (creditsWidget.amount / creditsWidget.capacity) * 100
+    capacity > 0
+      ? (totalCredits / capacity) * 100
       : 0
   );
 
@@ -137,13 +125,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </svg>
             <div className="absolute inset-2 rounded-full shadow-[inset_0_0_15px_rgba(90,85,209,0.05)] bg-gradient-to-br from-white to-primary/5"></div>
             <span className="text-3xl font-extrabold text-primary relative z-10 drop-shadow-sm">
-              {creditsWidget.amount}
+              {totalCredits}
             </span>
           </div>
 
           <div className="text-center relative z-10 w-full">
-            <div className="text-[12px] text-on-surface-variant font-medium">
-              {creditsWidget.sublabel}
+            <div className="text-[12px] text-on-surface-variant font-medium flex flex-col gap-0.5">
+              {activeCreditsBreakdown}
             </div>
             
             <button 
@@ -167,10 +155,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 md:gap-4 shrink-0">
-            <Link to="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low border border-outline/50 text-on-surface hover:border-primary/50 transition-all rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
-              <Zap size={12} className="text-primary fill-primary shrink-0" />
-              <span>{totalCredits} credits</span>
-            </Link>
+            <div className="relative group/credits">
+              <Link to="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low border border-outline/50 text-on-surface hover:border-primary/50 transition-all rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
+                <Zap size={12} className="text-primary fill-primary shrink-0" />
+                <span>{totalCredits} credits</span>
+              </Link>
+              <div className="absolute top-full right-0 mt-2 w-max p-3 bg-white border border-outline/30 rounded-xl shadow-[0_4px_20px_rgba(0,0,0,0.08)] opacity-0 invisible group-hover/credits:opacity-100 group-hover/credits:visible transition-all z-50 flex flex-col gap-1 text-[13px] font-medium text-on-surface-variant pointer-events-none">
+                {activeCreditsBreakdown}
+              </div>
+            </div>
 
             <NotificationBell />
             

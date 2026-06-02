@@ -12,6 +12,11 @@ from app.services.exceptions import ProcessingError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
+from datetime import datetime, timedelta, timezone
+
+def _seven_days_ago() -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+
 # Live transcripts store one sentence per line: [MM:SS] or [HH:MM:SS] text
 _LIVE_TIMESTAMP_LINE = re.compile(
     r"^\[\d{1,2}:\d{2}(?::\d{2})?\]\s*",
@@ -372,6 +377,10 @@ def get_card_versions(task_id: str, card_id: str) -> List[Dict[str, Any]]:
             client.table("generated_outputs").select("version, content"),
             card_key, card_id
         ).order("version", desc=False)
+        
+        if not card_key.get("cache_key"):
+            query = query.gte("created_at", _seven_days_ago())
+            
         result = query.execute()
 
         if result.data:
@@ -432,6 +441,7 @@ def get_user_card_preference(task_id: str, user_id: str, card_id: str) -> int:
             .eq(lookup_field, lookup_value) \
             .eq("user_id", user_id) \
             .eq("card_id", card_id) \
+            .gte("created_at", _seven_days_ago()) \
             .limit(1) \
             .execute()
 
@@ -948,7 +958,7 @@ Rules:
     return " ".join(r for r in results if r)
 
 
-def get_cached_translation(transcription_id: str) -> str | None:
+def get_cached_translation(transcription_id: str, canonical_video_id: str = None, user_id: str = None) -> str | None:
     """
     Check if a translation exists in the cache.
     Returns translated_text or None.
@@ -956,12 +966,22 @@ def get_cached_translation(transcription_id: str) -> str | None:
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        result = client.table("transcript_translations").select(
-            "translated_text"
-        ).eq("transcription_id", transcription_id).limit(1).execute()
+        
+        if canonical_video_id:
+            res = client.table("global_translation_cache").select("translated_text").eq("canonical_video_id", canonical_video_id).limit(1).execute()
+            if res.data:
+                return res.data[0]["translated_text"]
 
-        if result.data:
-            return result.data[0]["translated_text"]
+        if user_id:
+            res = client.table("user_paid_translations") \
+                .select("translated_text") \
+                .eq("transcription_id", transcription_id) \
+                .eq("user_id", user_id) \
+                .gte("created_at", _seven_days_ago()) \
+                .limit(1).execute()
+            if res.data and res.data[0].get("translated_text"):
+                return res.data[0]["translated_text"]
+
         return None
     except Exception as e:
         import logging
@@ -971,31 +991,6 @@ def get_cached_translation(transcription_id: str) -> str | None:
         return None
 
 
-def save_translation_cache(
-    transcription_id: str,
-    source_language: str,
-    source_language_code: str,
-    translated_text: str,
-) -> None:
-    """Save translation to global cache."""
-    import logging
-    _logger = logging.getLogger(__name__)
-    try:
-        from app.services.supabase_client import get_supabase_client
-        client = get_supabase_client()
-        _logger.info(f"[save_cache] Upserting translation for transcription_id={transcription_id}, lang={source_language}, text_len={len(translated_text) if translated_text else 0}")
-        result = client.table("transcript_translations").upsert({
-            "transcription_id": transcription_id,
-            "source_language": source_language,
-            "source_language_code": source_language_code,
-            "translated_text": translated_text,
-        }, on_conflict="transcription_id").execute()
-        _logger.info(f"[save_cache] Upsert result: {len(result.data) if result.data else 0} rows returned")
-    except Exception as e:
-        _logger.error(
-            f"Failed to save translation cache for {transcription_id}: {e}",
-            exc_info=True,
-        )
 
 
 # ─── Restore-state helpers ───────────────────────────────────────────────────
@@ -1027,6 +1022,7 @@ def get_all_card_states(task_id: str, user_id: str) -> Dict[str, Any]:
                 .select("card_id, version, content") \
                 .eq("transcription_id", transcription_id) \
                 .order("version", desc=False) \
+                .gte("created_at", _seven_days_ago()) \
                 .execute()
 
         # Fetch user preferences using local transcription_id
@@ -1036,6 +1032,7 @@ def get_all_card_states(task_id: str, user_id: str) -> Dict[str, Any]:
             .select("card_id, last_version") \
             .eq("transcription_id", db_id) \
             .eq("user_id", user_id) \
+            .gte("created_at", _seven_days_ago()) \
             .execute()
 
         # Build preference lookup
@@ -1071,6 +1068,7 @@ def has_user_paid_translation(user_id: str, transcription_id: str) -> bool:
             .select("id") \
             .eq("user_id", user_id) \
             .eq("transcription_id", transcription_id) \
+            .gte("created_at", _seven_days_ago()) \
             .limit(1) \
             .execute()
         return bool(result.data)
@@ -1080,24 +1078,34 @@ def has_user_paid_translation(user_id: str, transcription_id: str) -> bool:
 
 
 def record_user_paid_translation(
-    user_id: str, transcription_id: str, credits_charged: float
+    user_id: str, transcription_id: str, credits_charged: float,
+    translated_text: str = None, source_language: str = None, source_language_code: str = None
 ) -> bool:
     """Record that a user has paid for translation on this transcript."""
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        client.table("user_paid_translations").upsert({
+        
+        data = {
             "user_id": user_id,
             "transcription_id": transcription_id,
             "credits_charged": credits_charged,
-        }, on_conflict="user_id,transcription_id").execute()
+        }
+        if translated_text is not None:
+            data["translated_text"] = translated_text
+            data["source_language"] = source_language
+            data["source_language_code"] = source_language_code
+            
+        client.table("user_paid_translations").upsert(
+            data, on_conflict="user_id,transcription_id"
+        ).execute()
         return True
     except Exception as e:
         logger.warning(f"Failed to record paid translation for user {user_id}: {e}")
         return False
 
 
-def get_translation_with_language(transcription_id: str) -> Dict[str, Any] | None:
+def get_translation_with_language(user_id: str, transcription_id: str) -> Dict[str, Any] | None:
     """Get cached translation text along with source language info.
 
     Returns:
@@ -1108,12 +1116,14 @@ def get_translation_with_language(transcription_id: str) -> Dict[str, Any] | Non
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        result = client.table("transcript_translations") \
+        result = client.table("user_paid_translations") \
             .select("translated_text, source_language, source_language_code") \
             .eq("transcription_id", transcription_id) \
+            .eq("user_id", user_id) \
+            .gte("created_at", _seven_days_ago()) \
             .limit(1) \
             .execute()
-        if result.data:
+        if result.data and result.data[0].get("translated_text"):
             return result.data[0]
         return None
     except Exception as e:

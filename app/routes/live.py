@@ -166,12 +166,17 @@ async def live_transcription_ws(websocket: WebSocket):
                     text_data = json.loads(message["text"])
                     if text_data.get("type") == "stop":
                         logger.info(f"[LiveWS] Session {session_id}: stop requested")
-                        speaker_names = text_data.get("speaker_names")
-                        if speaker_names and isinstance(speaker_names, dict):
-                            for seg in segments:
-                                raw_spk = seg.get("speaker")
-                                if raw_spk and raw_spk in speaker_names:
-                                    seg["speaker"] = speaker_names[raw_spk]
+                        final_segments = text_data.get("final_segments")
+                        if final_segments and isinstance(final_segments, list):
+                            segments.clear()
+                            segments.extend(final_segments)
+                        else:
+                            speaker_names = text_data.get("speaker_names")
+                            if speaker_names and isinstance(speaker_names, dict):
+                                for seg in segments:
+                                    raw_spk = seg.get("speaker")
+                                    if raw_spk and raw_spk in speaker_names:
+                                        seg["speaker"] = speaker_names[raw_spk]
                         break
                 except (json.JSONDecodeError, TypeError):
                     pass
@@ -180,11 +185,9 @@ async def live_transcription_ws(websocket: WebSocket):
             # Binary = raw PCM16 audio — forward directly to AssemblyAI
             if "bytes" in message and message["bytes"]:
                 audio_bytes = message["bytes"]
-                logger.info(f"[LiveWS] Received audio chunk: {len(audio_bytes)} bytes")
                 if len(audio_bytes) < 32:
                     continue
                 await aai_session.send_audio(audio_bytes)
-                logger.info(f"[LiveWS] Sent audio chunk to AssemblyAI: {len(audio_bytes)} bytes")
 
                 # Update elapsed
                 elapsed_seconds = time.time() - session_start

@@ -63,7 +63,7 @@ export default function Navbar() {
             <>
               <Link 
                 to="/login" 
-                className="px-5 py-2 text-sm font-semibold text-on-primary bg-primary border-none rounded-full shadow-ambient hover:brightness-105 transition-all"
+                className="flex items-center justify-center shrink-0 px-4 sm:px-5 py-2 text-sm font-semibold text-on-primary bg-primary border-none rounded-full shadow-ambient hover:brightness-105 transition-all"
               >
                 Login
               </Link>
