@@ -4,6 +4,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form, BackgroundTasks
 from pydantic import BaseModel
 from urllib.parse import unquote
+from datetime import datetime, timezone
 
 from app.middleware.auth import require_api_key, require_auth
 from app.services.transcription_service import (
@@ -343,9 +344,9 @@ def get_webhook_settings(user=Depends(require_auth)):
     user_id = user["sub"]
     client = get_supabase_client()
 
-    result = client.table("profiles").select(
+    result = client.table("user_webhooks").select(
         "webhook_url, webhook_transcript_enabled, webhook_live_enabled"
-    ).eq("id", user_id).limit(1).execute()
+    ).eq("user_id", user_id).limit(1).execute()
 
     if not result.data:
         raise HTTPException(status_code=404, detail="Profile not found")
@@ -395,6 +396,20 @@ def update_webhook_settings(
     if not update_data:
         raise HTTPException(status_code=400, detail="No valid fields provided")
 
-    client.table("profiles").update(update_data).eq("id", user_id).execute()
+    # Fetch existing to ensure we have all fields for upsert
+    existing = client.table("user_webhooks").select("*").eq("user_id", user_id).limit(1).execute()
+    current = existing.data[0] if existing.data else {}
+
+    webhook_url = update_data.get("webhook_url", current.get("webhook_url"))
+    transcript_enabled = update_data.get("webhook_transcript_enabled", current.get("webhook_transcript_enabled", False))
+    live_enabled = update_data.get("webhook_live_enabled", current.get("webhook_live_enabled", False))
+
+    client.table("user_webhooks").upsert({
+        "user_id": user_id,
+        "webhook_url": webhook_url,
+        "webhook_transcript_enabled": transcript_enabled,
+        "webhook_live_enabled": live_enabled,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }, on_conflict="user_id").execute()
 
     return {"status": "updated", **update_data}
