@@ -27,13 +27,13 @@ def _sign_payload(payload_bytes: bytes, secret: str) -> str:
 
 
 def _get_user_webhook_config(user_id: str) -> Optional[Dict[str, Any]]:
-    """Fetch webhook config for a user from profiles table."""
+    """Fetch webhook config for a user from user_webhooks table."""
     try:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
-        result = client.table("profiles").select(
+        result = client.table("user_webhooks").select(
             "webhook_url, webhook_transcript_enabled, webhook_live_enabled"
-        ).eq("id", user_id).limit(1).execute()
+        ).eq("user_id", user_id).limit(1).execute()
 
         if result.data:
             return result.data[0]
