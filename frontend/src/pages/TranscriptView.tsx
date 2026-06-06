@@ -344,60 +344,21 @@ export default function TranscriptView() {
     }
   };
 
-  // ── EXPAND CARD (lazy cache load on first expand) ──
-  // This replaces the old background loadCachedVersions effect.
-  // Content is loaded only when the user actually opens a card.
-  const handleExpandCard = async (cardId: string) => {
-    if (!id) return;
+  // ── EXPAND CARD ──────────────────────────────────────────────────────
+  // Simply toggles the expanded/collapsed state. Content is only loaded
+  // when the user clicks "Generate" (handleGenerateCard).
+  // Returning users get their cards pre-populated via restore-state on load.
+  const handleExpandCard = (cardId: string) => {
     const current = cardStates[cardId];
     const willExpand = !current?.expanded;
 
-    // Immediately toggle expanded so the UI responds to the click
     setCardStates(prev => ({
       ...prev,
-      [cardId]: { ...(prev[cardId] ?? { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }), expanded: willExpand }
-    }));
-
-    // If expanding and no content loaded yet, silently try cache
-    if (willExpand && !current?.currentVersion && !current?.generating) {
-      try {
-        const res = await api.get(`/generate/card-versions/${id}/${cardId}`);
-        const { versions, user_last_version } = res.data;
-        if (versions.length === 0) return; // no cache — Generate button will show
-
-        const shuffledQueue = shuffleArray(versions.map((v: CardVersion) => v.version)) as number[];
-        const startVersion = user_last_version > 0 ? user_last_version : shuffledQueue[0];
-        const remainingQueue = shuffledQueue.filter((v: number) => v !== startVersion);
-
-        setCardStates(prev => ({
-          ...prev,
-          [cardId]: {
-            ...(prev[cardId] ?? { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
-            versions,
-            queue: remainingQueue,
-            currentVersion: startVersion,
-            // Do NOT set expanded here — user may have collapsed while loading
-          } as CardState
-        }));
-      } catch (err: any) {
-        const detailObj = err.response?.data?.detail;
-        const errCode = detailObj?.error || err.response?.data?.error;
-        const errMsg = detailObj?.message || err.response?.data?.message || (typeof detailObj === 'string' ? detailObj : 'Failed to load card');
-
-        if (err.response?.status === 402 && errCode === 'ai_card_limit') {
-          setCardStates(prev => ({
-            ...prev,
-            [cardId]: {
-              ...(prev[cardId] || { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
-              versions: [{ version: -1, content: `⚠️ ${errMsg}` }],
-              currentVersion: -1,
-              generating: false,
-            } as CardState
-          }));
-        }
-        // Silent fail for other errors — Generate button will show inside the card
+      [cardId]: {
+        ...(prev[cardId] ?? { versions: [], queue: [], currentVersion: 0, generating: false, expanded: false }),
+        expanded: willExpand,
       }
-    }
+    }));
   };
 
   // ── SAVE PREFERENCE (debounced 500ms) ───────────────
@@ -450,6 +411,10 @@ export default function TranscriptView() {
           expanded: true,  // keep expanded after fetch
         } as CardState
       }));
+
+      // Persist the user's preference so restore-state can find it on re-login
+      savePreference(cardId, startVersion);
+
       pushLocalNotification({
         type: 'ai_card',
         title: 'AI card ready',
@@ -644,6 +609,8 @@ export default function TranscriptView() {
         if (segments.length > 0) return segments;
       }
 
+      // Live segments are now stored speaker-free by the backend.
+      // (We intentionally do not carry a `speaker` field through.)
       try {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0 && 'text' in parsed[0]) {
@@ -651,7 +618,6 @@ export default function TranscriptView() {
             start: Number(s.start) || 0,
             end: Number(s.end) || Number(s.start) || 0,
             text: String(s.text).trim(),
-            speaker: s.speaker || null,
           }));
         }
       } catch {
@@ -733,13 +699,13 @@ export default function TranscriptView() {
       const segments = parseTranscript(rawTranscript, isLiveTranscript);
       if (!segments || segments.length === 0) return rawTranscript;
       if (isLiveTranscript) {
+        // Live transcripts: one [MM:SS] line per sentence, no speaker prefix
+        // (live capture is speaker-free as of the recent refactor).
         return segments
           .map((seg) => {
             const cleaned = seg.text.trim();
             const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-            const isSingleLetter = seg.speaker && seg.speaker.length === 1 && /^[A-Za-z]$/.test(seg.speaker);
-            const spk = seg.speaker ? (isSingleLetter ? `SPEAKER ${seg.speaker.toUpperCase()} ` : `${seg.speaker.toUpperCase()} `) : '';
-            return `[${formatSegmentTimestamp(seg.start)}] ${spk}${display}`;
+            return `[${formatSegmentTimestamp(seg.start)}] ${display}`;
           })
           .join('\n');
       }
@@ -966,63 +932,33 @@ export default function TranscriptView() {
                )}
              </div>
            ) : displayedTranscript ? (
-             <div className="w-full flex flex-col gap-6">
+             <div className="w-full flex flex-col gap-3">
                {(() => {
                   if (isLiveTranscript) {
                     const liveSegments = parseTranscript(displayedTranscript, true);
-                    if (liveSegments.length > 0) {
-                      // Group segments by speaker
-                      const groups: { speaker: string | null; segments: Segment[] }[] = [];
-                      liveSegments.forEach((seg) => {
-                        const spk = seg.speaker || null;
-                        const last = groups[groups.length - 1];
-                        if (last && last.speaker === spk) {
-                          last.segments.push(seg);
-                        } else {
-                          groups.push({ speaker: spk, segments: [seg] });
-                        }
-                      });
-
-                      const speakerColors: Record<string, string> = {
-                        'A': 'text-blue-600',
-                        'B': 'text-purple-600',
-                        'C': 'text-green-600',
-                        'D': 'text-orange-600',
-                        'E': 'text-pink-600',
-                      };
-                      const getSpkColor = (spk: string | null) => spk && speakerColors[spk] ? speakerColors[spk] : 'text-primary';
-                      const getSpkName = (spk: string | null) => {
-                        if (!spk) return 'UNKNOWN SPEAKER';
-                        const isSingleLetter = spk.length === 1 && /^[A-Za-z]$/.test(spk);
-                        return isSingleLetter ? `SPEAKER ${spk.toUpperCase()}` : spk.toUpperCase();
-                      };
-
-                      return groups.map((group, idx) => (
-                        <div key={idx} className="flex gap-5 py-4">
-                          {/* Left — Speaker label + timestamp */}
-                          <div className="shrink-0 w-24 text-left pt-0.5 space-y-0.5">
-                            <div className={`text-[11px] font-bold uppercase tracking-wider ${getSpkColor(group.speaker)}`}>
-                              {getSpkName(group.speaker)}
-                            </div>
-                            <div className="text-[11px] font-mono text-on-surface-variant">
-                              {formatSegmentTimestamp(group.segments[0].start)}
-                            </div>
-                          </div>
-                          {/* Right — Text */}
+                    if (liveSegments.length === 0) {
+                      return (
+                        <p className="text-[15px] text-on-surface leading-[1.85] whitespace-pre-wrap">
+                          {displayedTranscript}
+                        </p>
+                      );
+                    }
+                    // Flat timestamped list — one row per sentence, no speaker
+                    // grouping. Matches the live-capture view exactly.
+                    return liveSegments.map((seg, idx) => {
+                      const cleaned = seg.text.trim();
+                      const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+                      return (
+                        <div key={idx} className="flex gap-4 items-baseline">
+                          <span className="shrink-0 w-14 text-[11px] font-mono text-on-surface-variant tabular-nums">
+                            {formatSegmentTimestamp(seg.start)}
+                          </span>
                           <p className="text-[15px] text-on-surface leading-7 flex-1">
-                            {group.segments.map((seg) => {
-                              const cleaned = seg.text.trim();
-                              return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-                            }).join(' ')}
+                            {display}
                           </p>
                         </div>
-                      ));
-                    }
-                    return (
-                      <p className="text-[15px] text-on-surface leading-[1.85] whitespace-pre-wrap">
-                        {displayedTranscript}
-                      </p>
-                    );
+                      );
+                    });
                   }
 
                   const segments = parseTranscript(displayedTranscript, false);
