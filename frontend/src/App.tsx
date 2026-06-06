@@ -1,8 +1,9 @@
-import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { Navbar, Footer, AdminRoute, AppLayout } from './components';
+import { ActivityTracker } from './components/common/ActivityTracker';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -19,6 +20,7 @@ import Terms from './pages/Terms';
 import Cookies from './pages/Cookies';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
+import Extension from './pages/Extension';
 import { AdminProvider } from './contexts/AdminContext';
 import AdminLogin from './pages/admin/AdminLogin';
 import AdminLayout from './pages/admin/AdminLayout';
@@ -61,12 +63,24 @@ const PricingRoute = () => {
   return <Layout><Pricing /></Layout>;
 };
 
+const ActivityTrackerWrapper = ({ children }: { children: React.ReactNode }) => {
+  const location = useLocation();
+  const isAdminRoute = location.pathname.startsWith('/admin');
+  return (
+    <ActivityTracker disabled={isAdminRoute}>
+      {children}
+    </ActivityTracker>
+  );
+};
+
 const Providers = ({ children }: { children: React.ReactNode }) => (
   <AuthProvider>
     <ToastProvider>
       <NotificationProvider>
         <AdminProvider>
-          {children}
+          <ActivityTrackerWrapper>
+            {children}
+          </ActivityTrackerWrapper>
         </AdminProvider>
       </NotificationProvider>
     </ToastProvider>
@@ -87,6 +101,7 @@ const router = createBrowserRouter([
       { path: 'privacy', element: <Layout><Privacy /></Layout> },
       { path: 'terms', element: <Layout><Terms /></Layout> },
       { path: 'cookies', element: <Layout><Cookies /></Layout> },
+      { path: 'extension', element: <Layout><Extension /></Layout> },
       {
         path: 'transcripts',
         element: <ProtectedRoute><AppLayout><Transcripts /></AppLayout></ProtectedRoute>,

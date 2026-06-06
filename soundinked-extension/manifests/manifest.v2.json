@@ -1,0 +1,42 @@
+{
+  "manifest_version": 2,
+  "name": "SoundInked Live Transcript",
+  "version": "0.1.0",
+  "description": "Display a floating live transcript panel on any tab while you transcribe on soundinked.com.",
+  "icons": {
+    "16": "src/icons/16.png",
+    "48": "src/icons/48.png",
+    "128": "src/icons/128.png"
+  },
+  "browser_action": {
+    "default_title": "SoundInked",
+    "default_icon": {
+      "16": "src/icons/16.png",
+      "48": "src/icons/48.png",
+      "128": "src/icons/128.png"
+    }
+  },
+  "background": {
+    "scripts": ["src/background.js"],
+    "persistent": false
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["src/content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "permissions": [
+    "storage",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "https://api.soundinked.com/*",
+    "https://soundinked.com/*"
+  ],
+  "web_accessible_resources": [
+    "src/icons/*.png"
+  ]
+}

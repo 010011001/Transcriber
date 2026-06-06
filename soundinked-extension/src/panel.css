@@ -1,0 +1,293 @@
+/* =========================================================================
+   soundinked-extension / src / panel.css
+   =========================================================================
+   Styles for the floating live-transcript panel. This file is inlined into
+   a Shadow DOM root by content.js (no <link rel="stylesheet"> is used —
+   the panel must work on any page including ones with strict CSP that
+   blocks remote stylesheets, and we want zero network dependencies).
+
+   Visual spec (from the build brief):
+     - Position: fixed bottom-right, 20px from edges
+     - Width 320px / Height 400px
+     - Minimized: 48px (header only)
+     - Dark theme: background #1a1a2e, text white, accent #6c63ff
+     - Header: "SoundInked" + live MM:SS timer + minimize button
+     - Stop button: red, full width, at bottom of panel
+
+   All rules are scoped to the Shadow DOM via #soundinked-panel-host, so
+   they CANNOT leak to the host page. We use Shadow DOM precisely to keep
+   this guarantee — never use document-level styles.
+   ========================================================================= */
+
+:host {
+  /* CSS custom props let content.js tweak colors at runtime if needed. */
+  --si-bg: #1a1a2e;
+  --si-bg-elev: #232342;
+  --si-text: #ffffff;
+  --si-text-muted: #9b9bb5;
+  --si-accent: #6c63ff;
+  --si-accent-hover: #5a52d6;
+  --si-danger: #ef4444;
+  --si-danger-hover: #dc2626;
+  --si-border: rgba(255, 255, 255, 0.08);
+  --si-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+
+  all: initial; /* prevent inheriting host page styles */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--si-text);
+}
+
+#soundinked-panel {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  width: 320px;
+  height: 400px;
+  background: var(--si-bg);
+  border: 1px solid var(--si-border);
+  border-radius: 12px;
+  box-shadow: var(--si-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 2147483647; /* sit above everything, including modals */
+  user-select: none;
+  -webkit-user-select: none;
+  transition: height 0.18s ease;
+}
+
+#soundinked-panel.is-minimized {
+  height: 48px;
+}
+
+/* ----- Header (drag handle) ----- */
+.si-header {
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: var(--si-bg-elev);
+  border-bottom: 1px solid var(--si-border);
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.si-header:active {
+  cursor: grabbing;
+}
+
+.si-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.si-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--si-danger);
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6);
+  animation: si-pulse 1.6s infinite;
+  flex-shrink: 0;
+}
+
+.si-dot.is-idle {
+  background: #6b7280;
+  animation: none;
+  box-shadow: none;
+}
+
+@keyframes si-pulse {
+  0%   { box-shadow: 0 0 0 0   rgba(239, 68, 68, 0.6); }
+  70%  { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);   }
+  100% { box-shadow: 0 0 0 0   rgba(239, 68, 68, 0);   }
+}
+
+.si-title {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.si-timer {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  color: var(--si-text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: 4px;
+}
+
+.si-header-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.si-icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--si-text-muted);
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  transition: background 0.12s, color 0.12s;
+}
+
+.si-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--si-text);
+}
+
+.si-icon-btn:focus-visible {
+  outline: 2px solid var(--si-accent);
+  outline-offset: 1px;
+}
+
+/* ----- Body (transcript scroll area) ----- */
+.si-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 12px 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  background: var(--si-bg);
+}
+
+.si-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.si-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+}
+
+.si-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ----- Segments ----- */
+.si-segment {
+  margin-bottom: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.si-segment-time {
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--si-text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+}
+
+.si-segment-text {
+  flex: 1 1 auto;
+  color: var(--si-text);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.si-segment.si-interim .si-segment-text {
+  color: var(--si-text-muted);
+  font-style: italic;
+}
+
+.si-segment.si-interim .si-segment-time {
+  opacity: 0.7;
+}
+
+/* ----- Empty / status states ----- */
+.si-empty {
+  color: var(--si-text-muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 24px 8px;
+  font-style: italic;
+}
+
+.si-warning {
+  background: rgba(234, 179, 8, 0.12);
+  border: 1px solid rgba(234, 179, 8, 0.28);
+  color: #facc15;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.si-error {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: #fca5a5;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+/* ----- Footer (stop button) ----- */
+.si-footer {
+  flex: 0 0 auto;
+  padding: 8px 10px 10px;
+  background: var(--si-bg-elev);
+  border-top: 1px solid var(--si-border);
+}
+
+.si-stop-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--si-danger);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.si-stop-btn:hover {
+  background: var(--si-danger-hover);
+}
+
+.si-stop-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.si-stop-btn:disabled {
+  background: #4b4b5e;
+  color: var(--si-text-muted);
+  cursor: not-allowed;
+}
+
+/* ----- Dragging state ----- */
+#soundinked-panel.is-dragging {
+  opacity: 0.92;
+  transition: none;
+}
