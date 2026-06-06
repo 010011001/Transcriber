@@ -617,7 +617,10 @@ _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
 
 
 def expand_segments_to_sentences(segments: List[Dict]) -> List[Dict]:
-    """Split Whisper phrase segments into one row per sentence with interpolated times."""
+    """Split Whisper phrase segments into one row per sentence with interpolated times.
+
+    Live transcripts are speaker-free; each row only carries start/end/text.
+    """
     result: List[Dict] = []
 
     for seg in segments:
@@ -631,10 +634,9 @@ def expand_segments_to_sentences(segments: List[Dict]) -> List[Dict]:
             word_count = max(1, len(text.split()))
             end = start + word_count * 0.35
 
-        speaker = seg.get("speaker")
         parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(text) if p.strip()]
         if len(parts) <= 1:
-            result.append({"start": round(start, 2), "end": round(end, 2), "text": text, "speaker": speaker})
+            result.append({"start": round(start, 2), "end": round(end, 2), "text": text})
             continue
 
         total_chars = sum(len(p) for p in parts) or 1
@@ -649,7 +651,6 @@ def expand_segments_to_sentences(segments: List[Dict]) -> List[Dict]:
                 "start": round(cursor, 2),
                 "end": round(part_end, 2),
                 "text": part,
-                "speaker": speaker,
             })
             cursor = part_end
 
@@ -657,7 +658,11 @@ def expand_segments_to_sentences(segments: List[Dict]) -> List[Dict]:
 
 
 def clean_live_segments(segments: List[Dict]) -> List[Dict]:
-    """Filter hallucinations, sort by time, expand to one segment per sentence."""
+    """Filter hallucinations, sort by time, expand to one segment per sentence.
+
+    Speaker is intentionally NOT propagated — live sessions no longer run
+    diarization.
+    """
     filtered: List[Dict] = []
     for s in segments:
         text = (s.get("text") or "").strip()
@@ -667,7 +672,6 @@ def clean_live_segments(segments: List[Dict]) -> List[Dict]:
             "start": float(s.get("start", 0)),
             "end": float(s.get("end", 0)),
             "text": text,
-            "speaker": s.get("speaker"),
         })
 
     if not filtered:
@@ -717,7 +721,7 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
         for s in segments
     ) if segments else "(No audio was captured)"
 
-    # We store the actual segments as JSON to retain speaker/timestamp info
+    # We store the actual segments as JSON to retain timestamp info
     import json
     transcript_text = json.dumps(segments) if segments else "[]"
 

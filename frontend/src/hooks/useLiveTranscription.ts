@@ -1,11 +1,11 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { api } from '../lib/api';
+import { useLocalRecording, UseLocalRecordingReturn } from './useLocalRecording';
 
 export interface LiveSegment {
   start: number;
   end: number;
   text: string;
-  speaker?: string | null;
   elapsed?: number;
   _interim?: boolean;
 }
@@ -55,9 +55,10 @@ export interface UseLiveTranscriptionResult {
   error: string | null;
   completedTaskId: string | null;
   preflight: PreflightResult | null;
+  localRecording: UseLocalRecordingReturn;
   checkPreflight: () => Promise<PreflightResult | null>;
-  start: () => Promise<void>;
-  stop: (speakerNames?: Record<string, string>) => void;
+  start: (saveLocally: boolean) => Promise<void>;
+  stop: () => void;
 }
 
 export function useLiveTranscription(): UseLiveTranscriptionResult {
@@ -70,8 +71,9 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const [completedTaskId, setCompletedTaskId] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
 
+  const localRecording = useLocalRecording();
+
   const wsRef = useRef<WebSocket | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -95,10 +97,9 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       clearInterval(chunkTimerRef.current);
       chunkTimerRef.current = null;
     }
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      try { recorderRef.current.stop(); } catch {}
-    }
-    recorderRef.current = null;
+    
+    // We delegate MediaRecorder logic to useLocalRecording hook, so we don't manage recorderRef here.
+    
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(t => t.stop());
       streamRef.current = null;
@@ -139,12 +140,27 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     }
   }, []);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (saveLocally: boolean) => {
     setError(null);
     setSegments([]);
     setWarnings([]);
     setElapsed(0);
     setCompletedTaskId(null);
+
+    let fileStream: any = null;
+
+    if (saveLocally && localRecording.isSupported) {
+      try {
+        fileStream = await localRecording.requestFileStream();
+      } catch (err: any) {
+        if (err.name === 'AbortError') {
+          // User cancelled the file picker, abort session start gracefully
+          setStatus('idle');
+          return;
+        }
+        console.error('[LiveHook] Failed to get file stream:', err);
+      }
+    }
 
     // ── Step 1: Request audio permissions ──
     setStatus('requesting_permissions');
@@ -248,6 +264,16 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       setError('Failed to access audio. Please check your browser permissions.');
       setStatus('error');
       return;
+    }
+
+    // ── Step 1.5: Start local recording if opted in ──
+    if (saveLocally) {
+      try {
+        await localRecording.startRecording(combinedStream, fileStream);
+      } catch (err: any) {
+        console.error('[LiveHook] Local recording failed to start:', err);
+        // We'll continue without recording if it's an unexpected error
+      }
     }
 
     // ── Step 2: Connect WebSocket ──
@@ -520,10 +546,13 @@ registerProcessor('pcm-processor', PCMProcessor);
       setStatus('error');
       cleanup();
     }
-  }, [cleanup]);
+  }, [cleanup, localRecording]);
 
-  const stop = useCallback((speakerNames?: Record<string, string>, currentSegments?: LiveSegment[]) => {
+  const stop = useCallback(async () => {
     setStatus('stopping');
+
+    // Stop local recording first
+    await localRecording.stopAndFinalize();
 
     // Stop elapsed timer
     if (timerRef.current) {
@@ -550,9 +579,9 @@ registerProcessor('pcm-processor', PCMProcessor);
 
     // Send stop command to server
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'stop', speaker_names: speakerNames, final_segments: currentSegments }));
+      wsRef.current.send(JSON.stringify({ type: 'stop' }));
     }
-  }, []);
+  }, [localRecording]);
 
   return {
     status,
@@ -563,6 +592,7 @@ registerProcessor('pcm-processor', PCMProcessor);
     error,
     completedTaskId,
     preflight,
+    localRecording,
     checkPreflight,
     start,
     stop,
