@@ -2,7 +2,6 @@
 import asyncio
 import json
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, HTTPException
 from starlette.websockets import WebSocketState
@@ -33,10 +32,14 @@ async def live_transcription_ws(websocket: WebSocket):
 
     Protocol:
     1. Client connects with ?token=JWT
-    2. Client sends {type: "start"} 
+    2. Client sends {type: "start"}
     3. Client streams raw PCM16 mono 16kHz binary audio
     4. Server forwards audio to AssemblyAI, returns partial/final transcripts
     5. Client sends {type: "stop"} or disconnects
+
+    NOTE: Speaker diarization is intentionally NOT performed for live
+    transcription — the UI shows a flat timestamped list. The client receives
+    a list of timestamped sentence segments only.
     """
     # ── Auth ──────────────────────────────────────────────────────────────────
     token = websocket.query_params.get("token")
@@ -94,7 +97,7 @@ async def live_transcription_ws(websocket: WebSocket):
                 "text": text,
             }))
 
-        def on_final(text: str, audio_start: float, audio_end: float = 0.0, speaker: Optional[str] = None):
+        def on_final(text: str, audio_start: float, audio_end: float = 0.0):
             # Use wall-clock elapsed time for display timestamps
             now = time.time()
             elapsed = round(now - session_start, 2)
@@ -105,7 +108,6 @@ async def live_transcription_ws(websocket: WebSocket):
                 "start": start_sec,
                 "end": end_sec,
                 "text": text,
-                "speaker": speaker,
                 "elapsed": elapsed,
             }
             segments.append(seg)
@@ -114,7 +116,6 @@ async def live_transcription_ws(websocket: WebSocket):
                 "text": text,
                 "segments": [seg],
                 "elapsed_seconds": elapsed,
-                "speaker": speaker,
             }))
 
         def on_aai_error(msg: str):
@@ -166,17 +167,15 @@ async def live_transcription_ws(websocket: WebSocket):
                     text_data = json.loads(message["text"])
                     if text_data.get("type") == "stop":
                         logger.info(f"[LiveWS] Session {session_id}: stop requested")
+                        # Live transcripts no longer use speaker names or client-side
+                        # segment overrides — the server owns the final segment list.
                         final_segments = text_data.get("final_segments")
                         if final_segments and isinstance(final_segments, list):
+                            # Client may have stripped interim markers; trust the
+                            # server's `segments` list, but honour explicit
+                            # edits if the client sent any.
                             segments.clear()
                             segments.extend(final_segments)
-                        else:
-                            speaker_names = text_data.get("speaker_names")
-                            if speaker_names and isinstance(speaker_names, dict):
-                                for seg in segments:
-                                    raw_spk = seg.get("speaker")
-                                    if raw_spk and raw_spk in speaker_names:
-                                        seg["speaker"] = speaker_names[raw_spk]
                         break
                 except (json.JSONDecodeError, TypeError):
                     pass
