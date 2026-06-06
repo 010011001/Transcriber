@@ -1,7 +1,11 @@
-import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import { api } from '../lib/api';
 import { User, AuthContextType } from '../types';
+
+const TOKEN_KEY = 'soundink_token';
+const REFRESH_TOKEN_KEY = 'soundink_refresh_token';
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
@@ -10,9 +14,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
   const hashHandled = useRef(false);
+  const refreshPromise = useRef<Promise<boolean> | null>(null);
+
+  const saveTokens = (accessToken: string, refreshToken?: string) => {
+    localStorage.setItem(TOKEN_KEY, accessToken);
+    if (refreshToken) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+    }
+  };
+
+  const clearTokens = () => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  };
 
   const checkAuth = async () => {
-    const token = localStorage.getItem('soundink_token');
+    const token = localStorage.getItem(TOKEN_KEY);
     if (!token) {
       setUser(null);
       setLoading(false);
@@ -39,8 +56,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         ai_cards_used_today: userData.ai_cards_used_today ?? 0,
         ai_cards_reset_date: userData.ai_cards_reset_date || null,
       });
-    } catch {
-      localStorage.removeItem('soundink_token');
+    } catch (error: any) {
+      // The 401 interceptor already attempted refresh + force-logout on hard failure.
+      // If we got here with a 401, refresh didn't work — interceptor already cleared tokens.
+      if (error?.response?.status !== 401) {
+        console.error('checkAuth failed:', error);
+      }
       setUser(null);
     } finally {
       setLoading(false);
@@ -67,10 +88,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     if (type === 'recovery') {
       // Store token so reset-password page can use it
-      localStorage.setItem('soundink_token', accessToken);
+      saveTokens(accessToken);
       navigate('/reset-password', { replace: true });
     } else if (type === 'signup') {
-      localStorage.setItem('soundink_token', accessToken);
+      saveTokens(accessToken);
       checkAuth().then(() => navigate('/transcripts', { replace: true }));
     }
   }, [navigate]);
@@ -79,10 +100,66 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     checkAuth();
   }, []);
 
+  const silentRefresh = useCallback(async (): Promise<boolean> => {
+    if (refreshPromise.current) {
+      return refreshPromise.current;
+    }
+
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+    if (!refreshToken) return false;
+
+    const promise = (async () => {
+      try {
+        const response = await axios.post(
+          `${api.defaults.baseURL || ''}/auth/refresh`,
+          { refresh_token: refreshToken },
+          { withCredentials: true }
+        );
+        if (response.data.access_token && response.data.refresh_token) {
+          saveTokens(response.data.access_token, response.data.refresh_token);
+          return true;
+        }
+        return false;
+      } catch (error: any) {
+        const status = error?.response?.status;
+        if (status === 401) {
+          // Refresh token is dead — session truly expired
+          clearTokens();
+          setUser(null);
+          return false;
+        }
+        // 5xx, network error, timeout — DON'T log out, the heartbeat will retry
+        console.warn('[auth] Transient refresh error, will retry on next heartbeat:', error?.message);
+        return false;
+      } finally {
+        refreshPromise.current = null;
+      }
+    })();
+
+    refreshPromise.current = promise;
+    return promise;
+  }, []);
+
+  useEffect(() => {
+    (api as any).__silentRefresh = silentRefresh;
+    (api as any).__forceLogout = () => { clearTokens(); setUser(null); };
+  }, [silentRefresh]);
+
+  useEffect(() => {
+    if (!user) return;
+    const heartbeat = setInterval(() => {
+      if (localStorage.getItem(REFRESH_TOKEN_KEY)) {
+        silentRefresh();
+      }
+    }, 20 * 60 * 1000);
+    return () => clearInterval(heartbeat);
+  }, [user, silentRefresh]);
+
   const login = async (email: string, password: string) => {
     const response = await api.post('/auth/login', { email, password });
+    
     if (response.data.access_token) {
-      localStorage.setItem('soundink_token', response.data.access_token);
+      saveTokens(response.data.access_token, response.data.refresh_token);
       await checkAuth();
     }
     return response.data;
@@ -92,7 +169,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const response = await api.post('/auth/register', payload);
     // If confirmation required, do NOT store token or call checkAuth
     if (response.data.access_token && !response.data.email_confirmation_required) {
-      localStorage.setItem('soundink_token', response.data.access_token);
+      saveTokens(response.data.access_token, response.data.refresh_token);
       await checkAuth();
     }
     return response.data;
@@ -100,13 +177,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = async () => {
     try {
-      if (localStorage.getItem('soundink_token')) {
+      if (localStorage.getItem(TOKEN_KEY)) {
         await api.post('/auth/logout');
       }
     } catch (error) {
       console.error(error);
     } finally {
-      localStorage.removeItem('soundink_token');
+      clearTokens();
       setUser(null);
     }
   };
@@ -129,7 +206,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const deleteAccount = async () => {
     await api.delete('/auth/me');
-    localStorage.removeItem('soundink_token');
+    clearTokens();
     setUser(null);
   };
 
