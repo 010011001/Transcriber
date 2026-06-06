@@ -6,7 +6,8 @@ __pycache__/
 # C extensions
 *.so
 
-# Distribution / packaging
+# Distribution / packaging — top-level only, so we don't accidentally
+# ignore frontend/src/lib/ or any other source directory.
 .Python
 build/
 develop-eggs/
@@ -14,8 +15,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -62,9 +63,12 @@ instance/
 .env
 .env.local
 .env.*.local
-.venv
-env/
+# Python virtual environments (anywhere in repo)
+**/venv/
+**/.venv/
 venv/
+.venv/
+env/
 ENV/
 env.bak/
 venv.bak/
@@ -111,9 +115,14 @@ static/
 *.backup
 *.bak
 
-# Python debug/test scripts in app root
-app/test_*.py
-app/check_db_*.py
+# Tests folder layout — track test code, ignore credentials and throwaways
+# (the README + .gitignore inside tests/secrets/ are whitelisted below)
+tests/secrets/*
+!tests/secrets/.gitignore
+!tests/secrets/README.md
+tests/legacy_app_scripts/
+tests/scratch/
+tests/manual/
 
 # Vite
 frontend/dist/
