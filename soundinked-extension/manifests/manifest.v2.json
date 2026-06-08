@@ -33,6 +33,8 @@
     "tabs",
     "activeTab",
     "scripting",
+    "alarms",
+    "<all_urls>",
     "https://api.soundinked.com/*",
     "https://soundinked.com/*"
   ],

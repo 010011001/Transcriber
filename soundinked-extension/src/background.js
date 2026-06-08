@@ -12,9 +12,12 @@
 //
 // Message vocabulary (all chrome.runtime.sendMessage / onMessage envelopes):
 //
-//   content  -> background  { type: "SOUNDINKED_SESSION_START", token }
+//   content  -> background  { type: "SOUNDINKED_TAKEOVER", token }
+//   content  -> background  { type: "SOUNDINKED_PCM_CHUNK", pcm: ArrayBuffer }
 //   content  -> background  { type: "SOUNDINKED_SESSION_STOP"  }
 //   background -> content   { type: "SOUNDINKED_WS_MESSAGE", payload }
+//   background -> content   { type: "SOUNDINKED_TRANSCRIPT_FOR_APP", payload }
+//                              (only sent to the soundinked.com tab)
 //   background -> content   { type: "SOUNDINKED_SESSION_END",  reason }
 //
 // We also persist the active session in chrome.storage.session so the worker
@@ -35,6 +38,15 @@ const WS_URL_BASE = "wss://api.soundinked.com/ws/live";
 const RECONNECT_DELAY_MS = 1500;
 const MAX_RECONNECT_ATTEMPTS = 3;
 
+// Keep-alive alarm — Brave (and some Chrome builds) aggressively evict MV3
+// service workers after ~30s of inactivity. We use chrome.alarms to ping
+// ourselves every ~25s while a session is active. The alarm fires onAlarm,
+// which is enough to keep the worker alive; we don't need to do anything
+// in the handler beyond logging. The alarm is created on session start and
+// cleared on teardown.
+const KEEPALIVE_ALARM_NAME = "soundinked-keepalive";
+const KEEPALIVE_PERIOD_MINUTES = 25 / 60; // 25 seconds — well under the 30s idle limit
+
 // -----------------------------------------------------------------------------
 // Module-level state (worker-scoped)
 // -----------------------------------------------------------------------------
@@ -44,13 +56,50 @@ const MAX_RECONNECT_ATTEMPTS = 3;
 let ws = null;
 let reconnectAttempts = 0;
 let reconnectTimer = null;
+let stopTimeoutTimer = null;
 // Cached so we can recover the session if the service worker is woken up
 // after eviction (we read this back in onStartup / onInstalled).
 let sessionActive = false;
 
 // -----------------------------------------------------------------------------
+// Keep-alive alarm helpers
+// -----------------------------------------------------------------------------
+function startKeepAlive() {
+  if (!chrome.alarms) return; // MV2 without alarms permission — skip.
+  try {
+    chrome.alarms.create(KEEPALIVE_ALARM_NAME, {
+      periodInMinutes: KEEPALIVE_PERIOD_MINUTES,
+    });
+  } catch (_e) {
+    // Older browsers that don't support sub-minute alarms. Fall back to
+    // the minimum allowed period (0.5 min = 30s) — still helps.
+    try {
+      chrome.alarms.create(KEEPALIVE_ALARM_NAME, { periodInMinutes: 0.5 });
+    } catch (__e) {
+      console.warn("[soundinked] chrome.alarms.create failed", __e);
+    }
+  }
+}
+
+function stopKeepAlive() {
+  if (!chrome.alarms) return;
+  try {
+    chrome.alarms.clear(KEEPALIVE_ALARM_NAME);
+  } catch (_e) {
+    // ignore
+  }
+}
+
+// -----------------------------------------------------------------------------
 // Storage helpers
 // -----------------------------------------------------------------------------
+// Allow content scripts to access chrome.storage.session
+try {
+  chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' });
+} catch (_e) {
+  // ignore in older browsers or environments that don't support it
+}
+
 // All session state lives in chrome.storage.session — in-memory + wiped on
 // browser shutdown. We never touch localStorage from this worker.
 function setSessionState(state) {
@@ -115,6 +164,28 @@ function broadcastToAllTabs(message) {
   });
 }
 
+// Send a message only to the soundinked.com tab (the one running the app).
+// We use this to relay transcript events back to the app's React state
+// without spamming every other tab with postMessages the page won't
+// process anyway.
+function sendToAppTab(message) {
+  if (!chrome.tabs || !chrome.tabs.query) return;
+
+  chrome.tabs.query({ url: ["*://soundinked.com/*", "*://www.soundinked.com/*"] }, (tabs) => {
+    if (!tabs) return;
+    for (const tab of tabs) {
+      if (!tab || !tab.id) continue;
+      try {
+        chrome.tabs.sendMessage(tab.id, message, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch (_e) {
+        // best-effort
+      }
+    }
+  });
+}
+
 // -----------------------------------------------------------------------------
 // WebSocket lifecycle
 // -----------------------------------------------------------------------------
@@ -142,6 +213,10 @@ function openSocket(token) {
     sessionActive = true;
     setSessionState({ active: true, token, startedAt: Date.now() });
 
+    // Start the keep-alive alarm so Brave doesn't kill the worker
+    // mid-session. Cleared in teardownSocket().
+    startKeepAlive();
+
     // Tell the server we're ready to receive audio. The protocol mirrors
     // useLiveTranscription.ts: the hook also sends { type: "start" } on open.
     try {
@@ -161,8 +236,18 @@ function openSocket(token) {
       payload = { type: "raw", data: event.data };
     }
 
+    // 1. Send to every tab — used by the floating panel to render the
+    //    transcript on every page the user has open.
     broadcastToAllTabs({
       type: "SOUNDINKED_WS_MESSAGE",
+      payload,
+    });
+
+    // 2. Broadcast to all tabs — used by the app's
+    //    React state (segments, elapsed, credits) to update in lockstep
+    //    with the server.
+    broadcastToAllTabs({
+      type: "SOUNDINKED_TRANSCRIPT_FOR_APP",
       payload,
     });
 
@@ -174,7 +259,7 @@ function openSocket(token) {
         reason: payload.type,
         message: payload.message || null,
       });
-      teardownSocket(payload.type);
+      teardownSocket(payload.type, { skipStop: true });
     }
   });
 
@@ -215,16 +300,22 @@ function openSocket(token) {
   });
 }
 
-function teardownSocket(reason) {
+function teardownSocket(reason, { skipStop = false } = {}) {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+  if (stopTimeoutTimer) {
+    clearTimeout(stopTimeoutTimer);
+    stopTimeoutTimer = null;
+  }
+  // Stop the keep-alive alarm — no active session to protect.
+  stopKeepAlive();
   if (ws) {
     try {
       // Politely tell the server we're done, but only if the socket is
-      // actually open. Sending on a CONNECTING/CLOSING socket throws.
-      if (ws.readyState === WebSocket.OPEN) {
+      // actually open and we haven't already sent a stop message.
+      if (!skipStop && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "stop" }));
       }
     } catch (_e) {
@@ -248,14 +339,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== "object") return false;
 
   switch (message.type) {
-    case "SOUNDINKED_SESSION_START": {
+    case "SOUNDINKED_TAKEOVER": {
+      // The app has asked the extension to own the WebSocket on its
+      // behalf. Same semantics as the old SOUNDINKED_SESSION_START —
+      // open the socket, send {type:"start"} on open — but the name
+      // reflects the new architecture: the extension takes over the
+      // session that the app would otherwise own itself.
       const token = message.token;
       if (!token || typeof token !== "string") {
         sendResponse({ ok: false, error: "missing_token" });
         return false;
       }
-      // If a session is already running, ignore the duplicate start. The
-      // server is single-session per user anyway.
       if (sessionActive || ws) {
         sendResponse({ ok: true, alreadyActive: true });
         return false;
@@ -263,11 +357,69 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       reconnectAttempts = 0;
       openSocket(token);
       sendResponse({ ok: true });
-      return false; // synchronous response
+      return false;
+    }
+
+    case "SOUNDINKED_PCM_CHUNK": {
+      // Binary audio from the app's AudioWorklet, forwarded via
+      // postMessage. The app captures audio and we ship it over the
+      // WebSocket to the transcription service.
+      if (!sessionActive || !ws) {
+        // No active session — drop. The app shouldn't be sending
+        // chunks, but be defensive.
+        sendResponse({ ok: false, error: "no_session" });
+        return false;
+      }
+      if (ws.readyState !== WebSocket.OPEN) {
+        sendResponse({ ok: false, error: "ws_not_open" });
+        return false;
+      }
+      if (!message.pcm || !Array.isArray(message.pcm)) {
+        sendResponse({ ok: false, error: "missing_pcm" });
+        return false;
+      }
+      try {
+        const bufferToSend = new Int16Array(message.pcm).buffer;
+        ws.send(bufferToSend);
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+      }
+      return false;
     }
 
     case "SOUNDINKED_SESSION_STOP": {
-      teardownSocket("user_stopped");
+      // Don't tear down immediately — send {type:"stop"} to the server
+      // and let the server's 'complete' response (which carries the
+      // task_id) flow through the normal message handler. That handler
+      // broadcasts SOUNDINKED_TRANSCRIPT_FOR_APP + SOUNDINKED_SESSION_END
+      // and then calls teardownSocket. This ensures the app receives the
+      // task_id before the session ends.
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ 
+            type: "stop",
+            final_segments: message.final_segments || undefined
+          }));
+        } catch (_e) {
+          // Send failed — fall back to immediate teardown.
+          teardownSocket("user_stopped");
+        }
+      } else {
+        // Socket not open — clean up directly.
+        teardownSocket("user_stopped");
+      }
+      // Safety timeout: if the server doesn't respond within 30s,
+      // force teardown to prevent zombie sessions. The server-side
+      // finalization can take time (AssemblyAI termination, Redis
+      // storage, Supabase save), so we give it a generous window.
+      if (stopTimeoutTimer) clearTimeout(stopTimeoutTimer);
+      stopTimeoutTimer = setTimeout(() => {
+        stopTimeoutTimer = null;
+        if (sessionActive) {
+          teardownSocket("stop_timeout", { skipStop: true });
+        }
+      }, 30000);
       sendResponse({ ok: true });
       return false;
     }
@@ -284,12 +436,31 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 // -----------------------------------------------------------------------------
+// Keep-alive alarm handler
+// -----------------------------------------------------------------------------
+// When the alarm fires, the service worker is woken (if evicted) and this
+// handler runs. The handler itself doesn't need to do anything — the mere
+// act of waking the worker resets the idle timer. We log for diagnostics.
+if (chrome.alarms && chrome.alarms.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === KEEPALIVE_ALARM_NAME) {
+      // Worker is alive. If the session is no longer active (e.g. cleanup
+      // raced with the alarm), stop the alarm to avoid waking us forever.
+      if (!sessionActive) {
+        stopKeepAlive();
+      }
+    }
+  });
+}
+
+// -----------------------------------------------------------------------------
 // Lifecycle hooks — recover the session if the worker was woken from eviction
 // -----------------------------------------------------------------------------
 chrome.runtime.onInstalled.addListener(() => {
   // Fresh install / update: make sure no stale session lingers.
   clearSessionState();
   sessionActive = false;
+  stopKeepAlive();
   teardownSocket("onInstalled");
 });
 
@@ -298,6 +469,7 @@ chrome.runtime.onStartup.addListener(() => {
   // cleared by the browser, but we still defensively reset our refs.
   sessionActive = false;
   ws = null;
+  stopKeepAlive();
 });
 
 // On MV2 Firefox, the background page can be unloaded but its state is

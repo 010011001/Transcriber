@@ -441,7 +441,7 @@ def get_user_card_preference(task_id: str, user_id: str, card_id: str) -> int:
             .eq(lookup_field, lookup_value) \
             .eq("user_id", user_id) \
             .eq("card_id", card_id) \
-            .gte("created_at", _seven_days_ago()) \
+            .gte("updated_at", _seven_days_ago()) \
             .limit(1) \
             .execute()
 
@@ -1000,7 +1000,9 @@ def get_all_card_states(task_id: str, user_id: str) -> Dict[str, Any]:
 
     Returns a dict keyed by card_id:
         { "key_takeaways": { "versions": [...], "user_last_version": 2 }, ... }
-    Only cards that have at least one cached version are included.
+    Only cards that the current user has previously interacted with
+    (i.e. has a preference record for) are included. This prevents
+    auto-populating another user's globally cached AI cards.
     """
     try:
         from app.services.supabase_client import get_supabase_client
@@ -1010,30 +1012,23 @@ def get_all_card_states(task_id: str, user_id: str) -> Dict[str, Any]:
         cache_key = key_info.get("cache_key")
         transcription_id = key_info.get("transcription_id")
 
-        # Fetch all generated outputs using the correct key
+        # Fetch user preferences first — these gate which cards we restore.
+        # Use the same lookup field that save_user_card_preference uses.
         if cache_key:
-            versions_result = client.table("generated_outputs") \
-                .select("card_id, version, content") \
+            prefs_result = client.table("user_card_preferences") \
+                .select("card_id, last_version") \
                 .eq("cache_key", cache_key) \
-                .order("version", desc=False) \
+                .eq("user_id", user_id) \
+                .gte("updated_at", _seven_days_ago()) \
                 .execute()
         else:
-            versions_result = client.table("generated_outputs") \
-                .select("card_id, version, content") \
-                .eq("transcription_id", transcription_id) \
-                .order("version", desc=False) \
-                .gte("created_at", _seven_days_ago()) \
+            db_id = transcription_id or get_transcription_db_id(task_id)
+            prefs_result = client.table("user_card_preferences") \
+                .select("card_id, last_version") \
+                .eq("transcription_id", db_id) \
+                .eq("user_id", user_id) \
+                .gte("updated_at", _seven_days_ago()) \
                 .execute()
-
-        # Fetch user preferences using local transcription_id
-        # (preferences are always per-user, never global)
-        db_id = transcription_id or get_transcription_db_id(task_id)
-        prefs_result = client.table("user_card_preferences") \
-            .select("card_id, last_version") \
-            .eq("transcription_id", db_id) \
-            .eq("user_id", user_id) \
-            .gte("created_at", _seven_days_ago()) \
-            .execute()
 
         # Build preference lookup
         pref_map: Dict[str, int] = {}
@@ -1041,7 +1036,29 @@ def get_all_card_states(task_id: str, user_id: str) -> Dict[str, Any]:
             for p in prefs_result.data:
                 pref_map[p["card_id"]] = p.get("last_version", 0)
 
-        # Group versions by card_id
+        # If the user has no preferences at all, they haven't interacted
+        # with any cards yet — return empty so cards stay collapsed.
+        if not pref_map:
+            return {}
+
+        # Fetch generated outputs only for cards the user has interacted with
+        if cache_key:
+            versions_result = client.table("generated_outputs") \
+                .select("card_id, version, content") \
+                .eq("cache_key", cache_key) \
+                .in_("card_id", list(pref_map.keys())) \
+                .order("version", desc=False) \
+                .execute()
+        else:
+            versions_result = client.table("generated_outputs") \
+                .select("card_id, version, content") \
+                .eq("transcription_id", transcription_id) \
+                .in_("card_id", list(pref_map.keys())) \
+                .order("version", desc=False) \
+                .gte("created_at", _seven_days_ago()) \
+                .execute()
+
+        # Group versions by card_id (only cards in pref_map)
         cards: Dict[str, Any] = {}
         if versions_result.data:
             for row in versions_result.data:

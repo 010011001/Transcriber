@@ -25,19 +25,29 @@
 // Expose the flag ASAP. The web app's banner-detection code in
 // LiveTranscription.tsx checks for this within 1 second of page load, so
 // we set it synchronously at the top of content script execution.
-// (Content scripts run at document_idle by default, but the property is
-// also written from an inline injected guard below for the very first
-// navigation if needed.)
+//
+// Implementation note: a plain assignment is the most reliable mechanism
+// across Chromium-family browsers. The earlier Object.defineProperty
+// approach (with writable: false, configurable: false) was reported to
+// fail on Brave — the property was set but read back as undefined in
+// some page contexts, possibly because of CSP restrictions on the
+// page's window proxy at document_start. Plain assignment has no such
+// issues. We don't need write-protection here: a hostile page setting
+// the flag to false would just mean our extension detection fails
+// silently, which is the same outcome as us not running at all.
+// (The window.__soundinkedExtension flag is now set by inject.js in the MAIN world)
+
+// Dev diagnostic log. Runs once per content-script execution. Helps
+// distinguish "script never ran" from "script ran but flag didn't
+// stick" when debugging in Brave/Chrome DevTools. The prefix is unique
+// enough to filter with: `[soundinked]`.
 try {
-  Object.defineProperty(window, "__soundinkedExtension", {
-    value: true,
-    writable: false,
-    configurable: false,
-    enumerable: true,
-  });
+  console.info(
+    "[soundinked] content script loaded on",
+    window.location && window.location.hostname ? window.location.hostname : "(unknown host)"
+  );
 } catch (_e) {
-  // If defineProperty fails (very rare — frozen window), fall back to assignment.
-  try { window.__soundinkedExtension = true; } catch (__e) { /* give up */ }
+  // ignore — some sandboxed pages forbid console access
 }
 
 // -----------------------------------------------------------------------------
@@ -65,6 +75,29 @@ const isSoundinkedApp = (() => {
 })();
 
 // -----------------------------------------------------------------------------
+// 2. PANEL DOM & STATE
+// -----------------------------------------------------------------------------
+let panel = null;
+let panelInitialized = false;
+let panelHidden = false;
+
+// Synchronize panelHidden flag across tabs (so when soundinked.com sets it to true,
+// other tabs like youtube.com will know not to show the panel).
+try {
+  chrome.storage.session.get(['panelHidden'], (res) => {
+    if (res && res.panelHidden) panelHidden = true;
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session' && changes.panelHidden) {
+      panelHidden = changes.panelHidden.newValue || false;
+      if (panelHidden && panel) hidePanel();
+    }
+  });
+} catch (_e) {
+  // ignore
+}
+
+// -----------------------------------------------------------------------------
 // 3. SHADOW-DOM PANEL
 // -----------------------------------------------------------------------------
 // We keep a single panel instance per content-script lifetime. The panel is
@@ -73,8 +106,7 @@ const isSoundinkedApp = (() => {
 // fixed), but all its descendants — including the <style> — live inside a
 // closed-ish shadow root (we use 'open' so the user can still inspect it
 // from devtools, but the styles are still scoped).
-let panel = null; // { host, shadow, body, segmentsContainer, timerEl, dotEl, stopBtn, headerEl, panelEl, root }
-let panelInitialized = false;
+// panel, panelInitialized, and panelHidden are declared above.
 
 function ensurePanel() {
   if (panelInitialized) return panel;
@@ -154,20 +186,8 @@ function ensurePanel() {
   empty.textContent = "Listening...";
   body.appendChild(empty);
 
-  // Footer — stop button.
-  const footer = document.createElement("div");
-  footer.className = "si-footer";
-
-  const stopBtn = document.createElement("button");
-  stopBtn.className = "si-stop-btn";
-  stopBtn.type = "button";
-  stopBtn.innerHTML =
-    '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg> Stop';
-  footer.appendChild(stopBtn);
-
   panelEl.appendChild(header);
   panelEl.appendChild(body);
-  panelEl.appendChild(footer);
   shadow.appendChild(panelEl);
 
   // Hide by default — only revealed when a session is active.
@@ -176,7 +196,6 @@ function ensurePanel() {
   // Wire behaviors.
   wireMinimize(minBtn, panelEl);
   wireDrag(panelEl, header);
-  wireStopButton(stopBtn);
 
   panel = {
     host,
@@ -186,7 +205,6 @@ function ensurePanel() {
     emptyEl: empty,
     timerEl: timer,
     dotEl: dot,
-    stopBtn,
     headerEl: header,
     panelEl,
   };
@@ -195,6 +213,7 @@ function ensurePanel() {
 }
 
 function showPanel() {
+  if (panelHidden) return; // Do not show panel if hidden for this session
   ensurePanel();
   if (!panel) return;
   panel.panelEl.style.display = "flex";
@@ -391,25 +410,14 @@ function wireDrag(panelEl, handle) {
   window.addEventListener("touchend", onUp);
 }
 
-function wireStopButton(btn) {
-  btn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    btn.disabled = true;
-    try {
-      chrome.runtime.sendMessage({ type: "SOUNDINKED_SESSION_STOP" }, () => {
-        void chrome.runtime.lastError;
-      });
-    } catch (_e) {
-      // ignore
-    }
-  });
-}
+
 
 // -----------------------------------------------------------------------------
 // 6. INCOMING MESSAGE HANDLER (from background)
 // -----------------------------------------------------------------------------
 function handleWsMessage(payload) {
   if (!payload || typeof payload !== "object") return;
+  
   ensurePanel();
   showPanel();
 
@@ -508,6 +516,17 @@ function stopElapsedTicker() {
 // 7. window.postMessage BRIDGE (soundinked.com only)
 // -----------------------------------------------------------------------------
 // The web app posts to window; we forward to the background worker.
+//
+// Architecture (option-ii: extension owns the WebSocket, app defers to it):
+//   app -> postMessage(EXTENSION_TAKEOVER)        -> content -> background
+//   background opens wss://api.soundinked.com/ws/live
+//   app -> postMessage(EXTENSION_PCM_CHUNK, pcm)  -> content -> background -> ws.send
+//   ws message arrives -> background -> content(SOUNDINKED_TRANSCRIPT_FOR_APP)
+//   content re-emits as postMessage(EXTENSION_TRANSCRIPT) -> app
+//   floating panel: also receives SOUNDINKED_WS_MESSAGE directly (cross-tab)
+//
+// The auth token is forwarded once on EXTENSION_TAKEOVER. The background
+// stores it in chrome.storage.session and we never look at it again.
 window.addEventListener("message", (event) => {
   // Only trust same-window messages, and only on the app's origin.
   if (event.source !== window) return;
@@ -515,20 +534,42 @@ window.addEventListener("message", (event) => {
   if (!data || typeof data !== "object") return;
   if (data.source !== "soundinked-app") return;
 
-  if (data.type === "SESSION_START") {
+  if (data.type === "EXTENSION_TAKEOVER" || data.type === "SESSION_START_NO_PANEL") {
     const token = data.token;
     if (!token || typeof token !== "string") return;
+
+    if (data.type === "SESSION_START_NO_PANEL") {
+      panelHidden = true;
+      try { chrome.storage.session.set({ panelHidden: true }); } catch (_e) {}
+    }
+
     try {
       chrome.runtime.sendMessage(
-        { type: "SOUNDINKED_SESSION_START", token },
+        { type: "SOUNDINKED_TAKEOVER", token },
         () => { void chrome.runtime.lastError; }
       );
     } catch (_e) {
       // ignore
     }
-  } else if (data.type === "SESSION_STOP") {
+  } else if (data.type === "EXTENSION_PCM_CHUNK") {
+    // Binary audio data from the app's AudioWorklet, serialized as a plain
+    // array of numbers to reliably survive structured cloning through
+    // chrome.runtime.sendMessage.
+    if (!data.pcm) return;
     try {
-      chrome.runtime.sendMessage({ type: "SOUNDINKED_SESSION_STOP" }, () => {
+      chrome.runtime.sendMessage(
+        { type: "SOUNDINKED_PCM_CHUNK", pcm: data.pcm },
+        () => { void chrome.runtime.lastError; }
+      );
+    } catch (_e) {
+      // ignore
+    }
+  } else if (data.type === "EXTENSION_STOP") {
+    try {
+      chrome.runtime.sendMessage({ 
+        type: "SOUNDINKED_SESSION_STOP",
+        final_segments: data.final_segments
+      }, () => {
         void chrome.runtime.lastError;
       });
     } catch (_e) {
@@ -540,6 +581,18 @@ window.addEventListener("message", (event) => {
 // -----------------------------------------------------------------------------
 // 8. chrome.runtime.onMessage (from background)
 // -----------------------------------------------------------------------------
+// Two distinct message streams from the background:
+//
+//   SOUNDINKED_WS_MESSAGE       — every WS event, every tab. Used by the
+//                                floating panel to render the transcript.
+//   SOUNDINKED_TRANSCRIPT_FOR_APP — the same events, but ONLY on the
+//                                soundinked.com tab, where they are
+//                                re-emitted as window.postMessage so the
+//                                app's React state (segments, elapsed,
+//                                credits) updates in lockstep with the
+//                                server. Without this relay, the app's UI
+//                                would freeze at "connecting..." because
+//                                the app's hook no longer owns the socket.
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== "object") return false;
 
@@ -549,11 +602,56 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
+  if (message.type === "SOUNDINKED_TRANSCRIPT_FOR_APP") {
+    // Only the content script running on soundinked.com should re-emit
+    // back to the page. We rely on isSoundinkedApp (set at script init)
+    // because chrome.runtime.onMessage fires on every content script
+    // instance — and we don't want to spam other tabs with postMessages
+    // for an app they're not running.
+    if (isSoundinkedApp) {
+      try {
+        window.postMessage(
+          {
+            source: "soundinked-extension",
+            type: "EXTENSION_TRANSCRIPT",
+            payload: message.payload,
+          },
+          "*"
+        );
+      } catch (_e) {
+        // ignore
+      }
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === "SOUNDINKED_SESSION_END") {
+    // Tell the app (if we're on soundinked.com) so its React state
+    // transitions to 'complete' / 'error'.
+    if (isSoundinkedApp) {
+      try {
+        window.postMessage(
+          {
+            source: "soundinked-extension",
+            type: "EXTENSION_SESSION_END",
+            reason: message.reason,
+            message: message.message || null,
+            code: typeof message.code === "number" ? message.code : null,
+          },
+          "*"
+        );
+      } catch (_e) {
+        // ignore
+      }
+    }
     stopElapsedTicker();
-    // Re-enable the stop button in case the user reuses the panel.
     if (panel && panel.stopBtn) panel.stopBtn.disabled = false;
-    // Hide after a short delay so the user can read the "Session complete" line.
+    
+    // Clear the hidden flag for the next session
+    panelHidden = false;
+    try { chrome.storage.session.remove('panelHidden'); } catch (_e) {}
+
     setTimeout(hidePanel, 1500);
     sendResponse({ ok: true });
     return false;
@@ -695,20 +793,8 @@ const PANEL_CSS_TEXT = `
   color: #fca5a5;
   border-radius: 6px; padding: 6px 8px; font-size: 12px; margin-bottom: 8px;
 }
-.si-footer {
-  flex: 0 0 auto; padding: 8px 10px 10px;
-  background: var(--si-bg-elev); border-top: 1px solid var(--si-border);
-}
-.si-stop-btn {
-  width: 100%;
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  background: var(--si-danger); color: #fff; border: none; border-radius: 8px;
-  padding: 9px 12px; font: inherit; font-weight: 600; font-size: 13px;
-  cursor: pointer; transition: background 0.12s;
-}
-.si-stop-btn:hover { background: var(--si-danger-hover); }
-.si-stop-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.si-stop-btn:disabled { background: #4b4b5e; color: var(--si-text-muted); cursor: not-allowed; }
+
+
 #soundinked-panel.is-dragging { opacity: 0.92; transition: none; }
 `;
 

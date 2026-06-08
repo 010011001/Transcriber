@@ -74,6 +74,24 @@ def get_media_duration_seconds(audio_path: str) -> float:
     return 60.0
 
 
+def get_chunk_total_duration(chunks: list) -> float:
+    """Compute total duration from chunk offsets + individual durations.
+
+    Uses the last chunk's start_offset + its file duration as an upper bound.
+    Falls back to 0.0 if no chunk data is available.
+    """
+    if not chunks:
+        return 0.0
+    try:
+        last_chunk = chunks[-1]
+        last_offset = float(last_chunk.get("start_offset_sec", 0.0))
+        last_file_duration = get_media_duration_seconds(last_chunk["file"]) if os.path.exists(last_chunk["file"]) else 0.0
+        return last_offset + last_file_duration
+    except Exception as e:
+        logger.warning(f"chunk duration calculation failed: {e}")
+        return 0.0
+
+
 def get_redis_client():
     """Get Redis client for task status updates."""
     import redis
@@ -295,7 +313,16 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             chunks = process_audio_to_chunks(extracted_path, task_id, settings.UPLOAD_DIR)
             total_chunks = len(chunks)
 
-            media_duration_seconds = get_media_duration_seconds(extracted_path)
+            ffprobe_duration = get_media_duration_seconds(extracted_path)
+            chunk_duration = get_chunk_total_duration(chunks)
+            # Use the max of ffprobe and chunk-based duration to prevent under-billing
+            media_duration_seconds = max(ffprobe_duration, chunk_duration)
+            if chunk_duration > 0 and abs(ffprobe_duration - chunk_duration) > 60:
+                logger.warning(
+                    f"Duration mismatch for task {task_id}: "
+                    f"ffprobe={ffprobe_duration:.0f}s, chunks={chunk_duration:.0f}s. "
+                    f"Using max={media_duration_seconds:.0f}s for billing."
+                )
             actual_duration_minutes = media_duration_seconds / 60.0
             estimated_credits = estimate_transcription_credits_for_user(
                 user_id, actual_duration_minutes
@@ -610,7 +637,16 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             chunks = process_audio_to_chunks(audio_path, task_id, settings.UPLOAD_DIR)
             total_chunks = len(chunks)
 
-            media_duration_seconds = get_media_duration_seconds(audio_path)
+            ffprobe_duration = get_media_duration_seconds(audio_path)
+            chunk_duration = get_chunk_total_duration(chunks)
+            # Use the max of ffprobe and chunk-based duration to prevent under-billing
+            media_duration_seconds = max(ffprobe_duration, chunk_duration)
+            if chunk_duration > 0 and abs(ffprobe_duration - chunk_duration) > 60:
+                logger.warning(
+                    f"Duration mismatch for task {task_id}: "
+                    f"ffprobe={ffprobe_duration:.0f}s, chunks={chunk_duration:.0f}s. "
+                    f"Using max={media_duration_seconds:.0f}s for billing."
+                )
             actual_duration_minutes = media_duration_seconds / 60.0
             estimated_credits = estimate_transcription_credits_for_user(
                 user_id, actual_duration_minutes

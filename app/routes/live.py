@@ -90,14 +90,19 @@ async def live_transcription_ws(websocket: WebSocket):
 
         import time
         session_start = time.time()
+        last_partial_text = None  # Track the most recent interim text
 
         def on_partial(text: str):
+            nonlocal last_partial_text
+            last_partial_text = text
             asyncio.create_task(websocket.send_json({
                 "type": "partial",
                 "text": text,
             }))
 
         def on_final(text: str, audio_start: float, audio_end: float = 0.0):
+            nonlocal last_partial_text
+            last_partial_text = None  # Partial was committed as final
             # Use wall-clock elapsed time for display timestamps
             now = time.time()
             elapsed = round(now - session_start, 2)
@@ -167,15 +172,6 @@ async def live_transcription_ws(websocket: WebSocket):
                     text_data = json.loads(message["text"])
                     if text_data.get("type") == "stop":
                         logger.info(f"[LiveWS] Session {session_id}: stop requested")
-                        # Live transcripts no longer use speaker names or client-side
-                        # segment overrides — the server owns the final segment list.
-                        final_segments = text_data.get("final_segments")
-                        if final_segments and isinstance(final_segments, list):
-                            # Client may have stripped interim markers; trust the
-                            # server's `segments` list, but honour explicit
-                            # edits if the client sent any.
-                            segments.clear()
-                            segments.extend(final_segments)
                         break
                 except (json.JSONDecodeError, TypeError):
                     pass
@@ -212,6 +208,21 @@ async def live_transcription_ws(websocket: WebSocket):
             await aai_session.terminate()
             await asyncio.sleep(0.5)  # Brief wait for any last finals
             aai_session = None
+
+        # ── Commit any remaining partial text that wasn't finalized ───────────
+        # AssemblyAI may not flush the last partial as a final before terminate.
+        # If there's still uncommitted partial text, append it as a segment so
+        # the user doesn't lose their last spoken words.
+        if last_partial_text and last_partial_text.strip():
+            elapsed = round(time.time() - session_start, 2)
+            seg = {
+                "start": elapsed,
+                "end": round(elapsed + max(1.0, len(last_partial_text.split()) * 0.35), 2),
+                "text": last_partial_text.strip(),
+                "elapsed": elapsed,
+            }
+            segments.append(seg)
+            logger.info(f"[LiveWS] Session {session_id}: committed remaining partial text ({len(last_partial_text)} chars)")
 
         # ── Finalize billing session ──────────────────────────────────────────
         if session_id:
