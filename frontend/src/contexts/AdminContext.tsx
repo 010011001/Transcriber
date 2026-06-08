@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import axios from 'axios';
 import { AdminUser, AdminContextType } from '../types';
 import { adminApi } from '../lib/adminApi';
@@ -8,7 +8,8 @@ const AdminContext = createContext<AdminContextType | null>(null);
 export const AdminProvider = ({ children }: { children: ReactNode }) => {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [adminLoading, setAdminLoading] = useState(true);
-  const [lastActivity, setLastActivity] = useState<number>(Date.now());
+  const lastActivityRef = useRef<number>(Date.now());
+  const lastActivityUpdateRef = useRef<number>(Date.now());
 
   // Check admin authentication status
   const checkAdminAuth = async () => {
@@ -44,18 +45,22 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   // Activity tracking for auto-logout
   useEffect(() => {
     const trackActivity = () => {
-      setLastActivity(Date.now());
+      const now = Date.now();
+      if (now - lastActivityUpdateRef.current > 10000) {
+        lastActivityRef.current = now;
+        lastActivityUpdateRef.current = now;
+      }
     };
 
     // Add event listeners for user activity
-    window.addEventListener('mousemove', trackActivity);
-    window.addEventListener('keypress', trackActivity);
-    window.addEventListener('click', trackActivity);
+    window.addEventListener('mousemove', trackActivity, { passive: true });
+    window.addEventListener('keypress', trackActivity, { passive: true });
+    window.addEventListener('click', trackActivity, { passive: true });
 
     // Check for inactivity every minute
     const inactivityInterval = setInterval(() => {
       const now = Date.now();
-      const inactiveTime = now - lastActivity;
+      const inactiveTime = now - lastActivityRef.current;
 
       // Auto logout after 1 hour of inactivity
       if (inactiveTime > 60 * 60 * 1000) {
@@ -84,7 +89,7 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       window.removeEventListener('click', trackActivity);
       clearInterval(inactivityInterval);
     };
-  }, [lastActivity]);
+  }, []);
 
   const adminLogin = async (username: string, password: string) => {
     try {

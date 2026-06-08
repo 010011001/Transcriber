@@ -245,46 +245,8 @@
   margin-bottom: 8px;
 }
 
-/* ----- Footer (stop button) ----- */
-.si-footer {
-  flex: 0 0 auto;
-  padding: 8px 10px 10px;
-  background: var(--si-bg-elev);
-  border-top: 1px solid var(--si-border);
-}
 
-.si-stop-btn {
-  width: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: var(--si-danger);
-  color: #fff;
-  border: none;
-  border-radius: 8px;
-  padding: 9px 12px;
-  font: inherit;
-  font-weight: 600;
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.12s;
-}
 
-.si-stop-btn:hover {
-  background: var(--si-danger-hover);
-}
-
-.si-stop-btn:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 2px;
-}
-
-.si-stop-btn:disabled {
-  background: #4b4b5e;
-  color: var(--si-text-muted);
-  cursor: not-allowed;
-}
 
 /* ----- Dragging state ----- */
 #soundinked-panel.is-dragging {

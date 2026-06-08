@@ -25,6 +25,11 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+
 class ProfileUpdateRequest(BaseModel):
     full_name: str | None = None
     birthdate: str | None = None
@@ -44,6 +49,7 @@ class AuthResponse(BaseModel):
     user: dict
     session: dict | None = None
     access_token: str | None = None
+    refresh_token: str | None = None
     email_confirmation_required: bool = False
 
 
@@ -157,6 +163,7 @@ async def register(body: RegisterRequest):
         user=_user_to_dict(result.user),
         session=session_dict,
         access_token=session_dict.get("access_token") if session_dict else None,
+        refresh_token=session_dict.get("refresh_token") if session_dict else None,
         email_confirmation_required=False,
     )
 
@@ -195,6 +202,7 @@ async def login(body: LoginRequest):
         user=_user_to_dict(result.user),
         session=session_dict,
         access_token=session_dict.get("access_token") if session_dict else None,
+        refresh_token=session_dict.get("refresh_token") if session_dict else None,
     )
 
 
@@ -205,6 +213,25 @@ async def logout(payload: dict = Depends(require_auth)):
     except Exception as e:
         print(f"[auth] Logout error: {e}")
     return MessageResponse(message="Logged out successfully")
+
+
+@router.post("/refresh", response_model=AuthResponse)
+async def refresh_token(body: RefreshRequest):
+    try:
+        result = get_auth_client().auth.refresh_session(body.refresh_token)
+    except Exception as e:
+        raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
+    
+    if result.session is None or result.user is None:
+        raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
+    
+    session_dict = _session_to_dict(result.session)
+    return AuthResponse(
+        user=_user_to_dict(result.user),
+        session=session_dict,
+        access_token=session_dict.get("access_token") if session_dict else None,
+        refresh_token=session_dict.get("refresh_token") if session_dict else None,
+    )
 
 
 @router.get("/me", response_model=ProfileResponse)
