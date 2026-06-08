@@ -10,6 +10,8 @@ import asyncio
 import random
 from datetime import datetime, timezone
 
+import httpx
+
 from app.config import settings
 from app.models import TaskStatus, ProcessAction
 from app.services.ollama_processor import OllamaProcessor
@@ -213,10 +215,23 @@ def simulate_processing_delay(task_id: str, video_url: str, cached_data: dict, u
 
         # Deduct credits based on duration
         duration_seconds = cached_data.get("duration_seconds", 0)
+        if not duration_seconds or duration_seconds <= 0:
+            logger.warning(
+                f"Cache hit for task {task_id} has invalid duration_seconds={duration_seconds}. "
+                "Credit deduction will use 1 minute fallback — may under-bill."
+            )
         duration_minutes = duration_seconds / 60 if duration_seconds > 0 else 1
 
         try:
-            consume_transcription_credit(user_id, duration_minutes=duration_minutes)
+            updated_profile, cost = consume_transcription_credit(user_id, duration_minutes=duration_minutes)
+            updated_balance = {
+                "free_credits": float(updated_profile.get("free_credits", 0)),
+                "basic_credits": float(updated_profile.get("basic_credits", 0)),
+                "pro_credits": float(updated_profile.get("pro_credits", 0)),
+                "total_credits": float(updated_profile.get("free_credits", 0)) +
+                                 float(updated_profile.get("basic_credits", 0)) +
+                                 float(updated_profile.get("pro_credits", 0))
+            }
         except ValueError as e:
             # Insufficient credits — fail the task
             update_task(task_id, status="failed", error=str(e))
@@ -242,11 +257,13 @@ def simulate_processing_delay(task_id: str, video_url: str, cached_data: dict, u
             "from_cache": True,
             "duration_seconds": cached_data.get("duration_seconds", 0),
             "groq_tokens": cached_data.get("groq_tokens", 0),
-            "content_type": cached_data.get("content_type", "video")
+            "content_type": cached_data.get("content_type", "video"),
+            "credits_cost": cost,
         })
         increment_url_cache_hit(video_url)
         
-        # Complete in Redis
+        # Complete in Redis — include credits_cost and updated_balance
+        import json as _json
         update_task(
             task_id=task_id,
             status="completed",
@@ -256,6 +273,16 @@ def simulate_processing_delay(task_id: str, video_url: str, cached_data: dict, u
             completed_at=datetime.now(timezone.utc).timestamp(),
             source_name=source_name or cached_data.get("source_name", "")
         )
+        # Store credits info in Redis hash so frontend can read it
+        try:
+            from app.services.redis_service import get_redis_client as _get_redis
+            _rc = _get_redis()
+            _rc.hset(f"task:{task_id}", mapping={
+                "credits_cost": str(cost),
+                "updated_balance": _json.dumps(updated_balance),
+            })
+        except Exception:
+            pass
 
         # Send success notification
         try:
@@ -519,3 +546,25 @@ def process_transcript(
     except Exception as e:
         logger.error(f"Ollama processing error: {e}")
         raise ProcessingError(f"Failed to process transcript: {str(e)}")
+
+
+async def delete_assemblyai_transcript(transcript_id: str) -> None:
+    """
+    Delete a transcript from AssemblyAI's servers after we have
+    successfully saved the result to our own database.
+    Fire-and-forget — never called before saving to Supabase.
+    Never raises — deletion failure is logged but not critical.
+    """
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.delete(
+                f"https://api.assemblyai.com/v2/transcript/{transcript_id}",
+                headers={"Authorization": settings.ASSEMBLYAI_API_KEY},
+                timeout=10.0
+            )
+            if response.status_code not in (200, 204, 404):
+                print(f"[assemblyai] Unexpected delete status {response.status_code} for {transcript_id}")
+            else:
+                print(f"[assemblyai] Transcript {transcript_id} deleted from AssemblyAI servers")
+    except Exception as e:
+        print(f"[assemblyai] Failed to delete transcript {transcript_id}: {e}")

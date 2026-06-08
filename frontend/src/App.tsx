@@ -18,6 +18,7 @@ import PaymentSuccess from './pages/PaymentSuccess';
 import Privacy from './pages/Privacy';
 import Terms from './pages/Terms';
 import Cookies from './pages/Cookies';
+import RecordingConsent from './pages/RecordingConsent';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Extension from './pages/Extension';
@@ -100,7 +101,10 @@ const router = createBrowserRouter([
       { path: 'pricing', element: <PricingRoute /> },
       { path: 'privacy', element: <Layout><Privacy /></Layout> },
       { path: 'terms', element: <Layout><Terms /></Layout> },
+      { path: 'legal/privacy', element: <Layout><Privacy /></Layout> },
+      { path: 'legal/terms', element: <Layout><Terms /></Layout> },
       { path: 'cookies', element: <Layout><Cookies /></Layout> },
+      { path: 'legal/recording-consent', element: <Layout><RecordingConsent /></Layout> },
       { path: 'extension', element: <Layout><Extension /></Layout> },
       {
         path: 'transcripts',

@@ -38,8 +38,9 @@ export default function Footer() {
           {/* Legal */}
           <div className="flex flex-col gap-4">
             <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Legal</h3>
-            <Link to="/privacy" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Privacy policy</Link>
-            <Link to="/terms" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Terms of service</Link>
+            <Link to="/legal/privacy" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Privacy policy</Link>
+            <Link to="/legal/terms" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Terms of service</Link>
+            <Link to="/legal/recording-consent" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Recording consent guide</Link>
             <Link to="/cookies" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Cookie policy</Link>
           </div>
         </div>

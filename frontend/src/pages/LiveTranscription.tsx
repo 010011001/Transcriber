@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useBlocker } from 'react-router-dom';
-import { Mic, Save, X } from 'lucide-react';
-import { useLiveTranscription, type LiveStatus } from '../hooks/useLiveTranscription';
+import { Mic, Save, X, AlertTriangle } from 'lucide-react';
+import { api } from '../lib/api';
+import { useLiveTranscription } from '../hooks/useLiveTranscription';
 import { StorageFullModal } from '../components/StorageFullModal';
 import { useTranscriptionLock } from '../components/common/ActivityTracker';
 
@@ -11,32 +12,18 @@ function formatTimestamp(sec: number): string {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
-// ── SoundInked extension bridge ──────────────────────────────────────────────
-// The browser extension's content script listens for window.postMessage
-// envelopes with source === 'soundinked-app'. We fire:
-//   SESSION_START  — when this page's status enters 'recording' so the
-//                    extension's background worker can open the live
-//                    WebSocket and fan out transcript events to every tab.
-//   SESSION_STOP   — when the session completes, errors, or the user
-//                    clicks Stop & Save, so the extension tears down.
-// The token is read from localStorage exactly the same way the WebSocket
-// in useLiveTranscription.ts reads it — single source of truth.
+// ── SoundInked extension integration ─────────────────────────────────────
+//
+// The browser extension's WebSocket-ownership is coordinated inside
+// `useLiveTranscription` (the hook itself checks for
+// `window.__soundinkedExtension` and either opens a local WebSocket or
+// posts EXTENSION_TAKEOVER to hand off to the extension). The hook also
+// posts EXTENSION_STOP from its stop() function. The page itself no
+// longer needs to know about the extension — keep this file focused on
+// the UI. The `__soundinkedExtension` flag is still used for the
+// install-detection banner and the header pill, and the dismissal key
+// persists the user's "don't show this again" choice across sessions.
 const EXT_DISMISS_KEY = 'soundinked_ext_banner_dismissed';
-
-function postToExtension(type: 'SESSION_START' | 'SESSION_STOP', token?: string) {
-  try {
-    window.postMessage(
-      {
-        source: 'soundinked-app',
-        type,
-        ...(token ? { token } : {}),
-      },
-      '*'
-    );
-  } catch {
-    // Window may be torn down during navigation — safe to ignore.
-  }
-}
 
 export default function LiveTranscription() {
   const navigate = useNavigate();
@@ -58,6 +45,9 @@ export default function LiveTranscription() {
   useTranscriptionLock(status === 'recording');
 
   const [saveLocally, setSaveLocally] = useState(false);
+  const [floatingPanelEnabled, setFloatingPanelEnabled] = useState(true);
+  const [isExtensionInstalled, setIsExtensionInstalled] = useState(false);
+  const [consentChecked, setConsentChecked] = useState(false);
   // Dismissable banner shown if the SoundInked browser extension is not
   // installed. We set a 1-second timeout: the extension's content script
   // runs at document_start and sets window.__soundinkedExtension = true
@@ -69,9 +59,6 @@ export default function LiveTranscription() {
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const hasCheckedRef = useRef(false);
-  // Track the last status we bridged to the extension so we don't post a
-  // duplicate SESSION_START / SESSION_STOP on every render.
-  const lastBridgedStatusRef = useRef<LiveStatus | null>(null);
 
   // Run preflight check on mount
   useEffect(() => {
@@ -81,12 +68,26 @@ export default function LiveTranscription() {
     }
   }, [checkPreflight]);
 
+  // Reset the consent checkbox whenever the session returns to idle.
+  // Consent must be re-affirmed for every new session — it cannot be
+  // carried over from a prior session and cannot be permanently dismissed.
+  useEffect(() => {
+    if (status === 'idle') {
+      setConsentChecked(false);
+    }
+  }, [status]);
+
   // Detect SoundInked browser extension: content script sets
   // window.__soundinkedExtension = true at document_start. If it isn't
   // present after 1s, show a one-time dismissible banner. The localStorage
   // key persists dismissal across sessions.
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    if ((window as any).__soundinkedExtension === true) {
+      setIsExtensionInstalled(true);
+    }
+
     try {
       if (window.localStorage.getItem(EXT_DISMISS_KEY) === '1') return;
     } catch {
@@ -96,30 +97,23 @@ export default function LiveTranscription() {
     if ((window as any).__soundinkedExtension === true) return;
     const timer = window.setTimeout(() => {
       // Re-check at fire time; the extension may have loaded in the meantime.
-      if ((window as any).__soundinkedExtension === true) return;
+      if ((window as any).__soundinkedExtension === true) {
+        setIsExtensionInstalled(true);
+        return;
+      }
       setShowExtBanner(true);
     }, 1000);
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Bridge session lifecycle to the browser extension via window.postMessage.
-  // The extension's content script (src/content.js) forwards these to its
-  // background worker, which owns the live WebSocket. This keeps the socket
-  // alive across tab switches and surfaces transcripts on every tab.
-  useEffect(() => {
-    if (lastBridgedStatusRef.current === status) return;
-    lastBridgedStatusRef.current = status;
-
-    if (status === 'recording') {
-      const token = (() => {
-        try { return window.localStorage.getItem('soundink_token') || undefined; }
-        catch { return undefined; }
-      })();
-      if (token) postToExtension('SESSION_START', token);
-    } else if (status === 'complete' || status === 'error') {
-      postToExtension('SESSION_STOP');
-    }
-  }, [status]);
+  // Bridge session lifecycle to the browser extension — REMOVED.
+  //
+  // The hook `useLiveTranscription` now handles all extension coordination
+  // internally (it posts EXTENSION_TAKEOVER when starting, EXTENSION_STOP
+  // when stopping). Keeping a duplicate bridge here would cause double-send
+  // races. The page only needs to know about the extension for UI purposes
+  // (the install-detection banner and the header pill, both of which read
+  // `window.__soundinkedExtension` directly).
 
   // Auto-scroll transcript to bottom only if user is near the bottom
   useEffect(() => {
@@ -139,17 +133,20 @@ export default function LiveTranscription() {
   // Redirect to transcript on complete
   useEffect(() => {
     if (status === 'complete' && completedTaskId) {
-      const timer = setTimeout(() => {
-        navigate(`/transcript/${completedTaskId}`);
-      }, 2000);
-      return () => clearTimeout(timer);
+      navigate(`/transcript/${completedTaskId}`);
     }
   }, [status, completedTaskId, navigate]);
+
+  // Use a ref for status to avoid stale closures inside useBlocker
+  // React Router sometimes evaluates the blocker using the closure from
+  // the previous render if the navigation is triggered synchronously in an effect.
+  const statusRef = useRef(status);
+  statusRef.current = status;
 
   // React Router v6.8+ blocker for client-side navigation
   useBlocker(
     ({ currentLocation, nextLocation }) =>
-      status === 'recording' &&
+      statusRef.current === 'recording' &&
       currentLocation.pathname !== nextLocation.pathname
         ? !window.confirm(
             localRecording.isSavingLocally 
@@ -175,14 +172,14 @@ export default function LiveTranscription() {
     <div className="h-full flex flex-col bg-background">
 
       {/* ── STICKY RECORDING BAR (recording/stopping only) ── */}
-      {(status === 'recording' || status === 'stopping') && (
+      {(status === 'recording' || status === 'stopping' || status === 'complete') && (
         <div className="sticky top-0 z-20 flex items-center justify-between px-5 py-3 bg-surface border-b border-outline/20 shadow-sm">
           {/* Left — status + timer */}
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-              <span className="text-[12px] font-semibold text-red-500 tracking-widest uppercase">
-                {status === 'stopping' ? 'Saving...' : 'Recording'}
+              <span className={`w-2 h-2 rounded-full ${status === 'complete' ? 'bg-green-500' : 'bg-red-500 animate-pulse'}`} />
+              <span className={`text-[12px] font-semibold tracking-widest uppercase ${status === 'complete' ? 'text-green-500' : 'text-red-500'}`}>
+                {status === 'complete' ? 'Complete' : status === 'stopping' ? 'Saving...' : 'Recording'}
               </span>
             </span>
             <span className="text-[22px] font-mono font-semibold text-on-surface tabular-nums">
@@ -226,17 +223,15 @@ export default function LiveTranscription() {
             </button>
             <button
               onClick={() => {
-                // Tell the extension to stop as well — covers the case
-                // where the user stops from the web app rather than the
-                // floating panel, so every tab's panel hides too.
-                postToExtension('SESSION_STOP');
+                // stop() inside the hook will post EXTENSION_STOP to
+                // the extension itself; no need to also post from here.
                 stop();
               }}
-              disabled={status === 'stopping'}
+              disabled={status === 'stopping' || status === 'complete'}
               className="flex items-center gap-1.5 text-[13px] px-4 py-1.5 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-50"
             >
               <span className="w-2.5 h-2.5 rounded-sm bg-white inline-block" />
-              {status === 'stopping' ? 'Saving...' : 'Stop & Save'}
+              {status === 'complete' ? 'Saved' : status === 'stopping' ? 'Saving...' : 'Stop & Save'}
             </button>
           </div>
         </div>
@@ -317,7 +312,39 @@ export default function LiveTranscription() {
                     <div className="w-11 h-6 bg-surface-container-highest peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
                   </label>
                 </div>
+                {!isExtensionInstalled && (
+                  <div className="mt-3 pt-3 border-t border-outline/10">
+                    <a href="/extension" className="text-[12px] text-on-surface-variant hover:text-primary transition-colors flex items-center gap-1.5">
+                      🧩 Want to see your transcript on any tab? Get the extension →
+                    </a>
+                  </div>
+                )}
               </div>
+
+              {/* Floating Panel Opt-In (Only if extension installed) */}
+              {isExtensionInstalled && (
+                <div className="space-y-2 mt-2 p-4 rounded-lg bg-surface-container border border-outline/10">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-[14px] font-semibold text-on-surface flex items-center gap-2">
+                        Show floating panel on other tabs
+                      </p>
+                      <p className="text-[12px] text-on-surface-variant mt-1">
+                        Your transcript will appear as an overlay while you browse
+                      </p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+                      <input 
+                        type="checkbox" 
+                        className="sr-only peer" 
+                        checked={floatingPanelEnabled}
+                        onChange={(e) => setFloatingPanelEnabled(e.target.checked)}
+                      />
+                      <div className="w-11 h-6 bg-surface-container-highest peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {preflight && !preflight.can_start && (
                 <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20">
@@ -328,13 +355,62 @@ export default function LiveTranscription() {
 
             {/* Right — start button */}
             <div className="flex flex-col items-center justify-center gap-6">
+              {/* Recording-consent notice — must be confirmed before Start is enabled */}
+              <div className="w-full max-w-sm rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 p-4 text-left">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle size={18} className="text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+                  <p className="text-[13px] font-semibold text-amber-800 dark:text-amber-300">
+                    Recording notice
+                  </p>
+                </div>
+                <p className="text-[12px] text-amber-900 dark:text-amber-200/90 leading-relaxed mt-2">
+                  You are responsible for ensuring all participants in this
+                  conversation are aware it will be transcribed and analyzed
+                  by AI. Recording laws vary by location.{' '}
+                  <a
+                    href="/legal/recording-consent"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-amber-700 dark:text-amber-300 hover:underline font-medium"
+                  >
+                    Learn more →
+                  </a>
+                </p>
+                <label className="flex items-start gap-2 mt-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-300 dark:border-amber-700 text-amber-600 focus:ring-amber-500 focus:ring-offset-0 cursor-pointer"
+                    checked={consentChecked}
+                    onChange={(e) => setConsentChecked(e.target.checked)}
+                  />
+                  <span className="text-[12px] text-amber-900 dark:text-amber-200/90 leading-relaxed">
+                    I confirm all participants have been informed and have
+                    consented where required by law.
+                  </span>
+                </label>
+              </div>
+
               <div className="relative flex items-center justify-center">
                 <div className="absolute w-40 h-40 rounded-full bg-primary/10 animate-ping" style={{ animationDuration: '2s' }} />
                 <div className="absolute w-32 h-32 rounded-full bg-primary/15" />
                 <button
-                  onClick={() => start(saveLocally)}
-                  disabled={status === 'preflight' || (preflight !== null && !preflight.can_start)}
-                  className="relative z-10 w-28 h-28 rounded-full bg-primary text-on-primary flex flex-col items-center justify-center gap-1 shadow-lg hover:bg-primary/90 transition-all hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => {
+                    // Fire-and-forget consent log before starting the session.
+                    // Never block session start if the log call fails.
+                    api.post('/api/sessions/consent', {
+                      acknowledged_at: new Date().toISOString(),
+                      mode: 'off', // assistantMode not implemented yet — pass 'off' per spec
+                    }).catch(() => {});
+
+                    start(saveLocally, floatingPanelEnabled);
+                  }}
+                  disabled={!consentChecked || status === 'preflight' || (preflight !== null && !preflight.can_start)}
+                  title={!consentChecked ? 'Please confirm the recording notice above to continue' : undefined}
+                  className={`relative z-10 w-28 h-28 rounded-full bg-primary text-on-primary flex flex-col items-center justify-center gap-1 shadow-lg hover:bg-primary/90 transition-all hover:scale-105 active:scale-95 ${
+                    !consentChecked
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'disabled:opacity-50 disabled:cursor-not-allowed'
+                  }`}
                 >
                   <Mic size={28} />
                   <span className="text-[12px] font-semibold">
@@ -363,7 +439,7 @@ export default function LiveTranscription() {
       )}
 
       {/* ── ACTIVE RECORDING — TRANSCRIPT ── */}
-      {(status === 'recording' || status === 'stopping') && (
+      {(status === 'recording' || status === 'stopping' || status === 'complete') && (
         <div className="flex-1 flex flex-col overflow-hidden bg-background">
 
           <div className="w-full h-full flex flex-col gap-6 p-4 md:p-5 min-h-0">
