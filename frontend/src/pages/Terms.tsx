@@ -120,29 +120,39 @@ export default function Terms() {
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">8. Limitation of Liability</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">8. Recording, Transcription, and AI Analysis</h2>
+              <p>8.1 You are solely responsible for ensuring your use of SoundInked's transcription and AI features complies with all applicable laws in every jurisdiction where you and other participants are located, including all laws governing the recording and transcription of conversations.</p>
+              <p className="mt-2">8.2 Before using any transcription feature, you must obtain informed consent from all participants where required by applicable law. By initiating any session, you represent that all participants have been notified that the conversation is being transcribed and may be processed by AI.</p>
+              <p className="mt-2">8.3 Recording and transcription laws vary by jurisdiction. You are responsible for understanding and complying with the laws applicable to your use. SoundInked does not provide legal advice.</p>
+              <p className="mt-2">8.4 You must not use SoundInked's features to: (a) record conversations without required consent; (b) record conversations for any criminal or tortious purpose; (c) record conversations involving individuals under 18 without parental consent; (d) process protected health information (PHI) under HIPAA without a signed Business Associate Agreement with SoundInked.</p>
+              <p className="mt-2">8.5 Before each session, SoundInked requires affirmative confirmation that participants have been informed and consented where required. This confirmation is a material representation. False confirmation is a material breach of these Terms.</p>
+              <p className="mt-2">8.6 You agree to indemnify and hold harmless SoundInked from any claims arising from your failure to obtain required consents, your violation of recording laws, or your use of transcription features in violation of these Terms.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">9. Limitation of Liability</h2>
               <p>To the maximum extent permitted by Philippine law, Reymark Fallorina shall not be liable for any indirect, incidental, special, or consequential damages arising from your use of SoundInked.</p>
               <p className="mt-2">Our total liability to you for any claim shall not exceed the amount you paid to SoundInked in the 3 months prior to the claim.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">9. Termination</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">10. Termination</h2>
               <p>You may delete your account at any time via Profile → Danger Zone. Upon deletion, your personal data and transcripts are permanently removed.</p>
               <p className="mt-2">We reserve the right to suspend or terminate your account at any time for violations of these Terms.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">10. Governing Law</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">11. Governing Law</h2>
               <p>These Terms are governed by the laws of the Republic of the Philippines. Any disputes shall be subject to the exclusive jurisdiction of the courts of the Philippines.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">11. Changes to Terms</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">12. Changes to Terms</h2>
               <p>We may update these Terms at any time. Significant changes will be communicated via email or website notice. Continued use of SoundInked after changes constitutes acceptance of the new Terms.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">12. Contact</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">13. Contact</h2>
               <p>Email: <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a></p>
               <p>Website: <a href="https://soundinked.com" className="text-primary hover:underline">soundinked.com</a></p>
             </section>
@@ -152,6 +162,7 @@ export default function Terms() {
           <div className="mt-12 pt-8 border-t border-outline/20 flex gap-4 text-sm">
             <Link to="/privacy" className="text-primary hover:underline">Privacy Policy</Link>
             <Link to="/cookies" className="text-primary hover:underline">Cookie Policy</Link>
+            <Link to="/legal/recording-consent" className="text-primary hover:underline">Recording Consent Guide</Link>
         </div>
       </div>
     </div>

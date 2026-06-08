@@ -167,11 +167,32 @@ export default function Privacy() {
               <p>Website: <a href="https://soundinked.com" className="text-primary hover:underline">soundinked.com</a></p>
             </section>
 
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">13. Live Transcription and Conversation Data</h2>
+              <p>When you use SoundInked's live transcription features, we process the audio from your microphone and, if selected, your system audio, to generate real-time transcriptions. We do not permanently store raw audio recordings on our servers. Transcription text is used to provide you with the transcription service and to generate AI assistant suggestions if enabled. We do not use the content of your transcriptions to train our AI models or those of our service providers. Your audio is processed in real time by AssemblyAI, our transcription provider. Transcription data is deleted from AssemblyAI's servers immediately after results are saved to our own database. For file and URL-based transcriptions, content is processed by Groq, which does not permanently retain prompts or outputs and does not use customer data for training. AI assistant suggestions are generated via Ollama's cloud inference service, which processes prompts transiently and does not use inputs or outputs to train AI models.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">14. AI Assistant and Knowledge Base Data</h2>
+              <p>When you use the AI assistant feature, you may create Knowledge Base profiles containing professional information or other content. This content is stored securely in your account, used solely to provide AI suggestions during live sessions, and is never shared with other users or used to train AI models. You should not include sensitive personal information of third parties in your Knowledge Base. You can delete individual profiles or all Knowledge Base data at any time from your Profile settings.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">15. Your Rights</h2>
+              <p>You may access, correct, export, or delete your personal data at any time. To request deletion of your account and all associated data, use the Delete Account option in your Profile settings. For other data requests, contact <a href="mailto:privacy@soundinked.com" className="text-primary hover:underline">privacy@soundinked.com</a>. We will respond within 30 days.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">16. Third Party Processors</h2>
+              <p>AssemblyAI (<a href="https://www.assemblyai.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">assemblyai.com/legal/privacy-policy</a>), Groq (<a href="https://groq.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">groq.com/privacy</a>), Ollama (<a href="https://ollama.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">ollama.com/privacy</a>), Supabase (<a href="https://supabase.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">supabase.com/privacy</a>), Stripe (<a href="https://stripe.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">stripe.com/privacy</a>).</p>
+            </section>
+
           </div>
 
           <div className="mt-12 pt-8 border-t border-outline/20 flex gap-4 text-sm">
             <Link to="/terms" className="text-primary hover:underline">Terms of Service</Link>
             <Link to="/cookies" className="text-primary hover:underline">Cookie Policy</Link>
+            <Link to="/legal/recording-consent" className="text-primary hover:underline">Recording Consent Guide</Link>
         </div>
       </div>
     </div>
