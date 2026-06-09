@@ -157,6 +157,11 @@ async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)
         _deactivate_others(client, user_id, body.mode)
 
     try:
+        # supabase-py 2.16: .insert() returns SyncQueryRequestBuilder
+        # which only has .execute(). The default returning='representation'
+        # puts the inserted rows in res.data as a list. We must NOT
+        # chain .select() / .single() here — they don't exist on the
+        # builder returned by .insert().
         res = (
             client.from_("assistant_profiles")
             .insert({
@@ -165,15 +170,14 @@ async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)
                 "name": body.name.strip(),
                 "is_active": body.is_active,
             })
-            .select()
-            .single()
             .execute()
         )
     except Exception as e:
         logger.error(f"[assistant] create_profile failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to create profile")
 
-    return getattr(res, "data", None) or {}
+    data = getattr(res, "data", None) or []
+    return data[0] if data else {}
 
 
 @router.put("/profiles/{profile_id}")
@@ -201,20 +205,23 @@ async def update_profile(profile_id: str, body: ProfileUpdate, user: dict = Depe
         return existing  # nothing to do
 
     try:
+        # supabase-py 2.16: .update() returns SyncFilterRequestBuilder
+        # which has filter methods (.eq etc.) and .execute(), but no
+        # .select() / .single(). The default returning='representation'
+        # puts the updated rows in res.data as a list.
         res = (
             client.from_("assistant_profiles")
             .update(updates)
             .eq("id", profile_id)
             .eq("user_id", user_id)
-            .select()
-            .single()
             .execute()
         )
     except Exception as e:
         logger.error(f"[assistant] update_profile failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to update profile")
 
-    return getattr(res, "data", None) or {}
+    data = getattr(res, "data", None) or []
+    return data[0] if data else existing  # fall back to pre-update row if no data returned
 
 
 @router.delete("/profiles/{profile_id}")
@@ -271,6 +278,9 @@ async def create_knowledge(profile_id: str, body: KnowledgeCreate, user: dict = 
     _get_owned_profile(client, profile_id, user_id)
 
     try:
+        # supabase-py 2.16: same constraint as create_profile —
+        # .insert() returns a builder with only .execute(). The default
+        # returning='representation' puts the inserted row in res.data.
         res = (
             client.from_("assistant_knowledge")
             .insert({
@@ -279,15 +289,14 @@ async def create_knowledge(profile_id: str, body: KnowledgeCreate, user: dict = 
                 "content": body.content,
                 "sort_order": body.sort_order,
             })
-            .select()
-            .single()
             .execute()
         )
     except Exception as e:
         logger.error(f"[assistant] create_knowledge failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to create knowledge section")
 
-    return getattr(res, "data", None) or {}
+    data = getattr(res, "data", None) or []
+    return data[0] if data else {}
 
 
 @router.put("/knowledge/{knowledge_id}")
@@ -326,19 +335,22 @@ async def update_knowledge(knowledge_id: str, body: KnowledgeUpdate, user: dict 
         updates["sort_order"] = body.sort_order
 
     try:
+        # supabase-py 2.16: same constraint as update_profile —
+        # .update() returns SyncFilterRequestBuilder with no .select()
+        # or .single(). The default returning='representation' puts
+        # the updated row in res.data as a list.
         res = (
             client.from_("assistant_knowledge")
             .update(updates)
             .eq("id", knowledge_id)
-            .select()
-            .single()
             .execute()
         )
     except Exception as e:
         logger.error(f"[assistant] update_knowledge failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to update knowledge")
 
-    return getattr(res, "data", None) or {}
+    data = getattr(res, "data", None) or []
+    return data[0] if data else {}
 
 
 @router.delete("/knowledge/{knowledge_id}")
