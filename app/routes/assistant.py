@@ -52,11 +52,14 @@ class ProfileUpdate(BaseModel):
 
 
 class KnowledgeCreate(BaseModel):
+    # content has no min_length so the user can create an empty section
+    # placeholder and fill it in. (The DB CHECK constraint on section
+    # is the actual data-integrity gate.)
     section: Literal[
         "experience", "skills", "about_me", "achievements",
         "product", "pricing", "objections", "case_studies", "free_text"
     ]
-    content: str = Field(..., min_length=1)
+    content: str = ""
     sort_order: int = 0
 
 
