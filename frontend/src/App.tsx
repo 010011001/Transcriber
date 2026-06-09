@@ -79,11 +79,9 @@ const Providers = ({ children }: { children: React.ReactNode }) => (
   <AuthProvider>
     <ToastProvider>
       <NotificationProvider>
-        <AdminProvider>
-          <ActivityTrackerWrapper>
-            {children}
-          </ActivityTrackerWrapper>
-        </AdminProvider>
+        <ActivityTrackerWrapper>
+          {children}
+        </ActivityTrackerWrapper>
       </NotificationProvider>
     </ToastProvider>
   </AuthProvider>
@@ -139,19 +137,30 @@ const router = createBrowserRouter([
         path: 'profile',
         element: <ProtectedRoute><AppLayout><Profile /></AppLayout></ProtectedRoute>,
       },
-      { path: 'admin/login', element: <AdminLogin /> },
       {
+        // Admin subtree — isolated so the AdminProvider only mounts when
+        // a user actually enters admin territory. Both /admin/login
+        // (unauthenticated) and /admin/* (gated by AdminRoute) share
+        // the same provider so the auth context is available to
+        // AdminLogin, AdminLayout, and AdminRoute alike.
         path: 'admin',
-        element: <AdminRoute><AdminLayout><Outlet /></AdminLayout></AdminRoute>,
+        element: <AdminProvider><Outlet /></AdminProvider>,
         children: [
-          { index: true, element: <Navigate to="/admin/overview" replace /> },
-          { path: 'overview', element: <Overview /> },
-          { path: 'users', element: <Users /> },
-          { path: 'transcriptions', element: <Transcriptions /> },
-          { path: 'api-pools', element: <ApiPools /> },
-          { path: 'cache', element: <Cache /> },
-          { path: 'revenue', element: <Revenue /> },
-          { path: 'system', element: <SystemHealth /> },
+          { path: 'login', element: <AdminLogin /> },
+          {
+            path: '',
+            element: <AdminRoute><AdminLayout><Outlet /></AdminLayout></AdminRoute>,
+            children: [
+              { index: true, element: <Navigate to="/admin/overview" replace /> },
+              { path: 'overview', element: <Overview /> },
+              { path: 'users', element: <Users /> },
+              { path: 'transcriptions', element: <Transcriptions /> },
+              { path: 'api-pools', element: <ApiPools /> },
+              { path: 'cache', element: <Cache /> },
+              { path: 'revenue', element: <Revenue /> },
+              { path: 'system', element: <SystemHealth /> },
+            ],
+          },
         ],
       },
       { path: '*', element: <Navigate to="/" replace /> },
