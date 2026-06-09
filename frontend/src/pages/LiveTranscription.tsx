@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useBlocker } from 'react-router-dom';
-import { Mic, Save, X, AlertTriangle } from 'lucide-react';
+import { Mic, Save, X, Info, Brain } from 'lucide-react';
 import { api } from '../lib/api';
+import { assistantApi } from '../lib/assistant';
 import { useLiveTranscription } from '../hooks/useLiveTranscription';
 import { StorageFullModal } from '../components/StorageFullModal';
 import { useTranscriptionLock } from '../components/common/ActivityTracker';
+import type { AssistantMode, Profile } from '../types/assistant';
 
 function formatTimestamp(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -48,6 +50,14 @@ export default function LiveTranscription() {
   const [floatingPanelEnabled, setFloatingPanelEnabled] = useState(true);
   const [isExtensionInstalled, setIsExtensionInstalled] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
+  // AI Assistant (coach) state. assistantMode is the user's chosen mode
+  // for this session; assistantProfiles is the full list returned by
+  // /api/assistant/profiles; selectedProfileId is the profile we'll
+  // forward to the server when starting the session (null if mode='off'
+  // or no matching profile exists).
+  const [assistantMode, setAssistantMode] = useState<AssistantMode>('off');
+  const [assistantProfiles, setAssistantProfiles] = useState<Profile[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   // Dismissable banner shown if the SoundInked browser extension is not
   // installed. We set a 1-second timeout: the extension's content script
   // runs at document_start and sets window.__soundinkedExtension = true
@@ -68,6 +78,28 @@ export default function LiveTranscription() {
     }
   }, [checkPreflight]);
 
+  // Fetch AI Assistant profiles on mount. Best-effort — if the user has
+  // none yet, the dropdown will be empty and the [+ New] button takes
+  // them to the management page. If the fetch fails (network etc.),
+  // we silently keep assistantProfiles empty and the UI still works
+  // (mode='off' is always a valid choice).
+  useEffect(() => {
+    let cancelled = false;
+    assistantApi
+      .listProfiles()
+      .then((profiles) => {
+        if (cancelled) return;
+        setAssistantProfiles(profiles);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAssistantProfiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Reset the consent checkbox whenever the session returns to idle.
   // Consent must be re-affirmed for every new session — it cannot be
   // carried over from a prior session and cannot be permanently dismissed.
@@ -76,6 +108,28 @@ export default function LiveTranscription() {
       setConsentChecked(false);
     }
   }, [status]);
+
+  // When the user changes the assistant mode, auto-select the active
+  // profile for that mode (the "set as active" toggle on the Assistant
+  // page). If none is active, clear the selection so the user has to
+  // pick one. When switching to 'off', clear the selection entirely.
+  useEffect(() => {
+    if (assistantMode === 'off') {
+      setSelectedProfileId(null);
+      return;
+    }
+    const activeForMode = assistantProfiles.find(
+      (p) => p.mode === assistantMode && p.is_active
+    );
+    if (activeForMode) {
+      setSelectedProfileId(activeForMode.id);
+    } else {
+      // No active profile for this mode — pick the first one if any,
+      // otherwise leave null so the dropdown shows "Select profile".
+      const firstForMode = assistantProfiles.find((p) => p.mode === assistantMode);
+      setSelectedProfileId(firstForMode ? firstForMode.id : null);
+    }
+  }, [assistantMode, assistantProfiles]);
 
   // Detect SoundInked browser extension: content script sets
   // window.__soundinkedExtension = true at document_start. If it isn't
@@ -355,23 +409,100 @@ export default function LiveTranscription() {
 
             {/* Right — start button */}
             <div className="flex flex-col items-center justify-center gap-6">
-              {/* Recording-consent notice — must be confirmed before Start is enabled */}
-              <div className="w-full max-w-sm rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 p-4 text-left">
+              {/* AI Assistant (coach) selector — visible only on idle so
+                  it doesn't distract during recording. Sits between the
+                  left-column toggles and the consent notice per the
+                  spec layout. When mode='off', only the mode selector
+                  is shown; the profile dropdown and [+] button are
+                  hidden so the UI stays minimal. */}
+              {status === 'idle' && (
+                <div className="w-full max-w-sm rounded-lg bg-surface-container border border-outline/10 p-4 text-left">
+                  <p className="text-[14px] font-semibold text-on-surface flex items-center gap-2 mb-3">
+                    <Brain size={16} className="text-primary" />
+                    AI Assistant
+                  </p>
+
+                  {/* Mode selector: Off / Interview / Sales */}
+                  <div className="flex gap-1 p-1 bg-surface-container-highest rounded-lg mb-3">
+                    {(['off', 'interview', 'sales'] as AssistantMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setAssistantMode(m)}
+                        className={`flex-1 px-3 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
+                          assistantMode === m
+                            ? 'bg-primary text-on-primary shadow-sm'
+                            : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                        }`}
+                      >
+                        {m === 'off' ? 'Off' : m === 'interview' ? 'Interview' : 'Sales'}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Profile dropdown + New button — only when mode is active */}
+                  {assistantMode !== 'off' && (
+                    <div className="flex gap-2">
+                      <select
+                        value={selectedProfileId || ''}
+                        onChange={(e) => setSelectedProfileId(e.target.value || null)}
+                        className="flex-1 px-3 py-2 text-[12px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
+                      >
+                        <option value="">Select profile</option>
+                        {assistantProfiles
+                          .filter((p) => p.mode === assistantMode)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}{p.is_active ? ' ★' : ''}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/assistant')}
+                        className="px-3 py-2 text-[12px] font-semibold bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 rounded-md transition-colors shrink-0"
+                        title="Manage knowledge base profiles"
+                      >
+                        + New
+                      </button>
+                    </div>
+                  )}
+
+                  {assistantMode !== 'off' && !selectedProfileId && (
+                    <p className="text-[11px] text-on-surface-variant mt-2">
+                      Create a profile in{' '}
+                      <button
+                        type="button"
+                        onClick={() => navigate('/assistant')}
+                        className="text-primary hover:underline font-medium"
+                      >
+                        AI Assistant
+                      </button>
+                      {' '}to enable real-time coaching.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Recording-consent notice — must be confirmed before Start is enabled.
+                  Styled to match the other pre-session panels (surface-container,
+                  primary-tinted icon) so it reads as a friendly heads-up, not a warning. */}
+              <div className="w-full max-w-sm rounded-lg bg-surface-container border border-outline/10 p-4 text-left">
                 <div className="flex items-start gap-2">
-                  <AlertTriangle size={18} className="text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
-                  <p className="text-[13px] font-semibold text-amber-800 dark:text-amber-300">
-                    Recording notice
+                  <Info size={18} className="text-primary mt-0.5 shrink-0" />
+                  <p className="text-[14px] font-semibold text-on-surface">
+                    A quick note before you start
                   </p>
                 </div>
-                <p className="text-[12px] text-amber-900 dark:text-amber-200/90 leading-relaxed mt-2">
-                  You are responsible for ensuring all participants in this
-                  conversation are aware it will be transcribed and analyzed
-                  by AI. Recording laws vary by location.{' '}
+                <p className="text-[12px] text-on-surface-variant leading-relaxed mt-2">
+                  Make sure anyone in this conversation knows it&rsquo;s being
+                  transcribed and analyzed by AI. Recording rules vary by
+                  location, so a short heads-up keeps everyone comfortable.{' '}
                   <a
                     href="/legal/recording-consent"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-amber-700 dark:text-amber-300 hover:underline font-medium"
+                    className="text-primary hover:underline font-medium"
                   >
                     Learn more →
                   </a>
@@ -379,13 +510,13 @@ export default function LiveTranscription() {
                 <label className="flex items-start gap-2 mt-3 cursor-pointer">
                   <input
                     type="checkbox"
-                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-300 dark:border-amber-700 text-amber-600 focus:ring-amber-500 focus:ring-offset-0 cursor-pointer"
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-outline/40 text-primary focus:ring-primary/40 focus:ring-offset-0 cursor-pointer"
                     checked={consentChecked}
                     onChange={(e) => setConsentChecked(e.target.checked)}
                   />
-                  <span className="text-[12px] text-amber-900 dark:text-amber-200/90 leading-relaxed">
-                    I confirm all participants have been informed and have
-                    consented where required by law.
+                  <span className="text-[12px] text-on-surface leading-relaxed">
+                    Got it &mdash; I&rsquo;ll let participants know before
+                    we start.
                   </span>
                 </label>
               </div>
@@ -397,12 +528,15 @@ export default function LiveTranscription() {
                   onClick={() => {
                     // Fire-and-forget consent log before starting the session.
                     // Never block session start if the log call fails.
+                    // `mode` reflects the user's chosen coach mode for
+                    // this session so compliance logs can be filtered by
+                    // whether the user opted into AI coaching.
                     api.post('/api/sessions/consent', {
                       acknowledged_at: new Date().toISOString(),
-                      mode: 'off', // assistantMode not implemented yet — pass 'off' per spec
+                      mode: assistantMode,
                     }).catch(() => {});
 
-                    start(saveLocally, floatingPanelEnabled);
+                    start(saveLocally, floatingPanelEnabled, assistantMode, selectedProfileId);
                   }}
                   disabled={!consentChecked || status === 'preflight' || (preflight !== null && !preflight.can_start)}
                   title={!consentChecked ? 'Please confirm the recording notice above to continue' : undefined}

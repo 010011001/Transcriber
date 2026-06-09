@@ -253,3 +253,142 @@
   opacity: 0.92;
   transition: none;
 }
+
+/* =========================================================================
+   AI Coach tab — added in the AI Assistant build.
+   The Coach tab is a sibling of the Transcript body. It's only shown
+   when a session was started with a non-'off' coach_mode.
+   ========================================================================= */
+
+.si-tab-bar {
+  display: flex;
+  gap: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--si-border);
+  background: rgba(255, 255, 255, 0.02);
+  flex-shrink: 0;
+}
+
+.si-tab {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px 6px;
+  cursor: pointer;
+  position: relative;
+  transition: color 120ms ease, border-color 120ms ease;
+  font-family: inherit;
+}
+.si-tab:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+.si-tab.is-active {
+  color: #a5b4fc;
+  border-bottom-color: var(--si-accent);
+}
+
+.si-tab-badge {
+  display: inline-block;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  padding: 0 5px;
+  background: var(--si-accent);
+  color: #fff;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+.si-tab.has-badge {
+  color: #fff;
+}
+
+.si-coach-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--si-text);
+  background: var(--si-bg);
+}
+
+.si-coach-listening {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--si-text-muted);
+  font-size: 12px;
+  padding: 8px 0;
+}
+.si-coach-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--si-accent);
+  border-radius: 50%;
+  animation: si-coach-pulse 1.6s ease-in-out infinite;
+}
+@keyframes si-coach-pulse {
+  0%, 100% { opacity: 0.4; transform: scale(0.85); }
+  50%      { opacity: 1.0; transform: scale(1.15); }
+}
+
+.si-coach-intent {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+  font-weight: 700;
+  color: #a5b4fc;
+  margin-bottom: 8px;
+}
+
+.si-coach-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.si-coach-bullet {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(108, 99, 255, 0.10);
+  border: 1px solid rgba(108, 99, 255, 0.25);
+  border-radius: 8px;
+  line-height: 1.4;
+}
+.si-coach-arrow {
+  color: #a5b4fc;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.si-coach-bullet-text {
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+.si-coach-fadeout {
+  opacity: 0;
+  transition: opacity 800ms ease;
+}
+
+.si-footer {
+  flex: 0 0 auto;
+  padding: 8px 12px 10px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.4);
+  text-align: center;
+  border-top: 1px solid var(--si-border);
+  background: transparent;
+}

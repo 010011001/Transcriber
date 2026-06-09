@@ -19,6 +19,7 @@ import Privacy from './pages/Privacy';
 import Terms from './pages/Terms';
 import Cookies from './pages/Cookies';
 import RecordingConsent from './pages/RecordingConsent';
+import Assistant from './pages/Assistant';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Extension from './pages/Extension';
@@ -129,6 +130,10 @@ const router = createBrowserRouter([
       {
         path: 'developer',
         element: <ProtectedRoute><AppLayout><Developer /></AppLayout></ProtectedRoute>,
+      },
+      {
+        path: 'assistant',
+        element: <ProtectedRoute><AppLayout><Assistant /></AppLayout></ProtectedRoute>,
       },
       {
         path: 'profile',

@@ -2,12 +2,14 @@
 import asyncio
 import json
 import logging
+from typing import Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, HTTPException
 from starlette.websockets import WebSocketState
 
 from app.middleware.auth import require_auth, decode_token
 from app.services import live_transcription_service as live_svc
+from app.services import coach_service
 from app.services.exceptions import ProcessingError
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,10 @@ async def live_transcription_ws(websocket: WebSocket):
     aai_session = None
     segments = []        # accumulated final segments
     elapsed_seconds = 0.0
+    # AI coach state — set from the start message, read in on_final.
+    # None/empty means the coach is disabled for this session.
+    coach_mode: str = "off"
+    coach_profile_id: Optional[str] = None
 
     try:
         # ── Wait for start ────────────────────────────────────────────────────
@@ -76,9 +82,25 @@ async def live_transcription_ws(websocket: WebSocket):
             await websocket.close(code=4002, reason="Protocol error")
             return
 
+        # ── Parse optional coach configuration from start message ──────────
+        # The client (web app or extension) passes coach_mode and
+        # coach_profile_id. If absent or invalid, coach is disabled.
+        raw_mode = (start_data.get("coach_mode") or "off")
+        if raw_mode in ("interview", "sales"):
+            coach_mode = raw_mode
+        else:
+            coach_mode = "off"
+        raw_pid = start_data.get("coach_profile_id")
+        if isinstance(raw_pid, str) and raw_pid.strip():
+            coach_profile_id = raw_pid.strip()
+        else:
+            coach_profile_id = None
+
         # ── Create billing session ────────────────────────────────────────────
         try:
-            session_info = live_svc.create_session(user_id)
+            session_info = live_svc.create_session(
+                user_id, coach_mode=coach_mode, coach_profile_id=coach_profile_id
+            )
             session_id = session_info["session_id"]
         except ValueError as e:
             await _send_error(websocket, str(e))
@@ -122,6 +144,28 @@ async def live_transcription_ws(websocket: WebSocket):
                 "segments": [seg],
                 "elapsed_seconds": elapsed,
             }))
+
+            # ── AI coach fire-and-forget ────────────────────────────────
+            # Runs in a background task. Never blocks the transcript send
+            # above — `asyncio.create_task` schedules it on the event loop
+            # and returns immediately. The coach service itself swallows
+            # all errors, so this can never break the session.
+            # Uses a rolling 3-segment buffer for cross-sentence context.
+            if coach_mode in ("interview", "sales") and coach_profile_id:
+                # Snapshot segment texts so the async task sees a stable view
+                # even if a new segment arrives before this task runs.
+                recent = [s["text"] for s in segments[-3:]]
+                # By this point session_id is always set (we returned
+                # early at line ~99 if create_session failed), but the
+                # type checker doesn't know that, so we coalesce None.
+                sid = session_id or ""
+                asyncio.create_task(coach_service.maybe_send_coach_suggestion(
+                    websocket=websocket,
+                    session_id=sid,
+                    recent_segments=recent,
+                    mode=coach_mode,
+                    profile_id=coach_profile_id,
+                ))
 
         def on_aai_error(msg: str):
             asyncio.create_task(_send_error(websocket, msg))

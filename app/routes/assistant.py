@@ -1,0 +1,430 @@
+"""AI Sales/Interview Coach — profile & knowledge base CRUD API.
+
+All endpoints require authentication. Profile ownership is enforced in
+every query via .eq("user_id", user_id) since the backend uses the
+service-role Supabase client (RLS is a safety net, not a primary
+defense).
+
+Routes:
+    GET    /api/assistant/profiles
+    POST   /api/assistant/profiles
+    PUT    /api/assistant/profiles/{id}
+    DELETE /api/assistant/profiles/{id}
+    GET    /api/assistant/profiles/{id}/knowledge
+    POST   /api/assistant/profiles/{id}/knowledge
+    PUT    /api/assistant/knowledge/{id}
+    DELETE /api/assistant/knowledge/{id}
+    GET    /api/assistant/profiles/active?mode=interview|sales
+"""
+import logging
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.middleware.auth import require_auth
+from app.services.supabase_client import get_supabase_client
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/assistant", tags=["assistant"])
+
+
+# ── Pydantic models ─────────────────────────────────────────────────
+
+
+VALID_MODES = ("interview", "sales")
+VALID_SECTIONS = (
+    "experience", "skills", "about_me", "achievements",
+    "product", "pricing", "objections", "case_studies", "free_text",
+)
+
+
+class ProfileCreate(BaseModel):
+    mode: Literal["interview", "sales"]
+    name: str = Field(..., min_length=1, max_length=200)
+    is_active: bool = False
+
+
+class ProfileUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    is_active: Optional[bool] = None
+
+
+class KnowledgeCreate(BaseModel):
+    section: Literal[
+        "experience", "skills", "about_me", "achievements",
+        "product", "pricing", "objections", "case_studies", "free_text"
+    ]
+    content: str = Field(..., min_length=1)
+    sort_order: int = 0
+
+
+class KnowledgeUpdate(BaseModel):
+    content: str = Field(..., min_length=1)
+    sort_order: Optional[int] = None
+
+
+# ── Helpers ─────────────────────────────────────────────────────────
+
+
+def _user_id(payload: dict) -> str:
+    """Extract user_id from a require_auth payload; raise if missing."""
+    uid = payload.get("sub")
+    if not uid:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+    return uid
+
+
+def _deactivate_others(client, user_id: str, mode: str, keep_id: Optional[str] = None) -> None:
+    """Set is_active=False for all profiles of (user_id, mode) except keep_id.
+
+    Best-effort. A failure here is logged but does not fail the request —
+    the user's intent (to make *this* profile active) is the source of
+    truth. Worst case is two profiles briefly marked active.
+    """
+    try:
+        q = (
+            client.from_("assistant_profiles")
+            .update({"is_active": False})
+            .eq("user_id", user_id)
+            .eq("mode", mode)
+        )
+        if keep_id:
+            q = q.neq("id", keep_id)
+        q.execute()
+    except Exception as e:
+        logger.warning(f"[assistant] cascade-deactivate failed for {user_id}/{mode}: {e}")
+
+
+def _get_owned_profile(client, profile_id: str, user_id: str) -> dict:
+    """Fetch a profile and verify ownership. Returns the row dict.
+
+    Raises 404 if the profile doesn't exist OR doesn't belong to the user
+    (deliberately same status — don't leak existence of others' profiles).
+    """
+    try:
+        res = (
+            client.from_("assistant_profiles")
+            .select("*")
+            .eq("id", profile_id)
+            .eq("user_id", user_id)
+            .maybe_single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] profile fetch failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch profile")
+
+    row = getattr(res, "data", None)
+    if not row:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    return row
+
+
+# ── Profile endpoints ───────────────────────────────────────────────
+
+
+@router.get("/profiles")
+async def list_profiles(user: dict = Depends(require_auth)):
+    """List all profiles for the current user, across both modes."""
+    user_id = _user_id(user)
+    client = get_supabase_client()
+    try:
+        res = (
+            client.from_("assistant_profiles")
+            .select("*")
+            .eq("user_id", user_id)
+            .order("mode", desc=False)
+            .order("is_active", desc=True)
+            .order("created_at", desc=False)
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] list_profiles failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to list profiles")
+    return {"profiles": getattr(res, "data", None) or []}
+
+
+@router.post("/profiles")
+async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)):
+    """Create a new profile. If is_active=true, deactivate other profiles
+    of the same mode for this user first."""
+    user_id = _user_id(user)
+    client = get_supabase_client()
+
+    if body.is_active:
+        _deactivate_others(client, user_id, body.mode)
+
+    try:
+        res = (
+            client.from_("assistant_profiles")
+            .insert({
+                "user_id": user_id,
+                "mode": body.mode,
+                "name": body.name.strip(),
+                "is_active": body.is_active,
+            })
+            .select()
+            .single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] create_profile failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create profile")
+
+    return getattr(res, "data", None) or {}
+
+
+@router.put("/profiles/{profile_id}")
+async def update_profile(profile_id: str, body: ProfileUpdate, user: dict = Depends(require_auth)):
+    """Update a profile's name and/or is_active. Verifies ownership first.
+
+    When toggling is_active to true, cascades the deactivate to other
+    profiles of the same mode for this user.
+    """
+    user_id = _user_id(user)
+    client = get_supabase_client()
+
+    existing = _get_owned_profile(client, profile_id, user_id)
+    mode = existing["mode"]
+
+    updates = {}
+    if body.name is not None:
+        updates["name"] = body.name.strip()
+    if body.is_active is not None and body.is_active != existing.get("is_active"):
+        updates["is_active"] = body.is_active
+        if body.is_active:
+            _deactivate_others(client, user_id, mode, keep_id=profile_id)
+
+    if not updates:
+        return existing  # nothing to do
+
+    try:
+        res = (
+            client.from_("assistant_profiles")
+            .update(updates)
+            .eq("id", profile_id)
+            .eq("user_id", user_id)
+            .select()
+            .single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] update_profile failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update profile")
+
+    return getattr(res, "data", None) or {}
+
+
+@router.delete("/profiles/{profile_id}")
+async def delete_profile(profile_id: str, user: dict = Depends(require_auth)):
+    """Delete a profile and (via FK cascade) all its knowledge sections."""
+    user_id = _user_id(user)
+    client = get_supabase_client()
+
+    # Verify ownership before delete — returns 404 if not owned.
+    _get_owned_profile(client, profile_id, user_id)
+
+    try:
+        client.from_("assistant_profiles").delete().eq("id", profile_id).eq(
+            "user_id", user_id
+        ).execute()
+    except Exception as e:
+        logger.error(f"[assistant] delete_profile failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to delete profile")
+
+    return {"status": "deleted", "id": profile_id}
+
+
+# ── Knowledge endpoints ─────────────────────────────────────────────
+
+
+@router.get("/profiles/{profile_id}/knowledge")
+async def list_knowledge(profile_id: str, user: dict = Depends(require_auth)):
+    """List all knowledge sections for a profile. Verifies profile ownership."""
+    user_id = _user_id(user)
+    client = get_supabase_client()
+    _get_owned_profile(client, profile_id, user_id)
+
+    try:
+        res = (
+            client.from_("assistant_knowledge")
+            .select("*")
+            .eq("profile_id", profile_id)
+            .order("sort_order", desc=False)
+            .order("created_at", desc=False)
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] list_knowledge failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to list knowledge")
+
+    return {"knowledge": getattr(res, "data", None) or []}
+
+
+@router.post("/profiles/{profile_id}/knowledge")
+async def create_knowledge(profile_id: str, body: KnowledgeCreate, user: dict = Depends(require_auth)):
+    """Add a knowledge section to a profile. Verifies profile ownership."""
+    user_id = _user_id(user)
+    client = get_supabase_client()
+    _get_owned_profile(client, profile_id, user_id)
+
+    try:
+        res = (
+            client.from_("assistant_knowledge")
+            .insert({
+                "profile_id": profile_id,
+                "section": body.section,
+                "content": body.content,
+                "sort_order": body.sort_order,
+            })
+            .select()
+            .single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] create_knowledge failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create knowledge section")
+
+    return getattr(res, "data", None) or {}
+
+
+@router.put("/knowledge/{knowledge_id}")
+async def update_knowledge(knowledge_id: str, body: KnowledgeUpdate, user: dict = Depends(require_auth)):
+    """Update a knowledge section's content and/or sort_order.
+
+    Verifies the section belongs to a profile owned by the user (via
+    a join-style fetch)."""
+    user_id = _user_id(user)
+    client = get_supabase_client()
+
+    # Fetch the knowledge row joined to its profile to check ownership.
+    try:
+        fetch = (
+            client.from_("assistant_knowledge")
+            .select("id, profile_id, assistant_profiles!inner(user_id)")
+            .eq("id", knowledge_id)
+            .maybe_single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] knowledge ownership check failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update knowledge")
+
+    row = getattr(fetch, "data", None)
+    if not row:
+        raise HTTPException(status_code=404, detail="Knowledge section not found")
+
+    # Supabase returns the join as a nested object on the row.
+    profile_info = row.get("assistant_profiles")
+    if not profile_info or profile_info.get("user_id") != user_id:
+        raise HTTPException(status_code=404, detail="Knowledge section not found")
+
+    updates = {"content": body.content}
+    if body.sort_order is not None:
+        updates["sort_order"] = body.sort_order
+
+    try:
+        res = (
+            client.from_("assistant_knowledge")
+            .update(updates)
+            .eq("id", knowledge_id)
+            .select()
+            .single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] update_knowledge failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update knowledge")
+
+    return getattr(res, "data", None) or {}
+
+
+@router.delete("/knowledge/{knowledge_id}")
+async def delete_knowledge(knowledge_id: str, user: dict = Depends(require_auth)):
+    """Delete a knowledge section. Verifies ownership via profile join."""
+    user_id = _user_id(user)
+    client = get_supabase_client()
+
+    # Same ownership check as update.
+    try:
+        fetch = (
+            client.from_("assistant_knowledge")
+            .select("id, assistant_profiles!inner(user_id)")
+            .eq("id", knowledge_id)
+            .maybe_single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] knowledge ownership check failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to delete knowledge")
+
+    row = getattr(fetch, "data", None)
+    if not row:
+        raise HTTPException(status_code=404, detail="Knowledge section not found")
+
+    profile_info = row.get("assistant_profiles")
+    if not profile_info or profile_info.get("user_id") != user_id:
+        raise HTTPException(status_code=404, detail="Knowledge section not found")
+
+    try:
+        client.from_("assistant_knowledge").delete().eq("id", knowledge_id).execute()
+    except Exception as e:
+        logger.error(f"[assistant] delete_knowledge failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to delete knowledge")
+
+    return {"status": "deleted", "id": knowledge_id}
+
+
+# ── Active profile lookup ───────────────────────────────────────────
+
+
+@router.get("/profiles/active")
+async def get_active_profile(
+    mode: str = Query(..., pattern="^(interview|sales)$"),
+    user: dict = Depends(require_auth),
+):
+    """Return the active profile for (user, mode) plus all its knowledge.
+
+    Used by the coach service at session start. Returns {profile: null,
+    knowledge: []} if no active profile exists for the given mode —
+    callers handle null as "no coach configured".
+    """
+    user_id = _user_id(user)
+    client = get_supabase_client()
+
+    try:
+        prof_res = (
+            client.from_("assistant_profiles")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("mode", mode)
+            .eq("is_active", True)
+            .maybe_single()
+            .execute()
+        )
+    except Exception as e:
+        logger.error(f"[assistant] get_active_profile fetch failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch active profile")
+
+    profile = getattr(prof_res, "data", None)
+    knowledge = []
+
+    if profile:
+        try:
+            know_res = (
+                client.from_("assistant_knowledge")
+                .select("*")
+                .eq("profile_id", profile["id"])
+                .order("sort_order", desc=False)
+                .order("created_at", desc=False)
+                .execute()
+            )
+            knowledge = getattr(know_res, "data", None) or []
+        except Exception as e:
+            logger.error(f"[assistant] active knowledge fetch failed: {e}")
+            # Profile exists, knowledge failed — return what we have.
+            knowledge = []
+
+    return {"profile": profile, "knowledge": knowledge}

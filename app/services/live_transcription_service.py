@@ -221,17 +221,21 @@ def can_start_session() -> bool:
     return get_active_session_count() < settings.MAX_LIVE_SESSIONS
 
 
-def create_session(user_id: str) -> Dict[str, Any]:
+def create_session(
+    user_id: str,
+    coach_mode: str = "off",
+    coach_profile_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """Create a new live transcription session.
-    
+
     1. Validates credits ≥ 1
     2. Checks capacity
     3. Pre-deducts 1 credit
     4. Creates Redis session
-    
+
     Returns:
         Session info dict with session_id, credit_type, minutes_per_credit, etc.
-    
+
     Raises:
         ValueError: If insufficient credits or capacity.
     """
@@ -284,6 +288,12 @@ def create_session(user_id: str) -> Dict[str, Any]:
         "warned_halfway": "false",
         "source_name": "Live session",
         "chunk_count": "0",
+        # AI coach configuration (optional, default off).
+        # Stored in Redis so the WebSocket handler can read it back
+        # even if the start message fields drift. Always string-encoded
+        # because Redis hash values are bytes/strings.
+        "coach_mode": str(coach_mode or "off"),
+        "coach_profile_id": str(coach_profile_id) if coach_profile_id else "",
     }
     
     redis_client.hset(session_key, mapping=session_data)
