@@ -186,8 +186,58 @@ function ensurePanel() {
   empty.textContent = "Listening...";
   body.appendChild(empty);
 
+  // Coach body — sibling of the transcript body, shown when the
+  // user switches to the Coach tab. Hidden by default; revealed
+  // when (a) the Coach tab is selected and (b) coach_mode !== 'off'
+  // for this session. The actual content is rendered in by
+  // renderCoachBullets() / resetCoachBody().
+  const coachBody = document.createElement("div");
+  coachBody.className = "si-coach-body";
+  coachBody.style.display = "none";
+  const coachListening = document.createElement("div");
+  coachListening.className = "si-coach-listening";
+  const coachDot = document.createElement("span");
+  coachDot.className = "si-coach-dot";
+  const coachLabel = document.createElement("span");
+  coachLabel.textContent = "Listening...";
+  coachListening.appendChild(coachDot);
+  coachListening.appendChild(coachLabel);
+  coachBody.appendChild(coachListening);
+
+  // Tab bar — sits between header and the active body. The Coach
+  // tab is hidden by default and only revealed when we receive a
+  // SOUNDINKED_SESSION_INFO or first coach_suggestion with a
+  // coach_mode !== 'off'.
+  const tabBar = document.createElement("div");
+  tabBar.className = "si-tab-bar";
+  const transcriptTab = document.createElement("button");
+  transcriptTab.type = "button";
+  transcriptTab.className = "si-tab is-active";
+  transcriptTab.textContent = "Transcript";
+  transcriptTab.setAttribute("aria-label", "Transcript tab");
+  const coachTab = document.createElement("button");
+  coachTab.type = "button";
+  coachTab.className = "si-tab";
+  coachTab.textContent = "Coach";
+  coachTab.setAttribute("aria-label", "Coach tab");
+  coachTab.style.display = "none";
+  // Badge counter for unseen suggestions when the user is on the
+  // transcript tab. Created lazily; .si-tab-badge class targets it.
+  tabBar.appendChild(transcriptTab);
+  tabBar.appendChild(coachTab);
+
+  // Footer — replaces what used to be the Stop button (the spec
+  // asks us to remove the Stop button entirely and show this text
+  // instead). Small, muted, centered.
+  const footer = document.createElement("div");
+  footer.className = "si-footer";
+  footer.textContent = "To stop recording, return to soundinked.com";
+
   panelEl.appendChild(header);
+  panelEl.appendChild(tabBar);
   panelEl.appendChild(body);
+  panelEl.appendChild(coachBody);
+  panelEl.appendChild(footer);
   shadow.appendChild(panelEl);
 
   // Hide by default — only revealed when a session is active.
@@ -196,6 +246,27 @@ function ensurePanel() {
   // Wire behaviors.
   wireMinimize(minBtn, panelEl);
   wireDrag(panelEl, header);
+
+  // Tab switching — pure DOM state, no React. We toggle the
+  // .is-active class on the buttons and the inline display of the
+  // two body containers. Whenever the user clicks Coach, we clear
+  // the suggestion badge.
+  transcriptTab.addEventListener("click", () => {
+    if (transcriptTab.classList.contains("is-active")) return;
+    transcriptTab.classList.add("is-active");
+    coachTab.classList.remove("is-active");
+    body.style.display = "";
+    coachBody.style.display = "none";
+    setCoachTabBadge(0);
+  });
+  coachTab.addEventListener("click", () => {
+    if (coachTab.classList.contains("is-active")) return;
+    coachTab.classList.add("is-active");
+    transcriptTab.classList.remove("is-active");
+    body.style.display = "none";
+    coachBody.style.display = "";
+    setCoachTabBadge(0);
+  });
 
   panel = {
     host,
@@ -207,6 +278,14 @@ function ensurePanel() {
     dotEl: dot,
     headerEl: header,
     panelEl,
+    // ── Coach tab refs ──
+    tabBar,
+    transcriptTab,
+    coachTab,
+    coachBody,
+    coachListening,
+    coachLabel,
+    footerEl: footer,
   };
   panelInitialized = true;
   return panel;
@@ -474,6 +553,15 @@ function handleWsMessage(payload) {
       showTransientBanner(String(payload.message || "Server error"), "si-error");
       break;
     }
+    case "coach_suggestion": {
+      // Server pushed a 2-3 bullet suggestion for the latest intent
+      // (objection / buying_signal / question_to_user / direct_question).
+      // Render in the Coach body, auto-switch to the Coach tab, and
+      // start a 30-second fade-out timer that returns to the
+      // "Listening..." state.
+      handleCoachSuggestion(payload);
+      break;
+    }
     default:
       break;
   }
@@ -488,6 +576,125 @@ function showTransientBanner(message, cls) {
   setTimeout(() => {
     if (el && el.parentNode) el.parentNode.removeChild(el);
   }, 6000);
+}
+
+// ── AI Coach tab helpers ──────────────────────────────────────────
+// The Coach tab is a sibling of the Transcript body inside the panel.
+// State: { activeTab: 'transcript' | 'coach', unseenCount, fadeTimer }.
+// We keep these in module-level vars so the listeners (added during
+// ensurePanel) can update them.
+
+let coachFadeTimer = null;
+let coachActive = false; // becomes true after a SOUNDINKED_SESSION_INFO with mode !== 'off' OR a coach_suggestion with non-empty bullets
+
+function setCoachTabBadge(count) {
+  if (!panel) return;
+  let badge = panel.coachTab.querySelector(".si-tab-badge");
+  if (!count || count <= 0) {
+    if (badge) badge.remove();
+    panel.coachTab.classList.remove("has-badge");
+    return;
+  }
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "si-tab-badge";
+    panel.coachTab.appendChild(badge);
+  }
+  badge.textContent = String(count);
+  panel.coachTab.classList.add("has-badge");
+}
+
+function revealCoachTab() {
+  if (!panel) return;
+  panel.coachTab.style.display = "";
+}
+
+function showCoachTab() {
+  // Programmatically switch to the Coach tab.
+  if (!panel) return;
+  if (panel.coachTab.classList.contains("is-active")) return;
+  panel.coachTab.click();
+}
+
+function resetCoachBody() {
+  if (!panel) return;
+  // Clear the coach body and restore the "Listening..." indicator.
+  panel.coachBody.innerHTML = "";
+  panel.coachBody.appendChild(panel.coachListening);
+  panel.coachLabel.textContent = "Listening...";
+}
+
+function renderCoachBullets(bullets, intent) {
+  if (!panel) return;
+  panel.coachBody.innerHTML = "";
+  if (intent) {
+    const intentEl = document.createElement("div");
+    intentEl.className = "si-coach-intent";
+    intentEl.textContent = String(intent).replace(/_/g, " ");
+    panel.coachBody.appendChild(intentEl);
+  }
+  const list = document.createElement("ul");
+  list.className = "si-coach-list";
+  for (const text of bullets) {
+    const li = document.createElement("li");
+    li.className = "si-coach-bullet";
+    const arrow = document.createElement("span");
+    arrow.className = "si-coach-arrow";
+    arrow.textContent = "→";
+    const body = document.createElement("span");
+    body.className = "si-coach-bullet-text";
+    body.textContent = text;
+    li.appendChild(arrow);
+    li.appendChild(body);
+    list.appendChild(li);
+  }
+  panel.coachBody.appendChild(list);
+}
+
+function handleCoachSuggestion(payload) {
+  if (!panel) return;
+  const bullets = Array.isArray(payload.bullets) ? payload.bullets : [];
+  if (bullets.length === 0) return;
+  // First coach_suggestion in a session reveals the Coach tab even
+  // if SOUNDINKED_SESSION_INFO didn't arrive first (defensive — the
+  // server can also push suggestions on its own schedule).
+  if (!coachActive) {
+    coachActive = true;
+    revealCoachTab();
+  }
+  renderCoachBullets(bullets, payload.intent || null);
+  // Auto-switch to Coach tab. If the user is already there, this
+  // is a no-op; if not, we increment the unseen counter as a hint.
+  if (!panel.coachTab.classList.contains("is-active")) {
+    const cur = parseInt(
+      (panel.coachTab.querySelector(".si-tab-badge") || { textContent: "0" }).textContent,
+      10
+    ) || 0;
+    setCoachTabBadge(cur + 1);
+    panel.coachTab.click();
+  }
+  // 30s fade-out — return to "Listening..." if no new suggestion
+  // arrives in that window. Per the spec, faded suggestions return
+  // to the idle state and a new suggestion resets the timer.
+  if (coachFadeTimer) clearTimeout(coachFadeTimer);
+  coachFadeTimer = setTimeout(() => {
+    // Fade animation is CSS-driven via a class swap; we just
+    // re-render the listening state after the animation completes.
+    panel.coachBody.classList.add("si-coach-fadeout");
+    setTimeout(() => {
+      panel.coachBody.classList.remove("si-coach-fadeout");
+      resetCoachBody();
+    }, 800);
+  }, 30000);
+}
+
+function applySessionInfo(coachMode) {
+  if (!coachMode || coachMode === "off") {
+    coachActive = false;
+    return;
+  }
+  coachActive = true;
+  revealCoachTab();
 }
 
 // We track elapsed locally because the server only sends it on certain events.
@@ -543,9 +750,21 @@ window.addEventListener("message", (event) => {
       try { chrome.storage.session.set({ panelHidden: true }); } catch (_e) {}
     }
 
+    // Forward coach_mode and coach_profile_id to the background so
+    // it can include them in the {type:"start"} envelope to the
+    // server and in the chrome.storage.session state. The app has
+    // already validated these on the LiveTranscription page.
+    const coachMode = (data.coach_mode || "off");
+    const coachProfileId = (data.coach_profile_id || null);
+
     try {
       chrome.runtime.sendMessage(
-        { type: "SOUNDINKED_TAKEOVER", token },
+        {
+          type: "SOUNDINKED_TAKEOVER",
+          token,
+          coach_mode: coachMode,
+          coach_profile_id: coachProfileId,
+        },
         () => { void chrome.runtime.lastError; }
       );
     } catch (_e) {
@@ -602,6 +821,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
+  if (message.type === "SOUNDINKED_SESSION_INFO") {
+    // Background broadcast when the WebSocket opens. Tells non-app
+    // tabs (which never see the original EXTENSION_TAKEOVER
+    // postMessage) whether the coach is enabled for this session.
+    // The app tab also receives this, which is fine — applySessionInfo
+    // is idempotent.
+    ensurePanel();
+    applySessionInfo(message.coach_mode);
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === "SOUNDINKED_TRANSCRIPT_FOR_APP") {
     // Only the content script running on soundinked.com should re-emit
     // back to the page. We rely on isSoundinkedApp (set at script init)
@@ -646,11 +877,35 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
     }
     stopElapsedTicker();
-    if (panel && panel.stopBtn) panel.stopBtn.disabled = false;
-    
+
     // Clear the hidden flag for the next session
     panelHidden = false;
     try { chrome.storage.session.remove('panelHidden'); } catch (_e) {}
+
+    // Reset coach state for the next session. Cancel any pending
+    // fade-out timer, hide the coach body, and hide the Coach tab.
+    if (coachFadeTimer) {
+      clearTimeout(coachFadeTimer);
+      coachFadeTimer = null;
+    }
+    coachActive = false;
+    if (panel) {
+      if (panel.coachTab) {
+        panel.coachTab.style.display = "none";
+        setCoachTabBadge(0);
+      }
+      // Switch back to transcript tab and reset coach body content.
+      if (panel.transcriptTab && panel.transcriptTab.classList.contains("is-hidden") === false) {
+        // No-op if already on transcript (the usual case).
+      }
+      if (panel.transcriptTab) {
+        panel.transcriptTab.classList.add("is-active");
+        panel.coachTab.classList.remove("is-active");
+        panel.body.style.display = "";
+        panel.coachBody.style.display = "none";
+      }
+      resetCoachBody();
+    }
 
     setTimeout(hidePanel, 1500);
     sendResponse({ ok: true });
@@ -796,6 +1051,139 @@ const PANEL_CSS_TEXT = `
 
 
 #soundinked-panel.is-dragging { opacity: 0.92; transition: none; }
+
+/* ── AI Coach tab bar + body + footer ──
+   Styles for the new Coach tab introduced in the AI Assistant build.
+   Reuses the same color tokens as the rest of the panel so the
+   tab bar reads as part of the panel header. */
+.si-tab-bar {
+  display: flex;
+  gap: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.02);
+  flex-shrink: 0;
+}
+.si-tab {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px 6px;
+  cursor: pointer;
+  position: relative;
+  transition: color 120ms ease, border-color 120ms ease;
+  font-family: inherit;
+}
+.si-tab:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+.si-tab.is-active {
+  color: #a5b4fc; /* matches --si-accent feel */
+  border-bottom-color: #6366f1;
+}
+.si-tab-badge {
+  display: inline-block;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  padding: 0 5px;
+  background: #6366f1;
+  color: #fff;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+.si-tab.has-badge {
+  color: #fff;
+}
+
+.si-coach-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.88);
+}
+.si-coach-listening {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12px;
+  padding: 8px 0;
+}
+.si-coach-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: #6366f1;
+  border-radius: 50%;
+  animation: si-coach-pulse 1.6s ease-in-out infinite;
+}
+@keyframes si-coach-pulse {
+  0%, 100% { opacity: 0.4; transform: scale(0.85); }
+  50%      { opacity: 1.0; transform: scale(1.15); }
+}
+.si-coach-intent {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+  font-weight: 700;
+  color: #a5b4fc;
+  margin-bottom: 8px;
+}
+.si-coach-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.si-coach-bullet {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(99, 102, 241, 0.10);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 8px;
+  line-height: 1.4;
+}
+.si-coach-arrow {
+  color: #a5b4fc;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.si-coach-bullet-text {
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+/* 30s fade-out animation before resetCoachBody. The .si-coach-fadeout
+   class is added by handleCoachSuggestion, then removed in the
+   inner setTimeout that re-renders the "Listening..." state. */
+.si-coach-fadeout {
+  opacity: 0;
+  transition: opacity 800ms ease;
+}
+
+.si-footer {
+  flex: 0 0 auto;
+  padding: 8px 12px 10px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.4);
+  text-align: center;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  background: transparent;
+}
 `;
 
 // Start the elapsed ticker immediately on script load (so the user sees a

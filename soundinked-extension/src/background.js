@@ -102,6 +102,9 @@ try {
 
 // All session state lives in chrome.storage.session — in-memory + wiped on
 // browser shutdown. We never touch localStorage from this worker.
+let currentCoachMode = "off";   // 'off' | 'interview' | 'sales'
+let currentCoachProfileId = null;
+
 function setSessionState(state) {
   return new Promise((resolve) => {
     try {
@@ -211,7 +214,22 @@ function openSocket(token) {
   socket.addEventListener("open", () => {
     reconnectAttempts = 0;
     sessionActive = true;
-    setSessionState({ active: true, token, startedAt: Date.now() });
+    setSessionState({
+      active: true,
+      token,
+      startedAt: Date.now(),
+      coach_mode: currentCoachMode,
+      coach_profile_id: currentCoachProfileId,
+    });
+
+    // Broadcast the session info to all tabs so non-app tabs (which
+    // never see the original EXTENSION_TAKEOVER postMessage) know
+    // whether to render the Coach tab in their floating panel.
+    broadcastToAllTabs({
+      type: "SOUNDINKED_SESSION_INFO",
+      coach_mode: currentCoachMode,
+      coach_profile_id: currentCoachProfileId,
+    });
 
     // Start the keep-alive alarm so Brave doesn't kill the worker
     // mid-session. Cleared in teardownSocket().
@@ -219,8 +237,15 @@ function openSocket(token) {
 
     // Tell the server we're ready to receive audio. The protocol mirrors
     // useLiveTranscription.ts: the hook also sends { type: "start" } on open.
+    // We include coach_mode and coach_profile_id so the server's live.py
+    // can drive the AI coach fire-and-forget loop for the duration of
+    // this session.
     try {
-      socket.send(JSON.stringify({ type: "start" }));
+      socket.send(JSON.stringify({
+        type: "start",
+        coach_mode: currentCoachMode,
+        coach_profile_id: currentCoachProfileId,
+      }));
     } catch (err) {
       console.error("[soundinked] start send failed", err);
     }
@@ -329,6 +354,11 @@ function teardownSocket(reason, { skipStop = false } = {}) {
     ws = null;
   }
   sessionActive = false;
+  // Reset coach state for the next session. We do this here (rather
+  // than only on a new TAKEOVER) so that stale data never leaks into
+  // a fresh start.
+  currentCoachMode = "off";
+  currentCoachProfileId = null;
   clearSessionState();
 }
 
@@ -350,6 +380,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ ok: false, error: "missing_token" });
         return false;
       }
+      // AI coach fields. The app forwards these from the user's
+      // LiveTranscription page selection. If absent or invalid, the
+      // coach is disabled for this session.
+      const incomingMode = (message.coach_mode || "off");
+      if (incomingMode === "interview" || incomingMode === "sales") {
+        currentCoachMode = incomingMode;
+      } else {
+        currentCoachMode = "off";
+      }
+      const incomingPid = message.coach_profile_id;
+      currentCoachProfileId =
+        typeof incomingPid === "string" && incomingPid.trim()
+          ? incomingPid.trim()
+          : null;
       if (sessionActive || ws) {
         sendResponse({ ok: true, alreadyActive: true });
         return false;

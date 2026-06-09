@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { api } from '../lib/api';
 import { useLocalRecording, UseLocalRecordingReturn } from './useLocalRecording';
+import type { AssistantMode } from '../types/assistant';
 
 export interface LiveSegment {
   start: number;
@@ -57,7 +58,12 @@ export interface UseLiveTranscriptionResult {
   preflight: PreflightResult | null;
   localRecording: UseLocalRecordingReturn;
   checkPreflight: () => Promise<PreflightResult | null>;
-  start: (saveLocally: boolean, floatingPanelEnabled: boolean) => Promise<void>;
+  start: (
+    saveLocally: boolean,
+    floatingPanelEnabled: boolean,
+    assistantMode?: AssistantMode,
+    assistantProfileId?: string | null,
+  ) => Promise<void>;
   stop: () => void;
 }
 
@@ -152,7 +158,12 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     }
   }, []);
 
-  const start = useCallback(async (saveLocally: boolean, floatingPanelEnabled: boolean) => {
+  const start = useCallback(async (
+    saveLocally: boolean,
+    floatingPanelEnabled: boolean,
+    assistantMode: AssistantMode = 'off',
+    assistantProfileId: string | null = null,
+  ) => {
     setError(null);
     setSegments([]);
     setWarnings([]);
@@ -524,10 +535,16 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         window.addEventListener('message', onExtensionMessage);
 
         // Ask the extension to take over the WebSocket session.
+        // The `coach_mode` and `coach_profile_id` fields are forwarded
+        // through to background.js (stored in chrome.storage.session)
+        // and included in the {type:'start'} JSON the extension sends
+        // to the server's WebSocket.
         window.postMessage({
           source: 'soundinked-app',
           type: floatingPanelEnabled ? 'EXTENSION_TAKEOVER' : 'SESSION_START_NO_PANEL',
           token,
+          coach_mode: assistantMode,
+          coach_profile_id: assistantProfileId,
         }, '*');
 
         // Wait for the server's 'ready' signal, relayed via the extension.
@@ -577,8 +594,14 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
           ws.onopen = () => {
             clearTimeout(timeout);
-            // Send start message
-            ws.send(JSON.stringify({ type: 'start' }));
+            // Send start message — includes coach config when active.
+            // The server's live.py reads coach_mode and coach_profile_id
+            // and uses them to drive the AI coach fire-and-forget loop.
+            ws.send(JSON.stringify({
+              type: 'start',
+              coach_mode: assistantMode,
+              coach_profile_id: assistantProfileId,
+            }));
           };
 
           ws.onmessage = (event) => {

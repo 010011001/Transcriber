@@ -6,3 +6,4 @@ export * from './common';
 export * from './user';
 export * from './transcription';
 export * from './admin';
+export * from './assistant';
