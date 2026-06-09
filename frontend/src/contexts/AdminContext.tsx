@@ -57,6 +57,22 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
     window.addEventListener('keypress', trackActivity, { passive: true });
     window.addEventListener('click', trackActivity, { passive: true });
 
+    // Inactivity + token-age checks. Both are admin-only concerns:
+    //  - For non-admin users, soundink_admin_token is null and the
+    //    24h token-age branch is a no-op, but the 1h-inactivity
+    //    branch was still firing adminLogout() (which then POSTed
+    //    /admin/auth/logout without an admin token, producing a 401
+    //    every minute for users on long sessions like /live).
+    //  - Skip the entire interval when no admin token is present.
+    const token = localStorage.getItem('soundink_admin_token');
+    if (!token) {
+      return () => {
+        window.removeEventListener('mousemove', trackActivity);
+        window.removeEventListener('keypress', trackActivity);
+        window.removeEventListener('click', trackActivity);
+      };
+    }
+
     // Check for inactivity every minute
     const inactivityInterval = setInterval(() => {
       const now = Date.now();
@@ -65,13 +81,14 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       // Auto logout after 1 hour of inactivity
       if (inactiveTime > 60 * 60 * 1000) {
         adminLogout();
+        return;
       }
 
       // Check token age (24 hours max)
-      const token = localStorage.getItem('soundink_admin_token');
-      if (token) {
+      const currentToken = localStorage.getItem('soundink_admin_token');
+      if (currentToken) {
         try {
-          const payload = JSON.parse(atob(token.split('.')[1]));
+          const payload = JSON.parse(atob(currentToken.split('.')[1]));
           const tokenAge = now - payload.iat * 1000;
           if (tokenAge > 24 * 60 * 60 * 1000) {
             adminLogout();
