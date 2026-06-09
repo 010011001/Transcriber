@@ -2,6 +2,12 @@
 -- Stores AI coach knowledge base profiles and their content sections.
 -- Each user can have multiple profiles, one per mode (interview/sales).
 -- Run this migration in the Supabase SQL editor manually.
+--
+-- Idempotent: safe to re-run. CREATE TABLE and CREATE INDEX use
+-- IF NOT EXISTS. RLS enables are also safe. CREATE POLICY is wrapped in
+-- DROP POLICY IF EXISTS so a re-run replaces the policy rather than
+-- failing. Grants are repeated on re-run (Postgres treats this as
+-- setting the same permissions, no error).
 
 CREATE TABLE IF NOT EXISTS public.assistant_profiles (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
@@ -29,6 +35,7 @@ CREATE TABLE IF NOT EXISTS public.assistant_knowledge (
 -- RLS for assistant_profiles
 ALTER TABLE public.assistant_profiles ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can manage own profiles" ON public.assistant_profiles;
 CREATE POLICY "Users can manage own profiles"
     ON public.assistant_profiles FOR ALL
     USING (auth.uid() = user_id)
@@ -37,6 +44,7 @@ CREATE POLICY "Users can manage own profiles"
 -- RLS for assistant_knowledge
 ALTER TABLE public.assistant_knowledge ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can manage own knowledge" ON public.assistant_knowledge;
 CREATE POLICY "Users can manage own knowledge"
     ON public.assistant_knowledge FOR ALL
     USING (
