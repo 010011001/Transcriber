@@ -5,7 +5,6 @@ import { useAuth } from '../../contexts/AuthContext';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
 import PwaInstallBadge from './PwaInstallBadge';
-import PwaBanner from './PwaBanner';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
@@ -192,9 +191,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
-
-        {/* PWA Install Banner */}
-        <PwaBanner />
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">

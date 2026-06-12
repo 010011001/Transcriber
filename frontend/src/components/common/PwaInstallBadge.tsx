@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Download, X, Check } from 'lucide-react';
+import DeviceSplitIcon from './DeviceSplitIcon';
 import { usePwa } from '../../contexts/PwaContext';
 
 export interface PwaInstallBadgeProps {
@@ -28,18 +29,7 @@ export default function PwaInstallBadge({ className = '' }: PwaInstallBadgeProps
   };
 
   if (isInstalled) {
-    return (
-      <div
-        className={
-          'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-green-500/10 border border-green-500/30 text-green-600 text-xs font-bold whitespace-nowrap ' +
-          className
-        }
-        title="SoundInked desktop app is installed."
-      >
-        <Check size={12} />
-        <span>Installed</span>
-      </div>
-    );
+    return null;
   }
 
   // Not installed, and prompt is not available, or user dismissed it
@@ -53,9 +43,9 @@ export default function PwaInstallBadge({ className = '' }: PwaInstallBadgeProps
         'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-primary/5 border border-primary/30 text-primary text-xs font-bold whitespace-nowrap group ' +
         className
       }
-      title="Install SoundInked as a desktop app."
+      title="Install SoundInked as an app."
     >
-      <Download size={12} className="shrink-0" />
+      <DeviceSplitIcon size={12} className="shrink-0" />
       <button
         type="button"
         onClick={promptInstall}

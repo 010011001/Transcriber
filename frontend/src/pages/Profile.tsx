@@ -7,6 +7,7 @@ import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 import AvatarCropModal from '../components/AvatarCropModal';
 import { usePwa } from '../contexts/PwaContext';
+import DeviceSplitIcon from '../components/common/DeviceSplitIcon';
 
 export default function Profile() {
   const { user, updateProfile, refreshUser, changePassword, deleteAccount } = useAuth();
@@ -410,14 +411,14 @@ export default function Profile() {
             </div>
           </SaaSCard>
 
-          {/* ── Desktop App ─────────────────────────────────────── */}
+          {/* ── SoundInked App ─────────────────────────────────────── */}
           <SaaSCard className="p-6">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1.5">
-                  <Monitor size={16} className="text-primary shrink-0" />
+                  <DeviceSplitIcon size={16} className="text-primary" />
                   <p className="text-[13px] font-semibold text-on-surface">
-                    Desktop app
+                    SoundInked app
                   </p>
                   {isInstalled && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/30 text-green-600 text-[10px] font-bold">
@@ -432,7 +433,7 @@ export default function Profile() {
                   </p>
                 ) : deferredPrompt ? (
                   <p className="text-[12px] text-on-surface-variant leading-relaxed">
-                    Install SoundInked as an app for a cleaner Float mode experience — no browser UI, just your live transcript.
+                    Install SoundInked on your phone or computer for a cleaner Float mode experience — no browser UI, just your live transcript.
                   </p>
                 ) : (
                   <p className="text-[12px] text-on-surface-variant leading-relaxed">
