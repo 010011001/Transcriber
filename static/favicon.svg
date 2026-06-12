@@ -1,18 +1,19 @@
-<svg width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <!-- Outer Left -->
-  <rect x="2" y="10" width="4" height="8" rx="2" fill="#4f46e5" fill-opacity="0.8" />
-  <!-- Inner Left -->
-  <rect x="8" y="6" width="4" height="16" rx="2" fill="#4f46e5" fill-opacity="0.8" />
-  
-  <!-- Middle Pill -->
-  <rect x="14" y="2" width="4" height="20" rx="2" fill="#0f172a" />
-  <!-- Pin Line -->
-  <rect x="15.5" y="22" width="1" height="5" fill="#0f172a" />
-  <!-- Pin Drop -->
-  <circle cx="16" cy="28" r="2.5" fill="#0f172a" />
 
-  <!-- Inner Right -->
-  <rect x="20" y="6" width="4" height="16" rx="2" fill="#4f46e5" fill-opacity="0.8" />
-  <!-- Outer Right -->
-  <rect x="26" y="10" width="4" height="8" rx="2" fill="#4f46e5" fill-opacity="0.8" />
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Outer Background (Black) -->
+  <rect width="512" height="512" rx="112" fill="black" />
+  
+  <!-- Inner Background (White) -->
+  <rect x="32" y="32" width="448" height="448" rx="80" fill="white" />
+
+  <!-- Wave (Same colors as original) -->
+  <g transform="translate(128, 128) scale(8)">
+    <rect x="2" y="10" width="4" height="8" rx="2" fill="#4f46e5" fill-opacity="0.8" />
+    <rect x="8" y="6" width="4" height="16" rx="2" fill="#4f46e5" fill-opacity="0.8" />
+    <rect x="14" y="2" width="4" height="20" rx="2" fill="#0f172a" />
+    <rect x="15.5" y="22" width="1" height="5" fill="#0f172a" />
+    <circle cx="16" cy="28" r="2.5" fill="#0f172a" />
+    <rect x="20" y="6" width="4" height="16" rx="2" fill="#4f46e5" fill-opacity="0.8" />
+    <rect x="26" y="10" width="4" height="8" rx="2" fill="#4f46e5" fill-opacity="0.8" />
+  </g>
 </svg>
