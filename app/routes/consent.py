@@ -23,7 +23,7 @@ class ConsentLogRequest(BaseModel):
     mode: Optional[str] = None  # 'interview' | 'sales' | 'off' | None
 
 
-@router.post("/sessions/consent")
+@router.post("/api/sessions/consent")
 async def log_session_consent(
     body: ConsentLogRequest,
     payload: dict = Depends(require_auth),

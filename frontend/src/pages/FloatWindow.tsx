@@ -20,13 +20,23 @@ export default function FloatWindow() {
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const waveformBars = Array.from({ length: 12 }, (_, i) => i);
-  const [isCompact, setIsCompact] = useState(window.innerWidth < 500);
+  const [isCompact, setIsCompact] = useState(window.innerWidth < 420);
 
   useEffect(() => {
-    const handleResize = () => setIsCompact(window.innerWidth < 500);
+    const handleResize = () => {
+      if (state.aiMode && state.aiMode !== 'off' && window.innerWidth < 500) {
+        try {
+          window.resizeTo(500, window.outerHeight);
+        } catch (e) {
+          // Ignored if browser blocks programmatic resize
+        }
+      }
+      setIsCompact(window.innerWidth < 420);
+    };
+    
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, []);
+  }, [state.aiMode]);
 
   useEffect(() => {
     const channel = new BroadcastChannel('si_live_session');
@@ -125,7 +135,7 @@ export default function FloatWindow() {
             {/* ── TRANSCRIPT AREA: flex-1, scrollable, auto-scrolls to bottom ── */}
             <div
               ref={transcriptRef}
-              className="flex-1 overflow-y-auto px-4 py-3"
+              className="flex-1 overflow-y-auto px-4 py-3 hide-scrollbar"
               style={{ background: '#111114' }}
             >
               {displaySegments.length === 0 ? (
@@ -155,7 +165,7 @@ export default function FloatWindow() {
 
           {/* ── RIGHT PANE: AI Assistant ── */}
           {state.aiMode && state.aiMode !== 'off' && !isCompact && (
-            <div className="flex-1 flex flex-col bg-[#0d0d10] p-3 space-y-2 overflow-y-auto scrollbar-thin">
+            <div className="flex-1 flex flex-col bg-[#0d0d10] p-3 space-y-2 overflow-y-auto hide-scrollbar">
               {/* Placeholder General Suggestion */}
               <div className="p-2.5 rounded-lg border border-[#a78bfa]/20" style={{ background: 'rgba(167,139,250,0.05)' }}>
                 <p className="text-[9px] font-semibold text-[#a78bfa] mb-1 uppercase tracking-wider">Suggestion</p>
@@ -216,6 +226,13 @@ export default function FloatWindow() {
         @keyframes waveform {
           from { transform: scaleY(0.3); }
           to   { transform: scaleY(1); }
+        }
+        .hide-scrollbar {
+          -ms-overflow-style: none;
+          scrollbar-width: none;
+        }
+        .hide-scrollbar::-webkit-scrollbar {
+          display: none;
         }
       `}</style>
     </div>
