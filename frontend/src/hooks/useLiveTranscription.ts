@@ -317,7 +317,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       }
 
       // ── Shared handler for server payloads ──────────────────────────
-      // Used by both the WebSocket and extension paths to process
+      // Used by the WebSocket path to process
       // incoming transcript events without duplicating the switch.
       // Defined inside start() so it closes over the state setters
       // (which are stable React refs) and warningIdRef.

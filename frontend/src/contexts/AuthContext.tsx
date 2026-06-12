@@ -176,21 +176,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = async () => {
-    // Tell the browser extension (if present) to tear down its WebSocket
-    // session before we clear auth tokens. This ensures the server releases
-    // the session lock and prevents the "active session on another device"
-    // error when the user logs back in.
-    try {
-      if ((window as any).__soundinkedExtension === true) {
-        window.postMessage({
-          source: 'soundinked-app',
-          type: 'EXTENSION_STOP',
-        }, '*');
-      }
-    } catch (_e) {
-      // best-effort — don't block logout if this fails
-    }
-
     try {
       if (localStorage.getItem(TOKEN_KEY)) {
         await api.post('/auth/logout');

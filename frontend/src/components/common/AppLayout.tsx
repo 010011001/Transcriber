@@ -4,7 +4,8 @@ import { FileText, User, Zap, LogOut, Radio, Code2, Brain } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
-import ExtensionPill from './ExtensionPill';
+import PwaInstallBadge from './PwaInstallBadge';
+import PwaBanner from './PwaBanner';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
@@ -157,11 +158,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 md:gap-4 shrink-0">
-            {/* Extension install / status pill. Sits to the LEFT of the
-                credits pill so the primary "credits" CTA stays rightmost.
-                Hidden when installed, dismissed, or detection is still
-                loading. See ExtensionPill.tsx for state logic. */}
-            <ExtensionPill />
+            {/* PWA install / installed badge. Sits to the LEFT of the
+                credits pill. Uses PwaContext (beforeinstallprompt) for
+                detection — hidden on browsers that don't support install. */}
+            <PwaInstallBadge />
 
             <div className="relative group/credits">
               <Link to="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low border border-outline/50 text-on-surface hover:border-primary/50 transition-all rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
@@ -192,6 +192,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
+
+        {/* PWA Install Banner */}
+        <PwaBanner />
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">

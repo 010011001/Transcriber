@@ -74,27 +74,8 @@ export const ActivityTracker = ({ children, disabled = false }: ActivityTrackerP
     const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
     events.forEach(event => window.addEventListener(event, trackActivity, { passive: true }));
 
-    // Treat extension transcript messages as activity heartbeats.
-    // The extension broadcasts EXTENSION_TRANSCRIPT every time a word is
-    // transcribed, even when the user is on another page. This keeps the
-    // session alive during background live transcription.
-    const onExtensionMessage = (event: MessageEvent) => {
-      if (event.source !== window) return;
-      const msg = event.data;
-      if (
-        msg &&
-        typeof msg === 'object' &&
-        msg.source === 'soundinked-extension' &&
-        msg.type === 'EXTENSION_TRANSCRIPT'
-      ) {
-        trackActivity();
-      }
-    };
-    window.addEventListener('message', onExtensionMessage);
-
     return () => {
       events.forEach(event => window.removeEventListener(event, trackActivity));
-      window.removeEventListener('message', onExtensionMessage);
     };
   }, [disabled, user]);
 
