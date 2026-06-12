@@ -297,12 +297,16 @@ def create_session(
     }
     
     redis_client.hset(session_key, mapping=session_data)
-    # TTL safety: auto-expire in max duration + 5 minutes
-    redis_client.expire(session_key, settings.LIVE_MAX_DURATION_SEC + 300)
+    # TTL safety: if the session is never cleanly finalized (e.g. server crash,
+    # abrupt OS kill of the PWA), this TTL ensures the lock auto-expires.
+    # 10 minutes is generous — normal sessions are deleted immediately on
+    # finalize/abort, so this only kicks in for truly stuck sessions.
+    _SESSION_LOCK_TTL = 600  # 10 minutes
+    redis_client.expire(session_key, _SESSION_LOCK_TTL)
     
     # Increment active session count
     redis_client.incr(ACTIVE_COUNT_KEY)
-    redis_client.expire(ACTIVE_COUNT_KEY, settings.LIVE_MAX_DURATION_SEC + 300)
+    redis_client.expire(ACTIVE_COUNT_KEY, _SESSION_LOCK_TTL)
     
     logger.info(
         f"[LiveService] Session {session_id} created for user {user_id}. "

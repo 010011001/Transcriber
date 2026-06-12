@@ -269,13 +269,11 @@ async def live_transcription_ws(websocket: WebSocket):
             logger.info(f"[LiveWS] Session {session_id}: committed remaining partial text ({len(last_partial_text)} chars)")
 
         # ── Finalize billing session ──────────────────────────────────────────
+        # IMPORTANT: finalize_session() MUST run before any websocket.send_json()
+        # calls. If the client is already dead (OS-killed PWA), send_json raises
+        # and aborts the entire block — leaving the session lock in Redis forever.
         if session_id:
             try:
-                await websocket.send_json({
-                    "type": "interim",
-                    "text": "Saving transcript...",
-                })
-
                 # Store segments into Redis before finalizing
                 import json as _json
                 from app.services.redis_service import get_redis_client
@@ -284,21 +282,31 @@ async def live_transcription_ws(websocket: WebSocket):
                 for seg in segments:
                     redis_client.rpush(segments_key, _json.dumps(seg))
 
+                # Notify client we're saving — best-effort, ignore failures
+                try:
+                    await websocket.send_json({"type": "interim", "text": "Saving transcript..."})
+                except Exception:
+                    pass
+
                 result = await asyncio.get_event_loop().run_in_executor(
                     None,
                     live_svc.finalize_session,
                     session_id,
                 )
+                session_id = None  # Lock released — clear immediately
 
-                await websocket.send_json({
-                    "type": "complete",
-                    "task_id": result["task_id"],
-                    "duration_seconds": result["duration_seconds"],
-                    "credits_used": result["credits_used"],
-                    "segment_count": result["segment_count"],
-                })
+                # Best-effort: inform client and send notification
+                try:
+                    await websocket.send_json({
+                        "type": "complete",
+                        "task_id": result["task_id"],
+                        "duration_seconds": result["duration_seconds"],
+                        "credits_used": result["credits_used"],
+                        "segment_count": result["segment_count"],
+                    })
+                except Exception:
+                    pass
 
-                # Notification
                 try:
                     from app.services.notification_service import create_notification
                     duration_min = round(result["duration_seconds"] / 60, 1)
@@ -312,11 +320,12 @@ async def live_transcription_ws(websocket: WebSocket):
                 except Exception as e:
                     logger.warning(f"[LiveWS] Notification error: {e}")
 
-                session_id = None
-
             except Exception as e:
                 logger.error(f"[LiveWS] Finalize error: {e}")
-                await _send_error(websocket, "Failed to save transcript. Please try again.")
+                try:
+                    await _send_error(websocket, "Failed to save transcript. Please try again.")
+                except Exception:
+                    pass
 
     except WebSocketDisconnect:
         logger.info(f"[LiveWS] Client disconnected. Session: {session_id}")
@@ -345,7 +354,7 @@ async def live_transcription_ws(websocket: WebSocket):
                 from app.services.redis_service import get_redis_client
 
                 session = live_svc.get_session(session_id)
-                if session and session.get("status") == "recording":
+                if session and session.get("status") in ("recording", "stopping"):
                     started_at = float(session.get("started_at", 0))
                     real_elapsed = _time.time() - started_at if started_at else 0
 
@@ -362,6 +371,19 @@ async def live_transcription_ws(websocket: WebSocket):
                         logger.info(f"[LiveWS] Session {session_id} auto-finalized")
             except Exception as e:
                 logger.error(f"[LiveWS] Cleanup error: {e}")
+                # FIX: Force-clear the session lock even if finalize raised.
+                # Without this, a Supabase/Redis error during finalize leaves
+                # status=recording in Redis and the user is locked out.
+                try:
+                    _redis = get_redis_client()
+                    _redis.delete(f"live:session:{session_id}")
+                    _redis.delete(f"live:segments:{session_id}")
+                    count = _redis.decr("live:active_count")
+                    if count and int(count) < 0:
+                        _redis.set("live:active_count", "0")
+                    logger.warning(f"[LiveWS] Session {session_id}: force-cleared lock after cleanup error")
+                except Exception as force_err:
+                    logger.error(f"[LiveWS] Session {session_id}: force-clear also failed: {force_err}")
 
         try:
             if websocket.client_state == WebSocketState.CONNECTED:
