@@ -1,0 +1,223 @@
+import { useEffect, useRef, useState } from 'react';
+import { Lock } from 'lucide-react';
+
+interface State {
+  status: string;
+  segments: { text: string; id: string; start: number }[];
+  elapsed: number;
+  creditInfo: any;
+  aiMode?: string;
+  aiProfile?: string | null;
+}
+
+export default function FloatWindow() {
+  const [state, setState] = useState<State>({
+    status: 'idle',
+    segments: [],
+    elapsed: 0,
+    creditInfo: null,
+  });
+
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const waveformBars = Array.from({ length: 12 }, (_, i) => i);
+  const [isCompact, setIsCompact] = useState(window.innerWidth < 500);
+
+  useEffect(() => {
+    const handleResize = () => setIsCompact(window.innerWidth < 500);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    const channel = new BroadcastChannel('si_live_session');
+    
+    channel.onmessage = (event) => {
+      if (event.data.type === 'STATE_UPDATE') {
+        setState(event.data.state);
+      }
+    };
+
+    return () => {
+      channel.close();
+    };
+  }, []);
+
+  // Auto-scroll transcript to bottom whenever segments change
+  useEffect(() => {
+    if (transcriptRef.current) {
+      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
+    }
+  }, [state.segments]);
+
+  const handleExit = (save: boolean) => {
+    const channel = new BroadcastChannel('si_live_session');
+    channel.postMessage({ type: 'FLOAT_EXIT', save });
+    channel.close();
+    window.close();
+  };
+
+  const formatTime = (seconds: number) => {
+    const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  // Get the last 8 segments for the rolling transcript
+  const displaySegments = state.segments.slice(-8).map((seg, idx, arr) => ({
+    text: seg.text,
+    start: seg.start || 0,
+    isNewest: idx === arr.length - 1,
+    id: seg.id || `seg-${idx}`,
+  }));
+
+  return (
+    // Full-viewport dark background — panel fills the entire window
+    <div className="w-screen h-screen bg-[#0d0d10] flex flex-col overflow-hidden">
+      {/* Panel fills the whole viewport with no centering wrapper */}
+      <div
+        className="flex flex-col flex-1 overflow-hidden"
+        style={{ border: '1px solid rgba(167,139,250,0.2)' }}
+      >
+        {/* ── TOP ROW: REC dot + waveform + timer ── fixed height */}
+        <div className="flex items-center justify-between px-4 py-3 border-b shrink-0"
+             style={{ borderColor: 'rgba(167,139,250,0.12)', background: '#1a1a1e' }}>
+          <span className="flex items-center gap-1.5">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${state.status === 'complete' ? 'bg-green-500' : 'bg-red-500 animate-pulse'}`} />
+            <span className={`text-[10px] font-semibold tracking-widest uppercase ${state.status === 'complete' ? 'text-green-500' : state.status === 'stopping' ? 'text-yellow-400' : 'text-red-500'}`}>
+              {state.status === 'complete' ? 'Complete' : state.status === 'stopping' ? 'Saving...' : 'REC'}
+            </span>
+          </span>
+
+          {/* Waveform + Timer */}
+          <div className="flex items-center gap-4 pointer-events-none">
+            <div className="flex items-center gap-[2px] h-5">
+              {waveformBars.map((i) => (
+                <div
+                  key={i}
+                  className="w-[2px] rounded-full bg-[#a78bfa]"
+                  style={{
+                    height: state.status === 'recording' ? `${40 + Math.sin(i * 0.8) * 40}%` : '30%',
+                    animation: state.status === 'recording'
+                      ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out infinite alternate`
+                      : 'none',
+                    animationDelay: `${i * 0.04}s`,
+                  }}
+                />
+              ))}
+            </div>
+            <span className="text-[15px] font-mono font-semibold text-white tabular-nums">
+              {formatTime(state.elapsed)}
+            </span>
+            {state.aiMode && state.aiMode !== 'off' && (
+              <div className="flex items-center gap-1.5 px-2 py-0.5 bg-[#a78bfa]/10 rounded-md ml-1">
+                <Lock size={10} className="text-[#a78bfa]" />
+                <span className="text-[9px] font-semibold text-[#a78bfa] uppercase tracking-wider">
+                  {state.aiMode}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ── MIDDLE SPLIT PANE ── */}
+        <div className={`flex flex-1 overflow-hidden ${state.aiMode && state.aiMode !== 'off' && !isCompact ? 'flex-row' : 'flex-col'}`}>
+          <div className={`flex flex-col overflow-hidden ${state.aiMode && state.aiMode !== 'off' && !isCompact ? 'flex-[1.3] border-r border-[rgba(167,139,250,0.12)]' : 'flex-1'}`}>
+            {/* ── TRANSCRIPT AREA: flex-1, scrollable, auto-scrolls to bottom ── */}
+            <div
+              ref={transcriptRef}
+              className="flex-1 overflow-y-auto px-4 py-3"
+              style={{ background: '#111114' }}
+            >
+              {displaySegments.length === 0 ? (
+                <span className="text-[13px] text-[rgba(255,255,255,0.35)] italic">
+                  Listening…
+                </span>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {displaySegments.map((s, idx) => (
+                    <div key={s.id + idx} className="flex items-start gap-3 w-full">
+                      <span className="font-mono text-[11px] text-[rgba(255,255,255,0.35)] shrink-0 min-w-fit mt-0.5">
+                        {formatTime(s.start)}
+                      </span>
+                      <span
+                        className={`text-[13px] leading-relaxed whitespace-pre-wrap break-words select-none flex-1 ${
+                          s.isNewest ? 'text-[#a78bfa]' : 'text-[rgba(255,255,255,0.8)]'
+                        }`}
+                      >
+                        {s.text}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ── RIGHT PANE: AI Assistant ── */}
+          {state.aiMode && state.aiMode !== 'off' && !isCompact && (
+            <div className="flex-1 flex flex-col bg-[#0d0d10] p-3 space-y-2 overflow-y-auto scrollbar-thin">
+              {/* Placeholder General Suggestion */}
+              <div className="p-2.5 rounded-lg border border-[#a78bfa]/20" style={{ background: 'rgba(167,139,250,0.05)' }}>
+                <p className="text-[9px] font-semibold text-[#a78bfa] mb-1 uppercase tracking-wider">Suggestion</p>
+                <p className="text-[10.5px] text-[rgba(255,255,255,0.8)] leading-relaxed">
+                  Ask about their specific timeline for implementation and what bottlenecks they foresee.
+                </p>
+              </div>
+
+              {/* Placeholder Listen For */}
+              <div className="p-2.5 rounded-lg border border-[#5DCAA5]/20" style={{ background: 'rgba(93,202,165,0.05)' }}>
+                <p className="text-[9px] font-semibold text-[#5DCAA5] mb-1 uppercase tracking-wider">Listen For</p>
+                <p className="text-[10.5px] text-[rgba(255,255,255,0.8)] leading-relaxed">
+                  Mentions of budget constraints or required stakeholder approvals.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── FOOTER ROW: credits + buttons ── fixed height */}
+        <div
+          className="flex items-center justify-between px-4 py-3 shrink-0 border-t"
+          style={{ borderColor: 'rgba(167,139,250,0.12)', background: '#1a1a1e' }}
+        >
+          <div className="text-[11px] text-[rgba(255,255,255,0.45)]">
+            {state.creditInfo ? (
+              <span>
+                <span className="text-white font-medium">{state.creditInfo.creditsRemaining}</span> credits left
+              </span>
+            ) : (
+              <span>Analyzing…</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => handleExit(false)}
+              className="px-3 py-1.5 rounded-lg text-[12px] text-white font-medium transition-colors"
+              style={{ border: '1px solid rgba(167,139,250,0.3)', background: 'transparent' }}
+              onMouseEnter={e => (e.currentTarget.style.background = 'rgba(167,139,250,0.08)')}
+              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+            >
+              Exit float
+            </button>
+            <button
+              onClick={() => handleExit(true)}
+              disabled={state.status === 'stopping' || state.status === 'complete'}
+              className="flex items-center gap-1.5 text-[12px] px-3 py-1.5 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-50"
+            >
+              <span className="w-2 h-2 rounded-sm bg-white inline-block shrink-0" />
+              {state.status === 'complete' ? 'Saved' : state.status === 'stopping' ? 'Saving...' : 'Stop & Save'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <style>{`
+        html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; }
+        @keyframes waveform {
+          from { transform: scaleY(0.3); }
+          to   { transform: scaleY(1); }
+        }
+      `}</style>
+    </div>
+  );
+}

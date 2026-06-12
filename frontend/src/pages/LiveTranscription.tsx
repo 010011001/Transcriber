@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useBlocker } from 'react-router-dom';
-import { Mic, Save, X, Info, Brain } from 'lucide-react';
+import { Mic, Save, X, Info, Brain, Lock } from 'lucide-react';
 import { api } from '../lib/api';
 import { assistantApi } from '../lib/assistant';
 import { useLiveTranscription } from '../hooks/useLiveTranscription';
+import { useToast } from '../contexts/ToastContext';
+import AppLayout from '../components/common/AppLayout';
 import { StorageFullModal } from '../components/StorageFullModal';
 import { useTranscriptionLock } from '../components/common/ActivityTracker';
 import type { AssistantMode, Profile } from '../types/assistant';
@@ -22,10 +24,7 @@ function formatTimestamp(sec: number): string {
 // posts EXTENSION_TAKEOVER to hand off to the extension). The hook also
 // posts EXTENSION_STOP from its stop() function. The page itself no
 // longer needs to know about the extension — keep this file focused on
-// the UI. The `__soundinkedExtension` flag is still used for the
-// install-detection banner and the header pill, and the dismissal key
-// persists the user's "don't show this again" choice across sessions.
-const EXT_DISMISS_KEY = 'soundinked_ext_banner_dismissed';
+// the UI.
 
 export default function LiveTranscription() {
   const navigate = useNavigate();
@@ -47,8 +46,68 @@ export default function LiveTranscription() {
   useTranscriptionLock(status === 'recording');
 
   const [saveLocally, setSaveLocally] = useState(false);
-  const [floatingPanelEnabled, setFloatingPanelEnabled] = useState(true);
-  const [isExtensionInstalled, setIsExtensionInstalled] = useState(false);
+  const [floatMode, setFloatMode] = useState(false);
+  const { showToast, showError } = useToast();
+  
+  const popupRef = useRef<Window | null>(null);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const pollIntervalRef = useRef<number | null>(null);
+  const activeSessionAiConfigRef = useRef<{ mode: AssistantMode; profileName: string | null }>({ mode: 'off', profileName: null });
+
+  useEffect(() => {
+    if (!channelRef.current) {
+      channelRef.current = new BroadcastChannel('si_live_session');
+      channelRef.current.onmessage = (event) => {
+        if (event.data.type === 'FLOAT_EXIT') {
+          if (pollIntervalRef.current) {
+            window.clearInterval(pollIntervalRef.current);
+            pollIntervalRef.current = null;
+          }
+          if (event.data.save) {
+            stop();
+          }
+          setFloatMode(false);
+          try { window.localStorage.setItem('si_float_mode', 'false'); } catch {}
+        }
+      };
+    }
+
+    if (floatMode) {
+      channelRef.current.postMessage({
+        type: 'STATE_UPDATE',
+        state: { 
+          status, 
+          segments, 
+          elapsed, 
+          creditInfo,
+          aiMode: activeSessionAiConfigRef.current.mode,
+          aiProfile: activeSessionAiConfigRef.current.profileName
+        }
+      });
+    }
+  }, [floatMode, status, segments, elapsed, creditInfo, stop]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('si_float_mode', 'false'); } catch {}
+
+    return () => {
+      if (channelRef.current) {
+        channelRef.current.close();
+      }
+      if (pollIntervalRef.current) {
+        window.clearInterval(pollIntervalRef.current);
+      }
+      if (popupRef.current && !popupRef.current.closed) {
+        try {
+          window.localStorage.setItem('si_float_panel_pos', JSON.stringify({
+            x: popupRef.current.screenX,
+            y: popupRef.current.screenY
+          }));
+        } catch {}
+      }
+    };
+  }, []);
+
   const [consentChecked, setConsentChecked] = useState(false);
   // AI Assistant (coach) state. assistantMode is the user's chosen mode
   // for this session; assistantProfiles is the full list returned by
@@ -58,14 +117,6 @@ export default function LiveTranscription() {
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('off');
   const [assistantProfiles, setAssistantProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
-  // Dismissable banner shown if the SoundInked browser extension is not
-  // installed. We set a 1-second timeout: the extension's content script
-  // runs at document_start and sets window.__soundinkedExtension = true
-  // almost immediately, so a 1s wait is generous. If the user has already
-  // dismissed this banner in a prior session, the localStorage key
-  // EXT_DISMISS_KEY is '1' and we never show it again.
-  const [showExtBanner, setShowExtBanner] = useState(false);
-
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const hasCheckedRef = useRef(false);
@@ -131,43 +182,7 @@ export default function LiveTranscription() {
     }
   }, [assistantMode, assistantProfiles]);
 
-  // Detect SoundInked browser extension: content script sets
-  // window.__soundinkedExtension = true at document_start. If it isn't
-  // present after 1s, show a one-time dismissible banner. The localStorage
-  // key persists dismissal across sessions.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    if ((window as any).__soundinkedExtension === true) {
-      setIsExtensionInstalled(true);
-    }
-
-    try {
-      if (window.localStorage.getItem(EXT_DISMISS_KEY) === '1') return;
-    } catch {
-      // localStorage may be unavailable (private mode edge cases) — bail.
-      return;
-    }
-    if ((window as any).__soundinkedExtension === true) return;
-    const timer = window.setTimeout(() => {
-      // Re-check at fire time; the extension may have loaded in the meantime.
-      if ((window as any).__soundinkedExtension === true) {
-        setIsExtensionInstalled(true);
-        return;
-      }
-      setShowExtBanner(true);
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   // Bridge session lifecycle to the browser extension — REMOVED.
-  //
-  // The hook `useLiveTranscription` now handles all extension coordination
-  // internally (it posts EXTENSION_TAKEOVER when starting, EXTENSION_STOP
-  // when stopping). Keeping a duplicate bridge here would cause double-send
-  // races. The page only needs to know about the extension for UI purposes
-  // (the install-detection banner and the header pill, both of which read
-  // `window.__soundinkedExtension` directly).
 
   // Auto-scroll transcript to bottom only if user is near the bottom
   useEffect(() => {
@@ -223,7 +238,8 @@ export default function LiveTranscription() {
   const waveformBars = Array.from({ length: 28 }, (_, i) => i);
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <AppLayout>
+      <div className="flex-1 flex flex-col min-h-0 bg-background relative overflow-hidden h-full">
 
       {/* ── STICKY RECORDING BAR (recording/stopping only) ── */}
       {(status === 'recording' || status === 'stopping' || status === 'complete') && (
@@ -258,8 +274,78 @@ export default function LiveTranscription() {
 
           {/* Right — credits + auto-scroll + stop */}
           <div className="flex items-center gap-3">
+            {/* Float mode toggle */}
+            <label className="hidden sm:flex items-center gap-2 cursor-pointer bg-surface-container px-3 py-1.5 rounded-lg border border-outline/10 hover:border-outline/20 transition-colors">
+              <span className="text-[12px] font-semibold text-on-surface-variant flex items-center gap-1.5">
+                Float mode
+              </span>
+              <div className="relative inline-flex items-center">
+                <input 
+                  type="checkbox" 
+                  className="sr-only peer" 
+                  checked={floatMode}
+                  onChange={(e) => {
+                    const isChecked = e.target.checked;
+                    if (isChecked) {
+                      let left = undefined;
+                      let top = undefined;
+                      try {
+                        const saved = window.localStorage.getItem('si_float_panel_pos');
+                        if (saved) {
+                          const parsed = JSON.parse(saved);
+                          left = parsed.x;
+                          top = parsed.y;
+                        }
+                      } catch {}
+                      
+                      const params = `width=380,height=420,resizable=yes,scrollbars=no,toolbar=no,location=no,menubar=no,status=no${left !== undefined ? `,left=${left},top=${top}` : ''}`;
+                      const popup = window.open('/live/float', 'FloatMode', params);
+                      
+                      if (!popup) {
+                        showError("Allow popups for soundinked.com to use Float mode");
+                        setFloatMode(false);
+                        return;
+                      }
+                      
+                      popupRef.current = popup;
+                      setFloatMode(true);
+                      try { window.localStorage.setItem('si_float_mode', 'true'); } catch {}
+
+                      if (pollIntervalRef.current) window.clearInterval(pollIntervalRef.current);
+                      pollIntervalRef.current = window.setInterval(() => {
+                        if (popup.closed) {
+                          setFloatMode(false);
+                          try { window.localStorage.setItem('si_float_mode', 'false'); } catch {}
+                          window.clearInterval(pollIntervalRef.current!);
+                          pollIntervalRef.current = null;
+                        } else {
+                          try {
+                            window.localStorage.setItem('si_float_panel_pos', JSON.stringify({
+                              x: popup.screenX,
+                              y: popup.screenY
+                            }));
+                          } catch {}
+                        }
+                      }, 1000);
+                    } else {
+                      if (popupRef.current && !popupRef.current.closed) {
+                        popupRef.current.close();
+                      }
+                      setFloatMode(false);
+                      try { window.localStorage.setItem('si_float_mode', 'false'); } catch {}
+                      if (pollIntervalRef.current) {
+                        window.clearInterval(pollIntervalRef.current);
+                        pollIntervalRef.current = null;
+                      }
+                    }
+                  }}
+                />
+                <div className="w-8 h-4 bg-surface-container-highest peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-[16px] peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-primary"></div>
+              </div>
+            </label>
+
             {creditInfo && (
-              <span className="hidden sm:inline text-[12px] text-on-surface-variant whitespace-nowrap">
+              <span className="hidden sm:inline text-[12px] text-on-surface-variant whitespace-nowrap ml-2">
                 <span className="text-on-surface font-medium">{creditInfo.creditsUsed}</span> used
                 &nbsp;·&nbsp;
                 <span className="text-on-surface font-medium">{creditInfo.creditsRemaining}</span> left
@@ -276,13 +362,9 @@ export default function LiveTranscription() {
               ↓ Latest
             </button>
             <button
-              onClick={() => {
-                // stop() inside the hook will post EXTENSION_STOP to
-                // the extension itself; no need to also post from here.
-                stop();
-              }}
+              onClick={() => stop()}
               disabled={status === 'stopping' || status === 'complete'}
-              className="flex items-center gap-1.5 text-[13px] px-4 py-1.5 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 text-[13px] px-4 py-1.5 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-50 ml-1"
             >
               <span className="w-2.5 h-2.5 rounded-sm bg-white inline-block" />
               {status === 'complete' ? 'Saved' : status === 'stopping' ? 'Saving...' : 'Stop & Save'}
@@ -366,39 +448,7 @@ export default function LiveTranscription() {
                     <div className="w-11 h-6 bg-surface-container-highest peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
                   </label>
                 </div>
-                {!isExtensionInstalled && (
-                  <div className="mt-3 pt-3 border-t border-outline/10">
-                    <a href="/extension" className="text-[12px] text-on-surface-variant hover:text-primary transition-colors flex items-center gap-1.5">
-                      🧩 Want to see your transcript on any tab? Get the extension →
-                    </a>
-                  </div>
-                )}
               </div>
-
-              {/* Floating Panel Opt-In (Only if extension installed) */}
-              {isExtensionInstalled && (
-                <div className="space-y-2 mt-2 p-4 rounded-lg bg-surface-container border border-outline/10">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <p className="text-[14px] font-semibold text-on-surface flex items-center gap-2">
-                        Show floating panel on other tabs
-                      </p>
-                      <p className="text-[12px] text-on-surface-variant mt-1">
-                        Your transcript will appear as an overlay while you browse
-                      </p>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
-                      <input 
-                        type="checkbox" 
-                        className="sr-only peer" 
-                        checked={floatingPanelEnabled}
-                        onChange={(e) => setFloatingPanelEnabled(e.target.checked)}
-                      />
-                      <div className="w-11 h-6 bg-surface-container-highest peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-                    </label>
-                  </div>
-                </div>
-              )}
 
               {preflight && !preflight.can_start && (
                 <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20">
@@ -536,7 +586,13 @@ export default function LiveTranscription() {
                       mode: assistantMode,
                     }).catch(() => {});
 
-                    start(saveLocally, floatingPanelEnabled, assistantMode, selectedProfileId);
+                    const activeProfile = assistantProfiles.find(p => p.id === selectedProfileId);
+                    activeSessionAiConfigRef.current = { 
+                      mode: assistantMode, 
+                      profileName: activeProfile?.name || null 
+                    };
+
+                    start(saveLocally, assistantMode, selectedProfileId);
                   }}
                   disabled={!consentChecked || status === 'preflight' || (preflight !== null && !preflight.can_start)}
                   title={!consentChecked ? 'Please confirm the recording notice above to continue' : undefined}
@@ -576,10 +632,10 @@ export default function LiveTranscription() {
       {(status === 'recording' || status === 'stopping' || status === 'complete') && (
         <div className="flex-1 flex flex-col overflow-hidden bg-background">
 
-          <div className="w-full h-full flex flex-col gap-6 p-4 md:p-5 min-h-0">
+          <div className={`w-full h-full flex ${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-row gap-6 max-w-[1400px] mx-auto' : 'flex-col gap-6'} p-4 md:p-5 min-h-0`}>
             
-            {/* Transcript — full width, single column */}
-            <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pr-2 pb-20 space-y-3 scrollbar-thin">
+            {/* Transcript — left column or full width */}
+            <div ref={scrollContainerRef} className={`${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-[1.4]' : 'flex-1'} overflow-y-auto pr-2 pb-20 space-y-3 scrollbar-thin`}>
               {/* Warnings and Errors */}
               {warnings.length > 0 && (
                 <div className="mb-4 space-y-2">
@@ -635,6 +691,51 @@ export default function LiveTranscription() {
               )}
               <div ref={transcriptEndRef} className="h-4" />
             </div>
+
+            {/* Right column — AI Assistant */}
+            {activeSessionAiConfigRef.current.mode !== 'off' && (
+              <div className="flex-1 flex flex-col bg-surface-container rounded-xl border border-outline/10 overflow-hidden">
+                {/* Header */}
+                <div className="flex items-center justify-between px-4 py-3 border-b border-outline/10 bg-surface-container-high">
+                  <span className="text-[14px] font-semibold text-on-surface flex items-center gap-2">
+                    <Brain size={16} className="text-primary" />
+                    AI Assistant
+                  </span>
+                  <div className="flex items-center gap-1.5 px-2 py-1 bg-primary/10 rounded-md">
+                    <Lock size={10} className="text-primary" />
+                    <span className="text-[10px] font-semibold text-primary uppercase tracking-wider">
+                      {activeSessionAiConfigRef.current.mode}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Suggestions Area */}
+                <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
+                  {/* Placeholder General Suggestion */}
+                  <div className="p-3 rounded-lg bg-surface-container-highest border border-primary/20">
+                    <p className="text-[11px] font-semibold text-primary mb-1 uppercase tracking-wider">Suggestion</p>
+                    <p className="text-[13px] text-on-surface leading-relaxed">
+                      Ask about their specific timeline for implementation and what bottlenecks they foresee.
+                    </p>
+                  </div>
+
+                  {/* Placeholder Listen For */}
+                  <div className="p-3 rounded-lg bg-surface-container-highest border border-[#5DCAA5]/20">
+                    <p className="text-[11px] font-semibold text-[#5DCAA5] mb-1 uppercase tracking-wider">Listen For</p>
+                    <p className="text-[13px] text-on-surface leading-relaxed">
+                      Mentions of budget constraints or required stakeholder approvals.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Footer */}
+                <div className="px-4 py-2 bg-surface-container-high border-t border-outline/10 text-right">
+                  <span className="text-[11px] text-on-surface-variant">
+                    Profile: {activeSessionAiConfigRef.current.profileName || 'Default'}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -668,40 +769,6 @@ export default function LiveTranscription() {
         />
       )}
 
-      {/* ── EXTENSION INSTALL BANNER ──
-          Shown only when the browser extension isn't detected after 1s
-          AND the user hasn't previously dismissed it. Subtle: small
-          pill in the top-right, with a close (X) button. Dismissal
-          persists in localStorage under EXT_DISMISS_KEY. */}
-      {showExtBanner && (
-        <div className="fixed top-4 right-4 z-30 max-w-sm">
-          <div className="flex items-start gap-3 p-3 pr-2 rounded-lg bg-surface-container border border-outline/20 shadow-md">
-            <div className="flex-1 text-[12px] text-on-surface leading-snug">
-              See your transcript on any tab —{' '}
-              <a
-                href="https://soundinked.com/extension"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary font-medium hover:underline"
-              >
-                Install the SoundInked extension
-              </a>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                try { window.localStorage.setItem(EXT_DISMISS_KEY, '1'); } catch {}
-                setShowExtBanner(false);
-              }}
-              className="shrink-0 w-6 h-6 inline-flex items-center justify-center rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
-              aria-label="Dismiss extension banner"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* ── WAVEFORM KEYFRAME ── */}
       <style>{`
         @keyframes waveform {
@@ -709,6 +776,7 @@ export default function LiveTranscription() {
           to { transform: scaleY(1); }
         }
       `}</style>
-    </div>
+      </div>
+    </AppLayout>
   );
 }
