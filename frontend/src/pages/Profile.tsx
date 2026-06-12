@@ -2,15 +2,17 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { User, Edit3, Puzzle, Check, ArrowRight } from 'lucide-react';
+import { User, Edit3, Monitor, Check, Download } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 import AvatarCropModal from '../components/AvatarCropModal';
+import { usePwa } from '../contexts/PwaContext';
 
 export default function Profile() {
   const { user, updateProfile, refreshUser, changePassword, deleteAccount } = useAuth();
   const navigate = useNavigate();
   const { showToast, showSuccess } = useToast();
+  const { isInstalled, deferredPrompt, promptInstall } = usePwa();
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -47,36 +49,6 @@ export default function Profile() {
       setPaymentsLoading(false);
     }
   };
-
-  // ── Extension detection ────────────────────────────────────────────────
-  // The browser extension's content script sets window.__soundinkedExtension
-  // = true at document_start. We re-check on focus and every 2s so a user
-  // who installs the extension while staying on the page sees the row flip
-  // from "not installed" to "installed" without a manual refresh.
-  //
-  // Returns 'loading' until first detection tick (avoids flashing "not
-  // installed" before the content script has had a chance to run).
-  const [extStatus, setExtStatus] = useState<'loading' | 'installed' | 'missing'>(
-    () => {
-      if (typeof window === 'undefined') return 'loading';
-      return (window as any).__soundinkedExtension === true ? 'installed' : 'loading';
-    }
-  );
-  useEffect(() => {
-    const check = () => {
-      setExtStatus(
-        (window as any).__soundinkedExtension === true ? 'installed' : 'missing'
-      );
-    };
-    const initialTimer = window.setTimeout(check, 0);
-    window.addEventListener('focus', check);
-    const interval = window.setInterval(check, 2000);
-    return () => {
-      window.clearTimeout(initialTimer);
-      window.removeEventListener('focus', check);
-      window.clearInterval(interval);
-    };
-  }, []);
 
 
   useEffect(() => {
@@ -438,58 +410,44 @@ export default function Profile() {
             </div>
           </SaaSCard>
 
-          {/* ── Browser Extension ─────────────────────────────────── */}
-          {/* This is the "always findable" install surface — intentionally
-              NOT gated by the soundinked_ext_pill_dismissed key, so a user
-              who dismissed the header pill can always find the link here. */}
+          {/* ── Desktop App ─────────────────────────────────────── */}
           <SaaSCard className="p-6">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1.5">
-                  <Puzzle size={16} className="text-primary shrink-0" />
+                  <Monitor size={16} className="text-primary shrink-0" />
                   <p className="text-[13px] font-semibold text-on-surface">
-                    Browser extension
+                    Desktop app
                   </p>
-                  {extStatus === 'installed' && (
+                  {isInstalled && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/30 text-green-600 text-[10px] font-bold">
                       <Check size={10} />
                       Installed
                     </span>
                   )}
                 </div>
-                {extStatus === 'loading' ? (
-                  <p className="text-[12px] text-on-surface-variant">
-                    Checking if the extension is installed…
-                  </p>
-                ) : extStatus === 'installed' ? (
+                {isInstalled ? (
                   <p className="text-[12px] text-on-surface-variant leading-relaxed">
-                    The extension is active on this browser. Start a
-                    live transcription on the{' '}
-                    <button
-                      type="button"
-                      onClick={() => navigate('/live')}
-                      className="text-primary font-medium hover:underline"
-                    >
-                      Live page
-                    </button>
-                    {' '}to see the floating panel on every tab.
+                    SoundInked is installed as an app on this device. Float mode opens as a clean standalone window.
+                  </p>
+                ) : deferredPrompt ? (
+                  <p className="text-[12px] text-on-surface-variant leading-relaxed">
+                    Install SoundInked as an app for a cleaner Float mode experience — no browser UI, just your live transcript.
                   </p>
                 ) : (
                   <p className="text-[12px] text-on-surface-variant leading-relaxed">
-                    See your live transcript on any tab while a session
-                    is running — draggable, minimizable, and never
-                    records your audio.
+                    To install SoundInked as an app, look for the install icon in your browser's address bar.
                   </p>
                 )}
               </div>
-              {extStatus === 'missing' && (
+              {!isInstalled && deferredPrompt && (
                 <button
                   type="button"
-                  onClick={() => navigate('/extension')}
+                  onClick={promptInstall}
                   className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-on-primary text-[12px] font-bold hover:bg-primary/90 transition-colors"
                 >
-                  Install
-                  <ArrowRight size={14} />
+                  <Download size={14} />
+                  Install app
                 </button>
               )}
             </div>

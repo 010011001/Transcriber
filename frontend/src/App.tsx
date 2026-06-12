@@ -23,7 +23,7 @@ import RecordingConsent from './pages/RecordingConsent';
 import Assistant from './pages/Assistant';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
-import Extension from './pages/Extension';
+import { PwaProvider } from './contexts/PwaContext';
 import { AdminProvider } from './contexts/AdminContext';
 import AdminLogin from './pages/admin/AdminLogin';
 import AdminLayout from './pages/admin/AdminLayout';
@@ -80,9 +80,11 @@ const Providers = ({ children }: { children: React.ReactNode }) => (
   <AuthProvider>
     <ToastProvider>
       <NotificationProvider>
-        <ActivityTrackerWrapper>
-          {children}
-        </ActivityTrackerWrapper>
+        <PwaProvider>
+          <ActivityTrackerWrapper>
+            {children}
+          </ActivityTrackerWrapper>
+        </PwaProvider>
       </NotificationProvider>
     </ToastProvider>
   </AuthProvider>
@@ -105,7 +107,6 @@ const router = createBrowserRouter([
       { path: 'legal/terms', element: <Layout><Terms /></Layout> },
       { path: 'cookies', element: <Layout><Cookies /></Layout> },
       { path: 'legal/recording-consent', element: <Layout><RecordingConsent /></Layout> },
-      { path: 'extension', element: <Layout><Extension /></Layout> },
       {
         path: 'transcripts',
         element: <ProtectedRoute><AppLayout><Transcripts /></AppLayout></ProtectedRoute>,

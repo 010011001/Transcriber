@@ -16,15 +16,6 @@ function formatTimestamp(sec: number): string {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
-// ── SoundInked extension integration ─────────────────────────────────────
-//
-// The browser extension's WebSocket-ownership is coordinated inside
-// `useLiveTranscription` (the hook itself checks for
-// `window.__soundinkedExtension` and either opens a local WebSocket or
-// posts EXTENSION_TAKEOVER to hand off to the extension). The hook also
-// posts EXTENSION_STOP from its stop() function. The page itself no
-// longer needs to know about the extension — keep this file focused on
-// the UI.
 
 export default function LiveTranscription() {
   const navigate = useNavigate();
