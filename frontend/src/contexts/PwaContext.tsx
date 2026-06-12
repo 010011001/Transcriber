@@ -4,8 +4,6 @@ export interface PwaContextType {
   isInstalled: boolean;
   deferredPrompt: any | null;
   promptInstall: () => Promise<void>;
-  isInstallBannerDismissed: boolean;
-  dismissInstallBanner: () => void;
 }
 
 const PwaContext = createContext<PwaContextType | null>(null);
@@ -15,15 +13,6 @@ export const PwaProvider = ({ children }: { children: React.ReactNode }) => {
     typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches
   );
   const [deferredPrompt, setDeferredPrompt] = useState<any | null>(null);
-  
-  const [isInstallBannerDismissed, setIsInstallBannerDismissed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return localStorage.getItem('si_install_banner_dismissed') === 'true';
-    } catch {
-      return false;
-    }
-  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -66,14 +55,6 @@ export const PwaProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
-  const dismissInstallBanner = () => {
-    try {
-      localStorage.setItem('si_install_banner_dismissed', 'true');
-    } catch {
-      // ignore
-    }
-    setIsInstallBannerDismissed(true);
-  };
 
   return (
     <PwaContext.Provider
@@ -81,8 +62,6 @@ export const PwaProvider = ({ children }: { children: React.ReactNode }) => {
         isInstalled,
         deferredPrompt,
         promptInstall,
-        isInstallBannerDismissed,
-        dismissInstallBanner,
       }}
     >
       {children}
