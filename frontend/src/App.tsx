@@ -9,6 +9,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Transcripts from './pages/Transcripts';
 import LiveTranscription from './pages/LiveTranscription';
+import FloatWindow from './pages/FloatWindow';
 import TranscriptView from './pages/TranscriptView';
 import Processing from './pages/Processing';
 import Profile from './pages/Profile';
@@ -123,7 +124,11 @@ const router = createBrowserRouter([
       },
       {
         path: 'live',
-        element: <ProtectedRoute><AppLayout><LiveTranscription /></AppLayout></ProtectedRoute>,
+        element: <ProtectedRoute><LiveTranscription /></ProtectedRoute>,
+      },
+      {
+        path: 'live/float',
+        element: <FloatWindow />,
       },
       {
         path: 'developer',

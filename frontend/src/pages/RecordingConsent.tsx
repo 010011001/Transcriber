@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { Info } from 'lucide-react';
 
 interface Jurisdiction {
   name: string;
@@ -89,11 +90,16 @@ export default function RecordingConsent() {
           </p>
         </div>
 
-        {/* Disclaimer */}
-        <div className="mb-10 p-4 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-900 dark:text-amber-200/90 text-sm leading-relaxed">
-          This page is for informational purposes only and does not constitute
-          legal advice. Consult a licensed attorney for guidance specific to
-          your situation.
+        {/* Disclaimer — styled to match the jurisdiction cards below
+            (same surface-container + soft border + primary-tinted icon)
+            so it reads as friendly information, not a warning. */}
+        <div className="mb-10 rounded-lg border border-outline/20 bg-surface-container p-4 text-on-surface-variant text-sm leading-relaxed flex items-start gap-3">
+          <Info size={18} className="text-primary mt-0.5 shrink-0" />
+          <p>
+            This page is for informational purposes only and does not constitute
+            legal advice. Consult a licensed attorney for guidance specific to
+            your situation.
+          </p>
         </div>
 
         <div className="space-y-6 text-on-surface-variant leading-relaxed">

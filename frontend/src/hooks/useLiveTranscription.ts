@@ -60,7 +60,6 @@ export interface UseLiveTranscriptionResult {
   checkPreflight: () => Promise<PreflightResult | null>;
   start: (
     saveLocally: boolean,
-    floatingPanelEnabled: boolean,
     assistantMode?: AssistantMode,
     assistantProfileId?: string | null,
   ) => Promise<void>;
@@ -86,11 +85,6 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const chunkTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
   const warningIdRef = useRef(0);
-  // Extension integration refs — used when __soundinkedExtension is true.
-  // extensionListenerRef: the window 'message' handler for EXTENSION_TRANSCRIPT
-  // sendPcmRef: callback that ships PCM to either WebSocket or extension
-  const extensionListenerRef = useRef<((event: MessageEvent) => void) | null>(null);
-  const sendPcmRef = useRef<((pcm: ArrayBuffer) => void) | null>(null);
 
   // Clean up on unmount
   useEffect(() => {
@@ -134,13 +128,6 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       try { wsRef.current.close(); } catch {}
       wsRef.current = null;
     }
-    // Extension cleanup — remove the postMessage listener so we don't
-    // leak handlers across sessions or accumulate stale listeners.
-    if (extensionListenerRef.current) {
-      window.removeEventListener('message', extensionListenerRef.current);
-      extensionListenerRef.current = null;
-    }
-    sendPcmRef.current = null;
   }, []);
 
   const checkPreflight = useCallback(async (): Promise<PreflightResult | null> => {
@@ -160,7 +147,6 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
   const start = useCallback(async (
     saveLocally: boolean,
-    floatingPanelEnabled: boolean,
     assistantMode: AssistantMode = 'off',
     assistantProfileId: string | null = null,
   ) => {
@@ -265,7 +251,24 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       } else if (systemStream) {
         const audioTracks = systemStream.getAudioTracks();
         if (audioTracks.length === 0) {
-          setError('No audio track found. Please share a tab with audio.');
+          // The picker returned a stream with no audio track. On Linux/GNOME
+          // this usually means the user picked "Entire screen" without
+          // enabling the "Share system audio" / "Play system audio" toggle
+          // in the picker dialog (off by default on GNOME). On Windows the
+          // audio share is automatic and this branch is rarely hit.
+          const isLinux = /linux/i.test(navigator.platform || '') ||
+                          /linux/i.test(navigator.userAgent || '');
+          if (isLinux) {
+            setError(
+              'No audio track was shared. In the screen picker, make sure ' +
+              'the "Share system audio" / "Play system audio" toggle is on ' +
+              'before confirming. On GNOME this option is hidden under the ' +
+              'screen source — try a Chrome tab with audio if the toggle ' +
+              'doesn\'t appear.'
+            );
+          } else {
+            setError('No audio track found. Please share a tab with audio.');
+          }
           setStatus('error');
           systemStream.getTracks().forEach(t => t.stop());
           return;
@@ -418,167 +421,9 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         }
       };
 
-      // ── Detect extension ──────────────────────────────────────────
-      const useExtension = (window as any).__soundinkedExtension === true;
+      // ── WebSocket path: app owns the socket directly ──
 
-      if (useExtension) {
-        // ── Extension path: delegate WebSocket to the browser extension ──
-        //
-        // The extension's background.js owns the single WebSocket. We send
-        // EXTENSION_TAKEOVER with the auth token, stream PCM chunks via
-        // postMessage (with transferable ArrayBuffers for zero-copy), and
-        // receive transcript events back as EXTENSION_TRANSCRIPT.
-        //
-        // Data flow:
-        //   app → postMessage(EXTENSION_TAKEOVER)   → content → background
-        //   background opens wss://api.soundinked.com/ws/live
-        //   app → postMessage(EXTENSION_PCM_CHUNK)  → content → background → ws
-        //   ws  → background → content → postMessage(EXTENSION_TRANSCRIPT) → app
-        //
-        // The content script bridges window.postMessage ↔ chrome.runtime
-        // on the soundinked.com tab. The floating panel on other tabs
-        // receives SOUNDINKED_WS_MESSAGE separately (unchanged).
-
-        // Resolve/reject callbacks for the ready-wait promise, hoisted
-        // so the persistent listener can access them during both phases
-        // (waiting for ready AND handling ongoing transcript events).
-        let readyResolve: (() => void) | null = null;
-        let readyReject: ((err: Error) => void) | null = null;
-
-        const onExtensionMessage = (event: MessageEvent) => {
-          if (event.source !== window) return;
-          const msg = event.data;
-          if (!msg || typeof msg !== 'object' || msg.source !== 'soundinked-extension') return;
-
-          if (msg.type === 'EXTENSION_STOPPING') {
-            setStatus(prev => prev === 'recording' ? 'stopping' : prev);
-            return;
-          }
-
-          if (msg.type === 'EXTENSION_TRANSCRIPT' && msg.payload) {
-            const p = msg.payload;
-
-            // ── Phase 1: waiting for server 'ready' ──
-            if (p.type === 'ready' && readyResolve) {
-              setCreditInfo({
-                creditsUsed: p.credits_consumed || 1,
-                creditsRemaining: p.credits_remaining,
-                minutesPerCredit: p.minutes_per_credit,
-                creditType: p.credit_type,
-              });
-              const resolve = readyResolve;
-              readyResolve = null;
-              readyReject = null;
-              resolve();
-              return;
-            }
-            if (p.type === 'error' && readyReject) {
-              const reject = readyReject;
-              readyResolve = null;
-              readyReject = null;
-              reject(new Error(p.message));
-              return;
-            }
-
-            // ── Phase 2: ongoing transcript events ──
-            processPayload(p);
-          }
-
-          if (msg.type === 'EXTENSION_SESSION_END') {
-            // The extension's background tore down the WebSocket.
-            // If processPayload already handled 'complete' (via
-            // EXTENSION_TRANSCRIPT), status is already set — don't
-            // overwrite. Otherwise, determine from the reason field.
-            if (readyReject) {
-              // Session ended before we got 'ready' — fail the promise.
-              const reject = readyReject;
-              readyResolve = null;
-              readyReject = null;
-              reject(new Error(msg.message || 'Session ended before ready'));
-              return;
-            }
-
-            // Only set status for error / unexpected close.
-            if (msg.reason === 'error') {
-              setStatus(prev => {
-                if (prev === 'complete') return prev;
-                setError(msg.message || 'Connection lost.');
-                return 'error';
-              });
-            } else if (msg.reason !== 'complete') {
-              // Unexpected close (e.g. 'closed', 'stop_timeout')
-              setStatus(prev => {
-                if (prev === 'complete' || prev === 'error' || prev === 'idle') return prev;
-                setError(msg.message || 'Connection lost.');
-                return 'error';
-              });
-            }
-            // For reason === 'complete', don't touch status — processPayload handles it.
-
-            // Defer cleanup to allow EXTENSION_TRANSCRIPT 'complete' event to process
-            // in case they arrive out of order due to background script async races.
-            setTimeout(async () => {
-              try {
-                // If stopped from extension, make sure we also stop local recording.
-                if (localRecording && localRecording.isRecording) {
-                  await localRecording.stopAndFinalize();
-                }
-              } catch (e) {
-                console.error('[LiveHook] Error stopping local recording:', e);
-              }
-              cleanup();
-            }, 1500);
-          }
-        };
-
-        extensionListenerRef.current = onExtensionMessage;
-        window.addEventListener('message', onExtensionMessage);
-
-        // Ask the extension to take over the WebSocket session.
-        // The `coach_mode` and `coach_profile_id` fields are forwarded
-        // through to background.js (stored in chrome.storage.session)
-        // and included in the {type:'start'} JSON the extension sends
-        // to the server's WebSocket.
-        window.postMessage({
-          source: 'soundinked-app',
-          type: floatingPanelEnabled ? 'EXTENSION_TAKEOVER' : 'SESSION_START_NO_PANEL',
-          token,
-          coach_mode: assistantMode,
-          coach_profile_id: assistantProfileId,
-        }, '*');
-
-        // Wait for the server's 'ready' signal, relayed via the extension.
-        // The onExtensionMessage listener (set up above) catches 'ready'
-        // and resolves this promise. If it catches 'error' or SESSION_END,
-        // it rejects. If nothing arrives within 10s, we timeout.
-        await new Promise<void>((resolve, reject) => {
-          readyResolve = resolve;
-          readyReject = reject;
-          setTimeout(() => {
-            if (readyResolve) {
-              readyResolve = null;
-              readyReject = null;
-              reject(new Error('Extension handoff timed out'));
-            }
-          }, 10000);
-        });
-
-        // PCM sender: stream audio to the extension via postMessage. We convert
-        // the ArrayBuffer to a plain number array so it reliably survives
-        // structured cloning through chrome.runtime.sendMessage in all browsers.
-        sendPcmRef.current = (pcm: ArrayBuffer) => {
-          const pcmArray = Array.from(new Int16Array(pcm));
-          window.postMessage({
-            source: 'soundinked-app',
-            type: 'EXTENSION_PCM_CHUNK',
-            pcm: pcmArray,
-          }, '*');
-        };
-
-      } else {
-        // ── WebSocket path (original): app owns the socket directly ──
-
-        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsHost = import.meta.env.VITE_API_URL
           ? new URL(import.meta.env.VITE_API_URL).host
           : window.location.host;
@@ -666,13 +511,6 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
           setError('WebSocket error occurred.');
         };
 
-        // PCM sender: stream directly over the WebSocket.
-        sendPcmRef.current = (pcm: ArrayBuffer) => {
-          const w = wsRef.current;
-          if (w && w.readyState === WebSocket.OPEN) w.send(pcm);
-        };
-      }
-
       // ── Step 4: Stream raw PCM16 audio via AudioWorkletNode ──
       // AssemblyAI real-time API expects raw PCM16 mono 16kHz audio.
       // This section is shared between both paths — only the send
@@ -728,10 +566,8 @@ registerProcessor('pcm-processor', PCMProcessor);
 
       const processor = new AudioWorkletNode(audioContext, 'pcm-processor');
       processor.port.onmessage = (event) => {
-        // Route PCM to whichever transport is active — WebSocket (direct)
-        // or extension (via postMessage). sendPcmRef is set by the branch
-        // above and nulled by cleanup().
-        if (sendPcmRef.current) sendPcmRef.current(event.data);
+        const w = wsRef.current;
+        if (w && w.readyState === WebSocket.OPEN) w.send(event.data);
       };
 
       source.connect(processor);
@@ -792,19 +628,8 @@ registerProcessor('pcm-processor', PCMProcessor);
       return copy;
     });
 
-    // Signal stop to the appropriate service
-    if ((window as any).__soundinkedExtension === true) {
-      // Tell the extension to stop — it will forward SOUNDINKED_SESSION_STOP
-      // to background, which sends {type:'stop'} to the server and waits
-      // for the 'complete' response (carrying the task_id) before tearing
-      // down. The 'complete' event flows back through EXTENSION_TRANSCRIPT
-      // → processPayload → setCompletedTaskId + setStatus('complete').
-      window.postMessage({ 
-        source: 'soundinked-app', 
-        type: 'EXTENSION_STOP',
-        final_segments: finalSegments
-      }, '*');
-    } else if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+    // Signal stop
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'stop', final_segments: finalSegments }));
     }
   }, [localRecording, segments]);
