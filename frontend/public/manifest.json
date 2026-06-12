@@ -2,7 +2,7 @@
   "name": "SoundInked",
   "short_name": "SoundInked",
   "description": "Live transcription platform",
-  "start_url": "/live",
+  "start_url": "/transcripts",
   "display": "standalone",
   "background_color": "#0d0d10",
   "theme_color": "#a78bfa",
