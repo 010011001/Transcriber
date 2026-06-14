@@ -87,7 +87,7 @@ export default function Transcripts() {
   const processFile = async (file: File) => {
     if (!file) return;
 
-    const MAX_FILE_SIZE_MB = 500;
+    const MAX_FILE_SIZE_MB = 20000; // 20GB Limit
     const fileSizeMB = file.size / (1024 * 1024);
 
     if (fileSizeMB > MAX_FILE_SIZE_MB) {
@@ -96,11 +96,12 @@ export default function Transcripts() {
           file.name.toLowerCase().endsWith(ext)
         );
 
-      setError(
-        isVideo
-          ? `File too large (${Math.round(fileSizeMB)}MB). For large video files, paste the YouTube or Google Drive URL instead — it's faster and has no size limit.`
-          : `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is 500MB. Try compressing your audio file first.`
-      );
+      showToast({
+        type: 'error',
+        message: isVideo
+          ? `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is 20GB.`
+          : `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is 20GB. Try compressing your audio file first.`
+      });
       return;
     }
 
@@ -227,7 +228,7 @@ export default function Transcripts() {
           </div>
           <div className="flex flex-col">
             <span className="text-[14px] font-bold text-on-surface leading-snug">Drop audio or video here</span>
-            <span className="text-[11px] font-medium text-on-surface-variant mt-0.5 leading-snug">MP3, WAV, MP4, MOV — up to 500MB<br/><span style={{color: 'var(--color-on-surface-variant)', opacity: 0.7}}>Large video? Paste a URL instead</span></span>
+            <span className="text-[11px] font-medium text-on-surface-variant mt-0.5 leading-snug">MP3, WAV, MP4, MOV — up to 20GB<br/><span style={{color: 'var(--color-on-surface-variant)', opacity: 0.7}}>Large video? Chunked upload is supported automatically</span></span>
           </div>
         </div>
 
