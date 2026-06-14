@@ -3,9 +3,6 @@ import axios, { InternalAxiosRequestConfig } from 'axios';
 // Create a configured axios instance
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '', // Empty in dev if proxied
-  headers: {
-    'Content-Type': 'application/json',
-  },
   withCredentials: true, // Important for cookies/sessions
 });
 
