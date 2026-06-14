@@ -32,7 +32,7 @@ import { api } from './api';
 export const CHUNK_SIZE_BYTES = 75 * 1024 * 1024; // 75 MB
 
 /** Files above this threshold use the chunked flow. */
-export const LARGE_FILE_THRESHOLD_BYTES = 95 * 1024 * 1024; // 95 MB
+export const LARGE_FILE_THRESHOLD_BYTES = 20 * 1024 * 1024; // 20 MB
 
 /** How many times to retry a single failed chunk before aborting. */
 const MAX_CHUNK_RETRIES = 3;
