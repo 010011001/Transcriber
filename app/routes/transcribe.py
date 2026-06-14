@@ -27,6 +27,7 @@ from app.services.user_service import (
 )
 from app.services.exceptions import NotFoundError, ServiceUnavailableError
 from app.middleware.auth import require_auth
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
