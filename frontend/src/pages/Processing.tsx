@@ -8,6 +8,7 @@ import { SaaSCard } from '../components';
 import { useTaskPolling } from '../hooks';
 import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
+import { chunkedUpload, LARGE_FILE_THRESHOLD_BYTES } from '../lib/chunkedUpload';
 import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Processing() {
@@ -23,6 +24,8 @@ export default function Processing() {
     id === 'uploading' ? 'uploading' : null
   );
   const [uploadProgress, setUploadProgress] = useState(0);
+  // Chunk-level progress tracking (only populated during chunked uploads)
+  const [chunkProgress, setChunkProgress] = useState<{ done: number; total: number } | null>(null);
   const [realTaskId, setRealTaskId] = useState<string | null>(id === 'uploading' ? null : id || null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -48,30 +51,57 @@ export default function Processing() {
     const doUpload = async () => {
       // Server has FFmpeg installed — it handles video-to-audio extraction
       // automatically, so we just upload the original file directly.
+      // For files over LARGE_FILE_THRESHOLD_BYTES we use the chunked path to
+      // bypass Cloudflare's 100 MB single-request limit.  Files under the
+      // threshold continue to use the existing single-request /file endpoint.
 
-      // Upload phase
       setUploadPhase('uploading');
       setUploadProgress(0);
-
-      const formData = new FormData();
-      formData.append('file', file);
+      setChunkProgress(null);
 
       try {
-        const response = await api.post('/transcribe/file', formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-          timeout: 300000,
-          onUploadProgress: (progressEvent) => {
-            if (progressEvent.total) {
-              const pct = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-              setUploadProgress(pct);
-              if (pct >= 100) {
+        let taskId: string;
+
+        if (file.size >= LARGE_FILE_THRESHOLD_BYTES) {
+          // ── Chunked path (large files) ────────────────────────────────────
+          const totalChunks = Math.ceil(file.size / (75 * 1024 * 1024));
+          setChunkProgress({ done: 0, total: totalChunks });
+
+          const result = await chunkedUpload(file, {
+            onProgress: (chunkPercent) => {
+              // chunkPercent is 0–100 over all chunks
+              setUploadProgress(chunkPercent);
+              // Compute how many chunks are done from the percentage
+              const done = Math.round((chunkPercent / 100) * totalChunks);
+              setChunkProgress({ done, total: totalChunks });
+              if (chunkPercent >= 100) {
                 setUploadPhase('processing');
+                setChunkProgress(null);
+              }
+            },
+          });
+          taskId = result.task_id;
+        } else {
+          // ── Single-request path (existing, unchanged) ─────────────────────
+          const formData = new FormData();
+          formData.append('file', file);
+
+          const response = await api.post('/transcribe/file', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            timeout: 300000,
+            onUploadProgress: (progressEvent) => {
+              if (progressEvent.total) {
+                const pct = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+                setUploadProgress(pct);
+                if (pct >= 100) {
+                  setUploadPhase('processing');
+                }
               }
             }
-          }
-        });
+          });
+          taskId = response.data.task_id;
+        }
 
-        const taskId = response.data.task_id;
         if (taskId) {
           setRealTaskId(taskId);
           setUploadPhase(null);
@@ -80,7 +110,7 @@ export default function Processing() {
         }
       } catch (err: any) {
         console.error("Upload error", err);
-        if (err.response?.status === 401) {
+        if (err.response?.status === 401 || err.name === 'AbortError') {
           navigate('/login');
         } else if (err.response?.status === 402) {
           const toastData = parseApiError(err);
@@ -145,7 +175,12 @@ export default function Processing() {
     if (uploadPhase === 'uploading') {
       progress = Math.round(uploadProgress * 0.4); // 0-40%
       activeStep = 0;
-      stepLabel = 'UPLOADING';
+      // Show chunk-level label when in chunked mode
+      if (chunkProgress) {
+        stepLabel = `UPLOADING PART ${chunkProgress.done + 1} OF ${chunkProgress.total}`;
+      } else {
+        stepLabel = 'UPLOADING';
+      }
     } else if (uploadPhase === 'processing') {
       progress = 40;
       activeStep = 1;

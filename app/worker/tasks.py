@@ -928,3 +928,57 @@ from app.celery_app import celery_app
 # Create Celery tasks using proper task classes
 process_file_task = celery_app.register_task(ProcessFileTranscriptionTask())
 process_url_task = celery_app.register_task(ProcessURLTranscriptionTask())
+
+
+# ─── Periodic Maintenance Tasks ───────────────────────────────────────────────
+
+@celery_app.task(name="app.worker.tasks.cleanup_abandoned_chunk_sessions")
+def cleanup_abandoned_chunk_sessions() -> dict:
+    """Scan UPLOAD_DIR for orphaned chunk_session_*.tmp files and remove them.
+
+    Uses filesystem mtime as the staleness signal rather than Redis, because
+    by the time a session has been idle long enough to clean up, its Redis
+    key will have already expired (Redis TTL == staleness threshold). This
+    makes the cleanup completely Redis-independent and robust against Redis
+    restarts.
+
+    Runs every 30 minutes via Celery beat (configured in celery_app.py).
+
+    Returns a summary dict for logging/inspection.
+    """
+    import glob
+    import time
+
+    ttl_seconds = settings.CHUNK_SESSION_TTL_HOURS * 3600
+    now = time.time()
+    pattern = str(settings.UPLOAD_DIR / "chunk_session_*.tmp")
+
+    removed = []
+    errors = []
+
+    for path in glob.glob(pattern):
+        try:
+            age_seconds = now - os.path.getmtime(path)
+            if age_seconds > ttl_seconds:
+                os.remove(path)
+                removed.append(path)
+                logger.info(
+                    f"[ChunkCleanup] Removed stale temp file: {path} "
+                    f"(age {age_seconds / 3600:.1f}h)"
+                )
+        except OSError as e:
+            errors.append({"path": path, "error": str(e)})
+            logger.warning(f"[ChunkCleanup] Could not remove {path}: {e}")
+
+    summary = {
+        "scanned_pattern": pattern,
+        "removed_count": len(removed),
+        "error_count": len(errors),
+        "removed": removed,
+        "errors": errors,
+    }
+    logger.info(
+        f"[ChunkCleanup] Done: {len(removed)} removed, {len(errors)} errors "
+        f"(TTL threshold: {settings.CHUNK_SESSION_TTL_HOURS}h)"
+    )
+    return summary

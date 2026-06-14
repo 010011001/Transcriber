@@ -67,6 +67,18 @@ celery_app.conf.update(
 # Auto-discover tasks in app.worker module
 celery_app.autodiscover_tasks(["app.worker"])
 
+# Periodic task schedule (requires celery beat running alongside workers)
+celery_app.conf.beat_schedule = {
+    # Every 30 minutes: scan UPLOAD_DIR for chunk_session_*.tmp files whose
+    # filesystem mtime exceeds CHUNK_SESSION_TTL_HOURS and delete them.
+    # This is Redis-independent by design — session keys will have already
+    # expired by the time files are old enough to clean up.
+    "cleanup-abandoned-chunk-sessions": {
+        "task": "app.worker.tasks.cleanup_abandoned_chunk_sessions",
+        "schedule": 1800.0,  # 30 minutes
+    },
+}
+
 
 @celery_app.task(bind=True, name="app.celery_app.health_check")
 def health_check(self):
