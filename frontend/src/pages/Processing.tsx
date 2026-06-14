@@ -87,7 +87,6 @@ export default function Processing() {
           formData.append('file', file);
 
           const response = await api.post('/transcribe/file', formData, {
-            headers: { 'Content-Type': 'multipart/form-data' },
             timeout: 300000,
             onUploadProgress: (progressEvent) => {
               if (progressEvent.total) {

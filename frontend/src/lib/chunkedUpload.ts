@@ -87,7 +87,6 @@ async function uploadChunk(
       form.append('chunk', chunkBlob, `chunk_${chunkIndex}`);
 
       await api.post(`/transcribe/file/chunk/${sessionId}`, form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
         // Generous timeout: 80 MB over a slow home connection can take a while
         timeout: 300_000,
         signal,
@@ -147,7 +146,6 @@ export async function chunkedUpload(
     '/transcribe/file/chunk/init',
     initForm,
     {
-      headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 30_000,
       signal,
     },
