@@ -159,8 +159,10 @@ def _category_for(mode: str, text: str) -> str:
 def _call_ollama_sync(system: str, user: str, timeout_sec: int = 10) -> Optional[str]:
     """Synchronous Ollama call, run via run_in_executor to stay non-blocking.
 
-    Uses a tight token budget (num_predict=120) and low temperature for
-    fast, deterministic single-sentence output. Returns None on any error.
+    Uses the light interview model (OLLAMA_INTERVIEW_MODEL) with a tight
+    token budget for fast, low-latency answers the user reads aloud. The
+    heavy OLLAMA_MODEL stays reserved for AI Studio summaries/synthesis.
+    Returns None on any error.
     """
     import threading
 
@@ -169,24 +171,18 @@ def _call_ollama_sync(system: str, user: str, timeout_sec: int = 10) -> Optional
     def _generate():
         try:
             from app.services.ollama_key_pool import get_ollama_key_pool
-            import ollama
             pool = get_ollama_key_pool()
-            
-            # TEMPORARY: pinned to Key 1 for testing (2026-06-13) — 
-            # 13/15 pool keys are rate-limited. REVERT to pool once 
-            # key capacity is resolved.
-            if not pool._keys:
-                raise RuntimeError("No keys in pool")
-            client = ollama.Client(
-                host="https://ollama.com",
-                headers={"Authorization": f"Bearer {pool._keys[0].key}"}
-            )
+
+            # Round-robin the key pool (skips rate-limited/cooling keys).
+            # Short max_wait: a real-time answer is useless if it arrives
+            # 30s late, so fail fast and let the next trigger try again.
+            client = pool.get_client(max_wait=5.0)
 
             response = client.generate(
-                model=settings.OLLAMA_MODEL,
+                model=settings.OLLAMA_INTERVIEW_MODEL,
                 prompt=user,
                 system=system,
-                options={"temperature": 0.3, "num_predict": 500},
+                options={"temperature": 0.3, "num_predict": 120},
             )
             raw = (response.get("response") or "").strip()
             logger.info(f"[CoachService DEBUG] Raw Ollama response: {repr(raw)}")

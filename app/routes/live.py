@@ -195,6 +195,7 @@ async def live_transcription_ws(websocket: WebSocket):
 
 
         # ── Main loop: receive PCM audio from client ───────────────────────────
+        last_ttl_refresh = 0.0  # tracks last Redis TTL heartbeat (epoch seconds)
         while True:
             try:
                 message = await asyncio.wait_for(
@@ -222,6 +223,16 @@ async def live_transcription_ws(websocket: WebSocket):
                 if len(audio_bytes) < 32:
                     continue
                 await aai_session.send_audio(audio_bytes)
+
+                # Rolling Redis heartbeat — refresh session TTL every 60 s so
+                # the key stays alive for sessions of any length.  Uses
+                # run_in_executor to avoid blocking the event loop.
+                now_ts = time.time()
+                if now_ts - last_ttl_refresh >= 60:
+                    await asyncio.get_event_loop().run_in_executor(
+                        None, live_svc.refresh_session_ttl, session_id
+                    )
+                    last_ttl_refresh = now_ts
 
                 # Update elapsed
                 elapsed_seconds = time.time() - session_start

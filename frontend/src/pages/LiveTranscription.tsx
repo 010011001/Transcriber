@@ -368,8 +368,8 @@ export default function LiveTranscription() {
 
       {/* ── PRE-SESSION SCREEN ── */}
       {(status === 'idle' || status === 'preflight') && (
-        <div className="flex-1 flex items-start pt-16 md:items-center md:pt-0 justify-center p-8">
-          <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="flex-1 flex items-start pt-16 md:items-center md:pt-0 justify-center p-8 overflow-y-auto">
+          <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-6 my-auto">
 
             {/* Left — setup info */}
             <div className="space-y-5">

@@ -29,6 +29,11 @@ SESSION_PREFIX = "live:session:"
 SEGMENTS_PREFIX = "live:segments:"
 ACTIVE_COUNT_KEY = "live:active_count"
 
+# Rolling TTL for active sessions — refreshed on every audio heartbeat chunk.
+# As long as audio flows the key stays alive; if no audio arrives for this
+# many seconds (app crash, tab closed, network drop) the key expires cleanly.
+SESSION_HEARTBEAT_TTL = 300  # 5 minutes of silence = session considered dead
+
 # Credit rates (minutes per 1 credit)
 CREDIT_RATES = {
     "free": 10,
@@ -297,16 +302,16 @@ def create_session(
     }
     
     redis_client.hset(session_key, mapping=session_data)
-    # TTL safety: if the session is never cleanly finalized (e.g. server crash,
-    # abrupt OS kill of the PWA), this TTL ensures the lock auto-expires.
-    # 10 minutes is generous — normal sessions are deleted immediately on
-    # finalize/abort, so this only kicks in for truly stuck sessions.
-    _SESSION_LOCK_TTL = 600  # 10 minutes
-    redis_client.expire(session_key, _SESSION_LOCK_TTL)
-    
+    # Rolling TTL: the WebSocket audio loop refreshes this every ~60 s via
+    # refresh_session_ttl(). If no audio arrives for SESSION_HEARTBEAT_TTL
+    # seconds the key expires automatically (crash / abandoned session).
+    # Normal sessions are deleted immediately on finalize/abort, so this
+    # TTL is purely a safety net for truly stuck / dead sessions.
+    redis_client.expire(session_key, SESSION_HEARTBEAT_TTL)
+
     # Increment active session count
     redis_client.incr(ACTIVE_COUNT_KEY)
-    redis_client.expire(ACTIVE_COUNT_KEY, _SESSION_LOCK_TTL)
+    redis_client.expire(ACTIVE_COUNT_KEY, SESSION_HEARTBEAT_TTL)
     
     logger.info(
         f"[LiveService] Session {session_id} created for user {user_id}. "
@@ -334,6 +339,23 @@ def get_session(session_id: str) -> Optional[Dict[str, str]]:
         v.decode() if isinstance(v, bytes) else v 
         for k, v in raw.items()
     }
+
+
+def refresh_session_ttl(session_id: str) -> None:
+    """Refresh the Redis TTL for an active session (rolling heartbeat).
+
+    Called from the WebSocket audio loop every ~60 seconds to keep the
+    session key alive for arbitrarily long recordings. As long as audio
+    is actively flowing this is called before the TTL can expire.
+    Safe to call even if the key has already been cleaned up — Redis
+    EXPIRE on a missing key is a no-op.
+    """
+    try:
+        redis_client = get_redis_client()
+        redis_client.expire(f"{SESSION_PREFIX}{session_id}", SESSION_HEARTBEAT_TTL)
+        redis_client.expire(f"{SEGMENTS_PREFIX}{session_id}", SESSION_HEARTBEAT_TTL)
+    except Exception:
+        pass
 
 
 def check_credit_timer(session_id: str, user_id: str) -> Optional[Dict[str, Any]]:

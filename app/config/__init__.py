@@ -23,6 +23,13 @@ class Settings:
     # Ollama model (used for all processing: summarise, synthesis cards, chat, etc.)
     OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
 
+    # Light, fast Ollama cloud model used ONLY by the real-time interview
+    # assistant (coach_service). The interview AI generates the answer the
+    # user reads aloud, so latency is critical — a small instruct model
+    # answers in ~1s vs 5-15s for the heavy summary model. This must NOT
+    # be used for AI Studio summaries/synthesis (those stay on OLLAMA_MODEL).
+    OLLAMA_INTERVIEW_MODEL: str = os.getenv("OLLAMA_INTERVIEW_MODEL", "ministral-3:8b")
+
     # Ollama cloud key pool rate limits
     OLLAMA_RPM_LIMIT: int = int(os.getenv("OLLAMA_RPM_LIMIT", "10"))
     OLLAMA_RPD_LIMIT: int = int(os.getenv("OLLAMA_RPD_LIMIT", "1000"))
