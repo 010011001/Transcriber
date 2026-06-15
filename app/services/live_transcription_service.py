@@ -718,6 +718,9 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
     started_at = float(session["started_at"])
     duration_seconds = time.time() - started_at
     credits_consumed = int(session.get("credits_consumed", 1))
+    credit_type = session.get("credit_type", "free")
+    # Read coach_mode before Redis key is cleaned up; default "off" if missing.
+    coach_mode = session.get("coach_mode") or "off"
     
     redis_client = get_redis_client()
     session_key = f"{SESSION_PREFIX}{session_id}"
@@ -729,32 +732,53 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
     raw_segments = get_all_segments(session_id)
     segments = clean_live_segments(raw_segments)
     
+    if not segments:
+        logger.info(f"[LiveService] Session {session_id} finalized but is EMPTY. Refunding {credits_consumed} {credit_type} credits.")
+        # Refund consumed credits
+        for _ in range(credits_consumed):
+            refund_single_credit(user_id, credit_type)
+        
+        # Cleanup Redis
+        redis_client.delete(session_key)
+        redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
+        
+        # Decrement active count
+        count = redis_client.decr(ACTIVE_COUNT_KEY)
+        if count and int(count) < 0:
+            redis_client.set(ACTIVE_COUNT_KEY, "0")
+            
+        return {
+            "task_id": session_id,
+            "duration_seconds": round(duration_seconds, 1),
+            "credits_used": 0,
+            "segment_count": 0,
+        }
+    
     # One timestamp per sentence (single line each) - used for detection
     plain_transcript = "\n".join(
         f"[{_format_timestamp(s['start'])}] {s['text']}"
         for s in segments
-    ) if segments else "(No audio was captured)"
+    )
 
     # We store the actual segments as JSON to retain timestamp info
     import json
-    transcript_text = json.dumps(segments) if segments else "[]"
+    transcript_text = json.dumps(segments)
 
     content_type = "generic"
     content_type_confidence = 0.0
-    if segments:
-        from app.services.synthesis_service import (
-            detect_content_type,
-            transcript_text_for_detection,
-        )
+    from app.services.synthesis_service import (
+        detect_content_type,
+        transcript_text_for_detection,
+    )
 
-        plain_text = transcript_text_for_detection(plain_transcript)
-        detection = detect_content_type(plain_text)
-        content_type = detection.get("type", "generic")
-        content_type_confidence = float(detection.get("confidence", 0.0))
-        logger.info(
-            f"[LiveService] Content type for session {session_id}: "
-            f"{content_type} ({content_type_confidence:.2f})"
-        )
+    plain_text = transcript_text_for_detection(plain_transcript)
+    detection = detect_content_type(plain_text)
+    content_type = detection.get("type", "generic")
+    content_type_confidence = float(detection.get("confidence", 0.0))
+    logger.info(
+        f"[LiveService] Content type for session {session_id}: "
+        f"{content_type} ({content_type_confidence:.2f})"
+    )
 
     # Save to Supabase
     task_id = save_live_transcription(
@@ -767,6 +791,7 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
         source_name=session.get("source_name", "Live session"),
         content_type=content_type,
         content_type_confidence=content_type_confidence,
+        coach_mode=coach_mode,
     )
     
     # Cleanup Redis
@@ -832,6 +857,7 @@ def save_live_transcription(
     source_name: str = "Live session",
     content_type: str = "generic",
     content_type_confidence: float = 0.0,
+    coach_mode: str = "off",
 ) -> str:
     """Save a finalized live transcription to Supabase.
     
@@ -859,6 +885,7 @@ def save_live_transcription(
         "from_cache": False,
         "created_via": "webapp",
         "completed_at": datetime.now(timezone.utc).isoformat(),
+        "coach_mode": coach_mode,
     }
     
     try:
@@ -880,6 +907,7 @@ def save_live_transcription(
         "content_type_confidence": str(content_type_confidence),
         "duration_seconds": str(int(duration_seconds)),
         "credits_cost": str(credits_used),
+        "coach_mode": coach_mode,
         "created_at": str(time.time()),
         "completed_at": str(time.time()),
     })

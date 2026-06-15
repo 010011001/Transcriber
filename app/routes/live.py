@@ -151,13 +151,8 @@ async def live_transcription_ws(websocket: WebSocket):
             # and returns immediately. The coach service itself swallows
             # all errors, so this can never break the session.
             # Uses a rolling 3-segment buffer for cross-sentence context.
-            if coach_mode in ("interview", "sales") and coach_profile_id:
-                # Snapshot segment texts so the async task sees a stable view
-                # even if a new segment arrives before this task runs.
+            if coach_mode in ("interview", "sales"):
                 recent = [s["text"] for s in segments[-3:]]
-                # By this point session_id is always set (we returned
-                # early at line ~99 if create_session failed), but the
-                # type checker doesn't know that, so we coalesce None.
                 sid = session_id or ""
                 asyncio.create_task(coach_service.maybe_send_coach_suggestion(
                     websocket=websocket,

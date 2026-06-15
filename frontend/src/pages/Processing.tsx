@@ -8,7 +8,7 @@ import { SaaSCard } from '../components';
 import { useTaskPolling } from '../hooks';
 import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
-import { chunkedUpload, LARGE_FILE_THRESHOLD_BYTES } from '../lib/chunkedUpload';
+import { r2Upload } from '../lib/r2Upload';
 import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Processing() {
@@ -62,44 +62,16 @@ export default function Processing() {
       try {
         let taskId: string;
 
-        if (file.size >= LARGE_FILE_THRESHOLD_BYTES) {
-          // ── Chunked path (large files) ────────────────────────────────────
-          const totalChunks = Math.ceil(file.size / (75 * 1024 * 1024));
-          setChunkProgress({ done: 0, total: totalChunks });
-
-          const result = await chunkedUpload(file, {
-            onProgress: (chunkPercent) => {
-              // chunkPercent is 0–100 over all chunks
-              setUploadProgress(chunkPercent);
-              // Compute how many chunks are done from the percentage
-              const done = Math.round((chunkPercent / 100) * totalChunks);
-              setChunkProgress({ done, total: totalChunks });
-              if (chunkPercent >= 100) {
-                setUploadPhase('processing');
-                setChunkProgress(null);
-              }
-            },
-          });
-          taskId = result.task_id;
-        } else {
-          // ── Single-request path (existing, unchanged) ─────────────────────
-          const formData = new FormData();
-          formData.append('file', file);
-
-          const response = await api.post('/transcribe/file', formData, {
-            timeout: 300000,
-            onUploadProgress: (progressEvent) => {
-              if (progressEvent.total) {
-                const pct = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-                setUploadProgress(pct);
-                if (pct >= 100) {
-                  setUploadPhase('processing');
-                }
-              }
+        // ── R2 Direct Upload Path (All Files) ──────────────────────────────
+        const result = await r2Upload(file, {
+          onProgress: (percent) => {
+            setUploadProgress(percent);
+            if (percent >= 100) {
+              setUploadPhase('processing');
             }
-          });
-          taskId = response.data.task_id;
-        }
+          },
+        });
+        taskId = result.task_id;
 
         if (taskId) {
           setRealTaskId(taskId);
@@ -109,6 +81,17 @@ export default function Processing() {
         }
       } catch (err: any) {
         console.error("Upload error", err);
+        
+        if (err.message === 'FILE_TOO_LARGE') {
+          const toastData = { 
+              type: 'error', 
+              message: 'This file is too large to upload (max 1.5 GB). Try compressing the video or trimming it to a shorter duration before uploading.' 
+          };
+          showToast(toastData);
+          setUploadError(toastData.message);
+          return;
+        }
+
         if (err.response?.status === 401 || err.name === 'AbortError') {
           navigate('/login');
         } else if (err.response?.status === 402) {

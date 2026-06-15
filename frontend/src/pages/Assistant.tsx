@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Brain, Plus, Trash2, Star, ChevronRight } from 'lucide-react';
+import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 import { assistantApi } from '../lib/assistant';
+import type { CvSections } from '../lib/assistant';
 import type {
   Profile,
   Knowledge,
@@ -11,8 +12,6 @@ import { SECTION_LABELS, SECTIONS_BY_MODE } from '../types/assistant';
 
 // ── Helpers ───────────────────────────────────────────────────────
 
-// Debounce helper for the auto-save on textarea blur. We use a small
-// module-level utility so the component code stays declarative.
 function debounce<F extends (...args: any[]) => void>(fn: F, delay: number) {
   let t: ReturnType<typeof setTimeout> | null = null;
   return (...args: Parameters<F>) => {
@@ -22,48 +21,53 @@ function debounce<F extends (...args: any[]) => void>(fn: F, delay: number) {
 }
 
 const PROFILE_NAME_MAX = 60;
-const SECTION_CONTENT_MAX = 8000; // backend doesn't cap, but the UI does
+const SECTION_CONTENT_MAX = 8000;
+
+// Sections from the CV parser that are valid for interview profiles
+const CV_SECTIONS: KnowledgeSection[] = ['about_me', 'experience', 'skills', 'achievements', 'free_text'];
 
 // ── Main page ─────────────────────────────────────────────────────
 
 export default function Assistant() {
   const { showError, showSuccess } = useToast();
 
-  // Profile list (across both modes).
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loadingProfiles, setLoadingProfiles] = useState(true);
-
-  // Selected profile id (drives the right-column editor).
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
-
-  // Knowledge sections for the selected profile.
   const [knowledge, setKnowledge] = useState<Knowledge[]>([]);
   const [loadingKnowledge, setLoadingKnowledge] = useState(false);
-
-  // Profile-edit state (name + active toggle). Kept in a separate
-  // object so changes to one field don't re-render the whole tree.
   const [profileDraft, setProfileDraft] = useState<{ name: string; is_active: boolean }>({
     name: '',
     is_active: false,
   });
-
-  // Add-section dropdown state.
   const [showAddSectionMenu, setShowAddSectionMenu] = useState(false);
-
-  // Local mirror of in-progress edits to section textareas, keyed by
-  // knowledge id. The debounced save below reads from this map. We
-  // also seed it from the loaded knowledge rows in the useEffect.
   const sectionDrafts = useRef<Record<string, string>>({});
 
-  // ── Load profiles on mount ────────────────────────────────────
+  // ── CV Upload state ────────────────────────────────────────────
+  const [cvParsing, setCvParsing] = useState(false);
+  const [cvPreview, setCvPreview] = useState<CvSections | null>(null);
+  // Tracks which sections are checked in the preview (true = apply)
+  const [cvChecked, setCvChecked] = useState<Record<KnowledgeSection, boolean>>({
+    about_me: true,
+    experience: true,
+    skills: true,
+    achievements: true,
+    free_text: true,
+    product: false,
+    pricing: false,
+    objections: false,
+    case_studies: false,
+  });
+  const [cvApplying, setCvApplying] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ── Load profiles ──────────────────────────────────────────────
 
   const loadProfiles = useCallback(async () => {
     setLoadingProfiles(true);
     try {
       const data = await assistantApi.listProfiles();
       setProfiles(data);
-      // Auto-select the first interview or sales profile if nothing
-      // is selected yet. Prioritize active ones.
       if (!selectedProfileId && data.length > 0) {
         const activeFirst = data.find((p) => p.is_active) || data[0];
         setSelectedProfileId(activeFirst.id);
@@ -80,11 +84,12 @@ export default function Assistant() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ── Load knowledge for selected profile ───────────────────────
+  // ── Load knowledge ────────────────────────────────────────────
 
   useEffect(() => {
     if (!selectedProfileId) {
       setKnowledge([]);
+      setCvPreview(null);
       return;
     }
     setLoadingKnowledge(true);
@@ -92,7 +97,6 @@ export default function Assistant() {
       .listKnowledge(selectedProfileId)
       .then((rows) => {
         setKnowledge(rows);
-        // Seed drafts for any rows the user might edit.
         rows.forEach((r) => {
           sectionDrafts.current[r.id] = r.content;
         });
@@ -104,7 +108,6 @@ export default function Assistant() {
       .finally(() => setLoadingKnowledge(false));
   }, [selectedProfileId, showError]);
 
-  // Sync the profile-draft state when the selected profile changes.
   useEffect(() => {
     const p = profiles.find((x) => x.id === selectedProfileId);
     if (p) {
@@ -133,29 +136,18 @@ export default function Assistant() {
   const handleSaveProfileMeta = async () => {
     if (!selectedProfileId) return;
     const trimmed = profileDraft.name.trim();
-    if (!trimmed) {
-      showError('Profile name cannot be empty.');
-      return;
-    }
-    if (trimmed.length > PROFILE_NAME_MAX) {
-      showError(`Profile name is too long (max ${PROFILE_NAME_MAX} chars).`);
-      return;
-    }
+    if (!trimmed) { showError('Profile name cannot be empty.'); return; }
+    if (trimmed.length > PROFILE_NAME_MAX) { showError(`Profile name is too long (max ${PROFILE_NAME_MAX} chars).`); return; }
     const current = profiles.find((p) => p.id === selectedProfileId);
     if (!current) return;
-
     const nameChanged = trimmed !== current.name;
     const activeChanged = profileDraft.is_active !== current.is_active;
     if (!nameChanged && !activeChanged) return;
-
     try {
       const updated = await assistantApi.updateProfile(selectedProfileId, {
         name: nameChanged ? trimmed : undefined,
         is_active: activeChanged ? profileDraft.is_active : undefined,
       });
-      // If we just activated this profile, the backend will have
-      // deactivated the previous active one. Refresh the full list
-      // to pick up that cascade in the sidebar UI.
       if (activeChanged && profileDraft.is_active) {
         await loadProfiles();
       } else {
@@ -171,17 +163,13 @@ export default function Assistant() {
     if (!selectedProfileId) return;
     const current = profiles.find((p) => p.id === selectedProfileId);
     if (!current) return;
-    if (
-      !window.confirm(
-        `Delete "${current.name}"? This removes all of its knowledge sections.`
-      )
-    )
-      return;
+    if (!window.confirm(`Delete "${current.name}"? This removes all of its knowledge sections.`)) return;
     try {
       await assistantApi.deleteProfile(selectedProfileId);
       setProfiles((prev) => prev.filter((p) => p.id !== selectedProfileId));
       setSelectedProfileId(null);
       setKnowledge([]);
+      setCvPreview(null);
       showSuccess('Profile deleted.');
     } catch (e) {
       showError('Failed to delete profile.');
@@ -204,7 +192,6 @@ export default function Assistant() {
     [showError]
   );
 
-  // Debounced auto-save (500ms) — fires after the user pauses typing.
   const debouncedSave = useMemo(
     () => debounce((id: string, content: string) => saveSectionContent(id, content), 500),
     [saveSectionContent]
@@ -242,6 +229,93 @@ export default function Assistant() {
     }
   };
 
+  // ── CV Upload & Preview ───────────────────────────────────────
+
+  const handleCvFile = async (file: File) => {
+    if (!selectedProfileId) return;
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext !== 'pdf' && ext !== 'docx') {
+      showError('Please upload a .pdf or .docx file.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showError('File is too large. Maximum size is 5 MB.');
+      return;
+    }
+    setCvParsing(true);
+    setCvPreview(null);
+    try {
+      const sections = await assistantApi.parseCV(selectedProfileId, file);
+      setCvPreview(sections);
+      // Default: check only sections that have content
+      setCvChecked({
+        about_me: !!sections.about_me,
+        experience: !!sections.experience,
+        skills: !!sections.skills,
+        achievements: !!sections.achievements,
+        free_text: !!sections.free_text,
+        product: false,
+        pricing: false,
+        objections: false,
+        case_studies: false,
+      });
+    } catch (e: any) {
+      const msg = e?.response?.data?.detail || "Couldn't process this CV — please try again.";
+      showError(msg);
+    } finally {
+      setCvParsing(false);
+      // Reset file input so the same file can be re-uploaded
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    if (file) handleCvFile(file);
+  };
+
+  const handleApplyCv = async () => {
+    if (!cvPreview || !selectedProfileId) return;
+    setCvApplying(true);
+    const errors: string[] = [];
+
+    for (const section of CV_SECTIONS) {
+      if (!cvChecked[section]) continue;
+      const content = cvPreview[section as keyof CvSections];
+      if (!content) continue;
+
+      // Check if section already exists in knowledge
+      const existing = knowledge.find((k) => k.section === section);
+      try {
+        if (existing) {
+          const updated = await assistantApi.updateKnowledge(existing.id, { content });
+          setKnowledge((prev) => prev.map((k) => (k.id === existing.id ? updated : k)));
+          sectionDrafts.current[existing.id] = content;
+        } else {
+          const created = await assistantApi.createKnowledge(selectedProfileId, {
+            section,
+            content,
+            sort_order: knowledge.length,
+          });
+          setKnowledge((prev) => [...prev, created]);
+          sectionDrafts.current[created.id] = content;
+        }
+      } catch {
+        errors.push(SECTION_LABELS[section]);
+      }
+    }
+
+    setCvApplying(false);
+
+    if (errors.length === 0) {
+      showSuccess('CV sections applied to profile.');
+      setCvPreview(null);
+    } else {
+      showError(`Failed to save: ${errors.join(', ')}`);
+    }
+  };
+
   // ── Derived UI state ──────────────────────────────────────────
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) || null;
@@ -251,9 +325,10 @@ export default function Assistant() {
     return SECTIONS_BY_MODE[selectedProfile.mode].filter((s) => !used.has(s));
   }, [selectedProfile, knowledge]);
 
-  // Group profiles by mode for the sidebar.
   const interviewProfiles = profiles.filter((p) => p.mode === 'interview');
   const salesProfiles = profiles.filter((p) => p.mode === 'sales');
+
+  const isInterviewProfile = selectedProfile?.mode === 'interview';
 
   // ── Render ────────────────────────────────────────────────────
 
@@ -280,14 +355,14 @@ export default function Assistant() {
               title="INTERVIEW"
               profiles={interviewProfiles}
               selectedId={selectedProfileId}
-              onSelect={setSelectedProfileId}
+              onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('interview')}
             />
             <ProfileGroup
               title="SALES"
               profiles={salesProfiles}
               selectedId={selectedProfileId}
-              onSelect={setSelectedProfileId}
+              onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('sales')}
             />
           </aside>
@@ -343,7 +418,6 @@ export default function Assistant() {
                     </div>
                   </label>
 
-                  {/* Save profile meta button (explicit, in addition to onBlur) */}
                   <div className="mt-4 flex justify-end gap-2">
                     <button
                       type="button"
@@ -362,6 +436,185 @@ export default function Assistant() {
                     </button>
                   </div>
                 </div>
+
+                {/* ── CV Upload — interview profiles only ───────────── */}
+                {isInterviewProfile && !cvPreview && (
+                  <div
+                    className="p-5 rounded-2xl bg-surface-container-low border border-outline/20"
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={handleDrop}
+                  >
+                    <h2 className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest mb-3 flex items-center gap-1.5">
+                      <FileText size={13} />
+                      Auto-fill from CV
+                    </h2>
+                    <p className="text-[12px] text-on-surface-variant mb-3">
+                      Upload your CV and AI will extract your experience, skills, and achievements automatically.
+                      You'll preview and choose what to keep.
+                    </p>
+                    <div
+                      className="border-2 border-dashed border-outline/30 hover:border-primary/50 rounded-xl p-6 text-center cursor-pointer transition-colors group"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {cvParsing ? (
+                        <div className="flex flex-col items-center gap-2">
+                          <Loader2 size={22} className="text-primary animate-spin" />
+                          <p className="text-[12px] text-on-surface-variant">Extracting CV content…</p>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center gap-2">
+                          <Upload size={20} className="text-on-surface-variant group-hover:text-primary transition-colors" />
+                          <p className="text-[13px] font-semibold text-on-surface group-hover:text-primary transition-colors">
+                            Drop CV here or click to browse
+                          </p>
+                          <p className="text-[11px] text-on-surface-variant">.pdf or .docx · max 5 MB</p>
+                        </div>
+                      )}
+                    </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pdf,.docx"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleCvFile(f);
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* ── CV Side-by-Side Preview ───────────────────────── */}
+                {cvPreview && (
+                  <div className="rounded-2xl bg-surface-container-low border border-primary/30 overflow-hidden">
+                    {/* Preview header */}
+                    <div className="flex items-center justify-between px-5 py-3 border-b border-outline/20 bg-primary/5">
+                      <div className="flex items-center gap-2">
+                        <FileText size={14} className="text-primary" />
+                        <span className="text-[13px] font-bold text-on-surface">CV Preview — Choose what to apply</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCvPreview(null)}
+                        className="text-on-surface-variant hover:text-on-surface transition-colors p-1 rounded"
+                        title="Dismiss preview"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+
+                    <div className="p-5 space-y-4">
+                      {/* Column headers */}
+                      <div className="grid grid-cols-2 gap-4">
+                        <p className="text-[10px] font-extrabold uppercase tracking-widest text-on-surface-variant">
+                          Current Content
+                        </p>
+                        <p className="text-[10px] font-extrabold uppercase tracking-widest text-primary">
+                          ✨ AI Extracted from CV
+                        </p>
+                      </div>
+
+                      {/* Per-section rows */}
+                      {CV_SECTIONS.map((section) => {
+                        const extracted = cvPreview[section as keyof CvSections];
+                        const existing = knowledge.find((k) => k.section === section);
+                        const isChecked = cvChecked[section];
+                        const hasExtracted = !!extracted;
+
+                        return (
+                          <div
+                            key={section}
+                            className={`rounded-xl border transition-colors ${
+                              isChecked && hasExtracted
+                                ? 'border-primary/30 bg-primary/3'
+                                : 'border-outline/15 bg-surface-container-highest/30'
+                            }`}
+                          >
+                            {/* Section header row */}
+                            <div className="flex items-center justify-between px-3 py-2 border-b border-outline/10">
+                              <span className="text-[12px] font-semibold text-on-surface">
+                                {SECTION_LABELS[section]}
+                              </span>
+                              {hasExtracted ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCvChecked((prev) => ({ ...prev, [section]: !prev[section] }))
+                                  }
+                                  className={`flex items-center gap-1 text-[11px] font-semibold transition-colors px-2 py-0.5 rounded ${
+                                    isChecked
+                                      ? 'text-primary bg-primary/10'
+                                      : 'text-on-surface-variant hover:text-on-surface'
+                                  }`}
+                                >
+                                  {isChecked ? (
+                                    <CheckSquare size={13} />
+                                  ) : (
+                                    <Square size={13} />
+                                  )}
+                                  {isChecked ? 'Will apply' : 'Skip'}
+                                </button>
+                              ) : (
+                                <span className="text-[10px] text-on-surface-variant/60 italic">
+                                  Nothing found
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Side-by-side content */}
+                            <div className="grid grid-cols-2 divide-x divide-outline/10">
+                              {/* Left: current */}
+                              <div className="px-3 py-2 min-h-[60px]">
+                                {existing?.content ? (
+                                  <p className="text-[11.5px] text-on-surface leading-relaxed whitespace-pre-wrap line-clamp-6">
+                                    {existing.content}
+                                  </p>
+                                ) : (
+                                  <p className="text-[11px] text-on-surface-variant/50 italic">Empty</p>
+                                )}
+                              </div>
+
+                              {/* Right: extracted */}
+                              <div className={`px-3 py-2 min-h-[60px] ${isChecked && hasExtracted ? 'bg-primary/5' : ''}`}>
+                                {extracted ? (
+                                  <p className="text-[11.5px] text-on-surface leading-relaxed whitespace-pre-wrap line-clamp-6">
+                                    {extracted}
+                                  </p>
+                                ) : (
+                                  <p className="text-[11px] text-on-surface-variant/50 italic">—</p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {/* Action buttons */}
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setCvPreview(null)}
+                          className="px-4 py-2 text-[12px] font-semibold text-on-surface-variant hover:bg-surface-container-high border border-outline/20 rounded-lg transition-colors"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleApplyCv}
+                          disabled={cvApplying || CV_SECTIONS.every((s) => !cvChecked[s] || !cvPreview[s as keyof CvSections])}
+                          className="flex items-center gap-1.5 px-4 py-2 text-[12px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {cvApplying ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <CheckSquare size={13} />
+                          )}
+                          Apply Selected
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Sections */}
                 <div className="p-5 rounded-2xl bg-surface-container-low border border-outline/20">
@@ -495,11 +748,8 @@ function SectionEditor({
   onChange: (content: string) => void;
   onDelete: () => void;
 }) {
-  // Local state mirror so typing is responsive; the parent handles
-  // debounced save.
   const [local, setLocal] = useState(section.content);
 
-  // If the section prop changes (e.g. after a re-fetch), resync local.
   useEffect(() => {
     setLocal(section.content);
   }, [section.content]);

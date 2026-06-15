@@ -925,9 +925,57 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
 # Import celery_app from the factory module to avoid circular imports
 from app.celery_app import celery_app
 
+class DownloadAndProcessR2FileTask(TranscriptionTask):
+    """Celery task to download a file from R2 and enqueue processing."""
+    
+    # Retries for R2 download issues
+    autoretry_for = (DownloaderError, ConnectionError, TimeoutError, OSError)
+    max_retries = 3
+    retry_backoff = 30
+    retry_backoff_max = 120
+    
+    def run(self, task_id: str, object_key: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
+        from app.services.r2_service import download_from_r2, delete_from_r2
+        from app.config import settings
+        import logging
+        import os
+        
+        logger = logging.getLogger(__name__)
+        
+        filename = object_key.split("_", 1)[-1] if "_" in object_key else "upload.tmp"
+        local_path = settings.UPLOAD_DIR / f"{task_id}_{filename}"
+        
+        # Block 1: Download only
+        try:
+            logger.info(f"Downloading R2 object {object_key} to {local_path}")
+            download_from_r2(object_key, str(local_path))
+            logger.info(f"Successfully downloaded {object_key} to {local_path}")
+        except Exception as e:
+            logger.error(f"Failed to download from R2 for task {task_id}: {e}")
+            update_task_status(task_id, "failed", error=f"Failed to download file from storage: {e}")
+            raise
+            
+        # Block 2: Delete from R2 — failure here is non-fatal, file is already on disk
+        try:
+            delete_from_r2(object_key)
+            logger.info(f"Deleted {object_key} from R2")
+        except Exception as e:
+            logger.warning(f"Failed to delete {object_key} from R2 (non-fatal, file already on disk): {e}")
+            # Do NOT raise — local file is ready, processing must continue
+            
+        try:
+            process_file_task.apply_async(args=[task_id, str(local_path), source_name, client_ip, user_id])
+        except Exception as e:
+            logger.error(f"Failed to enqueue process_file_task for {task_id}: {e}")
+            update_task_status(task_id, "failed", error="Failed to queue transcription job. Please try again.")
+            raise
+            
+        return {"status": "downloaded_and_queued"}
+
 # Create Celery tasks using proper task classes
 process_file_task = celery_app.register_task(ProcessFileTranscriptionTask())
 process_url_task = celery_app.register_task(ProcessURLTranscriptionTask())
+download_and_process_r2_file = celery_app.register_task(DownloadAndProcessR2FileTask())
 
 
 # ─── Periodic Maintenance Tasks ───────────────────────────────────────────────
@@ -951,7 +999,7 @@ def cleanup_abandoned_chunk_sessions() -> dict:
 
     ttl_seconds = settings.CHUNK_SESSION_TTL_HOURS * 3600
     now = time.time()
-    pattern = str(settings.UPLOAD_DIR / "chunk_session_*.tmp")
+    pattern = str(settings.UPLOAD_DIR / "chunk_session_*.tmp*")
 
     removed = []
     errors = []

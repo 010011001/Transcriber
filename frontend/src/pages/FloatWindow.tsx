@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 
+interface Suggestion {
+  id: number;
+  category: 'suggested_answer' | 'listen_for' | 'objection' | 'talking_point';
+  text: string;
+  timestamp: number;
+}
+
 interface State {
   status: string;
   segments: { text: string; id: string; start: number }[];
@@ -8,6 +15,7 @@ interface State {
   creditInfo: any;
   aiMode?: string;
   aiProfile?: string | null;
+  suggestions?: Suggestion[];
 }
 
 export default function FloatWindow() {
@@ -165,21 +173,41 @@ export default function FloatWindow() {
 
           {/* ── RIGHT PANE: AI Assistant ── */}
           {state.aiMode && state.aiMode !== 'off' && !isCompact && (
-            <div className="flex-1 flex flex-col bg-[#0d0d10] p-3 space-y-2 overflow-y-auto hide-scrollbar">
-              {/* Placeholder General Suggestion */}
-              <div className="p-2.5 rounded-lg border border-[#a78bfa]/20" style={{ background: 'rgba(167,139,250,0.05)' }}>
-                <p className="text-[9px] font-semibold text-[#a78bfa] mb-1 uppercase tracking-wider">Suggestion</p>
-                <p className="text-[10.5px] text-[rgba(255,255,255,0.8)] leading-relaxed">
-                  Ask about their specific timeline for implementation and what bottlenecks they foresee.
-                </p>
+            <div className="flex-1 flex flex-col bg-[#0d0d10] overflow-hidden">
+              {/* Right pane header */}
+              <div className="px-3 py-2 border-b shrink-0" style={{ borderColor: 'rgba(167,139,250,0.12)', background: '#1a1a1e' }}>
+                <p className="text-[10px] font-semibold text-[#a78bfa] uppercase tracking-wider">AI Suggestions</p>
               </div>
-
-              {/* Placeholder Listen For */}
-              <div className="p-2.5 rounded-lg border border-[#5DCAA5]/20" style={{ background: 'rgba(93,202,165,0.05)' }}>
-                <p className="text-[9px] font-semibold text-[#5DCAA5] mb-1 uppercase tracking-wider">Listen For</p>
-                <p className="text-[10.5px] text-[rgba(255,255,255,0.8)] leading-relaxed">
-                  Mentions of budget constraints or required stakeholder approvals.
-                </p>
+              {/* Suggestions list */}
+              <div className="flex-1 overflow-y-auto p-3 space-y-2 hide-scrollbar">
+                {(!state.suggestions || state.suggestions.length === 0) ? (
+                  <div className="flex items-center justify-center h-full">
+                    <p className="text-[10px] text-[rgba(255,255,255,0.3)] text-center leading-relaxed">
+                      Listening for {state.aiMode === 'interview' ? 'questions' : 'objections'}…
+                    </p>
+                  </div>
+                ) : (
+                  state.suggestions.map((s) => {
+                    const isPurple = s.category === 'suggested_answer' || s.category === 'talking_point';
+                    return (
+                      <div
+                        key={s.id}
+                        className="p-2.5 rounded-lg"
+                        style={{
+                          background: isPurple ? 'rgba(167,139,250,0.05)' : 'rgba(93,202,165,0.05)',
+                          border: `1px solid ${isPurple ? 'rgba(167,139,250,0.2)' : 'rgba(93,202,165,0.2)'}`,
+                        }}
+                      >
+                        <p className="text-[9px] font-semibold mb-1 uppercase tracking-wider" style={{ color: isPurple ? '#a78bfa' : '#5DCAA5' }}>
+                          {s.category === 'suggested_answer' ? 'Suggested Answer' :
+                           s.category === 'objection' ? 'Objection' :
+                           s.category === 'talking_point' ? 'Talking Point' : 'Listen For'}
+                        </p>
+                        <p className="text-[10.5px] text-[rgba(255,255,255,0.8)] leading-relaxed">{s.text}</p>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
