@@ -250,12 +250,12 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 
 ## Docker Services
 
-| Service      | Role                        |
-|--------------|-----------------------------|
-| api          | uvicorn :8002               |
-| nginx        | reverse proxy :80           |
-| redis        | broker + task hashes        |
-| worker-1…8   | Celery, one Groq key each   |
+| Service      | Role                                          |
+|--------------|-----------------------------------------------|
+| api          | uvicorn :8002 (internal only)                 |
+| nginx        | reverse proxy :80/:443 → soundinked.com       |
+| redis        | broker + task hashes                          |
+| worker-1…8   | Celery, one Groq key each                     |
 
 Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./uploads`; Supabase external volumes per README.
 
@@ -308,9 +308,9 @@ Document these in **Findings** when relevant but do not modify unless tasked.
 After any fix, verify with the appropriate layer:
 
 ```bash
-# API layer
+# API layer (internal — confirm routes loaded)
 docker compose logs api --tail=50
-curl -s http://localhost:8002/docs  # confirm routes loaded
+curl -s http://localhost:8002/docs
 
 # Worker layer
 docker compose logs worker-1 --tail=30
@@ -325,9 +325,27 @@ redis-cli EXISTS lock:user_credits:{user_id}
 # Supabase — use service role, not anon key
 # Query via psql or Supabase dashboard with service role credentials
 
-# Queue health
+# Queue health (internal)
 curl -s http://localhost:8002/api/queue/status
+
+# Production verification — test via soundinked.com (nginx → api)
+curl -s https://soundinked.com/api/queue/status
+curl -s https://soundinked.com/docs
+
+# Auth-protected endpoint test (replace TOKEN)
+curl -s -H "Authorization: Bearer TOKEN" https://soundinked.com/profile/me
+
+# Transcription submit via production (replace TOKEN + path)
+curl -s -X POST https://soundinked.com/transcribe/url \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://www.youtube.com/watch?v=EXAMPLE"}'
+
+# Poll task status (replace TOKEN + TASK_ID)
+curl -s -H "Authorization: Bearer TOKEN" https://soundinked.com/status/TASK_ID
 ```
+
+> **Note:** `localhost:8002` is the raw uvicorn port — use for internal health checks only. All user-facing and integration testing goes through `https://soundinked.com` (nginx).
 
 ---
 

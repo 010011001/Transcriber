@@ -221,7 +221,7 @@ export default function Transcripts() {
             ref={fileInputRef} 
             onChange={handleChange} 
             className="hidden" 
-            accept="audio/*,video/*" 
+            accept="audio/*,video/*,.aac,.mp3,.mp4,.wav,.m4a,.webm,.ogg,.flac,.wma,.mkv,.avi,.mov,.opus"
           />
           <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#5a55d1] to-[#9333ea] flex flex-col items-center justify-center shrink-0 shadow-md shadow-indigo-500/20 text-white transition-transform duration-300 group-hover:scale-110">
             <UploadCloud size={20} />

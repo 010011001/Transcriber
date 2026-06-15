@@ -159,6 +159,31 @@ async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)
     user_id = _user_id(user)
     client = get_supabase_client()
 
+    # One profile per (user, mode): a user gets exactly one interview
+    # profile and one sales profile. Enforced at the DB level by the
+    # assistant_profiles_user_mode_key unique constraint; we pre-check
+    # here to return a clean 409 instead of a raw constraint error.
+    try:
+        existing = (
+            client.from_("assistant_profiles")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("mode", body.mode)
+            .maybe_single()
+            .execute()
+        )
+        if getattr(existing, "data", None):
+            raise HTTPException(
+                status_code=409,
+                detail=f"You already have a {body.mode} profile. Edit it instead of creating a new one.",
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        # maybe_single() raises if zero rows on some supabase-py versions —
+        # treat "no existing profile" as the green path.
+        logger.debug(f"[assistant] create_profile existence check non-fatal: {e}")
+
     if body.is_active:
         _deactivate_others(client, user_id, body.mode)
 
@@ -179,6 +204,13 @@ async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)
             .execute()
         )
     except Exception as e:
+        # Unique-constraint race: another request created the profile
+        # between our check and insert. Surface as 409, not 500.
+        if "assistant_profiles_user_mode_key" in str(e) or "duplicate key" in str(e).lower():
+            raise HTTPException(
+                status_code=409,
+                detail=f"You already have a {body.mode} profile. Edit it instead of creating a new one.",
+            )
         logger.error(f"[assistant] create_profile failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to create profile")
 
