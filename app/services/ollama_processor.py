@@ -1502,3 +1502,80 @@ Transcript:
         system = "You are a helpful assistant answering questions based solely on the provided context."
 
         return self._generate(prompt, system)
+
+    def parse_cv_to_sections(self, cv_text: str) -> dict:
+        """Extract structured profile sections from a CV/resume text.
+
+        Uses Ollama to parse raw CV text into the assistant_knowledge section
+        categories (experience, skills, about_me, achievements, free_text).
+
+        Args:
+            cv_text: Raw extracted text from a PDF or DOCX CV file.
+
+        Returns:
+            Dict with keys: experience, skills, about_me, achievements, free_text.
+            Values are strings (empty string if nothing found for that category).
+
+        Raises:
+            OllamaProcessorError: If LLM call fails after all retries.
+        """
+        import json
+        import re
+
+        logger.info("Parsing CV text into profile sections with Ollama")
+
+        # Limit CV text to avoid overflowing context — CVs rarely exceed this
+        MAX_CV_CHARS = 12_000
+        excerpt = cv_text[:MAX_CV_CHARS] if len(cv_text) > MAX_CV_CHARS else cv_text
+
+        system = (
+            "You are a professional resume parser. Extract information from the CV/resume "
+            "text and return ONLY valid JSON with exactly these keys: "
+            "experience, skills, about_me, achievements, free_text. "
+            "Rules: "
+            "- 'experience': Concise summary of work history (companies, roles, durations). "
+            "- 'skills': List of key technical and soft skills, comma-separated or bulleted. "
+            "- 'about_me': 2-3 sentence professional summary written in first person. "
+            "- 'achievements': Notable accomplishments, awards, certifications, or metrics. "
+            "- 'free_text': Any other relevant information (education, languages, interests). "
+            "- Use empty string '' for any category with no relevant content. "
+            "- Do NOT invent or embellish — only use information present in the text. "
+            "- Respond with ONLY the JSON object — no markdown, no explanation, no <think> tags."
+        )
+
+        prompt = (
+            f"Extract profile information from this CV/resume:\n\n{excerpt}\n\n"
+            "Return ONLY a JSON object with keys: experience, skills, about_me, achievements, free_text."
+        )
+
+        result_text, _, _ = self._generate(prompt, system)
+
+        # Strip any <think> tags the model may emit
+        result_text = re.sub(r'<think>.*?</think>', '', result_text, flags=re.DOTALL).strip()
+
+        # Strip markdown code fences if present
+        if result_text.startswith('```'):
+            result_text = re.sub(r'^```[a-z]*\n?', '', result_text)
+            result_text = re.sub(r'```$', '', result_text).strip()
+
+        # Find JSON object boundaries
+        if not result_text.startswith('{'):
+            start = result_text.find('{')
+            end = result_text.rfind('}') + 1
+            if start != -1 and end > 0:
+                result_text = result_text[start:end]
+
+        try:
+            parsed = json.loads(result_text)
+        except json.JSONDecodeError as e:
+            logger.warning(f"CV parse JSON decode failed: {e} — raw: {result_text[:300]}")
+            raise OllamaProcessorError(f"Failed to parse CV extraction result as JSON: {e}")
+
+        # Ensure all expected keys are present with string values
+        expected_keys = ['experience', 'skills', 'about_me', 'achievements', 'free_text']
+        result = {}
+        for key in expected_keys:
+            val = parsed.get(key, '')
+            result[key] = str(val).strip() if val else ''
+
+        return result

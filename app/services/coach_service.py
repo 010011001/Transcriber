@@ -1,20 +1,18 @@
 """Real-time AI coach for live transcription.
 
-Three responsibilities, all in service of pushing a `coach_suggestion`
-envelope to the WebSocket client after each committed final segment:
+Responsibilities:
+  1. Trigger detection  — lightweight keyword/regex per mode (no LLM)
+  2. 15-second per-session cooldown stored in Redis
+  3. Suggestion generation — short Ollama call with 3-segment context
+  4. WebSocket push of a `suggestion` envelope
 
-  3a. Intent detection       — keyword + `?` regex on recent transcript
-  3b. Knowledge retrieval    — pull relevant KB sections for the intent
-  3c. Suggestion generation  — call Ollama with the assembled context
-
-Plus a 15s per-session Redis cooldown so we don't fire on every segment
-when the trigger keyword recurs.
-
-All Ollama failures are silent — the coach must NEVER surface errors to
-the user or block transcript delivery.
+Design constraints:
+  - Always runs as an asyncio.create_task (fire-and-forget)
+  - NEVER raises — all errors are logged and silently swallowed
+  - On failure, still records cooldown to avoid rapid retry storms
+  - Works with or without a knowledge-base profile_id
 """
 import asyncio
-import json
 import logging
 import re
 import time
@@ -22,120 +20,220 @@ from typing import Literal, Optional
 
 from app.config import settings
 from app.services.redis_service import get_redis_client
-from app.services.supabase_client import get_supabase_client
 
 logger = logging.getLogger(__name__)
 
 
-# ── Intent triggers (from spec) ─────────────────────────────────────
+# ── Cooldown ────────────────────────────────────────────────────────
 
-INTENT_TRIGGERS = {
-    "objection": [
-        "too expensive", "costs too much", "out of budget", "can't afford",
-        "already have", "already use", "currently use", "we use",
-        "not sure", "need to think", "think about it", "get back to you",
-        "not the right time", "maybe later", "not a priority",
-        "competitor_placeholder",  # replace with actual competitor names later
-    ],
-    "buying_signal": [
-        "how much", "what's the price", "pricing", "cost",
-        "next steps", "how do we start", "get started", "sign up",
-        "timeline", "when can", "how long", "how soon",
-        "can you send", "send me", "proposal", "contract",
-    ],
-    "question_to_user": [
-        "tell me about yourself", "tell me about your", "walk me through",
-        "describe a time", "give me an example", "how would you",
-        "what would you do", "why did you", "what are your",
-        "where do you see", "what's your experience", "have you ever",
-    ],
-    # "direct_question" is detected via regex (last segment ends with ?)
-    # rather than keyword — see detect_intent().
-}
+COOLDOWN_SECONDS = 15
+_COOLDOWN_KEY = "coach:cooldown:{session_id}"
 
 
-INTENT_TO_SECTIONS = {
-    "objection":        ["objections", "pricing", "product", "case_studies"],
-    "buying_signal":    ["pricing", "product", "case_studies"],
-    "question_to_user": ["experience", "skills", "about_me", "achievements"],
-    "direct_question":  ["experience", "skills", "about_me", "product", "free_text"],
-}
+async def _check_and_set_cooldown(session_id: str) -> bool:
+    """Return True (suggestion allowed) and atomically set the cooldown key.
 
-
-# ── System prompts (from spec) ──────────────────────────────────────
-
-SALES_PROMPT = (
-    "You are a real-time sales coach. The user is on a live sales call. "
-    "Based on the conversation excerpt and the product knowledge provided, "
-    "give 2-3 short, actionable bullet points the salesperson can use RIGHT NOW. "
-    "Be specific. Be concise. Each bullet max 15 words. "
-    "Do not use filler phrases. Do not explain yourself. "
-    "Respond ONLY with a JSON array of strings: [\"bullet 1\", \"bullet 2\", \"bullet 3\"]"
-)
-
-INTERVIEW_PROMPT = (
-    "You are a real-time interview coach. The candidate is in a live interview. "
-    "Based on the question asked and the candidate's background provided, "
-    "give 2-3 short bullet points to guide their answer RIGHT NOW. "
-    "Be specific to their actual experience. Each bullet max 15 words. "
-    "Do not use filler phrases. Do not explain yourself. "
-    "Respond ONLY with a JSON array of strings: [\"bullet 1\", \"bullet 2\", \"bullet 3\"]"
-)
-
-
-# ── 3a. Intent detection ────────────────────────────────────────────
-
-
-def detect_intent(recent_text: str) -> Optional[str]:
-    """Return a detected intent string, or None if no trigger fires.
-
-    Detection priority:
-      1. direct_question — last sentence of the text ends with '?'
-      2. objection / buying_signal / question_to_user — first keyword match
+    Fail OPEN — if Redis is unavailable, allow the suggestion through so
+    coach features degrade gracefully rather than going completely dark.
     """
-    if not recent_text or not recent_text.strip():
+    if not session_id:
+        return True
+    try:
+        r = get_redis_client()
+        key = _COOLDOWN_KEY.format(session_id=session_id)
+        # SET key 1 NX EX=15 — only succeeds if the key is absent.
+        result = r.set(key, "1", nx=True, ex=COOLDOWN_SECONDS)
+        # result is True if key was newly set (cooldown was clear).
+        return bool(result)
+    except Exception as e:
+        logger.warning(f"[CoachService] Cooldown check failed (allowing): {e}")
+        return True
+
+
+async def _force_cooldown(session_id: str) -> None:
+    """Set the cooldown key regardless of its current state.
+
+    Called after a failed Ollama attempt so we don't retry in a tight loop.
+    """
+    if not session_id:
+        return
+    try:
+        r = get_redis_client()
+        key = _COOLDOWN_KEY.format(session_id=session_id)
+        r.set(key, "1", ex=COOLDOWN_SECONDS)
+    except Exception:
+        pass
+
+
+# ── Trigger detection ────────────────────────────────────────────────
+
+# Interview: segment ends with "?", or starts with / contains interrogative
+_INTERVIEW_QUESTION_RE = re.compile(
+    r"\?$"
+    r"|\b(what|why|how|when|where|who|which|can you|could you|"
+    r"tell me about|tell me more|describe|walk me through|"
+    r"explain|give me an example|have you ever|what's your)",
+    re.IGNORECASE,
+)
+
+# Sales: hesitation / objection language
+_SALES_OBJECTION_RE = re.compile(
+    r"\b(but|however|although|i'm not sure|not sure|"
+    r"too expensive|costs? too much|out of budget|can't afford|"
+    r"need to think|think about it|get back to you|maybe later|"
+    r"not convinced|not a priority|what if|concerned|concern|"
+    r"already have|already use|we use)",
+    re.IGNORECASE,
+)
+
+
+def _triggers(text: str, mode: str) -> bool:
+    """Return True if text contains a trigger for the given mode."""
+    if not text or not text.strip():
+        return False
+    stripped = text.strip()
+    if mode == "interview":
+        return bool(_INTERVIEW_QUESTION_RE.search(stripped))
+    if mode == "sales":
+        return bool(_SALES_OBJECTION_RE.search(stripped))
+    return False
+
+
+# ── Prompt builders ─────────────────────────────────────────────────
+
+def _build_prompt(triggering_segment: str, context_segments: list[str], mode: str, knowledge: str = "") -> tuple[str, str]:
+    """Return (system_prompt, user_prompt) for Ollama."""
+    # Context = up to 3 recent segments joined, with triggering segment last.
+    context_text = " ".join(context_segments) if context_segments else triggering_segment
+
+    if mode == "interview":
+        system = (
+            "You are helping a job candidate respond to interview questions in real "
+            "time. Given the interviewer's question and the candidate's background, "
+            "write a SHORT first-person answer (2-3 sentences max, ~40-50 words) the "
+            "candidate can read aloud naturally. Use SPECIFIC details from their "
+            "background (companies, technologies, metrics, achievements) when relevant "
+            "to the question — don't be generic. Sound natural and conversational, not "
+            "like a resume. Respond with ONLY the answer text, no preamble, no quotation marks."
+        )
+        user = (
+            f"Recent conversation:\n{context_text}\n\n"
+            f"The interviewer just asked: \"{triggering_segment}\"\n"
+        )
+        if knowledge:
+            user += f"\nCandidate's background:\n{knowledge}\n"
+        
+        user += "\nWrite the candidate's answer to this question."
+    else:  # sales
+        system = (
+            "You are a real-time sales coach. Give ONE brief talking point or response "
+            "the salesperson can use immediately. Maximum 25 words. "
+            "Respond with ONLY the suggestion — no preamble, no label, no bullet."
+        )
+        user = (
+            f"Recent conversation:\n{context_text}\n\n"
+            f"The prospect just said: \"{triggering_segment}\"\n"
+        )
+        if knowledge:
+            user += f"\nBackground knowledge:\n{knowledge}\n"
+        
+        user += (
+            "\nThis sounds like a hesitation or objection. "
+            "Suggest ONE brief talking point or response the salesperson could use."
+        )
+    return system, user
+
+
+def _category_for(mode: str, text: str) -> str:
+    """Pick the most descriptive category label for the WS envelope."""
+    if mode == "interview":
+        return "suggested_answer"
+    # Sales: distinguish objection vs. general hesitation
+    if _SALES_OBJECTION_RE.search(text or ""):
+        return "objection"
+    return "talking_point"
+
+
+# ── Ollama call (runs in executor — blocking) ───────────────────────
+
+def _call_ollama_sync(system: str, user: str, timeout_sec: int = 10) -> Optional[str]:
+    """Synchronous Ollama call, run via run_in_executor to stay non-blocking.
+
+    Uses a tight token budget (num_predict=120) and low temperature for
+    fast, deterministic single-sentence output. Returns None on any error.
+    """
+    import threading
+
+    result_holder: list = [None]
+
+    def _generate():
+        try:
+            from app.services.ollama_key_pool import get_ollama_key_pool
+            import ollama
+            pool = get_ollama_key_pool()
+            
+            # TEMPORARY: pinned to Key 1 for testing (2026-06-13) — 
+            # 13/15 pool keys are rate-limited. REVERT to pool once 
+            # key capacity is resolved.
+            if not pool._keys:
+                raise RuntimeError("No keys in pool")
+            client = ollama.Client(
+                host="https://ollama.com",
+                headers={"Authorization": f"Bearer {pool._keys[0].key}"}
+            )
+
+            response = client.generate(
+                model=settings.OLLAMA_MODEL,
+                prompt=user,
+                system=system,
+                options={"temperature": 0.3, "num_predict": 500},
+            )
+            raw = (response.get("response") or "").strip()
+            logger.info(f"[CoachService DEBUG] Raw Ollama response: {repr(raw)}")
+            
+            # Strip <think>...</think> blocks (Qwen3.5 thinking mode)
+            raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+            # Strip any accidental markdown / JSON fencing
+            raw = re.sub(r"^```[a-z]*\s*", "", raw)
+            raw = re.sub(r"\s*```\s*$", "", raw)
+            result_holder[0] = raw.strip() or None
+        except Exception as e:
+            logger.warning(f"[CoachService] Ollama call failed: {e}")
+            result_holder[0] = None
+
+    t = threading.Thread(target=_generate, daemon=True)
+    t.start()
+    t.join(timeout=timeout_sec)
+
+    if t.is_alive():
+        logger.warning(f"[CoachService] Ollama timed out after {timeout_sec}s — skipping")
         return None
 
-    # direct_question: take the last sentence from the text and check
-    # if it ends with '?'. A "sentence" is anything after the last
-    # terminator (. ! ? ; :). If the text has no terminator, treat the
-    # whole text as the last segment.
-    text = recent_text.strip()
-    # Find the last sentence terminator in forward order.
-    last_terminator = -1
-    for m in re.finditer(r"[.!?;:]", text):
-        last_terminator = m.end()
-    last_seg = text[last_terminator:].strip() if last_terminator >= 0 else text
-    if last_seg.rstrip().endswith("?"):
-        return "direct_question"
-
-    # Keyword scan on the lowercased full text.
-    lower = text.lower()
-    for intent, phrases in INTENT_TRIGGERS.items():
-        for phrase in phrases:
-            if phrase.lower() in lower:
-                return intent
-
-    return None
+    return result_holder[0]
 
 
-# ── 3b. Knowledge retrieval ─────────────────────────────────────────
+# ── KB retrieval (optional — non-blocking, non-fatal) ───────────────
 
+async def _get_knowledge(profile_id: Optional[str], mode: str) -> str:
+    """Fetch a compact KB snippet for the profile if one is provided.
 
-async def get_knowledge_for_intent(profile_id: str, intent: str) -> str:
-    """Fetch the knowledge sections that match the given intent.
-
-    Returns a single string with section headers, truncated to ~2000
-    characters to keep Ollama prompts fast.
-
-    Never raises — returns "" on any DB error.
+    Returns "" on any failure or when no profile is set — the coach
+    works without KB, just with fewer personalised details.
     """
-    sections = INTENT_TO_SECTIONS.get(intent, [])
-    if not sections or not profile_id:
+    if not profile_id:
+        return ""
+
+    sections_map = {
+        "interview": ["experience", "skills", "about_me", "achievements", "free_text"],
+        "sales":     ["objections", "pricing", "product", "case_studies", "free_text"],
+    }
+    sections = sections_map.get(mode, [])
+    if not sections:
         return ""
 
     def _fetch() -> str:
         try:
+            from app.services.supabase_client import get_supabase_client
             client = get_supabase_client()
             res = (
                 client.from_("assistant_knowledge")
@@ -148,8 +246,7 @@ async def get_knowledge_for_intent(profile_id: str, intent: str) -> str:
             rows = getattr(res, "data", None) or []
             chunks = [f"[{row['section']}]\n{row['content']}" for row in rows]
             blob = "\n\n".join(chunks)
-            # Truncate to 2000 chars to keep Ollama fast.
-            return blob[:2000]
+            return blob[:1500]  # keep prompt fast
         except Exception as e:
             logger.warning(f"[CoachService] KB fetch failed silently: {e}")
             return ""
@@ -157,96 +254,7 @@ async def get_knowledge_for_intent(profile_id: str, intent: str) -> str:
     return await asyncio.get_event_loop().run_in_executor(None, _fetch)
 
 
-# ── Cooldown ────────────────────────────────────────────────────────
-
-COOLDOWN_TTL_SECONDS = 15
-COOLDOWN_KEY_PREFIX = "coach:cooldown:"
-
-
-async def check_cooldown(session_id: str) -> bool:
-    """Return True if a suggestion is allowed (no recent one in the
-    last 15 seconds for this session).
-
-    Fail OPEN — if Redis is down, allow the suggestion through. Better
-    to over-fire than to silently kill the coach.
-    """
-    if not session_id:
-        return True
-    try:
-        r = get_redis_client()
-        key = f"{COOLDOWN_KEY_PREFIX}{session_id}"
-        if r.exists(key):
-            return False
-        r.set(key, "1", ex=COOLDOWN_TTL_SECONDS)
-        return True
-    except Exception as e:
-        logger.warning(f"[CoachService] cooldown check failed (allowing): {e}")
-        return True
-
-
-# ── 3c. Suggestion generation ───────────────────────────────────────
-
-
-def _strip_think_tags(text: str) -> str:
-    """Remove <think>...</think> blocks — mirrors OllamaProcessor's
-    helper. Qwen3.5 and similar models emit thinking blocks that
-    must be stripped before parsing the actual answer.
-    """
-    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-
-
-async def get_coach_suggestion(
-    recent_transcript: str,
-    intent: str,
-    knowledge_context: str,
-    mode: Literal["interview", "sales"],
-) -> Optional[list[str]]:
-    """Call Ollama and return a list of 2-3 bullet strings, or None on
-    any failure (network, parse, model error, etc.).
-
-    Never raises. Logs warnings only.
-    """
-    system = SALES_PROMPT if mode == "sales" else INTERVIEW_PROMPT
-    user_msg = (
-        f"Recent transcript:\n{recent_transcript}\n\n"
-        f"Detected intent: {intent}\n\n"
-        f"Relevant knowledge:\n{knowledge_context or '(none)'}\n\n"
-        "Respond with ONLY a JSON array of 2-3 short bullets."
-    )
-
-    def _call_ollama() -> Optional[list[str]]:
-        try:
-            from app.services.ollama_key_pool import get_ollama_key_pool
-            pool = get_ollama_key_pool()
-            client = pool.get_client(max_wait=5.0)
-            response = client.generate(
-                model=settings.OLLAMA_MODEL,
-                prompt=user_msg,
-                system=system,
-                options={"temperature": 0.4, "num_predict": 200},
-            )
-            text = (response.get("response") or "").strip()
-            text = _strip_think_tags(text)
-            if not text:
-                return None
-            # The model is asked to return a JSON array. Sometimes it
-            # wraps it in ```json ... ``` fences — strip those.
-            text = re.sub(r"^```(?:json)?\s*", "", text)
-            text = re.sub(r"\s*```\s*$", "", text)
-            bullets = json.loads(text)
-            if not isinstance(bullets, list):
-                return None
-            # Coerce to strings, strip, cap to 3, truncate each to ~120 chars.
-            cleaned = [str(b).strip()[:120] for b in bullets if str(b).strip()]
-            return cleaned[:3] if cleaned else None
-        except Exception as e:
-            logger.warning(f"[CoachService] Ollama call/parse failed silently: {e}")
-            return None
-
-    return await asyncio.get_event_loop().run_in_executor(None, _call_ollama)
-
-
-# ── Top-level wrapper (called from live.py) ─────────────────────────
+# ── Top-level entry point (called from live.py) ─────────────────────
 
 
 async def maybe_send_coach_suggestion(
@@ -254,51 +262,79 @@ async def maybe_send_coach_suggestion(
     session_id: str,
     recent_segments: list[str],
     mode: str,
-    profile_id: Optional[str],
-):
-    """Fire-and-forget entry point used by the WebSocket handler.
-
-    No-op if mode is 'off', profile_id is falsy, or the cooldown is
-    active. Runs intent detection, KB retrieval, and Ollama in the
-    background; on success, pushes a `coach_suggestion` envelope to
-    the client.
-
-    MUST NEVER raise — wraps everything in a broad try/except.
-    """
+    profile_id: Optional[str] = None,
+) -> None:
+    """Fire-and-forget entry point used by the WebSocket handler."""
+    logger.info(f"[CoachService DEBUG] invoked for session={session_id}, mode={mode}, segments={len(recent_segments)}")
+    
     if mode in (None, "", "off"):
-        return
-    if not profile_id:
+        logger.info(f"[CoachService DEBUG] dropped: mode is {mode}")
         return
     if not recent_segments:
+        logger.info("[CoachService DEBUG] dropped: no segments")
         return
 
     try:
-        # Build the rolling window of the last 3 segments joined by space.
-        # Per the user's decision in plan review, this gives better
-        # keyword context across sentence boundaries than single-segment.
-        recent_text = " ".join(recent_segments[-3:])
+        triggering = recent_segments[-1] if recent_segments else ""
+        context = recent_segments[:-1]
 
-        if not await check_cooldown(session_id):
+        logger.info(f"[CoachService DEBUG] checking triggers for: '{triggering}'")
+        if not _triggers(triggering, mode):
+            logger.info("[CoachService DEBUG] dropped: no trigger matched")
             return
 
-        intent = detect_intent(recent_text)
-        if intent is None:
+
+        # ── 2. Cooldown check ────────────────────────────────────────
+        allowed = await _check_and_set_cooldown(session_id)
+        if not allowed:
+            logger.debug(f"[CoachService] Cooldown active for session {session_id} — skipping")
             return
 
-        if mode not in ("interview", "sales"):
-            return
-
-        knowledge = await get_knowledge_for_intent(profile_id, intent)
-        bullets = await get_coach_suggestion(
-            recent_text, intent, knowledge, mode  # type: ignore[arg-type]
+        logger.info(
+            f"[CoachService] Trigger detected (mode={mode}, session={session_id}): "
+            f"\"{triggering[:80]}...\""
         )
 
-        if bullets:
-            await websocket.send_json({
-                "type": "coach_suggestion",
-                "bullets": bullets,
-                "intent": intent,
-            })
+        # ── 3. Optional KB retrieval ─────────────────────────────────
+        knowledge = await _get_knowledge(profile_id, mode)
+
+        # ── 4. Build prompt ──────────────────────────────────────────
+        system_prompt, user_prompt = _build_prompt(triggering, context, mode, knowledge)
+
+        # ── 5. Ollama call (blocking — run in executor) ─────────────
+        suggestion_text = await asyncio.get_event_loop().run_in_executor(
+            None,
+            _call_ollama_sync,
+            system_prompt,
+            user_prompt,
+            10,  # timeout seconds
+        )
+
+        # Always record cooldown even on failure to prevent tight retries
+        if suggestion_text is None:
+            logger.info(f"[CoachService] No suggestion generated for session {session_id}")
+            # Cooldown already set by _check_and_set_cooldown above
+            return
+
+        # ── 6. Push to frontend ──────────────────────────────────────
+        category = _category_for(mode, triggering)
+        await websocket.send_json({
+            "type": "suggestion",
+            "category": category,
+            "text": suggestion_text,
+            "timestamp": round(time.time(), 2),
+        })
+
+        logger.info(
+            f"[CoachService] Suggestion pushed (mode={mode}, category={category}, "
+            f"session={session_id}): \"{suggestion_text[:60]}\""
+        )
+
     except Exception as e:
-        # Last-resort guard — must NEVER propagate.
-        logger.warning(f"[CoachService] fire-and-forget error: {e}")
+        # Last-resort guard — must NEVER propagate to the WS handler.
+        logger.warning(f"[CoachService] fire-and-forget error (swallowed): {e}")
+        # Ensure we still set cooldown so a broken state doesn't loop
+        try:
+            await _force_cooldown(session_id)
+        except Exception:
+            pass

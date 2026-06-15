@@ -47,12 +47,20 @@ export interface PreflightResult {
   tier: string;
 }
 
+export interface Suggestion {
+  id: number;
+  category: 'suggested_answer' | 'listen_for' | 'objection' | 'talking_point';
+  text: string;
+  timestamp: number;
+}
+
 export interface UseLiveTranscriptionResult {
   status: LiveStatus;
   segments: LiveSegment[];
   elapsed: number;
   creditInfo: CreditInfo | null;
   warnings: CreditWarning[];
+  suggestions: Suggestion[];
   error: string | null;
   completedTaskId: string | null;
   preflight: PreflightResult | null;
@@ -72,9 +80,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const [elapsed, setElapsed] = useState(0);
   const [creditInfo, setCreditInfo] = useState<CreditInfo | null>(null);
   const [warnings, setWarnings] = useState<CreditWarning[]>([]);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [completedTaskId, setCompletedTaskId] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
+  const suggestionIdRef = useRef(0);
 
   const localRecording = useLocalRecording();
 
@@ -153,6 +163,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     setError(null);
     setSegments([]);
     setWarnings([]);
+    setSuggestions([]);
     setElapsed(0);
     setCompletedTaskId(null);
 
@@ -401,15 +412,35 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
           }
 
           case 'complete':
-            setCompletedTaskId(data.task_id);
-            setCreditInfo(prev => prev ? {
-              ...prev,
-              creditsUsed: data.credits_used,
-            } : prev);
-            setStatus('complete');
+            if (data.segment_count === 0) {
+              setError('No audio captured. Session discarded and credits refunded.');
+              setStatus('error');
+            } else {
+              setCompletedTaskId(data.task_id);
+              setCreditInfo(prev => prev ? {
+                ...prev,
+                creditsUsed: data.credits_used,
+              } : prev);
+              setStatus('complete');
+            }
             // Defer cleanup to ensure we don't drop any straggling messages in the event loop
             setTimeout(() => cleanup(), 500);
             break;
+
+          case 'suggestion': {
+            const suggId = ++suggestionIdRef.current;
+            setSuggestions(prev => {
+              const next = [...prev, {
+                id: suggId,
+                category: data.category as Suggestion['category'],
+                text: data.text,
+                timestamp: data.timestamp ?? Date.now() / 1000,
+              }];
+              // Keep at most 6 most recent suggestions
+              return next.length > 6 ? next.slice(next.length - 6) : next;
+            });
+            break;
+          }
 
           case 'interim':
             // Processing delay indicator — could display somewhere
@@ -640,6 +671,7 @@ registerProcessor('pcm-processor', PCMProcessor);
     elapsed,
     creditInfo,
     warnings,
+    suggestions,
     error,
     completedTaskId,
     preflight,

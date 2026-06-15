@@ -15,11 +15,14 @@ Routes:
     PUT    /api/assistant/knowledge/{id}
     DELETE /api/assistant/knowledge/{id}
     GET    /api/assistant/profiles/active?mode=interview|sales
+    POST   /api/assistant/profiles/{id}/parse-cv
 """
+import io
 import logging
+import os
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.middleware.auth import require_auth
@@ -443,3 +446,123 @@ async def get_active_profile(
             knowledge = []
 
     return {"profile": profile, "knowledge": knowledge}
+
+
+# ── CV upload & AI extraction ───────────────────────────────────────
+
+CV_MAX_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
+CV_MIN_TEXT_CHARS = 100              # below this we treat the file as unreadable
+ALLOWED_CV_EXTENSIONS = {".pdf", ".docx"}
+
+
+def _extract_pdf_text(data: bytes) -> str:
+    """Extract plain text from a PDF byte buffer. Requires pypdf."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise HTTPException(status_code=500, detail="PDF parsing library not available")
+    reader = PdfReader(io.BytesIO(data))
+    parts = []
+    for page in reader.pages:
+        text = page.extract_text()
+        if text:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _extract_docx_text(data: bytes) -> str:
+    """Extract plain text from a DOCX byte buffer. Requires python-docx."""
+    try:
+        from docx import Document
+    except ImportError:
+        raise HTTPException(status_code=500, detail="DOCX parsing library not available")
+    doc = Document(io.BytesIO(data))
+    return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+
+
+@router.post("/profiles/{profile_id}/parse-cv")
+async def parse_cv(
+    profile_id: str,
+    file: UploadFile = File(...),
+    user: dict = Depends(require_auth),
+):
+    """Upload a CV/resume (PDF or DOCX) and extract sections using Ollama.
+
+    - Validates file extension (.pdf / .docx) and size (≤ 5 MB).
+    - Extracts raw text in-memory — the file is NOT saved to disk.
+    - Calls OllamaProcessor.parse_cv_to_sections() to return structured JSON.
+    - Does NOT write to assistant_knowledge — the caller decides what to save.
+
+    Returns:
+        {"sections": {"experience": "...", "skills": "...", ...}}
+    """
+    user_id = _user_id(user)
+    client = get_supabase_client()
+
+    # Verify the profile exists and belongs to this user.
+    _get_owned_profile(client, profile_id, user_id)
+
+    # ── Validate file ──────────────────────────────────────────────
+    filename = (file.filename or "").strip()
+    _, ext = os.path.splitext(filename.lower())
+    if ext not in ALLOWED_CV_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext}'. Please upload a .pdf or .docx file.",
+        )
+
+    raw = await file.read()
+
+    if len(raw) == 0:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+
+    if len(raw) > CV_MAX_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File is too large ({len(raw) // 1024} KB). Maximum allowed size is 5 MB.",
+        )
+
+    # ── Extract text ───────────────────────────────────────────────
+    try:
+        if ext == ".pdf":
+            cv_text = _extract_pdf_text(raw)
+        else:
+            cv_text = _extract_docx_text(raw)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[assistant] CV text extraction failed: {e}")
+        raise HTTPException(
+            status_code=422,
+            detail="Failed to read the file. Make sure it is not password-protected or corrupted.",
+        )
+
+    # Guard against image-only PDFs and other near-empty extractions.
+    if len(cv_text.strip()) < CV_MIN_TEXT_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Couldn't read text from this file — it may be a scanned image PDF with no "
+                "text layer. Try a text-based PDF or copy-paste your CV content instead."
+            ),
+        )
+
+    # ── Call Ollama ────────────────────────────────────────────────
+    try:
+        from app.services.ollama_processor import OllamaProcessor
+        from app.services.exceptions import OllamaProcessorError
+
+        processor = OllamaProcessor()
+        sections = processor.parse_cv_to_sections(cv_text)
+    except Exception as e:
+        logger.error(f"[assistant] CV Ollama extraction failed: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="Couldn't process this CV — the AI model timed out or failed. Please try again.",
+        )
+
+    logger.info(
+        f"[assistant] CV parsed for profile {profile_id}: "
+        f"filled={[k for k, v in sections.items() if v]}"
+    )
+    return {"sections": sections}

@@ -79,6 +79,30 @@ export async function getActiveProfile(
   return data;
 }
 
+// ── CV parse endpoint ────────────────────────────────────────────
+
+export type CvSections = {
+  experience: string;
+  skills: string;
+  about_me: string;
+  achievements: string;
+  free_text: string;
+};
+
+export async function parseCV(
+  profileId: string,
+  file: File
+): Promise<CvSections> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const { data } = await api.post<{ sections: CvSections }>(
+    `/api/assistant/profiles/${profileId}/parse-cv`,
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return data.sections;
+}
+
 // ── Namespace export ─────────────────────────────────────────────
 
 export const assistantApi = {
@@ -91,4 +115,5 @@ export const assistantApi = {
   updateKnowledge,
   deleteKnowledge,
   getActiveProfile,
+  parseCV,
 };

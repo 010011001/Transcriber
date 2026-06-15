@@ -31,6 +31,14 @@ class Settings:
     GROQ_RPM_LIMIT: int = int(os.getenv("GROQ_RPM_LIMIT", "18"))
     GROQ_RPD_LIMIT: int = int(os.getenv("GROQ_RPD_LIMIT", "1900"))
 
+    # R2 configuration
+    R2_ACCOUNT_ID: str = os.getenv("R2_ACCOUNT_ID", "")
+    R2_ACCESS_KEY_ID: str = os.getenv("R2_ACCESS_KEY_ID", "")
+    R2_SECRET_ACCESS_KEY: str = os.getenv("R2_SECRET_ACCESS_KEY", "")
+    R2_BUCKET_NAME: str = os.getenv("R2_BUCKET_NAME", "soundinked-uploads")
+    R2_ENDPOINT_URL: str = os.getenv("R2_ENDPOINT_URL", f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com" if R2_ACCOUNT_ID else "")
+    R2_MAX_UPLOAD_MB: int = int(os.getenv("R2_MAX_UPLOAD_MB", "700"))
+
     # Upload configuration
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))
     OUTPUT_DIR: Path = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))

@@ -3,9 +3,11 @@ import html
 import logging
 import os
 import re
+import time
 from typing import Optional
 from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request, Depends, BackgroundTasks
+from pydantic import BaseModel
 
 from app.models import (
     ProcessAction,
@@ -380,6 +382,131 @@ def process_transcript(request: ProcessRequest, user = Depends(require_auth)):
 
 
 
+# ─── R2 Upload Endpoints ──────────────────────────────────────────────────────
+
+class R2InitRequest(BaseModel):
+    filename: str
+    content_type: str
+    content_length: int
+    source_name: Optional[str] = None
+
+class R2FinalizeRequest(BaseModel):
+    task_id: str
+    object_key: str
+
+@router.post("/file/r2/init")
+def init_r2_upload(
+    request_data: R2InitRequest,
+    user: dict = Depends(require_auth),
+):
+    from fastapi.responses import JSONResponse
+    import uuid
+    from app.services.transcription_service import (
+        create_task_in_redis,
+        check_concurrent_limit,
+    )
+    from app.services.r2_service import generate_presigned_upload_url
+
+    user_id = user["sub"]
+    
+    try:
+        _validate_file_extension(request_data.filename)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # File Size Check (Cap at configured R2 limit)
+    max_upload_bytes = settings.R2_MAX_UPLOAD_MB * 1024 * 1024
+    if request_data.content_length > max_upload_bytes:
+        raise HTTPException(status_code=413, detail={
+            "error": "file_too_large",
+            "message": f"File exceeds the {settings.R2_MAX_UPLOAD_MB} MB limit. Please compress or trim your file before uploading."
+        })
+
+    try:
+        balance_profile = get_user_profile(user_id)
+        free_credits   = float(balance_profile.get("free_credits",  0.0))
+        basic_credits  = float(balance_profile.get("basic_credits", 0.0))
+        pro_credits    = float(balance_profile.get("pro_credits",   0.0))
+        paid_available = basic_credits + pro_credits
+
+        total_size_mb = request_data.content_length / (1024 * 1024)
+        estimated_minutes = max(1.0, total_size_mb)
+
+        total_cost = estimate_transcription_credits(
+            estimated_minutes, free_credits, basic_credits, pro_credits
+        )
+
+        if get_available_credits(user_id) < total_cost:
+            return JSONResponse(status_code=402, content={
+                "error": "insufficient_credits",
+                "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining.",
+            })
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Credit check failed: {e}")
+
+    tier = balance_profile.get("subscription_tier", "free")
+    try:
+        check_concurrent_limit(user_id, tier)
+    except ValueError as e:
+        return JSONResponse(status_code=429, content={
+            "error": "concurrent_limit",
+            "message": str(e),
+        })
+
+    task_id = str(uuid.uuid4())
+    safe_source_name = _sanitize_source_name(request_data.source_name)
+    create_task_in_redis(task_id, safe_source_name, user_id)
+
+    try:
+        presigned_url, object_key = generate_presigned_upload_url(
+            task_id, request_data.filename, request_data.content_type
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="Failed to generate upload URL")
+
+    return {
+        "task_id": task_id,
+        "presigned_url": presigned_url,
+        "object_key": object_key,
+        "expires_in": 3600
+    }
+
+@router.post("/file/r2/finalize")
+def finalize_r2_upload(
+    request_data: R2FinalizeRequest,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    from app.worker.tasks import download_and_process_r2_file
+    from app.models import TaskStatus
+    from app.services.transcription_service import _get_priority_for_user
+    from app.services.redis_service import get_redis_client
+
+    user_id = user["sub"]
+    client_ip = request.client.host if request.client else "Unknown"
+
+    r = get_redis_client()
+    raw_data = r.hgetall(f"task:{request_data.task_id}")
+    task_data = {
+        (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
+        for k, v in raw_data.items()
+    }
+    if not task_data:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task_data.get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="Not your task")
+
+    download_and_process_r2_file.apply_async(
+        args=[request_data.task_id, request_data.object_key, task_data.get("source_name", ""), client_ip, user_id],
+        priority=_get_priority_for_user(user_id),
+    )
+
+    return {
+        "task_id": request_data.task_id,
+        "status": "pending",
+    }
+
+
 # ─── Chunked Upload Endpoints ─────────────────────────────────────────────────
 #
 # These four endpoints implement a resumable chunked upload flow for files that
@@ -607,20 +734,22 @@ def upload_chunk(
     if chunk_size == 0:
         raise HTTPException(status_code=400, detail=f"Chunk {chunk_index} is empty.")
 
-    # 6. Append chunk bytes to the temp file using streaming (no full buffer in RAM)
+    # 6. Write chunk bytes to an individual chunk file
     temp_path = session["temp_file_path"]
+    chunk_file_path = f"{temp_path}_{chunk_index}"
+    t1 = time.perf_counter()
     try:
-        with open(temp_path, "ab") as f:
+        with open(chunk_file_path, "wb") as f:
             shutil.copyfileobj(chunk.file, f)
     except OSError as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to write chunk {chunk_index} to disk: {e}"
-        )
+        raise HTTPException(status_code=500, detail=str(e))
+    t_file_write = time.perf_counter() - t1
 
     # 7. Record receipt in Redis
+    t2 = time.perf_counter()
     record_chunk_received(session_id, chunk_index)
-    # Reload received count after recording
+    t_redis_update = time.perf_counter() - t2
+    
     received.add(chunk_index)
 
     logger.info(
@@ -673,9 +802,9 @@ def finalize_chunked_upload(
         raise HTTPException(status_code=403, detail="Not your upload session.")
 
     # 2. Verify all chunks arrived
+    total = int(session["total_chunks"])
     if not is_complete(session):
         received = get_received_indexes(session)
-        total = int(session["total_chunks"])
         missing = sorted(set(range(total)) - received)
         raise HTTPException(
             status_code=409,
@@ -683,7 +812,7 @@ def finalize_chunked_upload(
                    + (" (and more)" if len(missing) > 20 else ""),
         )
 
-    # 3. Rename temp file to the existing naming convention: {task_id}_{filename}
+    # 3. Assemble final file from individual per-chunk files (order-independent upload)
     task_id      = session["task_id"]
     original_fn  = session["filename"]
     source_name  = session.get("source_name") or None
@@ -691,8 +820,19 @@ def finalize_chunked_upload(
     final_path   = settings.UPLOAD_DIR / f"{task_id}_{original_fn}"
 
     try:
-        shutil.move(temp_path, str(final_path))
-    except OSError as e:
+        with open(final_path, "wb") as outfile:
+            for i in range(total):
+                chunk_file = f"{temp_path}_{i}"
+                with open(chunk_file, "rb") as infile:
+                    shutil.copyfileobj(infile, outfile)
+                os.remove(chunk_file)  # Delete immediately to minimise peak disk usage
+    except Exception as e:
+        # Clean up any partial final file so it doesn't look like a valid upload
+        try:
+            if os.path.exists(final_path):
+                os.remove(final_path)
+        except OSError:
+            pass
         raise HTTPException(
             status_code=500,
             detail=f"Failed to assemble final file: {e}"
@@ -706,9 +846,9 @@ def finalize_chunked_upload(
             priority=_get_priority_for_user(user_id),
         )
     except Exception as e:
-        # Roll back the rename so the temp file stays for diagnosis
+        # Roll back: remove assembled file so it doesn't leave an orphaned large file
         try:
-            shutil.move(str(final_path), temp_path)
+            os.remove(final_path)
         except OSError:
             pass
         raise HTTPException(
@@ -756,15 +896,20 @@ def cancel_chunked_upload(
     if session.get("user_id") != user_id:
         raise HTTPException(status_code=403, detail="Not your upload session.")
 
-    # Delete temp file if it exists
+    # Delete all per-chunk fragment files for this session
     temp_path = session.get("temp_file_path", "")
     if temp_path:
-        try:
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-                logger.info(f"[ChunkUpload] Cancelled: deleted temp file {temp_path}")
-        except OSError as e:
-            logger.warning(f"[ChunkUpload] Cancel: could not delete {temp_path}: {e}")
+        import glob as _glob
+        chunk_files = _glob.glob(f"{temp_path}_*")
+        for chunk_file in chunk_files:
+            try:
+                os.remove(chunk_file)
+            except OSError as e:
+                logger.warning(f"[ChunkUpload] Cancel: could not delete {chunk_file}: {e}")
+        logger.info(
+            f"[ChunkUpload] Cancelled: deleted {len(chunk_files)} chunk file(s) "
+            f"matching {temp_path}_*"
+        )
 
     # Delete Redis task hash (task was never submitted to Celery)
     task_id = session.get("task_id")

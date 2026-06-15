@@ -25,6 +25,7 @@ export default function LiveTranscription() {
     elapsed,
     creditInfo,
     warnings,
+    suggestions,
     error,
     completedTaskId,
     preflight,
@@ -71,6 +72,7 @@ export default function LiveTranscription() {
           segments, 
           elapsed, 
           creditInfo,
+          suggestions,
           aiMode: activeSessionAiConfigRef.current.mode,
           aiProfile: activeSessionAiConfigRef.current.profileName
         }
@@ -702,21 +704,37 @@ export default function LiveTranscription() {
 
                 {/* Suggestions Area */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
-                  {/* Placeholder General Suggestion */}
-                  <div className="p-3 rounded-lg bg-surface-container-highest border border-primary/20">
-                    <p className="text-[11px] font-semibold text-primary mb-1 uppercase tracking-wider">Suggestion</p>
-                    <p className="text-[13px] text-on-surface leading-relaxed">
-                      Ask about their specific timeline for implementation and what bottlenecks they foresee.
-                    </p>
-                  </div>
-
-                  {/* Placeholder Listen For */}
-                  <div className="p-3 rounded-lg bg-surface-container-highest border border-[#5DCAA5]/20">
-                    <p className="text-[11px] font-semibold text-[#5DCAA5] mb-1 uppercase tracking-wider">Listen For</p>
-                    <p className="text-[13px] text-on-surface leading-relaxed">
-                      Mentions of budget constraints or required stakeholder approvals.
-                    </p>
-                  </div>
+                  {suggestions.length === 0 ? (
+                    <div className="flex items-center justify-center h-full">
+                      <p className="text-[12px] text-on-surface-variant text-center leading-relaxed">
+                        Listening for {activeSessionAiConfigRef.current.mode === 'interview' ? 'questions' : 'objections'}…<br />
+                        <span className="text-[11px] opacity-60">Suggestions will appear here</span>
+                      </p>
+                    </div>
+                  ) : (
+                    suggestions.map((s) => {
+                      const isPurple = s.category === 'suggested_answer' || s.category === 'talking_point';
+                      return (
+                        <div
+                          key={s.id}
+                          className={`p-3 rounded-lg border ${
+                            isPurple
+                              ? 'bg-primary/5 border-primary/20'
+                              : 'bg-[#5DCAA5]/5 border-[#5DCAA5]/20'
+                          }`}
+                        >
+                          <p className={`text-[11px] font-semibold mb-1 uppercase tracking-wider ${
+                            isPurple ? 'text-primary' : 'text-[#5DCAA5]'
+                          }`}>
+                            {s.category === 'suggested_answer' ? 'Suggested Answer' :
+                             s.category === 'objection' ? 'Objection' :
+                             s.category === 'talking_point' ? 'Talking Point' : 'Listen For'}
+                          </p>
+                          <p className="text-[13px] text-on-surface leading-relaxed">{s.text}</p>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
 
                 {/* Footer */}
