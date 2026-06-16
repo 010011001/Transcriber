@@ -34,10 +34,12 @@ def get_pnl(window: str = "month") -> Dict[str, Any]:
     stripe_fees = sum(float(p.get("amount_usd") or 0) * costs["stripe_pct"] + costs["stripe_flat"]
                       for p in succeeded)
 
-    trs = (sb.table("transcriptions").select("groq_tokens,ollama_tokens,created_at")
+    # NOTE: transcriptions stores groq_tokens but not ollama_tokens (LLM usage
+    # isn't persisted durably yet), so Ollama token volume is 0 from this source.
+    trs = (sb.table("transcriptions").select("groq_tokens,created_at")
            .gte("created_at", start).execute().data or [])
     groq_tokens = sum(int(t.get("groq_tokens") or 0) for t in trs)
-    ollama_tokens = sum(int(t.get("ollama_tokens") or 0) for t in trs)
+    ollama_tokens = 0
     groq_cost = groq_tokens / 1000.0 * costs["groq_usd_per_1k_tokens"]
     ollama_cost = ollama_tokens / 1000.0 * costs["ollama_usd_per_1k_tokens"]
 
@@ -86,12 +88,11 @@ def get_trends(days: int = 30) -> List[Dict[str, Any]]:
             buckets[d]["revenue"] += amt
             buckets[d]["expenses"] += amt * costs["stripe_pct"] + costs["stripe_flat"]
 
-    for t in (sb.table("transcriptions").select("groq_tokens,ollama_tokens,created_at")
+    for t in (sb.table("transcriptions").select("groq_tokens,created_at")
               .gte("created_at", start.isoformat()).execute().data or []):
         d = (t.get("created_at") or "")[:10]
         if d in buckets:
-            buckets[d]["expenses"] += (int(t.get("groq_tokens") or 0) / 1000.0 * costs["groq_usd_per_1k_tokens"]
-                                       + int(t.get("ollama_tokens") or 0) / 1000.0 * costs["ollama_usd_per_1k_tokens"])
+            buckets[d]["expenses"] += int(t.get("groq_tokens") or 0) / 1000.0 * costs["groq_usd_per_1k_tokens"]
 
     daily_infra = costs["monthly_infra_usd"] / 30.0
     out = []
