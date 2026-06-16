@@ -77,8 +77,9 @@ def _has_tools_access(profile: dict) -> bool:
 
 def require_paid_tier(user=Depends(require_auth)):
     """Dependency that blocks free-tier users from Studio AI card endpoints.
-    Free-trial users (trial_ends_at in the future) are allowed through.
-    Basic/Pro users with expired subscription_ends_at are blocked."""
+    Access = Basic/Pro tier (derived from credit balances) or an active free
+    trial (trial_ends_at in the future). Tier is credit-based; there is no
+    time-based subscription expiry in this product."""
     profile = get_user_profile(user["sub"])
 
     if not _has_tools_access(profile):

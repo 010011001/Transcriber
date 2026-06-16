@@ -178,18 +178,19 @@ async def create_bundle_checkout(
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    # Check user is basic or pro
+    # Bundles require a paid tier. This product is credit-based — tier is derived
+    # from credit balances by get_user_profile (self-healing) — and Stripe runs in
+    # one-time `payment` mode, so there is no subscription period to expire.
+    # (We previously also gated on subscription_ends_at, but that field is never
+    # maintained; a stale past value wrongly 403'd legitimate Basic/Pro members.)
     profile = get_user_profile(user_id)
     tier = profile.get("subscription_tier", "free")
-
-    # Check subscription is active
-    subscription_ends_at = profile.get("subscription_ends_at")
-    if tier not in ("basic", "pro") or not _is_subscription_active(subscription_ends_at):
+    if tier not in ("basic", "pro"):
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "bundle_access_denied",
-                "message": "Credit bundles are available for active Basic and Pro subscribers only."
+                "message": "Credit bundles are available for Basic and Pro members only."
             }
         )
 
@@ -487,19 +488,6 @@ def _insert_payment_record(
         logger.info(f"Payment record inserted: user={user_id} pack={pack_key} status={status}")
     except Exception as e:
         logger.error(f"Failed to insert payment record: {e}")
-
-
-def _is_subscription_active(subscription_ends_at) -> bool:
-    """Check if subscription is still active."""
-    if not subscription_ends_at:
-        return True  # No expiry set — legacy account, allow
-    try:
-        ends_dt = datetime.fromisoformat(
-            str(subscription_ends_at).replace("Z", "+00:00")
-        )
-        return datetime.now(timezone.utc) < ends_dt
-    except Exception:
-        return True
 
 
 @router.get("/config")
