@@ -192,7 +192,7 @@ export default function FloatWindow() {
                 {(!state.suggestions || state.suggestions.length === 0) ? (
                   <div className="flex items-center justify-center h-full">
                     <p className="text-[10px] text-[rgba(255,255,255,0.3)] text-center leading-relaxed">
-                      Listening for {state.aiMode === 'interview' ? 'questions' : 'objections'}…
+                      Listening for {state.aiMode === 'interview' ? 'questions' : state.aiMode === 'discovery' ? 'conversation cues' : 'objections'}…
                     </p>
                   </div>
                 ) : (

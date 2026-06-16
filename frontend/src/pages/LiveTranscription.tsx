@@ -473,20 +473,20 @@ export default function LiveTranscription() {
                     AI Assistant
                   </p>
 
-                  {/* Mode selector: Off / Interview / Sales */}
+                  {/* Mode selector: Off / Interview / Sales / Discovery */}
                   <div className="flex gap-1 p-1 bg-surface-container-highest rounded-lg mb-3">
-                    {(['off', 'interview', 'sales'] as AssistantMode[]).map((m) => (
+                    {(['off', 'interview', 'sales', 'discovery'] as AssistantMode[]).map((m) => (
                       <button
                         key={m}
                         type="button"
                         onClick={() => setAssistantMode(m)}
-                        className={`flex-1 px-3 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
+                        className={`flex-1 px-2 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
                           assistantMode === m
                             ? 'bg-primary text-on-primary shadow-sm'
                             : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
                         }`}
                       >
-                        {m === 'off' ? 'Off' : m === 'interview' ? 'Interview' : 'Sales'}
+                        {m === 'off' ? 'Off' : m === 'interview' ? 'Interview' : m === 'sales' ? 'Sales' : 'Discovery'}
                       </button>
                     ))}
                   </div>
@@ -715,7 +715,7 @@ export default function LiveTranscription() {
                   {suggestions.length === 0 ? (
                     <div className="flex items-center justify-center h-full">
                       <p className="text-[12px] text-on-surface-variant text-center leading-relaxed">
-                        Listening for {activeSessionAiConfigRef.current.mode === 'interview' ? 'questions' : 'objections'}…<br />
+                        Listening for {activeSessionAiConfigRef.current.mode === 'interview' ? 'questions' : activeSessionAiConfigRef.current.mode === 'discovery' ? 'conversation cues' : 'objections'}…<br />
                         <span className="text-[11px] opacity-60">Suggestions will appear here</span>
                       </p>
                     </div>
