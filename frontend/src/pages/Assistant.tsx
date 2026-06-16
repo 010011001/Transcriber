@@ -8,7 +8,8 @@ import type {
   Knowledge,
   KnowledgeSection,
 } from '../types/assistant';
-import { SECTION_LABELS, SECTIONS_BY_MODE } from '../types/assistant';
+import { SECTION_LABELS, SECTIONS_BY_MODE, MODE_LABELS } from '../types/assistant';
+import type { ProfileMode } from '../types/assistant';
 
 // ── Helpers ───────────────────────────────────────────────────────
 
@@ -117,17 +118,18 @@ export default function Assistant() {
 
   // ── Profile CRUD ──────────────────────────────────────────────
 
-  const handleCreateProfile = async (mode: 'interview' | 'sales') => {
+  const handleCreateProfile = async (mode: ProfileMode) => {
+    const label = MODE_LABELS[mode];
     const name = window.prompt(
       `Name your new ${mode} profile:`,
-      mode === 'interview' ? 'My Interview Profile' : 'My Sales Profile'
+      `My ${label} Profile`
     );
     if (!name || !name.trim()) return;
     try {
       const created = await assistantApi.createProfile({ mode, name: name.trim() });
       setProfiles((prev) => [...prev, created]);
       setSelectedProfileId(created.id);
-      showSuccess(`${mode === 'interview' ? 'Interview' : 'Sales'} profile created.`);
+      showSuccess(`${label} profile created.`);
     } catch (e: any) {
       // 409: one profile per mode already exists (UI normally hides "New",
       // this guards races / stale state). Surface the backend message.
@@ -330,6 +332,7 @@ export default function Assistant() {
 
   const interviewProfiles = profiles.filter((p) => p.mode === 'interview');
   const salesProfiles = profiles.filter((p) => p.mode === 'sales');
+  const discoveryProfiles = profiles.filter((p) => p.mode === 'discovery');
 
   const isInterviewProfile = selectedProfile?.mode === 'interview';
 
@@ -367,6 +370,13 @@ export default function Assistant() {
               selectedId={selectedProfileId}
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('sales')}
+            />
+            <ProfileGroup
+              title="DISCOVERY"
+              profiles={discoveryProfiles}
+              selectedId={selectedProfileId}
+              onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
+              onCreate={() => handleCreateProfile('discovery')}
             />
           </aside>
 

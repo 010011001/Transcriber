@@ -1,7 +1,9 @@
 // AI Assistant (coach) types.
 // Mirrors the Pydantic models in app/routes/assistant.py.
 
-export type AssistantMode = 'off' | 'interview' | 'sales';
+export type AssistantMode = 'off' | 'interview' | 'sales' | 'discovery';
+
+export type ProfileMode = 'interview' | 'sales' | 'discovery';
 
 export type KnowledgeSection =
   | 'experience'
@@ -12,12 +14,13 @@ export type KnowledgeSection =
   | 'pricing'
   | 'objections'
   | 'case_studies'
+  | 'projects'
   | 'free_text';
 
 export interface Profile {
   id: string;
   user_id?: string;
-  mode: 'interview' | 'sales';
+  mode: ProfileMode;
   name: string;
   is_active: boolean;
   created_at: string;
@@ -58,12 +61,21 @@ export const SECTION_LABELS: Record<KnowledgeSection, string> = {
   pricing: 'Pricing',
   objections: 'Common Objections',
   case_studies: 'Case Studies',
+  projects: 'Projects',
   free_text: 'Additional Context',
 };
 
 // Sections that are valid for each mode. Used to filter the
 // "Add Section" dropdown in the UI.
-export const SECTIONS_BY_MODE: Record<'interview' | 'sales', KnowledgeSection[]> = {
+export const SECTIONS_BY_MODE: Record<ProfileMode, KnowledgeSection[]> = {
   interview: ['about_me', 'experience', 'skills', 'achievements', 'free_text'],
   sales: ['product', 'pricing', 'objections', 'case_studies', 'free_text'],
+  discovery: ['experience', 'projects', 'achievements', 'case_studies', 'free_text'],
+};
+
+// Human-friendly label for each profile mode.
+export const MODE_LABELS: Record<ProfileMode, string> = {
+  interview: 'Interview',
+  sales: 'Sales',
+  discovery: 'Discovery',
 };
