@@ -27,6 +27,7 @@ export default function FloatWindow() {
   });
 
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
   const waveformBars = Array.from({ length: 12 }, (_, i) => i);
   const [isCompact, setIsCompact] = useState(window.innerWidth < 420);
 
@@ -66,6 +67,14 @@ export default function FloatWindow() {
       transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
     }
   }, [state.segments]);
+
+  // Auto-scroll the AI Suggestions pane to the newest answer as it arrives,
+  // so the latest suggested answer is visible without manual scrolling.
+  useEffect(() => {
+    if (suggestionsRef.current) {
+      suggestionsRef.current.scrollTop = suggestionsRef.current.scrollHeight;
+    }
+  }, [state.suggestions]);
 
   const handleExit = (save: boolean) => {
     const channel = new BroadcastChannel('si_live_session');
@@ -179,7 +188,7 @@ export default function FloatWindow() {
                 <p className="text-[10px] font-semibold text-[#a78bfa] uppercase tracking-wider">AI Suggestions</p>
               </div>
               {/* Suggestions list */}
-              <div className="flex-1 overflow-y-auto p-3 space-y-2 hide-scrollbar">
+              <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-3 space-y-2 hide-scrollbar">
                 {(!state.suggestions || state.suggestions.length === 0) ? (
                   <div className="flex items-center justify-center h-full">
                     <p className="text-[10px] text-[rgba(255,255,255,0.3)] text-center leading-relaxed">

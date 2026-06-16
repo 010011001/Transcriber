@@ -112,6 +112,7 @@ export default function LiveTranscription() {
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
   const hasCheckedRef = useRef(false);
 
   // Run preflight check on mount
@@ -191,6 +192,13 @@ export default function LiveTranscription() {
       transcriptEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [segments]);
+
+  // Auto-scroll the AI Suggestions pane to the newest answer as it arrives.
+  useEffect(() => {
+    if (suggestionsRef.current) {
+      suggestionsRef.current.scrollTop = suggestionsRef.current.scrollHeight;
+    }
+  }, [suggestions]);
 
   // Redirect to transcript on complete
   useEffect(() => {
@@ -703,7 +711,7 @@ export default function LiveTranscription() {
                 </div>
 
                 {/* Suggestions Area */}
-                <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
+                <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
                   {suggestions.length === 0 ? (
                     <div className="flex items-center justify-center h-full">
                       <p className="text-[12px] text-on-surface-variant text-center leading-relaxed">
