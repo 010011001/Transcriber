@@ -260,7 +260,10 @@ async def stripe_webhook(request: Request):
         logger.error(f"Webhook SignatureVerificationError: {e}")
         raise HTTPException(status_code=400, detail="Invalid signature")
 
-    event_id = event.get("id", "")
+    # NOTE: stripe.Event (StripeObject, stripe-python 15.x) does NOT support
+    # dict-style .get() — `event.get("id")` raises KeyError/AttributeError and
+    # 500s the whole webhook. Use subscript access (works, like event["type"]).
+    event_id = event["id"] if "id" in event else ""
 
     # Idempotency guard — Stripe can deliver the same event multiple times.
     # Without this, a retried "completed" event would credit the user again.
