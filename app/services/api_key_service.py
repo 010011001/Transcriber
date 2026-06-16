@@ -136,20 +136,31 @@ def check_rate_limit(user_id: str, tier: str) -> Dict[str, Any]:
         minute_key = f"api_rate:{user_id}:rpm:{now // 60}"
         day_key = f"api_rate:{user_id}:rpd:{now // 86400}"
 
-        # Get current counts
-        rpm_count = int(redis.get(minute_key) or 0)
-        rpd_count = int(redis.get(day_key) or 0)
+        # Atomically increment the per-minute counter FIRST, then decide.
+        # Incrementing before checking removes the check-then-increment race
+        # where two concurrent requests both read an under-limit count and
+        # both proceed.
+        pipe = redis.pipeline()
+        pipe.incr(minute_key)
+        pipe.expire(minute_key, 120)  # 2 min TTL
+        rpm_count = int(pipe.execute()[0])
 
-        if rpm_count >= rpm_limit:
+        if rpm_count > rpm_limit:
             return {
                 "allowed": False,
                 "reason": "rpm",
                 "rpm_remaining": 0,
-                "rpd_remaining": max(0, rpd_limit - rpd_count),
+                "rpd_remaining": max(0, rpd_limit - int(redis.get(day_key) or 0)),
                 "retry_after": 60 - (now % 60),
             }
 
-        if rpd_count >= rpd_limit:
+        # Within the per-minute limit — now count it against the daily limit.
+        pipe = redis.pipeline()
+        pipe.incr(day_key)
+        pipe.expire(day_key, 172800)  # 2 day TTL
+        rpd_count = int(pipe.execute()[0])
+
+        if rpd_count > rpd_limit:
             return {
                 "allowed": False,
                 "reason": "rpd",
@@ -158,18 +169,10 @@ def check_rate_limit(user_id: str, tier: str) -> Dict[str, Any]:
                 "retry_after": 86400 - (now % 86400),
             }
 
-        # Increment counters
-        pipe = redis.pipeline()
-        pipe.incr(minute_key)
-        pipe.expire(minute_key, 120)  # 2 min TTL
-        pipe.incr(day_key)
-        pipe.expire(day_key, 172800)  # 2 day TTL
-        pipe.execute()
-
         return {
             "allowed": True,
-            "rpm_remaining": rpm_limit - rpm_count - 1,
-            "rpd_remaining": rpd_limit - rpd_count - 1,
+            "rpm_remaining": max(0, rpm_limit - rpm_count),
+            "rpd_remaining": max(0, rpd_limit - rpd_count),
         }
 
     except Exception as e:

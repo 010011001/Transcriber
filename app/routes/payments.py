@@ -184,7 +184,7 @@ async def create_bundle_checkout(
 
     # Check subscription is active
     subscription_ends_at = profile.get("subscription_ends_at")
-    if tier not in ("basic", "pro"):
+    if tier not in ("basic", "pro") or not _is_subscription_active(subscription_ends_at):
         raise HTTPException(
             status_code=403,
             detail={
@@ -260,18 +260,64 @@ async def stripe_webhook(request: Request):
         logger.error(f"Webhook SignatureVerificationError: {e}")
         raise HTTPException(status_code=400, detail="Invalid signature")
 
+    event_id = event.get("id", "")
+
+    # Idempotency guard — Stripe can deliver the same event multiple times.
+    # Without this, a retried "completed" event would credit the user again.
+    if _already_processed(event_id):
+        logger.info(f"Webhook event {event_id} already processed — skipping (idempotent)")
+        return {"status": "ok", "idempotent": True}
+
     if event["type"] == "checkout.session.completed":
         session = event["data"]["object"]
-        await _handle_successful_payment(session)
+        await _handle_successful_payment(session, event_id)
 
     elif event["type"] in ("checkout.session.async_payment_failed", "checkout.session.expired"):
         session = event["data"]["object"]
-        await _handle_failed_payment(session, event["type"])
+        await _handle_failed_payment(session, event["type"], event_id)
 
     return {"status": "ok"}
 
 
-async def _handle_failed_payment(session: dict, event_type: str):
+def _already_processed(event_id: str) -> bool:
+    """Return True if this Stripe event was already handled (idempotency).
+
+    Primary mechanism: an atomic Redis SET-if-not-exists keyed on the Stripe
+    event id. If the key already existed, this is a duplicate delivery.
+
+    Fallback (Redis down): check the payments table for the event id. If both
+    Redis and the DB check fail, we fail OPEN (return False) so a genuine first
+    delivery is never silently dropped.
+    """
+    if not event_id:
+        # No id to dedup on — let it through rather than blocking a real payment.
+        return False
+
+    try:
+        from app.services.redis_service import get_redis_client
+        r = get_redis_client()
+        # nx=True -> only sets if absent. Returns truthy on first set, None on dupe.
+        # Keep for 7 days, well beyond Stripe's retry window (~3 days).
+        first_time = r.set(f"stripe_event:{event_id}", "1", nx=True, ex=604800)
+        if first_time:
+            return False  # we are the first to see it
+        return True  # key already existed -> duplicate
+    except Exception as e:
+        logger.warning(f"Redis idempotency check failed ({e}); falling back to DB check")
+
+    try:
+        from app.services.supabase_client import get_supabase_client
+        sb = get_supabase_client()
+        existing = sb.table("payments").select("id").eq(
+            "stripe_event_id", event_id
+        ).limit(1).execute()
+        return bool(existing.data)
+    except Exception as e:
+        logger.error(f"DB idempotency check failed ({e}); processing event to avoid dropping payment")
+        return False
+
+
+async def _handle_failed_payment(session: dict, event_type: str, event_id: str = ""):
     """Record failed or expired payment — no credit changes."""
     session_dict = session.to_dict() if hasattr(session, "to_dict") else dict(session)
     metadata = session_dict.get("metadata", {})
@@ -293,7 +339,7 @@ async def _handle_failed_payment(session: dict, event_type: str):
     _insert_payment_record(
         user_id=user_id,
         session_id=session_dict.get("id", ""),
-        event_id="",
+        event_id=event_id,
         pack_key=pack_key,
         pack=pack,
         credits_added=0,
@@ -303,7 +349,7 @@ async def _handle_failed_payment(session: dict, event_type: str):
     logger.info(f"Recorded {status} payment: user={user_id} pack={pack_key}")
 
 
-async def _handle_successful_payment(session: dict):
+async def _handle_successful_payment(session: dict, event_id: str = ""):
     """Process successful payment — update user credits and tier."""
     session_dict = session.to_dict() if hasattr(session, "to_dict") else dict(session)
     metadata = session_dict.get("metadata", {})
@@ -343,7 +389,7 @@ async def _handle_successful_payment(session: dict):
             _insert_payment_record(
                 user_id=user_id,
                 session_id=session_dict.get("id", ""),
-                event_id="",
+                event_id=event_id,
                 pack_key=pack_key,
                 pack=pack,
                 credits_added=pack["added_credits"],
@@ -377,7 +423,7 @@ async def _handle_successful_payment(session: dict):
             _insert_payment_record(
                 user_id=user_id,
                 session_id=session_dict.get("id", ""),
-                event_id="",
+                event_id=event_id,
                 pack_key=bundle_key,
                 pack=bundle,
                 credits_added=bundle["added_credits"],
@@ -410,7 +456,9 @@ def _insert_payment_record(
         sb.table("payments").insert({
             "user_id": user_id,
             "stripe_session_id": session_id,
-            "stripe_event_id": event_id,
+            # Store NULL (not "") when there's no event id, so the partial unique
+            # index on stripe_event_id never collides on blank strings.
+            "stripe_event_id": event_id or None,
             "type": "plan" if pack.get("is_plan") else "bundle",
             "pack": pack_key,
             "label": pack.get("label", pack_key),

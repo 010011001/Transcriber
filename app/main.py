@@ -455,13 +455,6 @@ async def rename_transcription(task_id: str, body: dict, user=Depends(require_au
     return {"status": "success", "title": new_title}
 
 
-@app.get("/api/storage/usage", tags=["monitoring"])
-async def storage_usage(user=Depends(require_auth)):
-    """Get storage usage statistics for /app/outputs/ directory."""
-    from app.services.file_service import get_storage_usage
-    return get_storage_usage()
-
-
 @app.get("/api/errors/rate", tags=["monitoring"])
 async def error_rate(user=Depends(require_auth)):
     """Calculate error rate from today and last 7 days."""

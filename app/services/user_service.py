@@ -113,7 +113,7 @@ def get_available_credits(user_id: str) -> float:
     from datetime import datetime, timezone
     profile = get_user_profile(user_id)
     
-    tier = profile.get("tier", "free")
+    tier = profile.get("subscription_tier", "free")
     free_credits = float(profile.get("free_credits", 0.0))
     basic_credits = float(profile.get("basic_credits", 0.0))
     pro_credits = float(profile.get("pro_credits", 0.0))
@@ -138,6 +138,89 @@ def get_available_credits(user_id: str) -> float:
             free_credits = float(profile.get("max_free_credits", 5.0))
 
     return free_credits + basic_credits + pro_credits
+
+
+# ─── In-flight credit reservations ────────────────────────────────────────────
+# A reservation is a short-lived Redis "hold" on credits while a job is being
+# processed but before credits are actually consumed. Two jobs started at the
+# same moment can no longer both pass the up-front affordability gate and then
+# both deduct at the end. Reservations are advisory and FAIL OPEN: if Redis is
+# unavailable, behaviour falls back to the previous (un-guarded) check so a real
+# job is never blocked by an infrastructure hiccup.
+
+_RESERVATION_TTL_SECONDS = 2 * 60 * 60  # 2h — longer than the Celery task time limit
+
+
+def _sum_active_reservations(redis_client, user_id: str) -> float:
+    """Sum the amounts of all currently-held reservations for a user."""
+    total = 0.0
+    for key in redis_client.scan_iter(f"credit_reservation:{user_id}:*"):
+        raw = redis_client.get(key)
+        if raw is None:
+            continue
+        try:
+            total += float(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        except (ValueError, TypeError):
+            pass
+    return total
+
+
+def reserve_credits(user_id: str, amount: float) -> Optional[str]:
+    """Atomically reserve `amount` credits for an in-flight job.
+
+    Returns a reservation id on success, or None if the user cannot afford the
+    amount once existing reservations are taken into account. If Redis is down,
+    returns a sentinel id ("noredis:...") so the caller proceeds as before.
+    """
+    import uuid
+
+    try:
+        redis_client = get_redis_client()
+    except Exception:
+        return f"noredis:{uuid.uuid4().hex}"  # fail open
+
+    lock_key = f"lock:user_credits:{user_id}"
+    lock_acquired = False
+    try:
+        for _ in range(50):
+            if redis_client.set(lock_key, "1", nx=True, ex=10):
+                lock_acquired = True
+                break
+            time.sleep(0.1)
+
+        available = get_available_credits(user_id)
+        reserved = _sum_active_reservations(redis_client, user_id) if lock_acquired else 0.0
+
+        if available - reserved < amount:
+            return None
+
+        reservation_id = uuid.uuid4().hex
+        redis_client.set(
+            f"credit_reservation:{user_id}:{reservation_id}",
+            str(amount),
+            ex=_RESERVATION_TTL_SECONDS,
+        )
+        return reservation_id
+    except Exception:
+        # Any Redis error -> fail open so we don't block a legitimate job.
+        return f"noredis:{uuid.uuid4().hex}"
+    finally:
+        if lock_acquired:
+            try:
+                redis_client.delete(lock_key)
+            except Exception:
+                pass
+
+
+def release_credits(user_id: str, reservation_id: Optional[str]) -> None:
+    """Release a previously-held reservation. Safe to call with None/sentinel."""
+    if not reservation_id or reservation_id.startswith("noredis:"):
+        return
+    try:
+        redis_client = get_redis_client()
+        redis_client.delete(f"credit_reservation:{user_id}:{reservation_id}")
+    except Exception:
+        pass  # TTL will clean it up anyway
 
 
 def estimate_transcription_credits(
