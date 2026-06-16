@@ -16,12 +16,28 @@ import asyncio
 import logging
 import re
 import time
-from typing import Literal, Optional
+from dataclasses import dataclass
+from typing import Callable, Literal, Optional
 
 from app.config import settings
 from app.services.redis_service import get_redis_client
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ModeConfig:
+    """Everything that distinguishes one live-coach mode from another.
+
+    Single source of truth — the per-mode functions (_triggers,
+    _build_prompt, _get_knowledge, _category_for) and the Q&A-persistence
+    check all read from MODE_CONFIG instead of branching on `mode`.
+    """
+    trigger_re: "re.Pattern"
+    sections: list
+    persist_qa: bool
+    build_prompt: Callable[[str, str, str], tuple]   # (triggering, context_text, knowledge) -> (system, user)
+    category_of: Callable[[str], str]
 
 
 # ── Cooldown ────────────────────────────────────────────────────────
@@ -138,72 +154,144 @@ _SALES_OBJECTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Sales triggering: objections PLUS product/pricing/buying questions, since the
+# reworked sales mode answers customer queries (not just objections). The
+# narrower _SALES_OBJECTION_RE above is still used for category labelling.
+_SALES_RE = re.compile(
+    r"\?$"
+    r"|\b(but|however|although|i'm not sure|not sure|too expensive|costs? too much|"
+    r"out of budget|can't afford|need to think|think about it|get back to you|maybe later|"
+    r"not convinced|not a priority|what if|concerned|concern|already have|already use|we use|"
+    r"how much|price|pricing|cost|does it|can it|what about|compare|vs|versus|competitor|"
+    r"why should|worth it|discount|trial|how does|what's included|features?)",
+    re.IGNORECASE,
+)
+
+# Discovery: questions about the user + conversational selling cues
+# (need/pain, budget/timeline, doubt). Broader than interview because a
+# discovery call is a two-way conversation, not just Q&A.
+_DISCOVERY_RE = re.compile(
+    r"\?$"
+    r"|\b(tell me about|have you|what's your experience|how would you|can you|why you|"
+    r"what do you|do you have|walk me through|"               # questions
+    r"we need|looking for|struggling with|problem is|the issue|challenge|"  # needs/pain
+    r"budget|timeline|when can|how soon|how much|rate|"        # budget/timeline
+    r"not sure|concerned|concern|risk|worried|hesitant)",      # doubt
+    re.IGNORECASE,
+)
+
 
 def _triggers(text: str, mode: str) -> bool:
     """Return True if text contains a trigger for the given mode."""
     if not text or not text.strip():
         return False
-    stripped = text.strip()
-    if mode == "interview":
-        return bool(_INTERVIEW_QUESTION_RE.search(stripped))
-    if mode == "sales":
-        return bool(_SALES_OBJECTION_RE.search(stripped))
-    return False
+    cfg = MODE_CONFIG.get(mode)
+    if not cfg:
+        return False
+    return bool(cfg.trigger_re.search(text.strip()))
 
 
 # ── Prompt builders ─────────────────────────────────────────────────
 
-def _build_prompt(triggering_segment: str, context_segments: list[str], mode: str, knowledge: str = "") -> tuple[str, str]:
-    """Return (system_prompt, user_prompt) for Ollama."""
-    # Context = up to 3 recent segments joined, with triggering segment last.
-    context_text = " ".join(context_segments) if context_segments else triggering_segment
-
-    if mode == "interview":
-        system = (
-            "You are helping a job candidate respond to interview questions in real "
-            "time. Given the interviewer's question and the candidate's background, "
-            "write a SHORT first-person answer (2-3 sentences max, ~40-50 words) the "
-            "candidate can read aloud naturally. Use SPECIFIC details from their "
-            "background (companies, technologies, metrics, achievements) when relevant "
-            "to the question — don't be generic. Sound natural and conversational, not "
-            "like a resume. Respond with ONLY the answer text, no preamble, no quotation marks."
-        )
-        user = (
-            f"Recent conversation:\n{context_text}\n\n"
-            f"The interviewer just asked: \"{triggering_segment}\"\n"
-        )
-        if knowledge:
-            user += f"\nCandidate's background:\n{knowledge}\n"
-        
-        user += "\nWrite the candidate's answer to this question."
-    else:  # sales
-        system = (
-            "You are a real-time sales coach. Give ONE brief talking point or response "
-            "the salesperson can use immediately. Maximum 25 words. "
-            "Respond with ONLY the suggestion — no preamble, no label, no bullet."
-        )
-        user = (
-            f"Recent conversation:\n{context_text}\n\n"
-            f"The prospect just said: \"{triggering_segment}\"\n"
-        )
-        if knowledge:
-            user += f"\nBackground knowledge:\n{knowledge}\n"
-        
-        user += (
-            "\nThis sounds like a hesitation or objection. "
-            "Suggest ONE brief talking point or response the salesperson could use."
-        )
+def _interview_prompt(triggering: str, context_text: str, knowledge: str) -> tuple[str, str]:
+    """Interview answer — unchanged behavior, relocated into the registry."""
+    system = (
+        "You are helping a job candidate respond to interview questions in real "
+        "time. Given the interviewer's question and the candidate's background, "
+        "write a SHORT first-person answer (2-3 sentences max, ~40-50 words) the "
+        "candidate can read aloud naturally. Use SPECIFIC details from their "
+        "background (companies, technologies, metrics, achievements) when relevant "
+        "to the question — don't be generic. Sound natural and conversational, not "
+        "like a resume. Respond with ONLY the answer text, no preamble, no quotation marks."
+    )
+    user = (
+        f"Recent conversation:\n{context_text}\n\n"
+        f"The interviewer just asked: \"{triggering}\"\n"
+    )
+    if knowledge:
+        user += f"\nCandidate's background:\n{knowledge}\n"
+    user += "\nWrite the candidate's answer to this question."
     return system, user
+
+
+def _sales_prompt(triggering: str, context_text: str, knowledge: str) -> tuple[str, str]:
+    """Open-ended sales answer — the user is selling their product/service."""
+    system = (
+        "You are a real-time sales assistant. The user is a salesperson selling their "
+        "product/service to a customer. Using ONLY the product knowledge provided, write "
+        "ONE concise, open-ended answer (2-4 sentences) the salesperson can say right now: "
+        "directly answer the customer AND advance toward closing the sale. Speak as the "
+        "salesperson, naturally. Do NOT invent product facts, prices, or features that are "
+        "not in the knowledge — if a detail is missing, suggest an honest way to respond or "
+        "to follow up. Respond with ONLY the answer text, no preamble, no quotation marks."
+    )
+    user = (
+        f"Recent conversation:\n{context_text}\n\n"
+        f"The customer just said: \"{triggering}\"\n"
+    )
+    if knowledge:
+        user += f"\nProduct / sales knowledge:\n{knowledge}\n"
+    user += "\nWrite the salesperson's answer that addresses this and moves toward the sale."
+    return system, user
+
+
+def _discovery_prompt(triggering: str, context_text: str, knowledge: str) -> tuple[str, str]:
+    """Open-ended discovery answer — the user is selling themselves to an inbound client."""
+    system = (
+        "You are a real-time discovery-call assistant. An inbound client is in a two-way "
+        "conversation with the user (a freelancer/consultant) who wants to win the work. "
+        "Speak AS the user. Using ONLY the user's experience and projects provided, write ONE "
+        "concise, open-ended response (2-4 sentences) that connects the user's most relevant "
+        "experience/project to what the client just said and moves toward closing the client "
+        "(e.g. proposing a next step when natural). Sound confident and consultative, not like "
+        "a resume. NEVER fabricate experience, clients, or results not in the knowledge — if "
+        "something is missing, steer to what the user genuinely offers. Respond with ONLY the "
+        "response text, no preamble, no quotation marks."
+    )
+    user = (
+        f"Recent conversation:\n{context_text}\n\n"
+        f"The client just said: \"{triggering}\"\n"
+    )
+    if knowledge:
+        user += f"\nThe user's experience & projects:\n{knowledge}\n"
+    user += "\nWrite the user's response that sells their fit and moves toward closing the client."
+    return system, user
+
+
+def _build_prompt(triggering_segment: str, context_segments: list[str], mode: str, knowledge: str = "") -> tuple[str, str]:
+    """Dispatch to the mode's prompt builder via MODE_CONFIG."""
+    context_text = " ".join(context_segments) if context_segments else triggering_segment
+    cfg = MODE_CONFIG.get(mode)
+    if not cfg:
+        return "", ""
+    return cfg.build_prompt(triggering_segment, context_text, knowledge)
+
+
+def _interview_category(text: str) -> str:
+    return "suggested_answer"
+
+
+def _sales_category(text: str) -> str:
+    return "objection" if _SALES_OBJECTION_RE.search(text or "") else "talking_point"
+
+
+_DISCOVERY_NEXTSTEP_RE = re.compile(r"\b(budget|timeline|when can|how soon|price|rate|cost)\b", re.IGNORECASE)
+_DISCOVERY_DOUBT_RE = re.compile(r"\b(not sure|concerned|concern|risk|worried|hesitant|why you)\b", re.IGNORECASE)
+
+
+def _discovery_category(text: str) -> str:
+    t = text or ""
+    if _DISCOVERY_DOUBT_RE.search(t):
+        return "objection"
+    if _DISCOVERY_NEXTSTEP_RE.search(t):
+        return "next_step"
+    return "suggested_response"
 
 
 def _category_for(mode: str, text: str) -> str:
     """Pick the most descriptive category label for the WS envelope."""
-    if mode == "interview":
-        return "suggested_answer"
-    # Sales: distinguish objection vs. general hesitation
-    if _SALES_OBJECTION_RE.search(text or ""):
-        return "objection"
-    return "talking_point"
+    cfg = MODE_CONFIG.get(mode)
+    return cfg.category_of(text) if cfg else "suggestion"
 
 
 # ── Ollama call (runs in executor — blocking) ───────────────────────
@@ -234,7 +322,7 @@ def _call_ollama_sync(system: str, user: str, timeout_sec: int = 10) -> Optional
                 model=settings.OLLAMA_INTERVIEW_MODEL,
                 prompt=user,
                 system=system,
-                options={"temperature": 0.3, "num_predict": 120},
+                options={"temperature": 0.3, "num_predict": 160},
             )
             raw = (response.get("response") or "").strip()
             logger.info(f"[CoachService DEBUG] Raw Ollama response: {repr(raw)}")
@@ -271,11 +359,8 @@ async def _get_knowledge(profile_id: Optional[str], mode: str) -> str:
     if not profile_id:
         return ""
 
-    sections_map = {
-        "interview": ["experience", "skills", "about_me", "achievements", "free_text"],
-        "sales":     ["objections", "pricing", "product", "case_studies", "free_text"],
-    }
-    sections = sections_map.get(mode, [])
+    cfg = MODE_CONFIG.get(mode)
+    sections = cfg.sections if cfg else []
     if not sections:
         return ""
 
@@ -300,6 +385,33 @@ async def _get_knowledge(profile_id: Optional[str], mode: str) -> str:
             return ""
 
     return await asyncio.get_event_loop().run_in_executor(None, _fetch)
+
+
+# ── Mode registry (single source of truth per mode) ─────────────────
+
+MODE_CONFIG = {
+    "interview": ModeConfig(
+        trigger_re=_INTERVIEW_QUESTION_RE,
+        sections=["experience", "skills", "about_me", "achievements", "free_text"],
+        persist_qa=True,
+        build_prompt=_interview_prompt,
+        category_of=_interview_category,
+    ),
+    "sales": ModeConfig(
+        trigger_re=_SALES_RE,
+        sections=["product", "pricing", "objections", "case_studies", "free_text"],
+        persist_qa=False,
+        build_prompt=_sales_prompt,
+        category_of=_sales_category,
+    ),
+    "discovery": ModeConfig(
+        trigger_re=_DISCOVERY_RE,
+        sections=["experience", "projects", "achievements", "case_studies", "free_text"],
+        persist_qa=False,
+        build_prompt=_discovery_prompt,
+        category_of=_discovery_category,
+    ),
+}
 
 
 # ── Top-level entry point (called from live.py) ─────────────────────
@@ -376,7 +488,7 @@ async def maybe_send_coach_suggestion(
 
         # ── 7. Persist Q&A (interview only) so the saved transcript can
         # show a pre-populated card. Best-effort — never blocks the push.
-        if mode == "interview":
+        if MODE_CONFIG.get(mode) and MODE_CONFIG[mode].persist_qa:
             await _record_qa(session_id, triggering, suggestion_text, ts)
 
         logger.info(
