@@ -128,8 +128,11 @@ export default function Assistant() {
       setProfiles((prev) => [...prev, created]);
       setSelectedProfileId(created.id);
       showSuccess(`${mode === 'interview' ? 'Interview' : 'Sales'} profile created.`);
-    } catch (e) {
-      showError('Failed to create profile.');
+    } catch (e: any) {
+      // 409: one profile per mode already exists (UI normally hides "New",
+      // this guards races / stale state). Surface the backend message.
+      const detail = e?.response?.data?.detail;
+      showError(e?.response?.status === 409 && detail ? detail : 'Failed to create profile.');
     }
   };
 
@@ -727,13 +730,16 @@ function ProfileGroup({
             </button>
           ))
         )}
-        <button
-          type="button"
-          onClick={onCreate}
-          className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors"
-        >
-          <Plus size={11} className="inline mr-1" /> New
-        </button>
+        {/* One profile per mode: only offer "New" when this mode has none. */}
+        {profiles.length === 0 && (
+          <button
+            type="button"
+            onClick={onCreate}
+            className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors"
+          >
+            <Plus size={11} className="inline mr-1" /> New
+          </button>
+        )}
       </div>
     </div>
   );
