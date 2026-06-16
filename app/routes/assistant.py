@@ -36,15 +36,15 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 # ── Pydantic models ─────────────────────────────────────────────────
 
 
-VALID_MODES = ("interview", "sales")
+VALID_MODES = ("interview", "sales", "discovery")
 VALID_SECTIONS = (
     "experience", "skills", "about_me", "achievements",
-    "product", "pricing", "objections", "case_studies", "free_text",
+    "product", "pricing", "objections", "case_studies", "projects", "free_text",
 )
 
 
 class ProfileCreate(BaseModel):
-    mode: Literal["interview", "sales"]
+    mode: Literal["interview", "sales", "discovery"]
     name: str = Field(..., min_length=1, max_length=200)
     is_active: bool = False
 
@@ -60,7 +60,7 @@ class KnowledgeCreate(BaseModel):
     # is the actual data-integrity gate.)
     section: Literal[
         "experience", "skills", "about_me", "achievements",
-        "product", "pricing", "objections", "case_studies", "free_text"
+        "product", "pricing", "objections", "case_studies", "projects", "free_text"
     ]
     content: str = ""
     sort_order: int = 0
@@ -432,7 +432,7 @@ async def delete_knowledge(knowledge_id: str, user: dict = Depends(require_auth)
 
 @router.get("/profiles/active")
 async def get_active_profile(
-    mode: str = Query(..., pattern="^(interview|sales)$"),
+    mode: str = Query(..., pattern="^(interview|sales|discovery)$"),
     user: dict = Depends(require_auth),
 ):
     """Return the active profile for (user, mode) plus all its knowledge.

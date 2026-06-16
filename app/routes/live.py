@@ -86,7 +86,7 @@ async def live_transcription_ws(websocket: WebSocket):
         # The client (web app or extension) passes coach_mode and
         # coach_profile_id. If absent or invalid, coach is disabled.
         raw_mode = (start_data.get("coach_mode") or "off")
-        if raw_mode in ("interview", "sales"):
+        if raw_mode in ("interview", "sales", "discovery"):
             coach_mode = raw_mode
         else:
             coach_mode = "off"
@@ -151,7 +151,7 @@ async def live_transcription_ws(websocket: WebSocket):
             # and returns immediately. The coach service itself swallows
             # all errors, so this can never break the session.
             # Uses a rolling 3-segment buffer for cross-sentence context.
-            if coach_mode in ("interview", "sales"):
+            if coach_mode in ("interview", "sales", "discovery"):
                 recent = [s["text"] for s in segments[-3:]]
                 sid = session_id or ""
                 asyncio.create_task(coach_service.maybe_send_coach_suggestion(
