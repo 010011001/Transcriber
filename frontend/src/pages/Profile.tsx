@@ -185,9 +185,8 @@ export default function Profile() {
   };
 
   const getRenewsText = () => {
-    if (user?.subscription_tier === 'pro' || user?.subscription_tier === 'basic') {
-      return 'Renews in 12 days';
-    }
+    // Paid tiers are credit-based with NO renewal/expiry — only the free trial
+    // has a countdown. (Plans don't renew; tier follows credit balances.)
     if (user?.subscription_tier === 'free' && user?.trial_ends_at) {
       const trialEnd = new Date(user.trial_ends_at);
       const now = new Date();
