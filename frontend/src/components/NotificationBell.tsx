@@ -12,6 +12,18 @@ const TYPE_ICONS: Record<string, string> = {
   subscription: '🌟',
 };
 
+// Notifications carry the same `type` for both outcomes (e.g. "transcription"
+// for complete AND failed), so derive success/failure from the title and show
+// a distinct icon — otherwise a failed event looks identical to a success.
+const FAIL_RE = /\b(fail|failed|error|unsuccessful|couldn'?t|could not|denied)\b/i;
+const OK_RE = /\b(complete|completed|ready|saved|success|succeeded|done)\b/i;
+
+function statusIcon(n: Notification): string {
+  if (FAIL_RE.test(n.title)) return '❌';
+  if (OK_RE.test(n.title)) return '✅';
+  return TYPE_ICONS[n.type] || '🔔';
+}
+
 function timeAgo(date: string): string {
   const seconds = Math.floor((Date.now() - new Date(date).getTime()) / 1000);
   if (seconds < 60) return 'just now';
@@ -110,7 +122,7 @@ export default function NotificationBell() {
                   }`}
                 >
                   <span className="text-base flex-shrink-0 mt-0.5">
-                    {TYPE_ICONS[n.type] || '🔔'}
+                    {statusIcon(n)}
                   </span>
                   <div className="flex-1 min-w-0">
                     <div className={`text-[13px] leading-snug text-on-surface ${!n.is_read ? 'font-semibold' : 'font-normal'}`}>
