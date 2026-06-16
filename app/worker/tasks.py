@@ -240,10 +240,11 @@ class TranscriptionTask(Task):
             if started_at:
                 elapsed = time.time() - started_at
                 if elapsed > STALE_TASK_TIMEOUT_SECONDS:
-                    logger.warning(f"Task {task_id} is stale (started {elapsed:.0f}s ago, limit {STALE_TASK_TIMEOUT_SECONDS}s). Cancelling.")
-                    update_task_status(task_id, "failed", error=f"Task timed out after {STALE_TASK_TIMEOUT_SECONDS // 60} minutes (stale)")
-                    self.request.chain = None
-                    raise Task.retry(exc=Exception(f"Task {task_id} is stale"), countdown=0, max_retries=0)
+                    logger.warning(f"Task {api_task_id} is stale (started {elapsed:.0f}s ago, limit {STALE_TASK_TIMEOUT_SECONDS}s). Cancelling.")
+                    update_task_status(api_task_id, "failed", error=f"Task timed out after {STALE_TASK_TIMEOUT_SECONDS // 60} minutes (stale)")
+                    # Stop processing without re-queueing. (Previously this called
+                    # the unbound Task.retry(), which raised TypeError instead.)
+                    raise Ignore()
 
         # Record started_at timestamp so queue_monitor can track staleness
         client.hset(task_key, "started_at", str(time.time()))
@@ -281,6 +282,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
         start_time = time.time()
         task_groq_tokens = 0
         extracted_path = None
+        reservation_id = None
 
         # Get worker name from request hostname (available via self)
         worker_name = self.request.hostname if hasattr(self, 'request') else os.getenv("WORKER_NAME", "unknown")
@@ -306,6 +308,8 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                 get_available_credits,
                 consume_transcription_credit,
                 estimate_transcription_credits_for_user,
+                reserve_credits,
+                release_credits,
             )
 
             # Pre-Process & Chunk
@@ -327,7 +331,10 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             estimated_credits = estimate_transcription_credits_for_user(
                 user_id, actual_duration_minutes
             )
-            if get_available_credits(user_id) < estimated_credits:
+            # Reserve credits up front so two concurrent jobs from the same user
+            # can't both pass this gate and then both consume at the end.
+            reservation_id = reserve_credits(user_id, estimated_credits)
+            if reservation_id is None:
                 for c in chunks:
                     try:
                         if os.path.exists(c["file"]):
@@ -571,6 +578,13 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             raise
 
         finally:
+            # Release any in-flight credit reservation (real credits, if any,
+            # were already deducted by consume_transcription_credit).
+            try:
+                from app.services.user_service import release_credits
+                release_credits(user_id, reservation_id)
+            except Exception:
+                pass
             # Clean up extracted audio if it exists and hasn't been cleaned up
             if extracted_path:
                 try:
@@ -604,6 +618,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
         start_time = time.time()
         task_groq_tokens = 0
         audio_path = None
+        reservation_id = None
 
         # Get worker name from request hostname (available via self)
         worker_name = self.request.hostname if hasattr(self, 'request') else os.getenv("WORKER_NAME", "unknown")
@@ -630,6 +645,8 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 get_available_credits,
                 consume_transcription_credit,
                 estimate_transcription_credits_for_user,
+                reserve_credits,
+                release_credits,
             )
 
             # Pre-Process & Chunk
@@ -651,7 +668,10 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             estimated_credits = estimate_transcription_credits_for_user(
                 user_id, actual_duration_minutes
             )
-            if get_available_credits(user_id) < estimated_credits:
+            # Reserve credits up front so two concurrent jobs from the same user
+            # can't both pass this gate and then both consume at the end.
+            reservation_id = reserve_credits(user_id, estimated_credits)
+            if reservation_id is None:
                 for c in chunks:
                     try:
                         if os.path.exists(c["file"]):
@@ -913,6 +933,13 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             raise
 
         finally:
+            # Release any in-flight credit reservation (real credits, if any,
+            # were already deducted by consume_transcription_credit).
+            try:
+                from app.services.user_service import release_credits
+                release_credits(user_id, reservation_id)
+            except Exception:
+                pass
             # Clean up audio file if it exists
             if audio_path:
                 try:

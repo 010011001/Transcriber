@@ -1,6 +1,5 @@
 """JWT authentication middleware using Supabase JWKS (ES256)."""
 import time
-from functools import lru_cache
 
 import jwt
 from fastapi import HTTPException, Request
@@ -18,20 +17,34 @@ _jwks_cache_ts: float = 0
 _JWKS_CACHE_TTL_SECONDS = 3600  # Refresh JWKS every hour
 
 
-@lru_cache(maxsize=1)
-def _get_jwks_cached() -> dict:
-    """Fetch and cache JWKS from Supabase (cached for JWKS_CACHE_TTL_SECONDS)."""
-    global _jwks_cache, _jwks_cache_ts
-    now = time.monotonic()
-    if _jwks_cache is not None and (now - _jwks_cache_ts) < _JWKS_CACHE_TTL_SECONDS:
-        return _jwks_cache
-
+def _fetch_jwks() -> dict:
+    """Fetch the JWKS document from Supabase (network call)."""
     jwks_url = f"{settings.SUPABASE_URL}/auth/v1/.well-known/jwks.json"
     import httpx
     response = httpx.get(jwks_url, timeout=10)
     response.raise_for_status()
-    _jwks_cache = response.json()
-    _jwks_cache_ts = now
+    return response.json()
+
+
+def _get_jwks_cached(force_refresh: bool = False) -> dict:
+    """Return the JWKS, refreshing from Supabase when the cache is empty or stale.
+
+    NOTE: This deliberately does NOT use functools.lru_cache. lru_cache would
+    pin the very first result forever (the function takes no cache-relevant
+    args), so the TTL below would never re-run and a Supabase signing-key
+    rotation would lock every user out until the process restarted.
+    """
+    global _jwks_cache, _jwks_cache_ts
+    now = time.monotonic()
+    if (
+        not force_refresh
+        and _jwks_cache is not None
+        and (now - _jwks_cache_ts) < _JWKS_CACHE_TTL_SECONDS
+    ):
+        return _jwks_cache
+
+    _jwks_cache = _fetch_jwks()
+    _jwks_cache_ts = time.monotonic()
     return _jwks_cache
 
 
@@ -57,11 +70,8 @@ def decode_token(token: str) -> dict:
             break
 
     if rsa_key is None:
-        # Kid not found — invalidate cache and retry once
-        global _jwks_cache, _jwks_cache_ts
-        _jwks_cache = None
-        _jwks_cache_ts = 0
-        jwks = _get_jwks_cached()
+        # Kid not found — force a fresh fetch (handles Supabase key rotation)
+        jwks = _get_jwks_cached(force_refresh=True)
         for key in jwks.get("keys", []):
             if key.get("kid") == kid:
                 rsa_key = key
