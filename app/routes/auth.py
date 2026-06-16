@@ -69,8 +69,7 @@ class ProfileResponse(BaseModel):
     basic_credits: float | None = None
     pro_credits: float | None = None
     last_reset_date: str | None = None
-    trial_ends_at: str | None = None
-    subscription_ends_at: str | None = None
+    trial_ends_at: str | None = None  # only the free trial has an expiry
     ai_cards_used_today: int | None = None
     ai_cards_reset_date: str | None = None
     terms_accepted_at: str | None = None
