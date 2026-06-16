@@ -21,6 +21,25 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
+/**
+ * Defensive coercion: callers occasionally pass a non-string (e.g. an API
+ * `detail` object like {error, message}) straight to showError. Without this,
+ * React would render "[object Object]" or throw "Objects are not valid as a
+ * React child". Always resolve to a safe display string.
+ */
+function coerceMessage(msg: unknown): string {
+  if (typeof msg === 'string') return msg.trim() || 'Something went wrong. Please try again.';
+  if (msg && typeof msg === 'object') {
+    const m = msg as Record<string, unknown>;
+    if (typeof m.message === 'string') return m.message;
+    if (typeof m.detail === 'string') return m.detail;
+    if (m.detail && typeof m.detail === 'object' && typeof (m.detail as any).message === 'string') {
+      return (m.detail as any).message;
+    }
+  }
+  return 'Something went wrong. Please try again.';
+}
+
 /* ── Provider ───────────────────────────────────────────────────── */
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -39,10 +58,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const showToast = useCallback((data: ToastData) => {
     const id = ++idRef.current;
+    const message = coerceMessage(data.message);
     setToasts(prev => {
       // Cap at 3 visible toasts — remove oldest if needed
       const updated = prev.length >= 3 ? prev.slice(1) : prev;
-      return [...updated, { id, message: data.message, type: data.type, visible: true }];
+      return [...updated, { id, message, type: data.type, visible: true }];
     });
     // Auto-dismiss after 5 seconds
     setTimeout(() => hideToast(id), 5000);
