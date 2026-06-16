@@ -743,6 +743,9 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
     credit_type = session.get("credit_type", "free")
     # Read coach_mode before Redis key is cleaned up; default "off" if missing.
     coach_mode = session.get("coach_mode") or "off"
+    # Read persisted interview Q&A pairs (empty for non-interview sessions).
+    from app.services import coach_service
+    coach_qa = coach_service.get_session_qa(session_id) if coach_mode == "interview" else []
     
     redis_client = get_redis_client()
     session_key = f"{SESSION_PREFIX}{session_id}"
@@ -763,12 +766,13 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
         # Cleanup Redis
         redis_client.delete(session_key)
         redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
-        
+        coach_service.clear_session_qa(session_id)
+
         # Decrement active count
         count = redis_client.decr(ACTIVE_COUNT_KEY)
         if count and int(count) < 0:
             redis_client.set(ACTIVE_COUNT_KEY, "0")
-            
+
         return {
             "task_id": session_id,
             "duration_seconds": round(duration_seconds, 1),
@@ -814,12 +818,14 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
         content_type=content_type,
         content_type_confidence=content_type_confidence,
         coach_mode=coach_mode,
+        coach_qa=coach_qa,
     )
-    
+
     # Cleanup Redis
     redis_client.delete(session_key)
     redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
-    
+    coach_service.clear_session_qa(session_id)
+
     # Decrement active count
     count = redis_client.decr(ACTIVE_COUNT_KEY)
     if count and int(count) < 0:
@@ -861,7 +867,9 @@ def abort_session(session_id: str) -> None:
     # Cleanup
     redis_client.delete(f"{SESSION_PREFIX}{session_id}")
     redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
-    
+    from app.services import coach_service
+    coach_service.clear_session_qa(session_id)
+
     count = redis_client.decr(ACTIVE_COUNT_KEY)
     if count and int(count) < 0:
         redis_client.set(ACTIVE_COUNT_KEY, "0")
@@ -880,18 +888,19 @@ def save_live_transcription(
     content_type: str = "generic",
     content_type_confidence: float = 0.0,
     coach_mode: str = "off",
+    coach_qa: Optional[List[Dict]] = None,
 ) -> str:
     """Save a finalized live transcription to Supabase.
-    
+
     Returns:
         The task_id (same as session_id for live transcripts).
     """
     from app.services.supabase_client import get_supabase_client
     from datetime import datetime, timezone
-    
+
     client = get_supabase_client()
     task_id = session_id  # Use session_id as task_id
-    
+
     data = {
         "task_id": task_id,
         "user_id": user_id,
@@ -908,6 +917,7 @@ def save_live_transcription(
         "created_via": "webapp",
         "completed_at": datetime.now(timezone.utc).isoformat(),
         "coach_mode": coach_mode,
+        "coach_qa": coach_qa or [],
     }
     
     try:
@@ -930,6 +940,7 @@ def save_live_transcription(
         "duration_seconds": str(int(duration_seconds)),
         "credits_cost": str(credits_used),
         "coach_mode": coach_mode,
+        "coach_qa": json.dumps(coach_qa or []),
         "created_at": str(time.time()),
         "completed_at": str(time.time()),
     })

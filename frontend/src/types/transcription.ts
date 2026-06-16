@@ -15,6 +15,8 @@ export interface TaskStatus {
   duration?: string;
   completed_at?: number;
   error?: string;
+  coach_mode?: string;
+  coach_qa?: { question: string; answer: string; timestamp?: number }[];
   updated_balance?: {
     free_credits: number;
     basic_credits: number;

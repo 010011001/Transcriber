@@ -65,6 +65,58 @@ async def _force_cooldown(session_id: str) -> None:
         pass
 
 
+# ── Q&A persistence (interview mode only) ───────────────────────────
+
+# Redis list holding the generated question→answer pairs for a session.
+# Read at finalize and saved to transcriptions.coach_qa. Best-effort:
+# failure here must never affect the live suggestion the user is reading.
+_QA_KEY = "coach:qa:{session_id}"
+_QA_TTL = 14400  # 4h — well beyond any session; deleted explicitly at finalize
+
+
+async def _record_qa(session_id: str, question: str, answer: str, ts: float) -> None:
+    """Append one {question, answer, timestamp} pair to the session's Q&A list."""
+    if not session_id:
+        return
+    try:
+        import json
+        r = get_redis_client()
+        key = _QA_KEY.format(session_id=session_id)
+        r.rpush(key, json.dumps({"question": question, "answer": answer, "timestamp": ts}))
+        r.expire(key, _QA_TTL)
+    except Exception as e:
+        logger.warning(f"[CoachService] Q&A record failed (non-fatal): {e}")
+
+
+def get_session_qa(session_id: str) -> list[dict]:
+    """Return all recorded Q&A pairs for a session (oldest first). Sync —
+    called from finalize_session in live_transcription_service."""
+    if not session_id:
+        return []
+    try:
+        import json
+        r = get_redis_client()
+        raw = r.lrange(_QA_KEY.format(session_id=session_id), 0, -1)
+        out = []
+        for item in raw:
+            s = item.decode() if isinstance(item, bytes) else item
+            out.append(json.loads(s))
+        return out
+    except Exception as e:
+        logger.warning(f"[CoachService] Q&A read failed (non-fatal): {e}")
+        return []
+
+
+def clear_session_qa(session_id: str) -> None:
+    """Delete the session's Q&A list. Called at finalize/abort cleanup."""
+    if not session_id:
+        return
+    try:
+        get_redis_client().delete(_QA_KEY.format(session_id=session_id))
+    except Exception:
+        pass
+
+
 # ── Trigger detection ────────────────────────────────────────────────
 
 # Interview: segment ends with "?", or starts with / contains interrogative
@@ -314,12 +366,18 @@ async def maybe_send_coach_suggestion(
 
         # ── 6. Push to frontend ──────────────────────────────────────
         category = _category_for(mode, triggering)
+        ts = round(time.time(), 2)
         await websocket.send_json({
             "type": "suggestion",
             "category": category,
             "text": suggestion_text,
-            "timestamp": round(time.time(), 2),
+            "timestamp": ts,
         })
+
+        # ── 7. Persist Q&A (interview only) so the saved transcript can
+        # show a pre-populated card. Best-effort — never blocks the push.
+        if mode == "interview":
+            await _record_qa(session_id, triggering, suggestion_text, ts)
 
         logger.info(
             f"[CoachService] Suggestion pushed (mode={mode}, category={category}, "

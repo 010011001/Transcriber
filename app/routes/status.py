@@ -26,7 +26,7 @@ def _get_task_from_supabase(task_id: str) -> Optional[dict]:
             .select(
                 "id, task_id, user_id, title, source_name, source_type, "
                 "transcript, status, duration_seconds, groq_tokens, "
-                "created_at, completed_at"
+                "created_at, completed_at, coach_mode, coach_qa"
             )
             .eq("task_id", task_id)
             .limit(1)
@@ -58,6 +58,8 @@ def _get_task_from_supabase(task_id: str) -> Optional[dict]:
             "error": None,
             "source_name": row.get("source_name") or row.get("title"),
             "source_type": row.get("source_type"),
+            "coach_mode": row.get("coach_mode"),
+            "coach_qa": row.get("coach_qa") or [],
             "created_at": _ts(row.get("created_at")),
             "started_at": None,
             "completed_at": _ts(row.get("completed_at")),
@@ -134,6 +136,18 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
         except Exception as e:
             logger.error(f"Failed to parse updated_balance for task {task_id}: {e}")
 
+    # coach_qa may be a list (Supabase fallback dict) or a JSON string
+    # (Redis hash). Normalise to a list; never fail the status check over it.
+    coach_qa_raw = task.get("coach_qa")
+    coach_qa = []
+    if isinstance(coach_qa_raw, list):
+        coach_qa = coach_qa_raw
+    elif isinstance(coach_qa_raw, str) and coach_qa_raw.strip():
+        try:
+            coach_qa = json.loads(coach_qa_raw)
+        except Exception:
+            coach_qa = []
+
     return TaskStatusResponse(
         task_id=task_id,
         status=status,
@@ -144,6 +158,8 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
         error=task.get("error"),
         source_name=task.get("source_name"),
         source_type=task.get("source_type"),
+        coach_mode=task.get("coach_mode"),
+        coach_qa=coach_qa,
         created_at=task.get("created_at"),
         started_at=task.get("started_at"),
         completed_at=task.get("completed_at"),
