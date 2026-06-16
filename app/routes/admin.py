@@ -734,10 +734,16 @@ async def get_system_stats(admin_payload: dict = Depends(require_admin_auth)):
         except Exception as e:
             logger.error(f"Failed to get worker count: {e}")
 
-        # Disk usage (placeholder - would need actual disk monitoring)
-        disk_usage_gb = 0.0
-        disk_total_gb = 100.0
-        disk_percent_used = 0.0
+        # Real disk usage for the app volume
+        try:
+            import shutil
+            du = shutil.disk_usage("/app")
+            disk_total_gb = round(du.total / 1e9, 1)
+            disk_usage_gb = round(du.used / 1e9, 1)
+            disk_percent_used = round(du.used / du.total * 100, 1)
+        except Exception as e:
+            logger.error(f"Failed to get disk usage: {e}")
+            disk_usage_gb, disk_total_gb, disk_percent_used = 0.0, 0.0, 0.0
 
         # Supabase status
         supabase_status = "connected"
