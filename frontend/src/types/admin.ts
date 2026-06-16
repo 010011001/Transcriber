@@ -2,14 +2,16 @@
 
 export interface OverviewStats {
   total_users: number;
-  active_users_today: number;
-  total_transcriptions_today: number;
   total_transcriptions_all_time: number;
-  cache_hit_rate_today: number;
-  total_groq_requests_today: number;
-  total_credits_consumed_today: number;
   revenue_today: number;
-  revenue_this_month: number;
+  jobs_today_payments: number;
+  net_profit_today: number;
+  margin_pct: number;
+  online_now: number;
+  signups_today: number;
+  active_users_24h: number;
+  failed_jobs_today: number;
+  banned_keys: number;
 }
 
 export interface AdminUserRecord {
@@ -21,10 +23,73 @@ export interface AdminUserRecord {
   basic_credits: number;
   pro_credits: number;
   total_credits: number;
+  suspended?: boolean;
+  online?: boolean;
   last_login_at: string;
   created_at: string;
   total_transcriptions: number;
   total_credits_consumed: number;
+}
+
+// ─── Finance (P&L) ───────────────────────────────────
+
+export interface PnL {
+  window: string;
+  revenue: number;
+  revenue_breakdown: { plans: number; bundles: number };
+  expenses: number;
+  expense_breakdown: { stripe_fees: number; groq: number; ollama: number; infra: number };
+  net_profit: number;
+  margin_pct: number;
+  payment_count: number;
+  refunds_warning: { count: number; amount: number };
+  rates_set: boolean;
+}
+
+export interface TrendPoint {
+  date: string;
+  revenue: number;
+  expenses: number;
+  profit: number;
+}
+
+// ─── Dispute view ────────────────────────────────────
+
+export interface LedgerEntry {
+  delta: number;
+  reason: string;
+  balance_after: number | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface UserPayment {
+  created_at: string;
+  label: string;
+  amount_usd: number;
+  status: string;
+  stripe_event_id: string | null;
+  type: string;
+}
+
+// ─── Settings ────────────────────────────────────────
+
+export interface CostConfig {
+  stripe_pct: number;
+  stripe_flat: number;
+  groq_usd_per_1k_tokens: number;
+  ollama_usd_per_1k_tokens: number;
+  monthly_infra_usd: number;
+}
+
+export interface AuditEntry {
+  id: number;
+  admin_email: string;
+  action: string;
+  target_user_id: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  created_at: string;
 }
 
 export interface UsersResponse {

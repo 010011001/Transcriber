@@ -31,11 +31,10 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
   const navItems = [
     { name: 'Overview', path: '/admin/overview' },
     { name: 'Users', path: '/admin/users' },
+    { name: 'Finance', path: '/admin/finance' },
     { name: 'Transcriptions', path: '/admin/transcriptions' },
-    { name: 'API Pools', path: '/admin/api-pools' },
-    { name: 'Cache', path: '/admin/cache' },
-    { name: 'Revenue', path: '/admin/revenue' },
-    { name: 'System Health', path: '/admin/system' },
+    { name: 'Infrastructure', path: '/admin/infrastructure' },
+    { name: 'Settings', path: '/admin/settings' },
   ];
 
   return (
