@@ -346,7 +346,9 @@ def consume_transcription_credit(
             except Exception as e:
                 print(f"Time parse error: {e}")
 
+        reset_granted = 0.0
         if needs_reset:
+            reset_granted = 5.0 - float(free_credits)
             free_credits = 5.0
             update_data["free_credits"] = free_credits
             update_data["last_reset_date"] = now_utc.isoformat()
@@ -445,6 +447,21 @@ def consume_transcription_credit(
         total_cost = free_cost + paid_cost
 
         updated_profile = update_user_profile(user_id, update_data)
+
+        # Ledger: record the daily reset grant (if any) then the deduction.
+        try:
+            from app.services.credit_ledger_service import record_transaction
+            total_after = (float(updated_profile.get("free_credits", 0)) +
+                           float(updated_profile.get("basic_credits", 0)) +
+                           float(updated_profile.get("pro_credits", 0)))
+            if reset_granted:
+                record_transaction(user_id, reset_granted, "daily_free_reset",
+                                   metadata={"note": "daily 12:00 UTC reset"})
+            record_transaction(user_id, -total_cost, "transcription",
+                               balance_after=total_after,
+                               metadata={"duration_minutes": duration_minutes})
+        except Exception:
+            pass
 
         # Recalculate tier based on remaining paid credit pools
         recalculate_subscription_tier(user_id, {

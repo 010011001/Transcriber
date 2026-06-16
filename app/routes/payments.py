@@ -435,6 +435,20 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
             update_user_profile(user_id, update_data)
             logger.info(f"Updated profile for user {user_id}: {update_data}")
 
+            # Ledger: record the credit grant from this purchase.
+            try:
+                from app.services.credit_ledger_service import record_transaction
+                if pack_key and PACKS.get(pack_key):
+                    added, tag = PACKS[pack_key]["added_credits"], pack_key
+                elif bundle_key and PACKS.get(bundle_key):
+                    added, tag = PACKS[bundle_key]["added_credits"], bundle_key
+                else:
+                    added, tag = 0, None
+                if added:
+                    record_transaction(user_id, float(added), "purchase", metadata={"pack": tag})
+            except Exception:
+                pass
+
     except Exception as e:
         logger.error(f"Failed to process payment for user {user_id}: {e}")
 
