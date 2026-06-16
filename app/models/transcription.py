@@ -104,6 +104,8 @@ class TaskStatusResponse(BaseModel):
     error: Optional[str] = Field(None, description="Error message if failed")
     source_name: Optional[str] = Field(None, description="Source name for output folder")
     source_type: Optional[str] = Field(None, description="Source type: file, url, live")
+    coach_mode: Optional[str] = Field(None, description="AI coach mode for live sessions: off, interview, sales")
+    coach_qa: Optional[list] = Field(None, description="Persisted interview Q&A pairs [{question, answer, timestamp}]")
     created_at: Optional[float] = Field(None, description="Task creation timestamp")
     started_at: Optional[float] = Field(None, description="Task started processing timestamp")
     completed_at: Optional[float] = Field(None, description="Task completion timestamp")

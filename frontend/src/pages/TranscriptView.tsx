@@ -3,7 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Loader2, Sparkles, CheckSquare, FileDown, Lock, Clock,
   ChevronDown, ChevronUp, Star, Copy, Mail, Share2, User, Target,
-  FileText, MessageSquare,
+  FileText, MessageSquare, MessageCircleQuestion,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -80,6 +80,14 @@ export default function TranscriptView() {
   const [customResult, setCustomResult] = useState('');
   const [generatingCustom, setGeneratingCustom] = useState(false);
   const [forceLocked, setForceLocked] = useState(false);
+
+  // Interview Q&A card — pre-populated from the live session, expanded by default.
+  const [interviewQAExpanded, setInterviewQAExpanded] = useState(true);
+  // Only present for live interview sessions that captured at least one Q&A.
+  const interviewQA =
+    task?.coach_mode === 'interview' && Array.isArray(task?.coach_qa)
+      ? task.coach_qa
+      : [];
 
   // ── Translation State ──────────────────────────────────────────────
   const [detectedLanguage, setDetectedLanguage] = useState<{
@@ -1064,6 +1072,56 @@ export default function TranscriptView() {
               <div className="bg-surface border border-outline/40 rounded-xl h-[56px] animate-pulse" />
               <div className="bg-surface border border-outline/40 rounded-xl h-[56px] animate-pulse" />
             </>
+          )}
+
+          {/* Interview Q&A — pre-populated from the live session.
+              Only for live interview sessions that captured Q&A; no
+              Generate button since the answers already exist. */}
+          {interviewQA.length > 0 && (
+            <div className="bg-surface border border-outline/40 rounded-xl overflow-hidden shadow-sm shrink-0">
+              <button
+                onClick={() => setInterviewQAExpanded(v => !v)}
+                className="w-full flex items-center justify-between p-4 hover:bg-surface-container-low transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary shrink-0">
+                    <MessageCircleQuestion size={16} />
+                  </div>
+                  <span className="font-bold text-[15px] text-on-surface text-left">Interview Q&amp;A</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-on-surface-variant/60 font-medium">
+                    {interviewQA.length}
+                  </span>
+                  {interviewQAExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </div>
+              </button>
+
+              {interviewQAExpanded && (
+                <div className="p-4 pt-0 border-t border-outline/10 space-y-4">
+                  {interviewQA.map((qa, i) => (
+                    <div key={i} className="pt-3">
+                      {/* Detected question */}
+                      <div className="flex items-start gap-2 mb-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant/70 shrink-0 mt-0.5">Q</span>
+                        <p className="text-[13.5px] font-semibold text-on-surface leading-snug">{qa.question}</p>
+                      </div>
+                      {/* AI suggested answer */}
+                      <div className="flex items-start gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-primary shrink-0 mt-0.5">A</span>
+                        <p className="text-[14px] text-on-surface/90 leading-relaxed">{qa.answer}</p>
+                      </div>
+                      <button
+                        onClick={() => copyToClipboard(qa.answer)}
+                        className="flex items-center gap-1 text-xs text-on-surface-variant hover:text-primary transition-colors mt-2 ml-5"
+                      >
+                        <Copy size={12} /> Copy answer
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Dynamic cards */}
