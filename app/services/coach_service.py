@@ -332,6 +332,9 @@ def _call_ollama_sync(system: str, user: str, timeout_sec: int = 10) -> Optional
             # Strip any accidental markdown / JSON fencing
             raw = re.sub(r"^```[a-z]*\s*", "", raw)
             raw = re.sub(r"\s*```\s*$", "", raw)
+            # Strip wrapping emphasis/quotes the model sometimes adds despite
+            # instructions (e.g. *"...answer..."*). Only trims the ends.
+            raw = raw.strip().strip("*_`\"'“”‘’ ").strip()
             result_holder[0] = raw.strip() or None
         except Exception as e:
             logger.warning(f"[CoachService] Ollama call failed: {e}")
