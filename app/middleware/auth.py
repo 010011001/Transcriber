@@ -101,6 +101,15 @@ async def require_auth(request: Request) -> dict:
         raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
 
     request.state.user = payload
+
+    # Mark recently-active presence (best-effort, for the admin "online now" view)
+    try:
+        from app.services.presence_service import mark_online
+        if payload.get("sub"):
+            mark_online(payload["sub"])
+    except Exception:
+        pass
+
     return payload
 
 
