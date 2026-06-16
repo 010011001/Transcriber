@@ -165,130 +165,37 @@ async def admin_verify(admin_payload: dict = Depends(require_admin_auth)):
 # Stats endpoints
 @router.get("/stats/overview")
 async def get_overview_stats(admin_payload: dict = Depends(require_admin_auth)):
-    """Get overview statistics."""
+    """Command-center overview KPIs (durable sources + live presence + pool alerts)."""
+    from app.services.admin_analytics_service import get_overview
+    base = get_overview()
+
+    # Augment with total user + all-time transcription counts (durable, cheap).
     try:
-        redis_client = get_redis_client()
         supabase = get_supabase_client()
+        total_users = supabase.from_("profiles").select("count").execute()
+        base["total_users"] = total_users.data[0]["count"] if total_users.data else 0
+        all_time = supabase.from_("transcriptions").select("count").execute()
+        base["total_transcriptions_all_time"] = all_time.data[0]["count"] if all_time.data else 0
     except Exception as e:
-        logger.error(f"Service connection failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Service temporarily unavailable"
-        )
+        logger.error(f"Failed to get overview augment counts: {e}")
+        base.setdefault("total_users", 0)
+        base.setdefault("total_transcriptions_all_time", 0)
 
-    # Time calculations (UTC)
-    utc_now = datetime.now(timezone.utc)
-    today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    week_start = utc_now - timedelta(days=7)
-    today_start_ts = today_start.timestamp()
-    week_start_ts = week_start.timestamp()
+    return base
 
-    # Initialize counters
-    total_users = 0
-    active_users_today = 0
-    total_transcriptions_today = 0
-    total_transcriptions_all_time = 0
-    cache_hits_today = 0
-    total_cache_hits = 0
-    total_groq_requests_today = 0
-    total_credits_consumed_today = 0.0
 
-    # Get user stats from Supabase
-    try:
-        # Total users
-        user_result = supabase.from_("profiles").select("count").execute()
-        total_users = user_result.data[0]["count"] if user_result.data else 0
+@router.get("/finance/pnl")
+async def finance_pnl(window: str = Query("month"), admin_payload: dict = Depends(require_admin_auth)):
+    """Real profit & loss for the given window (today | month | 30d)."""
+    from app.services.admin_finance_service import get_pnl
+    return get_pnl(window)
 
-        # Active users today (with recent logins)
-        active_result = supabase.from_("profiles").select(
-            "count"
-        ).gte(
-            "last_login_at", today_start.isoformat()
-        ).execute()
-        active_users_today = active_result.data[0]["count"] if active_result.data else 0
-    except Exception as e:
-        logger.error(f"Failed to get user stats: {e}")
 
-    # Get transcription stats from Redis
-    try:
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            if "@" in key_str:
-                continue
-
-            raw_data = redis_client.hgetall(key)
-            if not raw_data:
-                continue
-
-            # Parse task data
-            task = {}
-            for k, v in raw_data.items():
-                k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                task[k_str] = v_str if v_str and v_str != "None" else None
-
-            status_val = task.get("status")
-            completed_at_str = task.get("completed_at")
-            from_cache_str = task.get("from_cache")
-            groq_tokens_str = task.get("groq_tokens")
-
-            # Count completed transcriptions
-            if status_val == "completed":
-                total_transcriptions_all_time += 1
-
-                # Check if completed today
-                if completed_at_str:
-                    try:
-                        completed_at = float(completed_at_str)
-                        if completed_at >= today_start_ts:
-                            total_transcriptions_today += 1
-
-                            # Count Groq tokens
-                            if groq_tokens_str:
-                                try:
-                                    total_groq_requests_today += int(groq_tokens_str)
-                                except (ValueError, TypeError):
-                                    pass
-
-                            # Count cache hits
-                            if from_cache_str and from_cache_str.lower() == "true":
-                                cache_hits_today += 1
-                                total_cache_hits += 1
-
-                            # Count credits consumed (approximation)
-                            if groq_tokens_str:
-                                try:
-                                    tokens = int(groq_tokens_str)
-                                    # Approximate credits: 1 credit per 1000 tokens
-                                    credits_consumed = tokens / 1000.0
-                                    total_credits_consumed_today += credits_consumed
-                                except (ValueError, TypeError):
-                                    pass
-                    except (ValueError, TypeError):
-                        pass
-    except Exception as e:
-        logger.error(f"Failed to get transcription stats: {e}")
-
-    # Cache hit rate
-    cache_hit_rate_today = 0.0
-    if total_transcriptions_today > 0:
-        cache_hit_rate_today = (cache_hits_today / total_transcriptions_today) * 100
-
-    # Revenue calculation (placeholder - would need actual payment data)
-    revenue_today = total_credits_consumed_today * 0.01  # Assuming $0.01 per credit
-    revenue_this_month = revenue_today * 30  # Simplified estimation
-
-    return {
-        "total_users": total_users,
-        "active_users_today": active_users_today,
-        "total_transcriptions_today": total_transcriptions_today,
-        "total_transcriptions_all_time": total_transcriptions_all_time,
-        "cache_hit_rate_today": round(cache_hit_rate_today, 2),
-        "total_groq_requests_today": total_groq_requests_today,
-        "total_credits_consumed_today": round(total_credits_consumed_today, 2),
-        "revenue_today": round(revenue_today, 2),
-        "revenue_this_month": round(revenue_this_month, 2)
-    }
+@router.get("/finance/trends")
+async def finance_trends(days: int = Query(30, ge=1, le=90), admin_payload: dict = Depends(require_admin_auth)):
+    """Daily revenue / expenses / profit buckets for charting."""
+    from app.services.admin_finance_service import get_trends
+    return {"trends": get_trends(days)}
 
 @router.get("/stats/users")
 async def get_users_stats(
@@ -326,50 +233,29 @@ async def get_users_stats(
         count_result = supabase.from_("profiles").select("count").execute()
         total = count_result.data[0]["count"] if count_result.data else 0
 
-        # Enhance user data with transcription stats
+        # Enhance with durable transcription stats (single query) + live online flag.
+        # Replaces the previous O(users × all-tasks) nested Redis scan.
+        from app.services.presence_service import list_online_ids
+        online_ids = list_online_ids()
+        user_ids = [u["id"] for u in users]
+        tx_count = {uid: 0 for uid in user_ids}
+        tx_cost = {uid: 0.0 for uid in user_ids}
+        if user_ids:
+            try:
+                tx = supabase.from_("transcriptions").select("user_id,credits_cost").in_("user_id", user_ids).execute()
+                for row in (tx.data or []):
+                    uid = row.get("user_id")
+                    if uid in tx_count:
+                        tx_count[uid] += 1
+                        tx_cost[uid] += float(row.get("credits_cost") or 0)
+            except Exception as e:
+                logger.error(f"Failed to get transcription stats: {e}")
+
         enhanced_users = []
         for user in users:
-            # Get user transcription count and credits consumed
-            transcription_count = 0
-            credits_consumed = 0.0
-
-            try:
-                redis_client = get_redis_client()
-                for key in redis_client.scan_iter("task:*"):
-                    key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-                    if "@" in key_str:
-                        continue
-
-                    raw_data = redis_client.hgetall(key)
-                    if not raw_data:
-                        continue
-
-                    task_user_id = None
-                    groq_tokens_str = None
-
-                    for k, v in raw_data.items():
-                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                        if k_str == "user_id":
-                            task_user_id = v_str
-                        elif k_str == "groq_tokens":
-                            groq_tokens_str = v_str
-                        elif k_str == "status":
-                            status_val = v_str
-
-                    if task_user_id == user["id"] and status_val == "completed":
-                        transcription_count += 1
-                        if groq_tokens_str:
-                            try:
-                                tokens = int(groq_tokens_str)
-                                credits_consumed += tokens / 1000.0
-                            except (ValueError, TypeError):
-                                pass
-            except Exception as e:
-                logger.error(f"Failed to get user stats for {user['id']}: {e}")
-
-            enhanced_user = {
-                "id": user["id"],
+            uid = user["id"]
+            enhanced_users.append({
+                "id": uid,
                 "email": user.get("email"),
                 "full_name": user.get("full_name"),
                 "subscription_tier": user.get("subscription_tier", "free"),
@@ -381,12 +267,13 @@ async def get_users_stats(
                     user.get("basic_credits", 0.0) +
                     user.get("pro_credits", 0.0)
                 ),
+                "suspended": user.get("suspended", False),
+                "online": uid in online_ids,
                 "last_login_at": user.get("last_login_at"),
                 "created_at": user.get("created_at"),
-                "total_transcriptions": transcription_count,
-                "total_credits_consumed": round(credits_consumed, 2)
-            }
-            enhanced_users.append(enhanced_user)
+                "total_transcriptions": tx_count.get(uid, 0),
+                "total_credits_consumed": round(tx_cost.get(uid, 0.0), 2),
+            })
 
         return {
             "users": enhanced_users,
@@ -788,102 +675,10 @@ async def get_cache_stats(admin_payload: dict = Depends(require_admin_auth)):
         )
 
 @router.get("/stats/revenue")
-async def get_revenue_stats(admin_payload: dict = Depends(require_admin_auth)):
-    """Get revenue statistics."""
-    # Placeholder implementation - would need actual payment data
-    # For now, returning calculated estimates based on credits consumed
-
-    try:
-        redis_client = get_redis_client()
-        supabase = get_supabase_client()
-    except Exception as e:
-        logger.error(f"Service connection failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Service temporarily unavailable"
-        )
-
-    try:
-        # Time calculations
-        # Time calculations (UTC)
-        utc_now = datetime.now(timezone.utc)
-        today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
-        month_start = utc_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        today_start_ts = today_start.timestamp()
-        month_start_ts = month_start.timestamp()
-
-        # Initialize counters
-        credits_consumed_today = 0.0
-        credits_consumed_month = 0.0
-        credits_issued_free_today = 0.0
-        credits_purchased_today = 0.0
-
-        # Get credits consumed from Redis
-        try:
-            for key in redis_client.scan_iter("task:*"):
-                key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-                if "@" in key_str:
-                    continue
-
-                raw_data = redis_client.hgetall(key)
-                if not raw_data:
-                    continue
-
-                task = {}
-                for k, v in raw_data.items():
-                    k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                    v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                    task[k_str] = v_str if v_str and v_str != "None" else None
-
-                if task.get("status") == "completed":
-                    completed_at_str = task.get("completed_at")
-                    groq_tokens_str = task.get("groq_tokens")
-
-                    if completed_at_str and groq_tokens_str:
-                        try:
-                            completed_at = float(completed_at_str)
-                            tokens = int(groq_tokens_str)
-                            credits_consumed = tokens / 1000.0
-
-                            if completed_at >= today_start_ts:
-                                credits_consumed_today += credits_consumed
-                                if completed_at >= month_start_ts:
-                                    credits_consumed_month += credits_consumed
-                        except (ValueError, TypeError):
-                            pass
-        except Exception as e:
-            logger.error(f"Failed to get credits consumed: {e}")
-
-        # Get user credits data from Supabase
-        try:
-            user_result = supabase.from_("profiles").select("free_credits,basic_credits,pro_credits").execute()
-            for user in user_result.data:
-                credits_issued_free_today += user.get("free_credits", 5.0)
-                credits_purchased_today += user.get("basic_credits", 0.0) + user.get("pro_credits", 0.0)
-        except Exception as e:
-            logger.error(f"Failed to get user credits: {e}")
-
-        # Calculate revenue (placeholder rates)
-        basic_pack_sales_today = int(credits_purchased_today / 100)  # Assume 100 credits per pack
-        pro_pack_sales_today = int(credits_purchased_today / 500)     # Assume 500 credits per pack
-        revenue_today = credits_consumed_today * 0.01  # $0.01 per credit
-        revenue_this_month = revenue_today * 30  # Simplified estimation
-
-        return {
-            "basic_pack_sales_today": basic_pack_sales_today,
-            "pro_pack_sales_today": pro_pack_sales_today,
-            "revenue_today": round(revenue_today, 2),
-            "revenue_this_month": round(revenue_this_month, 2),
-            "credits_issued_free_today": round(credits_issued_free_today, 2),
-            "credits_purchased_today": round(credits_purchased_today, 2),
-            "credits_consumed_today": round(credits_consumed_today, 2)
-        }
-    except Exception as e:
-        logger.error(f"Failed to get revenue stats: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to retrieve revenue statistics"
-        )
+async def get_revenue_stats(window: str = Query("month"), admin_payload: dict = Depends(require_admin_auth)):
+    """Real revenue/expense/profit P&L (kept at the legacy path for compatibility)."""
+    from app.services.admin_finance_service import get_pnl
+    return get_pnl(window)
 
 @router.get("/stats/system")
 async def get_system_stats(admin_payload: dict = Depends(require_admin_auth)):
@@ -1033,3 +828,89 @@ async def ollama_pool_health_check(admin_payload: dict = Depends(require_admin_a
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Health check failed"
         )
+
+
+# ─── Account management (audited) ──────────────────────
+
+@router.put("/users/{user_id}/account")
+async def admin_update_account(user_id: str, body: dict, admin_payload: dict = Depends(require_admin_auth)):
+    """Update tier and/or credit balances. Audited."""
+    from app.services.admin_user_service import update_account
+    try:
+        return {"user": update_account(admin_payload["email"], user_id, body)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/users/{user_id}/trial")
+async def admin_grant_trial(user_id: str, body: dict, admin_payload: dict = Depends(require_admin_auth)):
+    """Grant or extend a free trial by N days. Audited."""
+    from app.services.admin_user_service import grant_trial
+    try:
+        return {"user": grant_trial(admin_payload["email"], user_id, int(body.get("days", 7)))}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/users/{user_id}/password")
+async def admin_reset_password(user_id: str, body: dict, admin_payload: dict = Depends(require_admin_auth)):
+    """Admin-set a user's password (min 8 chars). Audited."""
+    from app.services.admin_user_service import reset_password
+    pw = (body.get("password") or "").strip()
+    if len(pw) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    reset_password(admin_payload["email"], user_id, pw)
+    return {"status": "ok"}
+
+
+@router.delete("/users/{user_id}")
+async def admin_delete_user(user_id: str, admin_payload: dict = Depends(require_admin_auth)):
+    """Hard-delete a user (auth + profile). Audited."""
+    from app.services.admin_user_service import delete_user
+    delete_user(admin_payload["email"], user_id)
+    return {"status": "deleted"}
+
+
+@router.get("/users/{user_id}/payments")
+async def admin_user_payments(user_id: str, admin_payload: dict = Depends(require_admin_auth)):
+    """A user's payment history (for dispute resolution)."""
+    from app.services.admin_user_service import get_payments
+    return {"payments": get_payments(user_id)}
+
+
+@router.get("/users/{user_id}/ledger")
+async def admin_user_ledger(user_id: str, days: int = Query(30, ge=1, le=90),
+                            admin_payload: dict = Depends(require_admin_auth)):
+    """A user's credit ledger for the last N days (for dispute resolution)."""
+    from app.services.credit_ledger_service import get_user_ledger
+    return {"ledger": get_user_ledger(user_id, days)}
+
+
+# ─── Settings / audit / presence ───────────────────────
+
+@router.get("/settings/costs")
+async def admin_get_costs(admin_payload: dict = Depends(require_admin_auth)):
+    """Get the editable cost rates used for P&L."""
+    from app.services.admin_cost_service import get_costs
+    return get_costs()
+
+
+@router.put("/settings/costs")
+async def admin_put_costs(body: dict, admin_payload: dict = Depends(require_admin_auth)):
+    """Update the editable cost rates used for P&L."""
+    from app.services.admin_cost_service import update_costs
+    return update_costs(body)
+
+
+@router.get("/audit")
+async def admin_audit(limit: int = Query(100, le=500), admin_payload: dict = Depends(require_admin_auth)):
+    """Recent admin actions (accountability + dispute backup)."""
+    from app.services.admin_audit_service import get_audit_log
+    return {"audit": get_audit_log(limit)}
+
+
+@router.get("/online")
+async def admin_online(admin_payload: dict = Depends(require_admin_auth)):
+    """Recently-active (online now) users."""
+    from app.services.presence_service import count_online, list_online_ids
+    return {"count": count_online(), "user_ids": list(list_online_ids())}
