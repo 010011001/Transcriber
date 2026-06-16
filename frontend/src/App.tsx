@@ -30,10 +30,9 @@ import AdminLayout from './pages/admin/AdminLayout';
 import Overview from './pages/admin/Overview';
 import Users from './pages/admin/Users';
 import Transcriptions from './pages/admin/Transcriptions';
-import ApiPools from './pages/admin/ApiPools';
-import Cache from './pages/admin/Cache';
-import Revenue from './pages/admin/Revenue';
-import SystemHealth from './pages/admin/SystemHealth';
+import Finance from './pages/admin/Finance';
+import Infrastructure from './pages/admin/Infrastructure';
+import Settings from './pages/admin/Settings';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
@@ -161,10 +160,9 @@ const router = createBrowserRouter([
               { path: 'overview', element: <Overview /> },
               { path: 'users', element: <Users /> },
               { path: 'transcriptions', element: <Transcriptions /> },
-              { path: 'api-pools', element: <ApiPools /> },
-              { path: 'cache', element: <Cache /> },
-              { path: 'revenue', element: <Revenue /> },
-              { path: 'system', element: <SystemHealth /> },
+              { path: 'finance', element: <Finance /> },
+              { path: 'infrastructure', element: <Infrastructure /> },
+              { path: 'settings', element: <Settings /> },
             ],
           },
         ],

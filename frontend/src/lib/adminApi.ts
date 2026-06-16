@@ -7,8 +7,13 @@ import {
   OllamaPoolResponse,
   HealthCheckResponse,
   CacheStats,
-  RevenueStats,
   SystemStats,
+  PnL,
+  TrendPoint,
+  LedgerEntry,
+  UserPayment,
+  CostConfig,
+  AuditEntry,
 } from '../types';
 
 /**
@@ -126,10 +131,68 @@ export async function getCacheStats(): Promise<CacheStats> {
   return response.data;
 }
 
-// ─── Revenue ─────────────────────────────────────────────
+// ─── Finance (P&L) ───────────────────────────────────────
 
-export async function getRevenueStats(): Promise<RevenueStats> {
-  const response = await adminAxios.get<RevenueStats>('/admin/stats/revenue');
+export async function getPnL(window: string = 'month'): Promise<PnL> {
+  const response = await adminAxios.get<PnL>(`/admin/finance/pnl?window=${window}`);
+  return response.data;
+}
+
+export async function getTrends(days: number = 30): Promise<TrendPoint[]> {
+  const response = await adminAxios.get<{ trends: TrendPoint[] }>(`/admin/finance/trends?days=${days}`);
+  return response.data.trends;
+}
+
+// ─── Account management ──────────────────────────────────
+
+export async function updateUserAccount(
+  userId: string,
+  fields: Partial<{ subscription_tier: string; free_credits: number; basic_credits: number; pro_credits: number }>
+): Promise<void> {
+  await adminAxios.put(`/admin/users/${userId}/account`, fields);
+}
+
+export async function grantTrial(userId: string, days: number): Promise<void> {
+  await adminAxios.post(`/admin/users/${userId}/trial`, { days });
+}
+
+export async function resetUserPassword(userId: string, password: string): Promise<void> {
+  await adminAxios.post(`/admin/users/${userId}/password`, { password });
+}
+
+export async function deleteUser(userId: string): Promise<void> {
+  await adminAxios.delete(`/admin/users/${userId}`);
+}
+
+export async function getUserPayments(userId: string): Promise<UserPayment[]> {
+  const response = await adminAxios.get<{ payments: UserPayment[] }>(`/admin/users/${userId}/payments`);
+  return response.data.payments;
+}
+
+export async function getUserLedger(userId: string, days: number = 30): Promise<LedgerEntry[]> {
+  const response = await adminAxios.get<{ ledger: LedgerEntry[] }>(`/admin/users/${userId}/ledger?days=${days}`);
+  return response.data.ledger;
+}
+
+// ─── Settings / audit / presence ─────────────────────────
+
+export async function getCosts(): Promise<CostConfig> {
+  const response = await adminAxios.get<CostConfig>('/admin/settings/costs');
+  return response.data;
+}
+
+export async function updateCosts(values: Partial<CostConfig>): Promise<CostConfig> {
+  const response = await adminAxios.put<CostConfig>('/admin/settings/costs', values);
+  return response.data;
+}
+
+export async function getAudit(limit: number = 100): Promise<AuditEntry[]> {
+  const response = await adminAxios.get<{ audit: AuditEntry[] }>(`/admin/audit?limit=${limit}`);
+  return response.data.audit;
+}
+
+export async function getOnline(): Promise<{ count: number; user_ids: string[] }> {
+  const response = await adminAxios.get<{ count: number; user_ids: string[] }>('/admin/online');
   return response.data;
 }
 
@@ -166,7 +229,21 @@ export const adminApi = {
   getOllamaPoolStatus,
   runOllamaHealthCheck,
   getCacheStats,
-  getRevenueStats,
   getSystemHealth,
   verifyAdminToken,
+  // finance
+  getPnL,
+  getTrends,
+  // account management
+  updateUserAccount,
+  grantTrial,
+  resetUserPassword,
+  deleteUser,
+  getUserPayments,
+  getUserLedger,
+  // settings / audit / presence
+  getCosts,
+  updateCosts,
+  getAudit,
+  getOnline,
 };

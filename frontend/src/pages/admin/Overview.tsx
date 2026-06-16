@@ -1,51 +1,62 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { adminApi } from '../../lib/adminApi';
-import { OverviewStats } from '../../types';
+import { OverviewStats, TrendPoint } from '../../types';
+
+const Sparkline: React.FC<{ data: TrendPoint[] }> = ({ data }) => {
+  if (!data.length) return null;
+  const w = 600, h = 80;
+  const vals = data.map((d) => d.profit);
+  const max = Math.max(1, ...vals), min = Math.min(0, ...vals);
+  const pts = data.map((d, i) => {
+    const x = (i * w) / Math.max(1, data.length - 1);
+    const y = h - ((d.profit - min) / (max - min)) * h;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-20">
+      <polyline points={pts} fill="none" stroke="#3b82f6" strokeWidth="2" />
+    </svg>
+  );
+};
+
+const Tile: React.FC<{ label: string; value: React.ReactNode; sub?: string; to?: string; accent?: string }> = ({
+  label, value, sub, to, accent = 'text-on-surface',
+}) => {
+  const inner = (
+    <div className="bg-surface rounded-lg shadow p-6 h-full transition-all duration-300 hover:-translate-y-1 hover:shadow-lg border border-transparent hover:border-primary/30">
+      <h3 className="text-sm font-medium text-on-surface-variant mb-1">{label}</h3>
+      <p className={`text-3xl font-bold ${accent}`}>{value}</p>
+      {sub && <p className="text-xs text-on-surface-variant mt-1">{sub}</p>}
+    </div>
+  );
+  return to ? <Link to={to}>{inner}</Link> : inner;
+};
 
 const Overview: React.FC = () => {
   const [stats, setStats] = useState<OverviewStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | object | null>(null);
-
-  const fetchStats = async () => {
-    try {
-      const data = await adminApi.getOverviewStats();
-      setStats(data);
-      setError(null);
-    } catch (err: unknown) {
-      console.error('Overview fetch error:', err);
-      const axiosErr = err as { response?: { status?: number; data?: unknown }; request?: unknown; message?: string };
-      if (axiosErr.response) {
-        setError({
-          message: 'Failed to load overview statistics',
-          status: axiosErr.response.status,
-          data: axiosErr.response.data
-        });
-      } else if (axiosErr.request) {
-        setError({
-          message: 'Network error - no response received',
-          request: axiosErr.request
-        });
-      } else {
-        setError({
-          message: 'Error setting up request',
-          error: axiosErr.message
-        });
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [trends, setTrends] = useState<TrendPoint[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchStats();
-
-    // Poll every 30 seconds
-    const interval = setInterval(fetchStats, 30000);
-    return () => clearInterval(interval);
+    const load = async () => {
+      try {
+        const [s, t] = await Promise.all([adminApi.getOverviewStats(), adminApi.getTrends(30)]);
+        setStats(s);
+        setTrends(t);
+        setError(null);
+      } catch (err) {
+        setError('Failed to load overview');
+        console.error(err);
+      }
+    };
+    load();
+    const i = setInterval(load, 30000);
+    return () => clearInterval(i);
   }, []);
 
-  if (loading) {
+  if (error && !stats) return <div className="bg-error-container text-on-error-container p-4 rounded-lg">{error}</div>;
+  if (!stats) {
     return (
       <div className="h-64 flex items-center justify-center">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
@@ -53,68 +64,33 @@ const Overview: React.FC = () => {
     );
   }
 
-  if (error) {
-    return (
-      <div style={{padding: '20px', color: 'red'}}>
-        <h2>Error Loading Overview</h2>
-        <pre>{JSON.stringify(error, null, 2)}</pre>
-      </div>
-    );
-  }
-
-  if (!stats) {
-    return (
-      <div className="bg-warning-container text-on-warning-container p-4 rounded-lg">
-        No statistics available
-      </div>
-    );
-  }
-
-  const statCards = [
-    { title: 'Total Users', value: stats.total_users, icon: '👥' },
-    { title: 'Active Users Today', value: stats.active_users_today, icon: '🟢' },
-    { title: 'Transcriptions Today', value: stats.total_transcriptions_today, icon: '📝' },
-    { title: 'Cache Hit Rate', value: `${stats.cache_hit_rate_today}%`, icon: '⚡' },
-    { title: 'Groq Requests Today', value: stats.total_groq_requests_today, icon: '⚙️' },
-    { title: 'Credits Consumed Today', value: stats.total_credits_consumed_today.toFixed(2), icon: '💳' },
-    { title: 'Revenue Today', value: `$${stats.revenue_today.toFixed(2)}`, icon: '💰' },
-    { title: 'Revenue This Month', value: `$${stats.revenue_this_month.toFixed(2)}`, icon: '📅' },
-  ];
-
   return (
     <div>
-      <h1 className="text-2xl font-bold mb-6">Dashboard Overview</h1>
+      <h1 className="text-2xl font-bold mb-6">Overview</h1>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        {statCards.map((card, index) => (
-          <div key={index} className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-on-surface-variant">{card.title}</p>
-                <p className="text-2xl font-bold mt-2">{card.value}</p>
-              </div>
-              <div className="text-3xl">{card.icon}</div>
-            </div>
-          </div>
-        ))}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+        <Tile label="Revenue today" value={`$${stats.revenue_today.toFixed(2)}`} sub={`${stats.jobs_today_payments} payment(s)`} to="/admin/finance" accent="text-success" />
+        <Tile label="Online now" value={stats.online_now} sub="active in last 15 min" to="/admin/users" />
+        <Tile label="Net profit today" value={`$${stats.net_profit_today.toFixed(2)}`} sub={`${stats.margin_pct}% margin`} to="/admin/finance" accent="text-primary" />
+        <Tile
+          label="Alerts"
+          value={stats.banned_keys > 0 ? `⚠️ ${stats.banned_keys}` : '✓ 0'}
+          sub={stats.banned_keys > 0 ? 'banned API key(s)' : 'all keys healthy'}
+          to="/admin/infrastructure"
+          accent={stats.banned_keys > 0 ? 'text-error' : 'text-success'}
+        />
       </div>
 
-      <div className="bg-surface rounded-lg shadow p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30 border border-transparent">
-        <h2 className="text-xl font-semibold mb-4">System Information</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="p-4 bg-surface-variant rounded">
-            <h3 className="font-medium text-on-surface">Total Transcriptions</h3>
-            <p className="text-2xl font-bold mt-1">{stats.total_transcriptions_all_time}</p>
-          </div>
-          <div className="p-4 bg-surface-variant rounded">
-            <h3 className="font-medium text-on-surface">Active Users Today</h3>
-            <p className="text-2xl font-bold mt-1">{stats.active_users_today}</p>
-          </div>
-          <div className="p-4 bg-surface-variant rounded">
-            <h3 className="font-medium text-on-surface">Cache Efficiency</h3>
-            <p className="text-2xl font-bold mt-1">{stats.cache_hit_rate_today}%</p>
-          </div>
-        </div>
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8 text-sm">
+        <div className="bg-surface rounded-lg shadow p-4"><span className="text-on-surface-variant">Signups today</span><div className="text-xl font-bold">{stats.signups_today}</div></div>
+        <div className="bg-surface rounded-lg shadow p-4"><span className="text-on-surface-variant">Active users (24h)</span><div className="text-xl font-bold">{stats.active_users_24h}</div></div>
+        <div className="bg-surface rounded-lg shadow p-4"><span className="text-on-surface-variant">Failed jobs today</span><div className="text-xl font-bold">{stats.failed_jobs_today}</div></div>
+        <div className="bg-surface rounded-lg shadow p-4"><span className="text-on-surface-variant">Total users</span><div className="text-xl font-bold">{stats.total_users}</div></div>
+      </div>
+
+      <div className="bg-surface rounded-lg shadow p-6">
+        <h3 className="text-lg font-medium mb-2">30-day profit trend</h3>
+        <Sparkline data={trends} />
       </div>
     </div>
   );
