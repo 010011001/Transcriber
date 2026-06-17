@@ -134,7 +134,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_1}
       - WORKER_NAME=worker-1
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-1", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-1", "--pool=threads", "--concurrency=4"]
 
   worker-2:
     <<: *worker-base
@@ -148,7 +148,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_2}
       - WORKER_NAME=worker-2
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-2", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-2", "--pool=threads", "--concurrency=4"]
 
   worker-3:
     <<: *worker-base
@@ -162,7 +162,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_3}
       - WORKER_NAME=worker-3
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-3", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-3", "--pool=threads", "--concurrency=4"]
 
   worker-4:
     <<: *worker-base
@@ -176,7 +176,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_4}
       - WORKER_NAME=worker-4
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-4", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-4", "--pool=threads", "--concurrency=4"]
 
   worker-5:
     <<: *worker-base
@@ -190,7 +190,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_5}
       - WORKER_NAME=worker-5
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-5", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-5", "--pool=threads", "--concurrency=4"]
 
   worker-6:
     <<: *worker-base
@@ -204,7 +204,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_6}
       - WORKER_NAME=worker-6
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-6", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-6", "--pool=threads", "--concurrency=4"]
 
   worker-7:
     <<: *worker-base
@@ -218,7 +218,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_7}
       - WORKER_NAME=worker-7
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-7", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-7", "--pool=threads", "--concurrency=4"]
 
   worker-8:
     <<: *worker-base
@@ -232,7 +232,7 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY_8}
       - WORKER_NAME=worker-8
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-8", "--concurrency=1"]
+              "--loglevel=info", "--hostname=worker-8", "--pool=threads", "--concurrency=4"]
 
   # ---------------------------------------------------------------------------
   # Celery Beat — periodic task scheduler (chunk cleanup, etc.)
