@@ -208,6 +208,7 @@ def cleanup_stale_tasks() -> list:
                     "error": f"Task timed out after {STALE_TASK_TIMEOUT_SECONDS // 60} minutes (worker stalled)",
                     "completed_at": str(time.time()),
                 })
+                client.srem(INFLIGHT_SET_KEY, task_id)
                 cleaned.append(task_id)
                 logger.info(f"Cleaned up stale task: {task_id}")
 
@@ -223,6 +224,7 @@ def cleanup_stale_tasks() -> list:
                     "error": f"Task was orphaned (worker crashed before starting). Please resubmit.",
                     "completed_at": str(time.time()),
                 })
+                client.srem(INFLIGHT_SET_KEY, task_id)
                 cleaned.append(task_id)
                 logger.info(f"Cleaned up orphaned task: {task_id}")
 
@@ -286,6 +288,16 @@ def get_queue_stats() -> dict:
     }
 
 
+def startup_reconcile() -> int:
+    """Reconcile the inflight set once, swallowing errors. Safe to call on
+    process boot before serving traffic."""
+    try:
+        return reconcile_inflight()
+    except Exception as e:
+        logger.warning(f"startup_reconcile failed (non-fatal): {e}")
+        return 0
+
+
 def start_cleanup_thread(interval_seconds: int = 60):
     """Start a background thread that periodically cleans up stale tasks.
 
@@ -296,12 +308,14 @@ def start_cleanup_thread(interval_seconds: int = 60):
 
     def loop():
         logger.info(f"Queue monitor cleanup thread started (interval: {interval_seconds}s)")
+        startup_reconcile()
         while True:
             time.sleep(interval_seconds)
             try:
                 cleaned = cleanup_stale_tasks()
                 if cleaned:
                     logger.info(f"Periodic cleanup: {len(cleaned)} stale tasks removed")
+                reconcile_inflight()
             except Exception as e:
                 logger.error(f"Error in cleanup thread: {e}")
 
