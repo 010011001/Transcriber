@@ -180,6 +180,8 @@ def create_task_in_redis(task_id: str, source_name: Optional[str] = None, user_i
     })
     # Set expiry to 7 days
     redis_client.expire(task_key, 604800)
+    from app.services.redis_service import sync_inflight
+    sync_inflight(redis_client, task_id, TaskStatus.PENDING.value)
 
 
 import time
