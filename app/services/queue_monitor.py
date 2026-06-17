@@ -106,56 +106,6 @@ def reconcile_inflight() -> int:
     return len(true_ids)
 
 
-def get_pending_task_ids() -> list:
-    """Return list of pending task IDs sorted by created_at timestamp (oldest first)."""
-    client = get_redis_client()
-    pending = []
-
-    for key in client.scan_iter("task:*"):
-        key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-        if ":generated:" in key_str or ":analysis" in key_str:
-            continue
-        # Derive task_id from Redis key (format: "task:{uuid}")
-        task_id = key_str.split(":", 1)[1] if ":" in key_str else key_str
-
-        task_data = client.hgetall(key)
-        if not task_data:
-            continue
-        status = None
-        created_at = None
-
-        for k, v in task_data.items():
-            k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-            v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-            if k_str == "status":
-                status = v_str
-            elif k_str == "created_at":
-                created_at = float(v_str) if v_str else 0
-
-        if status == TaskStatus.PENDING.value:
-            pending.append((task_id, created_at or 0))
-
-    # Sort by created_at ascending (oldest first = position 1)
-    pending.sort(key=lambda x: x[1])
-    return [task_id for task_id, _ in pending]
-
-
-def get_queue_position(task_id: str) -> Optional[int]:
-    """Return the queue position for a pending task.
-
-    Args:
-        task_id: The task identifier.
-
-    Returns:
-        1-based position (1 = next to run), or None if task is not pending.
-    """
-    pending_ids = get_pending_task_ids()
-    try:
-        return pending_ids.index(task_id) + 1
-    except ValueError:
-        return None
-
-
 def cleanup_stale_tasks() -> list:
     """Find and cancel tasks that have been processing for too long.
 

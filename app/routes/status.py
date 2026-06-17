@@ -4,7 +4,6 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends
 
 from app.models import TaskStatusResponse, TaskStatus, ErrorResponse
-from app.services.queue_monitor import get_queue_position
 from app.services.redis_service import get_task
 from app.middleware.auth import require_auth
 
@@ -121,10 +120,10 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
     except ValueError:
         status = TaskStatus.PENDING
 
-    # Get queue position if task is still pending
+    # Queue position is no longer surfaced to clients (the UI shows a generic
+    # "server busy" message keyed off status == pending). Kept as None so the
+    # response model is unchanged.
     queue_position = None
-    if status == TaskStatus.PENDING:
-        queue_position = get_queue_position(task_id)
 
     # Parse updated balance if present
     import json
