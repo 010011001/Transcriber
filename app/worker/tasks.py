@@ -174,6 +174,8 @@ def update_task_status(
         client.hset(key, mapping=update_data)
         # Set expiry to 7 days
         client.expire(key, 604800)
+        from app.services.redis_service import sync_inflight
+        sync_inflight(client, task_id, status)
         logger.info(f"Updated task {task_id} status: {status} ({step or 'no step'})")
     except Exception as e:
         logger.error(f"Failed to update task status in Redis: {e}")

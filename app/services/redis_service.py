@@ -156,6 +156,7 @@ def update_task(
 
         # Set expiry to 7 days
         client.expire(task_key, 604800)
+        sync_inflight(client, task_id, status)
         logger.info(f"Updated task {task_id} in Redis with {len(update_data)} fields")
         return True
 
@@ -228,6 +229,7 @@ def initialize_task(task_id: str, source_name: Optional[str] = None) -> bool:
         })
         # Set expiry to 7 days
         client.expire(task_key, 604800)
+        sync_inflight(client, task_id, TaskStatus.PENDING.value)
         logger.info(f"Initialized task {task_id} in Redis")
         return True
 
