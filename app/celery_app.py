@@ -4,10 +4,17 @@ This module creates and configures the Celery application instance.
 The app is configured to use Redis as the message broker and result backend.
 
 Queue sizing:
-- Max concurrent: 16 (8 workers × concurrency 2)
-- Queue buffer: 8 additional jobs (24 total)
-- Hard reject with 503: when total jobs exceed 24
+- Max concurrent: 32 (8 workers × threads pool, concurrency 4)
+- Queue buffer: 50 additional jobs (82 total)
+- Hard reject with 503: when total jobs exceed MAX_QUEUE_SIZE
 - Stale task timeout: 15 minutes (for slow Ollama)
+
+Pool note: workers use the `threads` pool (I/O-bound: each task waits on Groq
+Whisper + Ollama cloud). One process per worker means a single shared
+GroqKeyPool/OllamaKeyPool per container, so the per-key rate limiting is
+coordinated across the 4 threads. Trade-off: Celery's HARD task_time_limit is
+not enforced with the threads pool (only the soft limit fires) — tasks rely on
+their own internal timeouts (Ollama 600s, Groq httpx timeouts).
 
 Usage:
     # Start a worker:
@@ -31,9 +38,9 @@ from celery import Celery
 logger = logging.getLogger(__name__)
 
 # Queue size limits
-MAX_CONCURRENT_TASKS = 8   # 8 workers × concurrency 1
+MAX_CONCURRENT_TASKS = 32   # 8 workers × threads pool concurrency 4
 QUEUE_BUFFER_SIZE = 50      # Additional jobs that can wait (increased for stress testing)
-MAX_QUEUE_SIZE = MAX_CONCURRENT_TASKS + QUEUE_BUFFER_SIZE  # 8 + 50 = 58 total
+MAX_QUEUE_SIZE = MAX_CONCURRENT_TASKS + QUEUE_BUFFER_SIZE  # 32 + 50 = 82 total
 STALE_TASK_TIMEOUT_SECONDS = 15 * 60  # 15 minutes
 
 # Create Celery application
