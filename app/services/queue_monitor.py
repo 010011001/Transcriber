@@ -21,6 +21,7 @@ import redis
 from app.config import settings
 from app.celery_app import STALE_TASK_TIMEOUT_SECONDS, MAX_CONCURRENT_TASKS, QUEUE_BUFFER_SIZE, MAX_QUEUE_SIZE
 from app.models import TaskStatus
+from app.services.redis_service import INFLIGHT_SET_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -62,29 +63,47 @@ def get_task_data(task_id: str) -> Optional[dict]:
 
 
 def get_queue_size() -> int:
-    """Return the number of tasks that are pending or processing.
+    """Number of in-flight tasks (pending + processing).
 
-    This represents the current load on the queue.
+    O(1) read of the queue:inflight set (maintained by
+    redis_service.sync_inflight and periodically reconciled). Fails open —
+    returns 0 on any Redis error so an infra hiccup never wrongly 503s a
+    submission.
+    """
+    try:
+        client = get_redis_client()
+        return int(client.scard(INFLIGHT_SET_KEY))
+    except Exception as e:
+        logger.warning(f"get_queue_size scard failed, treating as empty: {e}")
+        return 0
+
+
+def reconcile_inflight() -> int:
+    """Rebuild queue:inflight from a full task:* scan so the O(1) counter
+    cannot drift (missed SREM on crash/cancel, expired keys). Returns the
+    true in-flight count after reconciliation. Runs on startup and on every
+    cleanup-thread tick — NOT on the submit hot path.
     """
     client = get_redis_client()
-    count = 0
+    true_ids = set()
     for key in client.scan_iter("task:*"):
-        key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+        key_str = key.decode("utf-8") if isinstance(key, bytes) else key
         if ":generated:" in key_str or ":analysis" in key_str:
             continue
+        task_id = key_str.split(":", 1)[1] if ":" in key_str else key_str
+        status_val = client.hget(key, "status")
+        if status_val is None:
+            continue
+        status = status_val.decode("utf-8") if isinstance(status_val, bytes) else status_val
+        if status in (TaskStatus.PENDING.value, TaskStatus.PROCESSING.value):
+            true_ids.add(task_id)
 
-        task_data = client.hgetall(key)
-        if task_data:
-            status = None
-            for k, v in task_data.items():
-                k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                if k_str == "status":
-                    v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                    status = v_str
-                    break
-            if status in (TaskStatus.PENDING.value, TaskStatus.PROCESSING.value):
-                count += 1
-    return count
+    pipe = client.pipeline()
+    pipe.delete(INFLIGHT_SET_KEY)
+    if true_ids:
+        pipe.sadd(INFLIGHT_SET_KEY, *true_ids)
+    pipe.execute()
+    return len(true_ids)
 
 
 def get_pending_task_ids() -> list:
