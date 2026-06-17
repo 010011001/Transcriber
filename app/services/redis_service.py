@@ -3,11 +3,36 @@ import logging
 import redis
 from typing import Optional, Dict, Any, List
 from app.config import settings
+from app.models import TaskStatus
 
 logger = logging.getLogger(__name__)
 
 # Singleton Redis client instance
 _redis_client: Optional[redis.Redis] = None
+
+# Set of task IDs currently pending or processing — the O(1) source of truth
+# for queue depth (replaces scanning every task:* hash). Kept in step by
+# sync_inflight() below and periodically reconciled by queue_monitor.
+INFLIGHT_SET_KEY = "queue:inflight"
+_INFLIGHT_STATUSES = {TaskStatus.PENDING.value, TaskStatus.PROCESSING.value}
+
+
+def sync_inflight(client, task_id: str, status) -> None:
+    """Keep the queue:inflight set in step with a task's status.
+
+    Idempotent (SADD/SREM are no-ops on repeat) and fail-open — set
+    bookkeeping must never break a real task. PENDING/PROCESSING => member;
+    any other non-empty status (completed/failed) => removed.
+    """
+    if not status:
+        return
+    try:
+        if status in _INFLIGHT_STATUSES:
+            client.sadd(INFLIGHT_SET_KEY, task_id)
+        else:
+            client.srem(INFLIGHT_SET_KEY, task_id)
+    except Exception:
+        pass
 
 
 def get_redis_client() -> redis.Redis:
