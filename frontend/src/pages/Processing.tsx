@@ -152,6 +152,10 @@ export default function Processing() {
   let activeStep = 0;
   let stepLabel = '';
 
+  const QUEUE_WAIT_MESSAGE =
+    'Server is busy right now. Your file is in the queue and will start automatically — please keep this page open.';
+  const isWaiting = !uploadPhase && task?.status === 'pending';
+
   if (uploadPhase) {
     // We're still in the upload flow
     if (uploadPhase === 'uploading') {
@@ -168,6 +172,11 @@ export default function Processing() {
       activeStep = 1;
       stepLabel = 'PROCESSING ON SERVER';
     }
+  } else if (isWaiting) {
+    // Accepted, waiting for a free worker — avoid a misleading progress bar.
+    progress = 5;
+    activeStep = 0;
+    stepLabel = 'IN QUEUE';
   } else {
     // Normal polling flow
     const step = task?.step || '';
@@ -244,11 +253,13 @@ export default function Processing() {
                 {task?.source_name || (realTaskId ? `task_${realTaskId?.substring(0,8)}...` : 'Preparing upload...')}
               </div>
               <h2 className="text-2xl lg:text-3xl font-display font-bold text-on-surface mb-3">
-                 {task?.status === 'completed' ? 'Transcription Complete!' : uploadPhase ? 'Preparing your file...' : 'Transcribing your file...'}
+                 {task?.status === 'completed' ? 'Transcription Complete!' : uploadPhase ? 'Preparing your file...' : isWaiting ? "You're in the queue" : 'Transcribing your file...'}
               </h2>
               <p className="text-sm text-on-surface-variant max-w-sm mx-auto leading-relaxed">
-                 {uploadPhase 
+                 {uploadPhase
                    ? 'We are preparing your audio for transcription. This may take a moment for large files.'
+                   : isWaiting
+                   ? QUEUE_WAIT_MESSAGE
                    : 'This may take a few moments. We are processing your audio through our high-fidelity architectural engine.'}
               </p>
             </div>
