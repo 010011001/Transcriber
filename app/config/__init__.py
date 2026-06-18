@@ -100,7 +100,13 @@ class Settings:
     MAX_LIVE_SESSIONS: int = int(os.getenv("MAX_LIVE_SESSIONS", "5"))
     LIVE_CHUNK_DURATION_SEC: int = int(os.getenv("LIVE_CHUNK_DURATION_SEC", "5"))
     LIVE_MAX_DURATION_SEC: int = int(os.getenv("LIVE_MAX_DURATION_SEC", "7200"))  # 2 hours
-    
+
+    # Hermes bug-report feature
+    BUG_REPORT_RATE_PER_HOUR: int = int(os.getenv("BUG_REPORT_RATE_PER_HOUR", "5"))
+    TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    TELEGRAM_ADMIN_CHAT_ID: str = os.getenv("TELEGRAM_ADMIN_CHAT_ID", "")
+    TELEGRAM_WEBHOOK_SECRET: str = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+
     def __init__(self):
         """Ensure upload and output directories exist."""
         self.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
