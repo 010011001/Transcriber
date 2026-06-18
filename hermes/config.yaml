@@ -1,6 +1,6 @@
 # Hermes's own settings. Behavioral + learnable params live here (version-controlled,
 # future-RL-rewritable). Secrets (HERMES_OLLAMA_KEY_*, Telegram token) live in env.
-model: "minimax-m3:cloud"   # TODO at deploy: pin exact MiniMax M3 Ollama Cloud tag
+model: "minimax-m3:cloud"   # verified working on Ollama Cloud (2026-06-18)
 rpm_limit: 60
 rpd_limit: 1000
 cooldown_sec: 60
@@ -14,3 +14,16 @@ persona_prompt: |
   Respond ONLY with a JSON object:
   {"category": "...", "severity": "low|medium|high|critical",
    "root_cause": "...", "suggestion": "...", "summary": "..."}
+
+# Sentry (proactive health monitoring) thresholds. enabled=false is a kill-switch.
+sentry:
+  sweep_interval_sec: 120
+  digest_interval_sec: 3600
+  cooldown_sec: 1800
+  stuck_pending_sec: 900
+  failed_spike: 10
+  min_workers: 8
+  payment_fails: 3
+  abuse_tasks: 50
+  recall_count: 3
+  enabled: true
