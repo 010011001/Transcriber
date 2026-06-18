@@ -1,13 +1,55 @@
 """Auth routes: register, login, logout, me, forgot/reset/change password, delete account."""
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks
 from pydantic import BaseModel, EmailStr
 
 from app.middleware.auth import require_auth
 from app.services.supabase_client import get_supabase_client, get_auth_client
+from app.services.redis_service import get_redis_client
 from app.config import settings
 
 router = APIRouter(tags=["auth"])
+
+
+def _get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip
+    if request.client:
+        return request.client.host
+    return "unknown"
+
+
+def _is_at_least_13(birthdate_str: str) -> bool:
+    try:
+        birthdate = datetime.strptime(birthdate_str, "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    today = datetime.now(timezone.utc).date()
+    age = today.year - birthdate.year - ((today.month, today.day) < (birthdate.month, birthdate.day))
+    return age >= 13
+
+
+def _check_rate_limit(key_prefix: str, client_ip: str, max_attempts: int, window_seconds: int):
+    """Raise 429 if max_attempts already recorded for this IP within window_seconds."""
+    try:
+        redis_client = get_redis_client()
+    except Exception:
+        return  # fail open if Redis is unavailable — auth still enforced by Supabase
+    attempts_key = f"{key_prefix}:{client_ip}"
+    attempts = redis_client.incr(attempts_key)
+    if attempts == 1:
+        redis_client.expire(attempts_key, window_seconds)
+    if attempts > max_attempts:
+        ttl = redis_client.ttl(attempts_key)
+        minutes_remaining = max(1, ttl // 60) if ttl > 0 else window_seconds // 60
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many attempts. Try again in {minutes_remaining} minutes."
+        )
 
 
 # ── Request / Response models ──────────────────────────────────────────────────
@@ -96,8 +138,13 @@ def _session_to_dict(session):
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
 @router.post("/register", response_model=AuthResponse)
-async def register(body: RegisterRequest):
+async def register(request: Request, body: RegisterRequest):
     """Register a new user. Returns email_confirmation_required=True when confirm-on-signup is enabled."""
+    _check_rate_limit("register_attempts", _get_client_ip(request), max_attempts=5, window_seconds=3600)
+
+    if not _is_at_least_13(body.birthdate):
+        raise HTTPException(status_code=400, detail="You must be at least 13 years old to register")
+
     try:
         result = get_auth_client().auth.sign_up(
             {
@@ -126,8 +173,12 @@ async def register(body: RegisterRequest):
     if result.user is None:
         raise HTTPException(status_code=400, detail="Email already exists or invalid registration data")
 
-    # Patch profile regardless of confirmation state
+    # Patch profile regardless of confirmation state.
+    # Free credits are only granted immediately if Supabase returned a session
+    # (i.e. email confirmation is disabled). Otherwise they're withheld until the
+    # user's email is confirmed (granted on first /auth/me call after that).
     user_id = result.user.id
+    email_confirmed_now = result.session is not None
     try:
         svc = get_supabase_client()
         trial_value = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
@@ -136,11 +187,12 @@ async def register(body: RegisterRequest):
             "birthdate": body.birthdate,
             "gender": body.gender,
             "subscription_tier": "free",
-            "free_credits": 5.0,
+            "free_credits": 5.0 if email_confirmed_now else 0.0,
             "basic_credits": 0.0,
             "pro_credits": 0.0,
             "trial_ends_at": trial_value,
             "terms_accepted_at": datetime.now(timezone.utc).isoformat(),
+            "signup_credits_granted": email_confirmed_now,
         }).eq("id", str(user_id)).execute()
         import sys
         sys.stderr.write(f"[auth] Profile patch OK for {user_id}, rows={len(patch_result.data or [])}\n")
@@ -168,8 +220,10 @@ async def register(body: RegisterRequest):
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(body: LoginRequest):
+async def login(request: Request, body: LoginRequest):
     """Login with email and password."""
+    client_ip = _get_client_ip(request)
+    _check_rate_limit("login_attempts", client_ip, max_attempts=10, window_seconds=900)
     try:
         result = get_auth_client().auth.sign_in_with_password(
             {"email": body.email, "password": body.password}
@@ -187,6 +241,11 @@ async def login(body: LoginRequest):
 
     if result.user is None:
         raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    try:
+        get_redis_client().delete(f"login_attempts:{client_ip}")
+    except Exception:
+        pass
 
     session_dict = _session_to_dict(result.session)
 
@@ -245,6 +304,18 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
         raise HTTPException(status_code=404, detail="Profile not found")
 
     profile = result.data[0]
+
+    # Grant the signup free-credit trial only once the user's email is confirmed.
+    # Prevents disposable-email signups from farming credits without ever confirming.
+    if not profile.get("signup_credits_granted", True) and payload.get("email_confirmed_at"):
+        try:
+            get_supabase_client().from_("profiles").update({
+                "free_credits": 5.0,
+                "signup_credits_granted": True,
+            }).eq("id", user_id).execute()
+            profile["free_credits"] = 5.0
+        except Exception as e:
+            print(f"[auth] Failed to grant signup credits: {e}")
 
     # Send welcome email once — on the first authenticated /me call
     if not profile.get("welcome_email_sent", True):

@@ -81,11 +81,10 @@ export default function Privacy() {
                   <tbody className="divide-y divide-outline/10">
                     {[
                       ["Groq", "Audio transcription", "Audio files"],
-                      ["Ollama / qwen3.5", "AI card generation", "Transcript text"],
+                      ["Ollama", "AI card generation", "Transcript text"],
                       ["Stripe", "Payment processing", "Email, payment info"],
                       ["Supabase", "Database hosting", "All account data"],
                       ["Cloudflare", "Security and DNS", "IP address, web traffic"],
-                      ["Google AdSense", "Advertising (free users)", "Usage data, cookies"],
                     ].map(([service, purpose, data]) => (
                       <tr key={service} className="hover:bg-surface-container/50">
                         <td className="p-3 font-medium text-on-surface">{service}</td>
@@ -101,7 +100,7 @@ export default function Privacy() {
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">6. Cookies and Local Storage</h2>
               <p>We use browser localStorage to store your authentication token so you stay logged in. This is not a traditional cookie and does not track you across websites.</p>
-              <p className="mt-2">Cloudflare, our security provider, may set cookies on your browser for security purposes. Google AdSense, shown to free-tier users only, uses cookies to serve relevant advertisements. Paid subscribers (Basic and Pro) do not see ads and are not subject to AdSense cookies.</p>
+              <p className="mt-2">Cloudflare, our security provider, may set cookies on your browser for security purposes.</p>
               <p className="mt-2">You can clear localStorage and cookies at any time through your browser settings. Clearing them will log you out of SoundInked.</p>
             </section>
 
