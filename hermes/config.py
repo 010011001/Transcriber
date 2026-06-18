@@ -17,6 +17,7 @@ class HermesConfig:
     timeout_sec: int
     persona_prompt: str
     ollama_keys: list = field(default_factory=list)
+    sentry: dict = field(default_factory=dict)
 
 
 def _load_keys_from_env() -> list:
@@ -42,4 +43,5 @@ def load_config() -> HermesConfig:
         timeout_sec=int(data.get("timeout_sec", 60)),
         persona_prompt=data["persona_prompt"],
         ollama_keys=_load_keys_from_env(),
+        sentry=data.get("sentry", {}) or {},
     )

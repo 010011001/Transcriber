@@ -74,6 +74,8 @@ celery_app.conf.update(
     # never touch `hermes`, and the dedicated hermes-worker consumes only it.
     task_routes={
         "app.worker.tasks.analyze_bug_report": {"queue": "hermes"},
+        "app.worker.tasks.hermes_sentry_sweep": {"queue": "hermes"},
+        "app.worker.tasks.hermes_sentry_digest": {"queue": "hermes"},
     },
 )
 
@@ -89,6 +91,15 @@ celery_app.conf.beat_schedule = {
     "cleanup-abandoned-chunk-sessions": {
         "task": "app.worker.tasks.cleanup_abandoned_chunk_sessions",
         "schedule": 1800.0,  # 30 minutes
+    },
+    # Hermes sentry: proactive health sweep (every 2 min) + low/medium digest (hourly).
+    "hermes-sentry-sweep": {
+        "task": "app.worker.tasks.hermes_sentry_sweep",
+        "schedule": 120.0,
+    },
+    "hermes-sentry-digest": {
+        "task": "app.worker.tasks.hermes_sentry_digest",
+        "schedule": 3600.0,
     },
 }
 

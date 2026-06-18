@@ -1103,3 +1103,17 @@ def _run_analyze_bug_report(report_id: str) -> None:
 @celery_app.task(name="app.worker.tasks.analyze_bug_report")
 def analyze_bug_report(report_id: str):
     _run_analyze_bug_report(report_id)
+
+
+# ─── Hermes sentry (proactive health monitoring) ────────────────────────────
+from hermes.sentry import run_sweep as _sentry_sweep, run_digest as _sentry_digest
+
+
+@celery_app.task(name="app.worker.tasks.hermes_sentry_sweep")
+def hermes_sentry_sweep():
+    _sentry_sweep()
+
+
+@celery_app.task(name="app.worker.tasks.hermes_sentry_digest")
+def hermes_sentry_digest():
+    _sentry_digest()
