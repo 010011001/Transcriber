@@ -25,6 +25,8 @@ from app.routes.notifications import router as notifications_router
 from app.routes.live import router as live_router
 from app.routes.consent import router as consent_router
 from app.routes.assistant import router as assistant_router
+from app.routes.report import router as report_router
+from app.routes.telegram import router as telegram_router
 from app.middleware.auth import require_auth
 
 # Configure logging
@@ -158,6 +160,8 @@ app.include_router(notifications_router)
 app.include_router(live_router)
 app.include_router(consent_router)
 app.include_router(assistant_router)
+app.include_router(report_router)
+app.include_router(telegram_router)
 
 
 @app.get("/", include_in_schema=False)
