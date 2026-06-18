@@ -1,5 +1,8 @@
 """Admin JWT authentication middleware using separate secret key."""
+import hmac
+import logging
 import time
+import bcrypt
 import jwt
 from fastapi import HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -7,8 +10,31 @@ from datetime import datetime, timedelta, timezone
 
 from app.config import settings
 
+logger = logging.getLogger(__name__)
+
 # Admin security scheme
 admin_security = HTTPBearer(auto_error=False)
+
+
+def verify_admin_password(supplied: str) -> bool:
+    """Verify a supplied admin password against the configured credential.
+
+    Prefers a bcrypt hash (ADMIN_PASSWORD_HASH); falls back to a constant-time
+    comparison against the legacy plaintext ADMIN_PASSWORD if no hash is set.
+    Both paths are constant-time to avoid leaking length/content via timing.
+    """
+    if settings.ADMIN_PASSWORD_HASH:
+        try:
+            return bcrypt.checkpw(supplied.encode("utf-8"),
+                                  settings.ADMIN_PASSWORD_HASH.encode("utf-8"))
+        except (ValueError, TypeError) as e:
+            # Malformed hash in env — fail closed rather than silently allowing.
+            logger.error(f"ADMIN_PASSWORD_HASH is malformed: {e}")
+            return False
+    # Legacy fallback: constant-time plaintext compare.
+    if settings.ADMIN_PASSWORD:
+        return hmac.compare_digest(supplied, settings.ADMIN_PASSWORD)
+    return False
 
 def decode_admin_token(token: str) -> dict:
     """Decode and validate an admin JWT token."""
