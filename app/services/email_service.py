@@ -129,3 +129,35 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
     except Exception as e:
         print(f"[email] Failed to send welcome email to {to_email}: {e}")
         return False
+
+
+async def send_bug_reply_email(to_email: str, reply_text: str) -> bool:
+    """Send the operator's reply to a bug reporter via Resend."""
+    safe = (reply_text or "").replace("<", "&lt;").replace(">", "&gt;")
+    html = f"""
+<!DOCTYPE html><html><body style="font-family:'Inter',Arial,sans-serif;color:#0f172a;">
+<p>Hi,</p>
+<p>Thanks for reporting an issue on SoundInked. Here's an update from our team:</p>
+<blockquote style="border-left:3px solid #f97316;margin:16px 0;padding:8px 16px;color:#475569;">{safe}</blockquote>
+<p style="color:#94a3b8;font-size:13px;">— The SoundInked team</p>
+</body></html>
+"""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                RESEND_API_URL,
+                headers={
+                    "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": f"SoundInked <{settings.RESEND_FROM_EMAIL}>",
+                    "to": [to_email],
+                    "subject": "Update on your SoundInked report",
+                    "html": html,
+                },
+            )
+            return resp.status_code in (200, 201)
+    except Exception as e:
+        print(f"[email] Failed to send bug reply email to {to_email}: {e}")
+        return False
