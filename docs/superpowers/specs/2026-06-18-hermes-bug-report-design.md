@@ -47,7 +47,7 @@ built now.
 | Investigation surface | **Reporter's own data only**, read-only, `user_id`-pinned. |
 | Entry point | Item in the nav/profile dropdown → modal. |
 | Report form | **Guided prompts**: category, "What were you doing?" (required), "What went wrong?" (required), "What did you expect?" (optional). |
-| Screenshot | **Optional** upload, stored in R2, surfaced in Telegram + saved on the report. |
+| Screenshot | **Optional** upload, stored **on local disk in `hermes/screenshots/`** (NOT R2 — R2 is free-tier/size-capped), surfaced in Telegram + path saved on the report. |
 | Persistence | New `bug_reports` table. |
 | Operator delivery | Telegram message + inline buttons (Mark resolved / Reply to user). |
 | Reply-to-user channel | **Email (Resend, proper subject) + in-app notification**, both. |
@@ -63,7 +63,8 @@ built now.
 ┌─ THE APP (owns plumbing & data) ───────────────────────────────┐
 │  Frontend: nav menu "Report a problem" → ReportProblemModal     │
 │  API: POST /report/bug  (auth, rate-limit, store, enqueue)      │
-│  Store: bug_reports table  +  screenshot in R2                  │
+│  Store: bug_reports table  +  screenshot on local disk         │
+│         (hermes/screenshots/, shared volume — NOT R2)          │
 │  Worker: hermes-worker (Celery, queue=hermes)                   │
 │  Telegram: telegram_service (send) + /telegram/webhook (inbound)│
 │  Reply fan-out: email_service + create_notification             │
@@ -83,7 +84,7 @@ built now.
 
 **End-to-end flow**
 1. User opens the modal, fills guided prompts, optionally attaches a screenshot, submits.
-2. API authenticates, rate-limits, uploads any screenshot to R2, inserts a `bug_reports` row (`status=queued`), enqueues `analyze_bug_report` on the `hermes` queue, returns `202`. UI shows a "Thanks — Hermes is looking into it" toast.
+2. API authenticates, rate-limits, inserts a `bug_reports` row (`status=queued`), saves any screenshot to `hermes/screenshots/<report_id>.png` on local disk (shared volume, NOT R2), enqueues `analyze_bug_report` on the `hermes` queue, returns `202`. UI shows a "Thanks — Hermes is looking into it" toast.
 3. `hermes-worker` runs `analyze_bug_report(report_id)`: builds the reporter-scoped context bundle, calls `hermes.analyze(...)`.
 4. Hermes identifies the issue (category, severity, likely cause, suggestion, summary), records a diary episode, returns findings.
 5. Worker writes findings + `status=analyzed` to the row and calls `telegram_service.send_report(...)`.
@@ -122,7 +123,7 @@ what_expected   text                 -- optional
 page_url        text
 user_agent      text
 client_errors   jsonb                -- last N console errors
-screenshot_url  text                 -- R2 object URL, nullable
+screenshot_path text                 -- filename under hermes/screenshots/, nullable (local disk, NOT R2)
 status          text default 'queued'-- queued|analyzing|analyzed|resolved|failed
 severity        text                 -- set by Hermes: low|medium|high|critical
 hermes          jsonb                -- {root_cause, suggestion, summary, used_followup}
@@ -136,10 +137,12 @@ updated_at      timestamptz default now()
   to `status`, `hermes`, etc. happen via service role, matching existing pattern).
 
 **Routes — `app/routes/report.py`** (mounted at `/report` in `app/main.py`):
-- `POST /report/bug` — `require_auth`; Redis per-user rate limit
+- `POST /report/bug` — **multipart/form-data** (guided fields + optional
+  screenshot file); `require_auth`; Redis per-user rate limit
   (`BUG_REPORT_RATE_PER_HOUR`, default 5 → `429`); validate + length-cap fields
-  and `client_errors`; if a screenshot is present, upload to R2 via existing
-  `r2_service`; insert row (`status=queued`); `analyze_bug_report.apply_async(args=[report_id], queue="hermes")`; return `202 {report_id}`.
+  and `client_errors`; insert row (`status=queued`); if a screenshot is present,
+  save it to `hermes/screenshots/<report_id>.<ext>` on local disk (NOT R2) and
+  record `screenshot_path`; `analyze_bug_report.apply_async(args=[report_id], queue="hermes")`; return `202 {report_id}`.
 - `GET /report/mine` — reporter's own recent reports + status (small "your
   reports" list in the modal).
 
@@ -166,7 +169,7 @@ Hermes owns his own brain and settings. The app never injects his model or keys.
   the transcription/coach pool).
 - `hermes/agent.py` — the focused analysis:
   - Input: `BugReportContext` (the guided fields, page_url, client_errors,
-    screenshot_url) + a pre-fetched **activity bundle** (recent tasks + statuses,
+    screenshot_path) + a pre-fetched **activity bundle** (recent tasks + statuses,
     account/credit state) + a small set of read-only, `user_id`-pinned
     **data callbacks** the app lends.
   - Behavior: one primary reasoning pass over description + bundle. May make
@@ -194,7 +197,8 @@ Hermes owns his own brain and settings. The app never injects his model or keys.
 
 - `send_report(report)` — `httpx` call to the Telegram Bot API; sends to
   `TELEGRAM_ADMIN_CHAT_ID`; includes severity, who/where, the guided fields,
-  Hermes's root cause + suggestion, a screenshot (as photo or link) if present,
+  Hermes's root cause + suggestion, a screenshot (read from local disk and
+  uploaded to Telegram as a photo) if present,
   and inline buttons **[Mark resolved] [Reply to user]**. Stores returned
   `message_id` on the row.
 - `POST /telegram/webhook` — **public endpoint**, secured by two checks:
@@ -254,8 +258,10 @@ secrets. The app's `app/config` stays Hermes-agnostic.
   or source code. No cross-user access.
 - Secrets are never sent to Telegram or to the LLM.
 - `bug_reports` RLS: reporter sees only their own rows.
-- Screenshots stored in R2 with non-guessable keys; URL access controlled per
-  existing `r2_service` conventions.
+- Screenshots stored on local disk under `hermes/screenshots/` (filename = the
+  report's UUID, not user-controlled). Never sent to R2. Upload is type- and
+  size-validated (images only, capped). Served to nobody over HTTP — only read
+  by the worker to forward to Telegram.
 
 ## 8. Execution & deployment
 
@@ -279,7 +285,7 @@ secrets. The app's `app/config` stays Hermes-agnostic.
   reply callbacks correctly.
 - Reply fan-out: calls both email and `create_notification`.
 - `record_feedback`: appends outcome to the diary episode.
-- No live Telegram/Ollama/R2 calls in tests.
+- No live Telegram/Ollama/Resend/Supabase calls in tests.
 
 ## 10. Future roadmap — Hermes's "trust ladder" (NOT in this build)
 
@@ -309,7 +315,8 @@ stored screenshots; the storage/plumbing already exists.
 - `app/services/telegram_service.py`
 - `app/migrations/add_bug_reports_table.sql`
 - `hermes/__init__.py`, `hermes/config.py`, `hermes/config.yaml`,
-  `hermes/key_pool.py`, `hermes/agent.py`, `hermes/episodes.py`
+  `hermes/key_pool.py`, `hermes/agent.py`, `hermes/episodes.py`,
+  `hermes/storage.py` (local screenshot save/read — NOT R2)
 - (diary store) `hermes_episodes` table migration, if DB-backed
 - `frontend/src/components/ReportProblemModal.tsx`
 - `frontend/src/lib/consoleBuffer.ts`
@@ -319,7 +326,8 @@ stored screenshots; the storage/plumbing already exists.
 - `app/celery_app.py` — `task_routes` for `analyze_bug_report`
 - `app/worker/tasks.py` — `analyze_bug_report` task
 - `app/config/__init__.py` — app-side env (`BUG_REPORT_RATE_PER_HOUR`, Telegram secrets)
-- `docker-compose.yml` — add `hermes-worker`
+- `docker-compose.yml` — add `hermes-worker` + `./hermes:/app/hermes` mount (api + workers)
+- `.gitignore` — ignore `hermes/screenshots/`
 - `.env` / `.env.example` — new secrets
 - `frontend/src/components/common/Navbar.tsx` — menu item
 - `frontend/src/lib/api.ts` — `reportBug`
@@ -330,4 +338,7 @@ stored screenshots; the storage/plumbing already exists.
   support (choose tool-calling vs structured-prompt follow-up).
 - Confirm whether the case diary is a DB table (`hermes_episodes`) or
   file-backed inside the Hermes package.
-- Confirm R2 access pattern for screenshots (signed URL vs public key).
+- Add the `./hermes:/app/hermes` volume mount to the api + hermes-worker so the
+  screenshot saved by the API is readable by the worker (shared local dir).
+- Consider an optional retention/cleanup for `hermes/screenshots/` if local disk
+  growth becomes a concern (kept by default — it's your own disk, not metered).

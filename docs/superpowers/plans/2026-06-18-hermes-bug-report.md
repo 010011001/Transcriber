@@ -6,7 +6,7 @@
 
 **Architecture:** A FastAPI route stores the report and enqueues a Celery task on an isolated `hermes` queue. A dedicated `hermes-worker` runs the focused analysis through the self-contained `hermes/` module (its own model, key pool, settings file, and case diary), persists findings, and sends a Telegram message. An inbound Telegram webhook handles the resolve/reply buttons; replies fan out to email + in-app notification. RL data-capture seams (diary + `record_feedback`) are built; the trainer/autonomy is out of scope.
 
-**Tech Stack:** FastAPI, Celery (threads pool), Redis (fakeredis in tests), Supabase Postgres (service-role client), Ollama Cloud (MiniMax M3), Telegram Bot HTTP API via `httpx`, Cloudflare R2 via boto3, React + Vite + TS + axios, pytest.
+**Tech Stack:** FastAPI, Celery (threads pool), Redis (fakeredis in tests), Supabase Postgres (service-role client), Ollama Cloud (MiniMax M3), Telegram Bot HTTP API via `httpx`, local-disk screenshot storage (`hermes/screenshots/`, shared volume — NOT R2), React + Vite + TS + axios, pytest.
 
 ## Global Constraints
 
@@ -19,8 +19,9 @@
 - Auth: protected routes use `Depends(require_auth)`; `user["sub"]` is the user id, `user.get("email")` the email.
 - Privileged DB writes use the service-role client (`app.services.supabase_client.get_supabase_client`), mirroring `notification_service`.
 - Secrets are never sent to the LLM or to Telegram.
-- Tests use pytest + fakeredis and mock all network (Ollama/Telegram/R2/Resend/Supabase). Run: `./venv/bin/python -m pytest tests/unit -v`.
+- Tests use pytest + fakeredis and mock all network (Ollama/Telegram/Resend/Supabase). Run: `./venv/bin/python -m pytest tests/unit -v`.
 - Rate limit default: `BUG_REPORT_RATE_PER_HOUR=5` per user.
+- **Screenshots are stored on local disk in `hermes/screenshots/<report_id>.png`, NEVER in R2.** The `hermes/` directory is volume-mounted into both the `api` and `hermes-worker` containers so the API can write the file and the worker can read it. Filename = report UUID (not user-controlled); uploads are image-only and size-capped.
 
 ---
 
@@ -38,6 +39,7 @@
 - `hermes/key_pool.py` — Hermes's own Ollama key pool.
 - `hermes/agent.py` — focused analysis loop.
 - `hermes/episodes.py` — case diary store.
+- `hermes/storage.py` — local screenshot save/read under `hermes/screenshots/`.
 - `scripts/register_telegram_webhook.py` — one-off webhook registration.
 
 **Modified (backend)**
@@ -47,7 +49,8 @@
 - `app/worker/tasks.py` — `analyze_bug_report` task.
 - `app/celery_app.py` — `task_routes` for the `hermes` queue.
 - `app/main.py` — mount `report` + `telegram` routers.
-- `docker-compose.yml` — add `hermes-worker` service.
+- `docker-compose.yml` — add `hermes-worker` service + `./hermes:/app/hermes` mount on api + worker-base.
+- `.gitignore` — ignore `hermes/screenshots/`.
 - `.env.example` — new keys.
 
 **New / modified (frontend)**
@@ -99,7 +102,7 @@ CREATE TABLE bug_reports (
   page_url TEXT,
   user_agent TEXT,
   client_errors JSONB DEFAULT '[]'::jsonb,
-  screenshot_key TEXT,
+  screenshot_path TEXT,            -- filename under hermes/screenshots/ (local disk, NOT R2)
   status TEXT NOT NULL DEFAULT 'queued'
     CHECK (status IN ('queued','analyzing','analyzed','resolved','failed')),
   severity TEXT CHECK (severity IN ('low','medium','high','critical')),
@@ -1246,14 +1249,17 @@ git commit -m "feat(telegram): outbound report message + buttons + settings"
 - Test: `tests/unit/test_report_route.py`
 
 **Interfaces:**
-- Consumes: `require_auth`, `rate_limit_service.check_rate_limit`, `get_supabase_client`, `analyze_bug_report` (Celery task — imported lazily and `.apply_async`), `r2_service`.
-- Produces: `POST /report/bug` → `202 {"report_id": ...}`; `GET /report/mine` → `{"reports": [...]}`.
+- Consumes: `require_auth`, `rate_limit_service.check_rate_limit`, `get_supabase_client`, `analyze_bug_report` (Celery task — imported lazily and `.apply_async`), `hermes.storage.save_screenshot`.
+- Produces: `POST /report/bug` (multipart/form-data) → `202 {"report_id": ...}`; `GET /report/mine` → `{"reports": [...]}`.
+
+> Requires `python-multipart` (FastAPI `Form`/`File` dependency). If `./venv/bin/python -c "import multipart"` fails, run `./venv/bin/pip install python-multipart`.
 
 - [ ] **Step 1: Write the failing test**
 
 Create `tests/unit/test_report_route.py`:
 
 ```python
+import json
 from unittest.mock import MagicMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -1271,23 +1277,26 @@ def build_client(store, allowed=True):
     insert_chain = fake_supabase.table.return_value.insert.return_value
     insert_chain.execute.return_value = MagicMock(data=[{"id": "r1"}])
 
+    save_mock = MagicMock(return_value="r1.png")
     patches = [
         patch.object(report_route, "get_supabase_client", return_value=fake_supabase),
         patch.object(report_route, "check_rate_limit", return_value=allowed),
         patch.object(report_route, "enqueue_analysis"),
+        patch.object(report_route, "save_screenshot", save_mock),
     ]
     for p in patches:
         p.start()
         store.append(p)
-    return TestClient(app)
+    return TestClient(app), save_mock
 
 
 def test_submit_creates_report_and_enqueues():
     store = []
-    client = build_client(store)
-    resp = client.post("/report/bug", json={
+    client, _ = build_client(store)
+    resp = client.post("/report/bug", data={
         "category": "transcription", "what_doing": "uploading",
-        "what_wrong": "stuck", "page_url": "/processing", "client_errors": ["boom"],
+        "what_wrong": "stuck", "page_url": "/processing",
+        "client_errors": json.dumps(["boom"]),
     })
     assert resp.status_code == 202
     assert resp.json()["report_id"] == "r1"
@@ -1295,10 +1304,26 @@ def test_submit_creates_report_and_enqueues():
         p.stop()
 
 
+def test_submit_with_screenshot_saves_locally():
+    store = []
+    client, save_mock = build_client(store)
+    resp = client.post(
+        "/report/bug",
+        data={"category": "ui", "what_doing": "x", "what_wrong": "y"},
+        files={"screenshot": ("shot.png", b"\x89PNG\r\n\x1a\nfake", "image/png")},
+    )
+    assert resp.status_code == 202
+    save_mock.assert_called_once()
+    args = save_mock.call_args[0]
+    assert args[0] == "r1.png" and args[1] == b"\x89PNG\r\n\x1a\nfake"
+    for p in store:
+        p.stop()
+
+
 def test_rate_limited_returns_429():
     store = []
-    client = build_client(store, allowed=False)
-    resp = client.post("/report/bug", json={
+    client, _ = build_client(store, allowed=False)
+    resp = client.post("/report/bug", data={
         "category": "ui", "what_doing": "x", "what_wrong": "y"})
     assert resp.status_code == 429
     for p in store:
@@ -1307,8 +1332,8 @@ def test_rate_limited_returns_429():
 
 def test_missing_required_field_is_422():
     store = []
-    client = build_client(store)
-    resp = client.post("/report/bug", json={"category": "ui", "what_doing": "x"})
+    client, _ = build_client(store)
+    resp = client.post("/report/bug", data={"category": "ui", "what_doing": "x"})
     assert resp.status_code == 422
     for p in store:
         p.stop()
@@ -1321,36 +1346,50 @@ Expected: FAIL (`ModuleNotFoundError: app.routes.report`).
 
 - [ ] **Step 3: Write minimal implementation**
 
-Create `app/routes/report.py`:
+First create `hermes/storage.py` (local screenshot store in Hermes's own dir — NOT R2):
 
 ```python
-"""Bug-report submission routes."""
+"""Local screenshot storage in Hermes's own directory. Never uses R2."""
+from pathlib import Path
+
+SCREENSHOT_DIR = Path(__file__).parent / "screenshots"
+
+
+def save_screenshot(filename: str, data: bytes) -> str:
+    """Write image bytes to hermes/screenshots/<filename>; return the filename."""
+    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    (SCREENSHOT_DIR / filename).write_bytes(data)
+    return filename
+
+
+def read_screenshot(filename: str):
+    """Read image bytes back, or None if missing. Used by the worker for Telegram."""
+    if not filename:
+        return None
+    path = SCREENSHOT_DIR / filename
+    return path.read_bytes() if path.exists() else None
+```
+
+Then create `app/routes/report.py` (multipart; saves the screenshot to local disk):
+
+```python
+"""Bug-report submission routes (multipart so an optional screenshot can ride along)."""
+import json
 import logging
-import uuid
-from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Form, UploadFile, File
 
 from app.middleware.auth import require_auth
 from app.config import settings
 from app.services.rate_limit_service import check_rate_limit
 from app.services.supabase_client import get_supabase_client
+from hermes.storage import save_screenshot
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/report", tags=["report"])
 
 _CATEGORIES = {"transcription", "billing", "live", "ui", "other"}
-
-
-class BugReportRequest(BaseModel):
-    category: str
-    what_doing: str = Field(min_length=1, max_length=4000)
-    what_wrong: str = Field(min_length=1, max_length=4000)
-    what_expected: Optional[str] = Field(default=None, max_length=4000)
-    page_url: Optional[str] = Field(default=None, max_length=2000)
-    user_agent: Optional[str] = Field(default=None, max_length=1000)
-    client_errors: List[str] = Field(default_factory=list)
-    screenshot_key: Optional[str] = None  # set after a separate screenshot upload
+_MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 def enqueue_analysis(report_id: str) -> None:
@@ -1361,25 +1400,48 @@ def enqueue_analysis(report_id: str) -> None:
 
 
 @router.post("/bug", status_code=202)
-async def submit_bug_report(body: BugReportRequest, user=Depends(require_auth)):
+async def submit_bug_report(
+    category: str = Form(...),
+    what_doing: str = Form(..., min_length=1, max_length=4000),
+    what_wrong: str = Form(..., min_length=1, max_length=4000),
+    what_expected: Optional[str] = Form(None, max_length=4000),
+    page_url: Optional[str] = Form(None, max_length=2000),
+    user_agent: Optional[str] = Form(None, max_length=1000),
+    client_errors: Optional[str] = Form(None),   # JSON-encoded array string
+    screenshot: Optional[UploadFile] = File(None),
+    user=Depends(require_auth),
+):
     user_id = user["sub"]
-    if body.category not in _CATEGORIES:
+    if category not in _CATEGORIES:
         raise HTTPException(status_code=422, detail="Invalid category")
     if not check_rate_limit(user_id, "bug_report", settings.BUG_REPORT_RATE_PER_HOUR):
         raise HTTPException(status_code=429, detail="Too many reports. Please try again later.")
 
-    client_errors = [str(e)[:1000] for e in (body.client_errors or [])][:20]
+    try:
+        errors = json.loads(client_errors) if client_errors else []
+    except (ValueError, TypeError):
+        errors = []
+    errors = [str(e)[:1000] for e in errors][:20]
+
+    # Validate the screenshot (image-only, size-capped) BEFORE persisting anything.
+    screenshot_bytes = None
+    if screenshot is not None and screenshot.filename:
+        if not (screenshot.content_type or "").startswith("image/"):
+            raise HTTPException(status_code=422, detail="Screenshot must be an image")
+        screenshot_bytes = await screenshot.read()
+        if len(screenshot_bytes) > _MAX_SCREENSHOT_BYTES:
+            raise HTTPException(status_code=413, detail="Screenshot too large (max 5 MB)")
+
     row = {
         "user_id": user_id,
         "user_email": user.get("email"),
-        "category": body.category,
-        "what_doing": body.what_doing,
-        "what_wrong": body.what_wrong,
-        "what_expected": body.what_expected,
-        "page_url": body.page_url,
-        "user_agent": body.user_agent,
-        "client_errors": client_errors,
-        "screenshot_key": body.screenshot_key,
+        "category": category,
+        "what_doing": what_doing,
+        "what_wrong": what_wrong,
+        "what_expected": what_expected,
+        "page_url": page_url,
+        "user_agent": user_agent,
+        "client_errors": errors,
         "status": "queued",
     }
     try:
@@ -1388,6 +1450,15 @@ async def submit_bug_report(body: BugReportRequest, user=Depends(require_auth)):
     except Exception as e:
         logger.error(f"Failed to insert bug report for {user_id}: {e}")
         raise HTTPException(status_code=503, detail="Could not file report")
+
+    # Save the screenshot to local disk (hermes/screenshots/<report_id>.png), NOT R2.
+    if screenshot_bytes is not None:
+        try:
+            filename = save_screenshot(f"{report_id}.png", screenshot_bytes)
+            get_supabase_client().table("bug_reports").update(
+                {"screenshot_path": filename}).eq("id", report_id).execute()
+        except Exception as e:
+            logger.warning(f"Failed to save screenshot for {report_id}: {e}")
 
     enqueue_analysis(report_id)
     return {"report_id": report_id}
@@ -1416,13 +1487,13 @@ app.include_router(report_router)
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `./venv/bin/python -m pytest tests/unit/test_report_route.py -v`
-Expected: 3 passed.
+Expected: 4 passed.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add app/routes/report.py app/main.py tests/unit/test_report_route.py
-git commit -m "feat(api): POST /report/bug + GET /report/mine"
+git add hermes/storage.py app/routes/report.py app/main.py tests/unit/test_report_route.py
+git commit -m "feat(api): multipart POST /report/bug (local screenshot) + GET /report/mine"
 ```
 
 ---
@@ -1434,7 +1505,7 @@ git commit -m "feat(api): POST /report/bug + GET /report/mine"
 - Test: `tests/unit/test_analyze_bug_report_task.py`
 
 **Interfaces:**
-- Consumes: `get_supabase_client`, `hermes_context.build_context`/`build_data_tools`, `hermes.analyze`, `telegram_service.send_report`, `r2_service.download_from_r2`.
+- Consumes: `get_supabase_client`, `hermes_context.build_context`/`build_data_tools`, `hermes.analyze`, `telegram_service.send_report`, `hermes.storage.read_screenshot`.
 - Produces: `analyze_bug_report(report_id: str)` Celery task that updates the row to `analyzing` → `analyzed`/`failed`, writes findings, and sends Telegram.
 
 - [ ] **Step 1: Write the failing test**
@@ -1449,7 +1520,7 @@ from app.worker import tasks
 def test_analyze_updates_row_and_sends_telegram():
     report = {"id": "r1", "user_id": "u1", "user_email": "u@x.com",
               "category": "transcription", "what_doing": "x", "what_wrong": "y",
-              "client_errors": [], "screenshot_key": None}
+              "client_errors": [], "screenshot_path": None}
     fake_supabase = MagicMock()
     sel = fake_supabase.table.return_value.select.return_value.eq.return_value
     sel.execute.return_value = MagicMock(data=[report])
@@ -1483,24 +1554,8 @@ Add to `app/worker/tasks.py` (use the same Celery app import / decorator the exi
 from app.services.supabase_client import get_supabase_client
 from app.services.hermes_context import build_context, build_data_tools
 from app.services.telegram_service import send_report
-from app.services.r2_service import download_from_r2
 from hermes import analyze as hermes_analyze
-
-
-def _fetch_screenshot_bytes(screenshot_key: str):
-    if not screenshot_key:
-        return None
-    import tempfile, os
-    try:
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-        tmp.close()
-        download_from_r2(screenshot_key, tmp.name)
-        with open(tmp.name, "rb") as f:
-            data = f.read()
-        os.unlink(tmp.name)
-        return data
-    except Exception:
-        return None
+from hermes.storage import read_screenshot
 
 
 def _run_analyze_bug_report(report_id: str) -> None:
@@ -1514,7 +1569,7 @@ def _run_analyze_bug_report(report_id: str) -> None:
         context = build_context(report)
         tools = build_data_tools(report["user_id"])
         findings = hermes_analyze(context, tools, report_id=report_id, user_id=report["user_id"])
-        screenshot = _fetch_screenshot_bytes(report.get("screenshot_key"))
+        screenshot = read_screenshot(report.get("screenshot_path"))
         message_id = send_report(report, findings, screenshot)
         client.table("bug_reports").update({
             "status": "analyzed",
@@ -1908,11 +1963,21 @@ export interface BugReportPayload {
   page_url?: string;
   user_agent?: string;
   client_errors?: string[];
-  screenshot_key?: string;
+  screenshot?: File | null; // optional image; saved server-side to hermes/screenshots (NOT R2)
 }
 
 export async function reportBug(payload: BugReportPayload): Promise<{ report_id: string }> {
-  const res = await api.post('/report/bug', payload);
+  // multipart/form-data so the optional screenshot rides along in one request.
+  const form = new FormData();
+  form.append('category', payload.category);
+  form.append('what_doing', payload.what_doing);
+  form.append('what_wrong', payload.what_wrong);
+  if (payload.what_expected) form.append('what_expected', payload.what_expected);
+  if (payload.page_url) form.append('page_url', payload.page_url);
+  if (payload.user_agent) form.append('user_agent', payload.user_agent);
+  form.append('client_errors', JSON.stringify(payload.client_errors ?? []));
+  if (payload.screenshot) form.append('screenshot', payload.screenshot);
+  const res = await api.post('/report/bug', form);
   return res.data;
 }
 ```
@@ -1933,6 +1998,7 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
   const [whatDoing, setWhatDoing] = useState('');
   const [whatWrong, setWhatWrong] = useState('');
   const [whatExpected, setWhatExpected] = useState('');
+  const [screenshot, setScreenshot] = useState<File | null>(null);
   const [status, setStatus] = useState<'idle' | 'sending' | 'done' | 'error'>('idle');
   const [error, setError] = useState('');
 
@@ -1952,6 +2018,7 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
         page_url: window.location.pathname,
         user_agent: navigator.userAgent,
         client_errors: getRecentErrors(),
+        screenshot,
       });
       setStatus('done');
     } catch (e: any) {
@@ -2013,6 +2080,23 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
               value={whatExpected}
               onChange={(e) => setWhatExpected(e.target.value)}
             />
+            <label className="mb-1 block text-sm text-on-surface-variant">
+              Attach a screenshot? (optional)
+            </label>
+            <input
+              type="file"
+              accept="image/*"
+              className="mb-3 w-full text-sm text-on-surface-variant"
+              onChange={(e) => {
+                const file = e.target.files?.[0] ?? null;
+                if (file && file.size > 5 * 1024 * 1024) {
+                  setError('Screenshot must be under 5 MB.');
+                  return;
+                }
+                setError('');
+                setScreenshot(file);
+              }}
+            />
             {error && <p className="mb-3 text-sm text-red-500">{error}</p>}
             <div className="flex justify-end gap-2">
               <button className="rounded-full px-4 py-2 text-on-surface-variant" onClick={onClose}>
@@ -2034,10 +2118,9 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
 }
 ```
 
-> Screenshot upload is intentionally omitted from this first modal cut to keep the
-> route/migration screenshot plumbing (`screenshot_key`) decoupled. Add the file
-> input + R2 presigned-upload call in a follow-up once the core flow is verified
-> (the backend already accepts `screenshot_key`).
+> The optional screenshot is saved server-side to `hermes/screenshots/<report_id>.png`
+> on local disk (never R2). The browser sends it as part of the multipart `reportBug`
+> request; the worker reads it back from that local file to attach to Telegram.
 
 - [ ] **Step 3: Add the nav trigger**
 
@@ -2074,14 +2157,15 @@ git commit -m "feat(web): report-a-problem modal + nav trigger + reportBug API"
 
 ---
 
-## Task 16: Deployment — `hermes-worker` container + env example
+## Task 16: Deployment — `hermes-worker` container + `hermes/` mount + env example
 
 **Files:**
-- Modify: `docker-compose.yml` (add the `hermes-worker` service)
+- Modify: `docker-compose.yml` (add the `hermes-worker` service + `./hermes:/app/hermes` mount on api + worker-base)
+- Modify: `.gitignore` (ignore `hermes/screenshots/`)
 - Modify: `.env.example` (document new keys)
 
 **Interfaces:**
-- A dedicated worker consuming only the `hermes` queue.
+- A dedicated worker consuming only the `hermes` queue, sharing `hermes/` with the api.
 
 - [ ] **Step 1: Add the worker service**
 
@@ -2101,7 +2185,36 @@ In `docker-compose.yml`, add a new service that inherits the worker template but
 > The transcription workers must stay on the default queue only. Do not add `-Q`
 > to them. This keeps Hermes fully isolated from the 32 transcription slots.
 
-- [ ] **Step 2: Document env keys**
+- [ ] **Step 2: Mount the `hermes/` directory into api + workers**
+
+The API container writes the screenshot; the `hermes-worker` reads it. They must
+share the `hermes/` directory. Add the mount to the `worker-base` template (so
+`hermes-worker`, which inherits it, gets it) and to the `api` service. In
+`docker-compose.yml`, under `x-worker-base: &worker-base` → `volumes:` add:
+
+```yaml
+    - ./hermes:/app/hermes
+```
+
+And under the `api` service → `volumes:` add the same line:
+
+```yaml
+    - ./hermes:/app/hermes
+```
+
+> `hermes/` is then live-mounted too, so editing `hermes/config.yaml` takes effect
+> on the next worker restart without an image rebuild. Imports stay `import hermes`
+> because `/app` is on the container path (same as `app.*`).
+
+- [ ] **Step 3: Ignore stored screenshots**
+
+Append to `.gitignore` (these are user uploads on local disk, not source):
+
+```gitignore
+hermes/screenshots/
+```
+
+- [ ] **Step 4: Document env keys**
 
 Add to `.env.example`:
 
@@ -2116,16 +2229,16 @@ HERMES_OLLAMA_KEY_1=
 HERMES_OLLAMA_KEY_2=
 ```
 
-- [ ] **Step 3: Validate compose**
+- [ ] **Step 5: Validate compose**
 
 Run: `docker compose config >/dev/null && echo OK`
-Expected: `OK` (YAML + anchors parse).
+Expected: `OK` (YAML + anchors parse, both `hermes` mounts present).
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add docker-compose.yml .env.example
-git commit -m "chore(deploy): dedicated hermes-worker + env example"
+git add docker-compose.yml .env.example .gitignore
+git commit -m "chore(deploy): hermes-worker + hermes/ volume mount + env example"
 ```
 
 ---
@@ -2157,7 +2270,7 @@ git commit -m "test: green full unit suite for Hermes bug-report feature"
 
 **Spec coverage:**
 - Report modal + guided prompts + auto-capture → Tasks 14, 15. ✅
-- Screenshot → `screenshot_key` column (Task 1), accepted by route (Task 10), fetched + sent to Telegram (Tasks 11, 9); modal file-input deferred with a note (Task 15). ⚠️ Partial-by-design: the modal upload UI is a noted follow-up; backend plumbing is complete.
+- Screenshot (local disk, NOT R2) → `screenshot_path` column (Task 1), `hermes/storage.py` save/read (Task 10), multipart upload + local save in route (Task 10), read + sent to Telegram by worker (Tasks 11, 9), modal file input + multipart `reportBug` (Task 15), shared `hermes/` mount (Task 16). ✅ Fully covered.
 - `bug_reports` table + RLS → Task 1. ✅
 - Rate limit → Task 2 + Task 10. ✅
 - Hermes self-contained (config file, own key pool, agent, diary, interface) → Tasks 3–7. ✅
