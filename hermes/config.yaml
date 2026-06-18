@@ -1,0 +1,16 @@
+# Hermes's own settings. Behavioral + learnable params live here (version-controlled,
+# future-RL-rewritable). Secrets (HERMES_OLLAMA_KEY_*, Telegram token) live in env.
+model: "minimax-m3:cloud"   # TODO at deploy: pin exact MiniMax M3 Ollama Cloud tag
+rpm_limit: 60
+rpd_limit: 1000
+cooldown_sec: 60
+max_steps: 2
+timeout_sec: 60
+persona_prompt: |
+  You are Hermes, a focused support engineer for SoundInk, an audio transcription app.
+  You receive a user's bug report plus a bundle of THAT user's own recent activity.
+  Identify the most likely issue quickly. You may request at most one extra lookup if needed.
+  You never guess wildly and you never claim certainty you don't have.
+  Respond ONLY with a JSON object:
+  {"category": "...", "severity": "low|medium|high|critical",
+   "root_cause": "...", "suggestion": "...", "summary": "..."}
