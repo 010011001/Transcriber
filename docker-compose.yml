@@ -23,6 +23,7 @@ x-worker-base: &worker-base
   volumes:
     - /mnt/external/Projects/Transcriber/uploads:/app/uploads
     - ./app:/app/app
+    - ./hermes:/app/hermes
   depends_on:
     redis:
       condition: service_healthy
@@ -62,6 +63,7 @@ services:
     volumes:
       - /mnt/external/Projects/Transcriber/uploads:/app/uploads
       - ./app:/app/app
+      - ./hermes:/app/hermes
       - ./static:/app/static:ro
     depends_on:
       redis:
@@ -233,6 +235,24 @@ services:
       - WORKER_NAME=worker-8
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
               "--loglevel=info", "--hostname=worker-8", "--pool=threads", "--concurrency=4"]
+
+  # ---------------------------------------------------------------------------
+  # Hermes Worker — consumes ONLY the `hermes` queue (bug-report analysis).
+  # The 8 transcription workers have no -Q, so they only consume the default
+  # `celery` queue — Hermes never steals transcription slots and vice-versa.
+  # ---------------------------------------------------------------------------
+  hermes-worker:
+    <<: *worker-base
+    container_name: transcriber_hermes_worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - WORKER_NAME=hermes-worker
+    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
+              "--loglevel=info", "--hostname=hermes-worker",
+              "--pool=threads", "--concurrency=2", "-Q", "hermes"]
 
   # ---------------------------------------------------------------------------
   # Celery Beat — periodic task scheduler (chunk cleanup, etc.)

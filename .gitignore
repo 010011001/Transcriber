@@ -3,6 +3,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Hermes bug-report screenshots (user uploads on local disk, not source)
+hermes/screenshots/
+
 # C extensions
 *.so
 
