@@ -69,6 +69,12 @@ celery_app.conf.update(
     },
     task_queue_max_priority=10,
     task_default_priority=1,
+    # Route Hermes bug-report analysis to its own isolated queue. The 8
+    # transcription workers consume the default queue only (no -Q), so they
+    # never touch `hermes`, and the dedicated hermes-worker consumes only it.
+    task_routes={
+        "app.worker.tasks.analyze_bug_report": {"queue": "hermes"},
+    },
 )
 
 # Auto-discover tasks in app.worker module
