@@ -1,7 +1,11 @@
 """One-off: register the Telegram webhook with the secret token.
 
+IMPORTANT: pass the API host, NOT the frontend host. On soundinked.com the
+`/telegram/webhook` path hits the SPA fallback and returns HTML, so Telegram
+callbacks never reach the API. Use api.soundinked.com.
+
 Usage:
-    ./venv/bin/python scripts/register_telegram_webhook.py https://soundinked.com
+    ./venv/bin/python scripts/register_telegram_webhook.py https://api.soundinked.com
 """
 import sys
 import httpx

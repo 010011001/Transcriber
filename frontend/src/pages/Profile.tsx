@@ -2,10 +2,11 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { User, Edit3, Monitor, Check, Download } from 'lucide-react';
+import { User, Edit3, Monitor, Check, Download, Bug } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 import AvatarCropModal from '../components/AvatarCropModal';
+import ReportProblemModal from '../components/ReportProblemModal';
 import { usePwa } from '../contexts/PwaContext';
 import DeviceSplitIcon from '../components/common/DeviceSplitIcon';
 
@@ -13,6 +14,7 @@ export default function Profile() {
   const { user, updateProfile, refreshUser, changePassword, deleteAccount } = useAuth();
   const navigate = useNavigate();
   const { showToast, showSuccess } = useToast();
+  const [showReport, setShowReport] = useState(false);
   const { isInstalled, deferredPrompt, promptInstall } = usePwa();
 
   const [formData, setFormData] = useState({
@@ -512,6 +514,19 @@ export default function Profile() {
             </div>
           )}
 
+          {/* Report a problem */}
+          <div className="border border-outline/20 rounded-2xl p-5">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[13px] font-medium text-on-surface">Report a problem</p>
+                <p className="text-[11px] text-on-surface-variant/60 mt-0.5">Found a bug or something not working? Tell us and our team will look into it.</p>
+              </div>
+              <button onClick={() => setShowReport(true)} className="shrink-0 inline-flex items-center gap-1.5 px-4 py-1.5 bg-primary/10 border border-primary/30 hover:bg-primary/20 text-primary text-[12px] font-semibold rounded-lg transition-all">
+                <Bug size={14} /> Report
+              </button>
+            </div>
+          </div>
+
           {/* Danger Zone — de-emphasized */}
           <div className="border border-outline/20 rounded-2xl p-5">
             <div className="flex items-center justify-between">
@@ -524,6 +539,8 @@ export default function Profile() {
               </button>
             </div>
           </div>
+
+          {showReport && <ReportProblemModal onClose={() => setShowReport(false)} />}
 
         </div>
 
