@@ -65,3 +65,29 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export interface BugReportPayload {
+  category: string;
+  what_doing: string;
+  what_wrong: string;
+  what_expected?: string;
+  page_url?: string;
+  user_agent?: string;
+  client_errors?: string[];
+  screenshot?: File | null; // optional image; saved server-side to hermes/screenshots (NOT R2)
+}
+
+export async function reportBug(payload: BugReportPayload): Promise<{ report_id: string }> {
+  // multipart/form-data so the optional screenshot rides along in one request.
+  const form = new FormData();
+  form.append('category', payload.category);
+  form.append('what_doing', payload.what_doing);
+  form.append('what_wrong', payload.what_wrong);
+  if (payload.what_expected) form.append('what_expected', payload.what_expected);
+  if (payload.page_url) form.append('page_url', payload.page_url);
+  if (payload.user_agent) form.append('user_agent', payload.user_agent);
+  form.append('client_errors', JSON.stringify(payload.client_errors ?? []));
+  if (payload.screenshot) form.append('screenshot', payload.screenshot);
+  const res = await api.post('/report/bug', form);
+  return res.data;
+}
