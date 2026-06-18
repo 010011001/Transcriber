@@ -55,8 +55,10 @@ def _handle_callback(cb: dict) -> None:
         report = (res.data or [None])[0]
         if not report:
             return
+        from datetime import datetime, timezone
         client.table("bug_reports").update(
-            {"status": "resolved"}).eq("id", report_id).execute()
+            {"status": "resolved", "resolved_at": datetime.now(timezone.utc).isoformat()}
+        ).eq("id", report_id).execute()
         if report.get("telegram_message_id"):
             edit_message_resolved(report["telegram_message_id"])
         record_feedback(report.get("hermes_episode_id"), {"resolved": True})
