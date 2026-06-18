@@ -1,4 +1,5 @@
 """Admin routes: authentication, stats, user management."""
+import hmac
 import time
 import redis
 from datetime import datetime, timedelta, timezone
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from pydantic import BaseModel, EmailStr
 
 from app.middleware.auth import require_auth  # User authentication
-from app.middleware.admin_auth import require_admin_auth  # Admin authentication
+from app.middleware.admin_auth import require_admin_auth, verify_admin_password  # Admin authentication
 from app.services.supabase_client import get_supabase_client
 from app.services.redis_service import get_redis_client
 from app.services.groq_key_pool import GroqKeyPool
@@ -103,9 +104,9 @@ async def admin_login(
             detail="Access denied"
         )
 
-    # Check admin credentials
-    if (body.username != settings.ADMIN_USERNAME or
-        body.password != settings.ADMIN_PASSWORD):
+    # Check admin credentials (username constant-time, password via bcrypt hash)
+    username_ok = hmac.compare_digest(body.username, settings.ADMIN_USERNAME)
+    if not (username_ok and verify_admin_password(body.password)):
 
         # Track failed attempts
         attempts_key = f"admin_attempts:{client_ip}"

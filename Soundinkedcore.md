@@ -299,8 +299,6 @@ These are real, recurring failure modes. Check for them first before proposing f
 
 - `/status/{task_id}` has no ownership check — any authenticated user can poll any task ID
 - Some `/generate/analyze/*` routes have no auth — capability-token style, intentional
-- **Admin password is plaintext-compared** in `app/routes/admin.py` (`settings.ADMIN_PASSWORD`) — bcrypt hashing deferred by owner; admin login still has Redis IP-lockout (3 fails → 15 min)
-- **Cloudflare↔origin hop**: origin nginx listens on `:80` only (no TLS cert on box). Public HTTPS via Cloudflare. Owner must confirm Cloudflare SSL mode is "Full"/"Full (strict)", NOT "Flexible" (dashboard → SSL/TLS → Overview)
 
 Document these in **Findings** when relevant but do not modify unless tasked.
 
@@ -320,11 +318,15 @@ All shipped to `main` and deployed. Verified via smoke test (57 unit tests + liv
 | Age gate (13+) | `app/routes/auth.py` `_is_at_least_13` | Server-side birthdate check in `/auth/register` → 400 if under 13. Fails CLOSED on unparseable/empty input |
 | Filename sanitization | `app/services/transcription_service.py` ~L373 | `os.path.basename(upload_file.filename)` before temp-path construction (path-traversal mitigation) |
 | Webhook secret split | `app/config/__init__.py`, `app/services/webhook_service.py` | New `WEBHOOK_SIGNING_SECRET` env (falls back to `ADMIN_JWT_SECRET` if unset). Outbound webhook HMAC now uses it, decoupled from admin secret |
+| Admin password bcrypt | `app/middleware/admin_auth.py` `verify_admin_password`, `app/routes/admin.py` login | bcrypt hash (`ADMIN_PASSWORD_HASH`, cost 12) replaces plaintext compare. Falls back to constant-time plaintext (`ADMIN_PASSWORD`) if no hash set (never locks you out). Username compared via `hmac.compare_digest`. Malformed hash fails CLOSED. ⚠️ **`.env` gotcha:** bcrypt hashes contain `$`; Docker Compose `env_file` interpolates `$` → must escape as `$$` in `.env` (a 60-char `$2b$12$...` hash needs `$$2b$$12$$...`), else the container receives a truncated/mangled hash and login silently fails. Added `bcrypt>=4.1.0` to `requirements.txt` (rebuild image required) |
 
 ### Ops hardening (`docker-compose.yml`)
 - **Redis persistence**: `command: redis-server --appendonly yes` (AOF in `/data/appendonlydir`; survives restart)
 - **Resource limits**: worker-base `mem_limit:768m cpus:1.5` (8 workers + hermes-worker inherit), api `1g/2`, redis `512m/1`, nginx `128m/0.5`
 - **Graceful shutdown**: worker-base `stop_grace_period:120s` (pairs w/ existing `task_acks_late` — lets in-flight Groq/Ollama calls finish before SIGKILL). api keeps `30s`
+
+### TLS — RESOLVED (2026-06-19)
+Cloudflare SSL/TLS mode confirmed **Full** (dashboard verified): browser↔CF and CF↔origin both encrypted. Origin nginx is still `:80` only with no local cert (relies on CF). The ~146/day "None (not secure)" hits in CF analytics are pre-redirect plain-HTTP requests (nginx redirects http→https) — expected, not a leak.
 
 ---
 

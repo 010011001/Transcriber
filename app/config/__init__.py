@@ -75,7 +75,8 @@ class Settings:
     # Admin configuration
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")
     ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "")
-    ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")
+    ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")  # legacy plaintext fallback; prefer ADMIN_PASSWORD_HASH
+    ADMIN_PASSWORD_HASH: str = os.getenv("ADMIN_PASSWORD_HASH", "")  # bcrypt hash; takes precedence over ADMIN_PASSWORD
     ADMIN_JWT_SECRET: str = os.getenv("ADMIN_JWT_SECRET", "")
     WEBHOOK_SIGNING_SECRET: str = os.getenv("WEBHOOK_SIGNING_SECRET") or os.getenv("ADMIN_JWT_SECRET", "")
 
