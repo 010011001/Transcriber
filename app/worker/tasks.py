@@ -1059,3 +1059,47 @@ def cleanup_abandoned_chunk_sessions() -> dict:
         f"(TTL threshold: {settings.CHUNK_SESSION_TTL_HOURS}h)"
     )
     return summary
+
+
+# ─── Hermes bug-report analysis ─────────────────────────────────────────────
+from app.services.supabase_client import get_supabase_client
+from app.services.hermes_context import build_context, build_data_tools
+from app.services.telegram_service import send_report
+from hermes import analyze as hermes_analyze
+from hermes.storage import read_screenshot
+
+
+def _run_analyze_bug_report(report_id: str) -> None:
+    client = get_supabase_client()
+    res = client.table("bug_reports").select("*").eq("id", report_id).execute()
+    if not res.data:
+        return
+    report = res.data[0]
+    client.table("bug_reports").update({"status": "analyzing"}).eq("id", report_id).execute()
+    try:
+        context = build_context(report)
+        tools = build_data_tools(report["user_id"])
+        findings = hermes_analyze(context, tools, report_id=report_id, user_id=report["user_id"])
+        screenshot = read_screenshot(report.get("screenshot_path"))
+        message_id = send_report(report, findings, screenshot)
+        client.table("bug_reports").update({
+            "status": "analyzed",
+            "severity": findings.get("severity"),
+            "hermes": findings,
+            "hermes_episode_id": findings.get("episode_id") or None,
+            "telegram_message_id": message_id,
+        }).eq("id", report_id).execute()
+    except Exception as e:
+        logger.error(f"analyze_bug_report failed for {report_id}: {e}")
+        client.table("bug_reports").update({"status": "failed"}).eq("id", report_id).execute()
+        # Degraded notification so the operator is never blind.
+        try:
+            send_report(report, {"severity": "medium", "root_cause": "Hermes could not analyze.",
+                                 "suggestion": "Review manually.", "summary": str(e)[:200]})
+        except Exception:
+            pass
+
+
+@celery_app.task(name="app.worker.tasks.analyze_bug_report")
+def analyze_bug_report(report_id: str):
+    _run_analyze_bug_report(report_id)
