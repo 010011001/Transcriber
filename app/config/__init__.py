@@ -9,6 +9,9 @@ load_dotenv()
 class Settings:
     """Application settings loaded from environment variables."""
 
+    # "production" disables /docs, /redoc, /openapi.json. Anything else (e.g. "development") leaves them on.
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "production")
+
     # Redis configuration for Celery
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
@@ -74,6 +77,7 @@ class Settings:
     ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "")
     ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")
     ADMIN_JWT_SECRET: str = os.getenv("ADMIN_JWT_SECRET", "")
+    WEBHOOK_SIGNING_SECRET: str = os.getenv("WEBHOOK_SIGNING_SECRET") or os.getenv("ADMIN_JWT_SECRET", "")
 
     # Logging
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")

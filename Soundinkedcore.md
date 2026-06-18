@@ -33,7 +33,7 @@ SoundInk is a distributed transcription platform with context-aware document syn
 - **FastAPI** backend (`app/`) — modular routes, services, middleware
 - **Celery + Redis** — 8 workers, concurrency 1 each
 - **Groq Whisper** (`whisper-large-v3`) — primary transcription engine
-- **Ollama cloud** — single model `OLLAMA_MODEL` (env default: `qwen3.5:cloud`) for all LLM tasks: summarization, synthesis cards, translation, content-type detection
+- **Ollama cloud** — single model `OLLAMA_MODEL` (env default: `gpt-oss:120b-cloud`) for all LLM tasks: summarization, synthesis cards, translation, content-type detection
 - **FFmpeg + yt-dlp** — media ingestion and canonical ID extraction
 - **Supabase** — Auth, Postgres, Storage (service role server-side; ES256 JWKS for JWT)
 - **React 19 + Vite + TypeScript** frontend (`frontend/`)
@@ -42,7 +42,7 @@ SoundInk is a distributed transcription platform with context-aware document syn
 
 ### LLM Model
 
-`OLLAMA_MODEL` is the **only** LLM used. Default: `qwen3.5:cloud`. Do not reference any other model name. Do not assume MiniMax or a second synthesis model.
+`OLLAMA_MODEL` is the **only** LLM used. Default: `gpt-oss:120b-cloud`. Do not reference any other model name. Do not assume MiniMax or a second synthesis model.
 
 ### Core Flow
 
@@ -134,12 +134,13 @@ Transcriber/
 
 ## Queue Configuration
 
-From `app/celery_app.py`:
+From `docker-compose.yml` / `app/celery_app.py`:
 
-- **8 workers** × concurrency **1** = 8 active transcriptions max
-- **QUEUE_BUFFER_SIZE** = 50 → **MAX_QUEUE_SIZE** = 58
+- **8 workers** × `--pool=threads --concurrency=4` = **32 active transcriptions max** (changed from concurrency=1 on 2026-06-17)
+- **MAX_CONCURRENT_TASKS** = 32, **QUEUE_BUFFER_SIZE** = 50 → **MAX_QUEUE_SIZE** = 82
 - **STALE_TASK_TIMEOUT** = 15 minutes
 - Per-worker Groq keys: `GROQ_API_KEY_1`…`GROQ_API_KEY_8` (pool supports more via env)
+- Separate `hermes` queue worker: `--pool=threads --concurrency=2` for Hermes sentry/bug-report tasks
 
 ---
 
@@ -265,7 +266,7 @@ Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./upload
 
 | Variable                              | Description                            |
 |---------------------------------------|----------------------------------------|
-| `OLLAMA_MODEL`                        | Default `qwen3.5:cloud` (all LLM calls) |
+| `OLLAMA_MODEL`                        | Default `gpt-oss:120b-cloud` (all LLM calls) |
 | `OLLAMA_KEY_1`…`OLLAMA_KEY_15`        | Ollama cloud API key pool              |
 | `REDIS_URL`, `CELERY_BROKER_URL`      | Redis                                  |
 | `GROQ_API_KEY_1`…`GROQ_API_KEY_8`    | Worker Groq keys                       |
@@ -298,8 +299,32 @@ These are real, recurring failure modes. Check for them first before proposing f
 
 - `/status/{task_id}` has no ownership check — any authenticated user can poll any task ID
 - Some `/generate/analyze/*` routes have no auth — capability-token style, intentional
+- **Admin password is plaintext-compared** in `app/routes/admin.py` (`settings.ADMIN_PASSWORD`) — bcrypt hashing deferred by owner; admin login still has Redis IP-lockout (3 fails → 15 min)
+- **Cloudflare↔origin hop**: origin nginx listens on `:80` only (no TLS cert on box). Public HTTPS via Cloudflare. Owner must confirm Cloudflare SSL mode is "Full"/"Full (strict)", NOT "Flexible" (dashboard → SSL/TLS → Overview)
 
 Document these in **Findings** when relevant but do not modify unless tasked.
+
+---
+
+## Pre-Launch Security Hardening (2026-06-19)
+
+All shipped to `main` and deployed. Verified via smoke test (57 unit tests + live curl).
+
+| Area | Where | Detail |
+|------|-------|--------|
+| Security headers | `app/main.py` `add_security_headers` middleware | X-Content-Type-Options=nosniff, X-Frame-Options=DENY, Referrer-Policy, HSTS (prod only). Applied to ALL responses incl. errors |
+| Docs disabled in prod | `app/main.py` FastAPI ctor | `docs_url`/`redoc_url`/`openapi_url` = None when `settings.ENVIRONMENT.lower()=="production"`. `ENVIRONMENT` defaults to `"production"` (unset in `.env`). Disabled routes fall through to SPA catch-all (returns index.html 200, NOT Swagger) |
+| Auth rate limiting | `app/routes/auth.py` `_check_rate_limit` + `_get_client_ip` | Redis IP counters w/ TTL. login=10/15min, register=5/hr. Returns 429. Fails OPEN if Redis down. `_get_client_ip` reads `X-Forwarded-For` first entry (Cloudflare puts real client IP first; nginx appends edge IP). Login success clears the counter |
+| Global exception → Hermes | `app/main.py` `@app.exception_handler(Exception)` | Uncaught route exceptions report to Telegram via `hermes.sentry.alerting.send_incident` (Incident severity=high, category=pipeline, check_key=`unhandled_route_exception`), run in `asyncio.to_thread` so it never blocks the 500 response. NO LLM explanation (static string) to stay fast. Closes the gap where Hermes Sentry only covered its 9 predefined sweep checks |
+| Email-gated credits | `app/routes/auth.py` register + `me()` | Free 5 credits NOT granted until email confirmed. `register` sets `free_credits=0`, `signup_credits_granted=false` when `result.session is None`. `/auth/me` grants once when `payload.email_confirmed_at` set. Schema: `profiles.signup_credits_granted boolean DEFAULT true` (migration_05, applied; existing 21 profiles backfilled true) |
+| Age gate (13+) | `app/routes/auth.py` `_is_at_least_13` | Server-side birthdate check in `/auth/register` → 400 if under 13. Fails CLOSED on unparseable/empty input |
+| Filename sanitization | `app/services/transcription_service.py` ~L373 | `os.path.basename(upload_file.filename)` before temp-path construction (path-traversal mitigation) |
+| Webhook secret split | `app/config/__init__.py`, `app/services/webhook_service.py` | New `WEBHOOK_SIGNING_SECRET` env (falls back to `ADMIN_JWT_SECRET` if unset). Outbound webhook HMAC now uses it, decoupled from admin secret |
+
+### Ops hardening (`docker-compose.yml`)
+- **Redis persistence**: `command: redis-server --appendonly yes` (AOF in `/data/appendonlydir`; survives restart)
+- **Resource limits**: worker-base `mem_limit:768m cpus:1.5` (8 workers + hermes-worker inherit), api `1g/2`, redis `512m/1`, nginx `128m/0.5`
+- **Graceful shutdown**: worker-base `stop_grace_period:120s` (pairs w/ existing `task_acks_late` — lets in-flight Groq/Ollama calls finish before SIGKILL). api keeps `30s`
 
 ---
 
@@ -328,9 +353,19 @@ redis-cli EXISTS lock:user_credits:{user_id}
 # Queue health (internal)
 curl -s http://localhost:8002/api/queue/status
 
-# Production verification — test via soundinked.com (nginx → api)
+# Production verification
+# Two server blocks in nginx.conf:
+#   soundinked.com      → serves SPA, proxies ONLY /api/* to FastAPI
+#   api.soundinked.com  → proxies everything to FastAPI (real API host)
+# So API smoke tests must hit api.soundinked.com (soundinked.com/<route> = SPA fallback)
+curl -s https://api.soundinked.com/health
+curl -sI https://api.soundinked.com/health | grep -i x-frame   # confirm security headers
 curl -s https://soundinked.com/api/queue/status
-curl -s https://soundinked.com/docs
+
+# Rate limit check (expect 429 after 10):
+for i in $(seq 1 12); do curl -s -o /dev/null -w "%{http_code}\n" -X POST \
+  https://api.soundinked.com/auth/login -H 'Content-Type: application/json' \
+  -H 'X-Forwarded-For: 203.0.113.1' -d '{"email":"x@x.com","password":"bad"}'; done
 
 # Auth-protected endpoint test (replace TOKEN)
 curl -s -H "Authorization: Bearer TOKEN" https://soundinked.com/profile/me

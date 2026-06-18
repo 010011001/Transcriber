@@ -7,9 +7,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
@@ -110,12 +110,17 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Audio/Video Transcriber API")
 
 
+_is_production = settings.ENVIRONMENT.lower() == "production"
+
 # Create FastAPI application
 app = FastAPI(
     title="Audio/Video Transcriber",
     description="API for transcribing audio from video URLs and file uploads using OpenAI Whisper",
     version="1.0.0",
     lifespan=lifespan,
+    docs_url=None if _is_production else "/docs",
+    redoc_url=None if _is_production else "/redoc",
+    openapi_url=None if _is_production else "/openapi.json",
 )
 
 # Configure CORS middleware
@@ -135,6 +140,43 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if _is_production:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+@app.exception_handler(Exception)
+async def report_unhandled_exception(request: Request, exc: Exception):
+    logger.exception(f"Unhandled exception on {request.method} {request.url.path}")
+    try:
+        from hermes.sentry.checks import Incident
+        from hermes.sentry.alerting import send_incident
+
+        def _alert():
+            send_incident(
+                Incident(
+                    check_key="unhandled_route_exception",
+                    category="pipeline",
+                    severity="high",
+                    title=f"Unhandled {type(exc).__name__} on {request.method} {request.url.path}",
+                    detail=str(exc)[:500],
+                ),
+                explanation="Uncaught exception in a route handler — no LLM analysis (fired directly from the global handler).",
+                recall=[],
+            )
+
+        await asyncio.to_thread(_alert)
+    except Exception:
+        logger.exception("Failed to report unhandled exception to Hermes")
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 # Mount static files
 static_dir = Path(__file__).parent.parent / "static"

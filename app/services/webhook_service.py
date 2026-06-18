@@ -86,8 +86,7 @@ def deliver_webhook(
     }
     payload_bytes = json.dumps(full_payload, ensure_ascii=False).encode("utf-8")
 
-    # Sign with webhook secret — use ADMIN_JWT_SECRET as signing key
-    signature = _sign_payload(payload_bytes, settings.ADMIN_JWT_SECRET)
+    signature = _sign_payload(payload_bytes, settings.WEBHOOK_SIGNING_SECRET)
 
     headers = {
         "Content-Type": "application/json",

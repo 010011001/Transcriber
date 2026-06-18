@@ -75,34 +75,6 @@ export default function Cookies() {
                 </table>
               </div>
 
-              <p className="font-semibold text-on-surface mb-3">Google AdSense cookies (free users only):</p>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm border border-outline/20 rounded-lg overflow-hidden">
-                  <thead className="bg-surface-container">
-                    <tr>
-                      <th className="text-left p-3 font-semibold text-on-surface">Name</th>
-                      <th className="text-left p-3 font-semibold text-on-surface">Purpose</th>
-                      <th className="text-left p-3 font-semibold text-on-surface">Expires</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline/10">
-                    {[
-                      ["__gads", "Ad personalization", "2 years"],
-                      ["__gpi", "Ad frequency capping", "1 year"],
-                      ["IDE", "Ad targeting by Google", "1 year"],
-                    ].map(([name, purpose, expires]) => (
-                      <tr key={name}>
-                        <td className="p-3 font-mono text-xs text-on-surface">{name}</td>
-                        <td className="p-3">{purpose}</td>
-                        <td className="p-3">{expires}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="mt-3 text-sm bg-primary/5 border border-primary/20 rounded-lg p-3">
-                ✦ AdSense cookies only apply to free tier users. Basic and Pro subscribers do not see ads.
-              </p>
             </section>
 
             <section>
@@ -118,22 +90,12 @@ export default function Cookies() {
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">5. Opting Out of Ad Cookies</h2>
-              <p>To opt out of Google AdSense personalized advertising:</p>
-              <ul className="list-disc pl-5 space-y-1 mt-2">
-                <li>Visit <a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Google Ad Settings</a></li>
-                <li>Or use the <a href="https://optout.networkadvertising.org" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">NAI opt-out tool</a></li>
-              </ul>
-              <p className="mt-2">Alternatively, upgrading to Basic or Pro removes all ads and ad-related cookies entirely.</p>
-            </section>
-
-            <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">6. Changes to This Policy</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">5. Changes to This Policy</h2>
               <p>We may update this Cookie Policy as our service evolves. The "Last updated" date reflects the most recent revision.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">7. Contact</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">6. Contact</h2>
               <p>Email: <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a></p>
               <p>Website: <a href="https://soundinked.com" className="text-primary hover:underline">soundinked.com</a></p>
             </section>

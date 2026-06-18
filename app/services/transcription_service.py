@@ -370,7 +370,7 @@ def transcribe_file(
 
     # Save uploaded file temporarily using streaming
     import shutil
-    original_filename = upload_file.filename or "upload"
+    original_filename = os.path.basename(upload_file.filename or "upload")
     temp_file_path = settings.UPLOAD_DIR / f"{task_id}_{original_filename}"
 
     try:
