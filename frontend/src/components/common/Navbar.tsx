@@ -1,11 +1,14 @@
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, FileText, User, Zap } from 'lucide-react';
+import { LogOut, FileText, User, Zap, Bug } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Logo } from './Logo';
+import ReportProblemModal from '../ReportProblemModal';
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [showReport, setShowReport] = useState(false);
 
   const handleLogout = async () => {
     await logout();
@@ -31,6 +34,10 @@ export default function Navbar() {
                   <span className="hidden sm:inline text-sm font-semibold text-on-surface group-hover:text-primary transition-colors">Profile</span>
                   <User className="sm:hidden w-5 h-5" />
                 </Link>
+                <button type="button" onClick={() => setShowReport(true)} title="Report a problem" className="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center gap-1.5 p-1.5 sm:p-0 rounded-full hover:bg-surface-container sm:hover:bg-transparent group">
+                  <span className="hidden sm:inline text-sm font-semibold text-on-surface group-hover:text-primary transition-colors">Report</span>
+                  <Bug className="sm:hidden w-5 h-5" />
+                </button>
                 <div className="h-4 w-px bg-outline mx-1 hidden sm:block"></div>
               </div>
               
@@ -71,6 +78,7 @@ export default function Navbar() {
           )}
         </div>
       </div>
+      {showReport && <ReportProblemModal onClose={() => setShowReport(false)} />}
     </nav>
   );
 }
