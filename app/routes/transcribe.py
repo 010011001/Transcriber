@@ -55,6 +55,21 @@ def _sanitize_source_name(name: Optional[str]) -> Optional[str]:
     return clean[:MAX_SOURCE_NAME_LEN]
 
 
+def _sanitize_upload_filename(name: Optional[str]) -> str:
+    """Reduce a user-supplied filename to a safe basename for path construction.
+
+    Strips any directory components (defeats ../ path traversal) and keeps only a
+    conservative character set. Used for chunked uploads where the filename is
+    later joined into a filesystem path (see finalize). Mirrors the os.path.basename
+    hardening already applied to the direct /file upload path.
+    """
+    base = os.path.basename(name or "")
+    # Drop anything that isn't alphanumeric, dot, dash, underscore or space.
+    base = re.sub(r"[^A-Za-z0-9._ -]", "_", base)
+    base = base.strip(". ") or "upload"
+    return base[:200]
+
+
 def _is_trial_active(profile: dict) -> bool:
     from datetime import datetime, timezone
     trial_ends_at = profile.get("trial_ends_at")
@@ -79,12 +94,18 @@ def _validate_file_extension(filename: str) -> None:
 
 
 def _validate_url_format(url: str) -> None:
-    """Basic URL format validation."""
+    """Validate URL format AND block SSRF (private/loopback/metadata targets)."""
     parsed = urlparse(url)
     if not parsed.scheme or not parsed.netloc:
         raise ValueError(f"Invalid URL format: {url}")
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"URL must use http or https scheme")
+    # SSRF guard: reject URLs that resolve to internal/non-public addresses.
+    from app.services.url_security import validate_public_url, UnsafeURLError
+    try:
+        validate_public_url(url)
+    except UnsafeURLError as e:
+        raise ValueError(str(e))
 
 
 @router.post(
@@ -557,11 +578,14 @@ def init_chunked_upload(
 
     user_id = user["sub"]
 
-    # 1. Validate file extension
+    # 1. Validate file extension, then reduce to a safe basename. The sanitized
+    #    name is what gets stored in the session and later joined into the final
+    #    filesystem path at finalize — this closes the path-traversal vector.
     try:
         _validate_file_extension(filename)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    filename = _sanitize_upload_filename(filename)
 
     # 2. Validate basic sanity on chunk plan
     if total_chunks < 1 or total_chunks > 10000:
@@ -814,7 +838,9 @@ def finalize_chunked_upload(
 
     # 3. Assemble final file from individual per-chunk files (order-independent upload)
     task_id      = session["task_id"]
-    original_fn  = session["filename"]
+    # Defense-in-depth: re-sanitize even though init already did. Guards against
+    # pre-existing sessions and any future code path that bypasses init.
+    original_fn  = _sanitize_upload_filename(session["filename"])
     source_name  = session.get("source_name") or None
     temp_path    = session["temp_file_path"]
     final_path   = settings.UPLOAD_DIR / f"{task_id}_{original_fn}"

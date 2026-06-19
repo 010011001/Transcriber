@@ -1,6 +1,8 @@
 """Inbound Telegram webhook for Hermes bug-report buttons. Public endpoint —
 secured by secret-token header AND admin chat-id match. Always returns 200."""
 import logging
+import secrets
+from uuid import UUID
 from fastapi import APIRouter, Request, Header
 from typing import Optional
 
@@ -28,7 +30,9 @@ async def telegram_webhook(
     request: Request,
     x_telegram_bot_api_secret_token: Optional[str] = Header(default=None),
 ):
-    if x_telegram_bot_api_secret_token != settings.TELEGRAM_WEBHOOK_SECRET:
+    # Fail closed if the secret isn't configured, and compare in constant time.
+    expected = settings.TELEGRAM_WEBHOOK_SECRET
+    if not expected or not secrets.compare_digest(x_telegram_bot_api_secret_token or "", expected):
         return {"ok": True}
     try:
         update = await request.json()
@@ -50,6 +54,10 @@ def _handle_callback(cb: dict) -> None:
     answer_callback(cb.get("id"))
     if data.startswith("resolve:"):
         report_id = data.split(":", 1)[1]
+        try:
+            UUID(report_id)  # reject malformed ids before querying
+        except ValueError:
+            return
         client = get_supabase_client()
         res = client.table("bug_reports").select("*").eq("id", report_id).execute()
         report = (res.data or [None])[0]
@@ -64,6 +72,10 @@ def _handle_callback(cb: dict) -> None:
         record_feedback(report.get("hermes_episode_id"), {"resolved": True})
     elif data.startswith("reply:"):
         report_id = data.split(":", 1)[1]
+        try:
+            UUID(report_id)
+        except ValueError:
+            return
         prompt_mid = send_force_reply(f"Reply to user for report {report_id}:")
         if prompt_mid:
             get_redis_client().setex(f"tg:reply:{prompt_mid}", _REPLY_TTL, report_id)

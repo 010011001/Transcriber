@@ -58,6 +58,7 @@ class Downloader:
             "--js-runtimes", "node:/usr/bin/node",
             "--remote-components", "ejs:github",
             "--format", "bestaudio/best",
+            "--max-filesize", "500M",  # cap download size to prevent disk-fill DoS
             "--output", temp_output,
             "--no-playlist",
             "--no-color",

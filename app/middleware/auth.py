@@ -1,4 +1,5 @@
 """JWT authentication middleware using Supabase JWKS (ES256)."""
+import logging
 import time
 
 import jwt
@@ -98,7 +99,10 @@ async def require_auth(request: Request) -> dict:
     try:
         payload = decode_token(credentials.credentials)
     except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
+        # Log the detail server-side; return a generic message so we don't leak
+        # internal error specifics (JWKS fetch failures, parse errors) to clients.
+        logging.getLogger(__name__).warning(f"Token validation failed: {e}")
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     request.state.user = payload
 

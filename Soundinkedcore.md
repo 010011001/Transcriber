@@ -330,6 +330,25 @@ Cloudflare SSL/TLS mode confirmed **Full** (dashboard verified): browser↔CF an
 
 ---
 
+## Codebase Audit Fixes (2026-06-20) — LIVE
+
+Full line-by-line audit (4 parallel scans, all CRITICAL/HIGH claims personally verified). **3 agent "CRITICAL" claims were REFUTED** on verification: Stripe webhook signature IS verified (`payments.py:252`), Telegram secret IS set (43 chars), credit lock IS atomic + released in `finally` — no double-spend. All remaining real issues (authenticated-user only) fixed + deployed (restart only, no rebuild — all stdlib). 57/57 unit tests pass.
+
+| Fix | Where | What |
+|-----|-------|------|
+| Path traversal (HIGH) | `transcribe.py` `_sanitize_upload_filename` | Chunked-upload finalize joined user filename into a path w/o basename. Now sanitized at init AND finalize. (The direct `/file` path was already fixed; this sibling was missed.) |
+| SSRF (HIGH) | NEW `app/services/url_security.py` `validate_public_url` | Shared guard resolves host + rejects private/loopback/link-local/reserved/metadata IPs. Wired into URL-transcribe (`transcribe.py:_validate_url_format`) AND outbound webhook (`webhook_service.py`). |
+| Stripe idempotency (MED) | `payments.py` `_insert_payment_record`/`_handle_successful_payment` | DB already had partial `UNIQUE(stripe_event_id)`. Now insert-FIRST gates crediting (returns False on dup → skip credits), so even Redis-down concurrent dups can't double-credit. |
+| Credit lock (MED) | `user_service.py:303` | Now **fail-CLOSED** if Redis down (raises busy, was proceeding lock-free); lock TTL 10s→30s to cover slow Supabase round-trips. |
+| verify_payment IDOR (MED) | `payments.py` verify endpoint | Now 403s unless `session.metadata.user_id == jwt sub` (was leaking other users' pack/paid status). |
+| Coach prompt injection (MED) | `coach_service.py` `_ANTI_INJECTION` | System prompts now tell the model to treat transcript/question as content, not instructions. (Self-only blast radius.) |
+| Live-session DoS (MED) | — | **Already mitigated**: `live_transcription_service.py:255` blocks >1 active session per user. No change. |
+| LOW batch | telegram/auth/downloader | Telegram: constant-time `secrets.compare_digest` + fail-closed if secret unset + UUID-validate `report_id`. `auth.py`: generic 401 (no `{e}` leak) + register password min-8 validator. `downloader.py`: yt-dlp `--max-filesize 500M`. |
+
+⚠️ Note: the `requests`/`socket` SSRF guard resolves DNS at submit time — a public name that *later* re-points to a private IP (DNS rebinding) isn't covered; acceptable given yt-dlp re-resolves and content is transcribed not raw-returned. Frontend (71 files) not deeply scanned — low risk (no secrets, talks only to backend).
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.

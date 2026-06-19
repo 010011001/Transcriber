@@ -390,7 +390,9 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
                 f"Plan purchase: user={user_id} pack={pack_key} "
                 f"credits=+{pack['added_credits']}"
             )
-            _insert_payment_record(
+            # Insert FIRST — this is the idempotency gate. If it returns False the
+            # event is a duplicate (or insert failed); skip crediting entirely.
+            if not _insert_payment_record(
                 user_id=user_id,
                 session_id=session_dict.get("id", ""),
                 event_id=event_id,
@@ -399,7 +401,8 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
                 credits_added=pack["added_credits"],
                 credit_column=credit_column,
                 status="succeeded",
-            )
+            ):
+                return
 
         # ── Bundle purchase ───────────────────────────────────────────
         elif bundle_key:
@@ -424,7 +427,8 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
                 f"Bundle purchase: user={user_id} bundle={bundle_key} "
                 f"credits=+{bundle['added_credits']} column={credit_column}"
             )
-            _insert_payment_record(
+            # Insert FIRST — idempotency gate (see plan branch above).
+            if not _insert_payment_record(
                 user_id=user_id,
                 session_id=session_dict.get("id", ""),
                 event_id=event_id,
@@ -433,7 +437,8 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
                 credits_added=bundle["added_credits"],
                 credit_column=credit_column,
                 status="succeeded",
-            )
+            ):
+                return
 
         if update_data:
             update_user_profile(user_id, update_data)
@@ -467,7 +472,13 @@ def _insert_payment_record(
     credit_column: str,
     status: str,
 ):
-    """Insert a payment record into the payments table."""
+    """Insert a payment record. Returns True if a new row was inserted, False if
+    this is a duplicate (unique violation on stripe_event_id) or insert failed.
+
+    The partial UNIQUE index on stripe_event_id makes this the HARD idempotency
+    gate: even if the Redis pre-check is bypassed (Redis down) and two duplicate
+    webhooks race, only one insert wins — the caller adds credits only on True.
+    """
     try:
         from app.services.supabase_client import get_supabase_client
         sb = get_supabase_client()
@@ -486,8 +497,14 @@ def _insert_payment_record(
             "status": status,
         }).execute()
         logger.info(f"Payment record inserted: user={user_id} pack={pack_key} status={status}")
+        return True
     except Exception as e:
+        msg = str(e).lower()
+        if "duplicate" in msg or "unique" in msg or "23505" in msg:
+            logger.warning(f"Duplicate payment event {event_id} blocked by unique index — not re-crediting")
+            return False
         logger.error(f"Failed to insert payment record: {e}")
+        return False
 
 
 @router.get("/config")
@@ -530,14 +547,21 @@ async def verify_payment(session_id: str, payload: dict = Depends(require_auth))
         logger.info(f"Verifying session: {session_id}")
         session = stripe.checkout.Session.retrieve(session_id)
         logger.info(f"Session status: {session.payment_status}")
+        metadata = session.metadata.to_dict() if session.metadata else {}
+        # Ownership check: a user may only verify their OWN checkout session.
+        # Without this, any authenticated user could read another user's pack /
+        # paid status by guessing/observing a session id.
+        if metadata.get("user_id") != payload.get("sub"):
+            raise HTTPException(status_code=403, detail="Not your session")
         if session.payment_status == "paid":
-            metadata = session.metadata.to_dict() if session.metadata else {}
             return {
                 "paid": True,
                 "pack": metadata.get("pack"),
                 "bundle": metadata.get("bundle"),
             }
         return {"paid": False}
+    except HTTPException:
+        raise
     except stripe.StripeError as e:
         logger.error(f"Stripe verify error: {e}")
         raise HTTPException(status_code=400, detail=str(e))

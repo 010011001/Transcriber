@@ -304,7 +304,9 @@ def consume_transcription_credit(
         redis_client = get_redis_client()
         lock_acquired = False
         for _ in range(50):
-            if redis_client.set(lock_key, "1", nx=True, ex=10):
+            # TTL 30s covers multiple Supabase round-trips inside the lock so it
+            # can't auto-expire mid-deduction and let a second request in (TOCTOU).
+            if redis_client.set(lock_key, "1", nx=True, ex=30):
                 lock_acquired = True
                 break
             time.sleep(0.1)
@@ -312,10 +314,15 @@ def consume_transcription_credit(
             raise ServiceUnavailableError(
                 "Could not acquire lock to consume credit. System busy."
             )
+    except ServiceUnavailableError:
+        raise
     except Exception as e:
-        if isinstance(e, ServiceUnavailableError):
-            raise
-        redis_client = None
+        # FAIL CLOSED: if Redis is unreachable we cannot serialize the credit
+        # deduction, so refuse rather than risk a double-spend by proceeding
+        # lock-free. Surfaces as a transient "system busy" to the caller.
+        raise ServiceUnavailableError(
+            "Credit system temporarily unavailable. Please try again."
+        )
 
     try:
         # Re-fetch inside lock
