@@ -225,7 +225,7 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 | api_keys                                               | hashed API keys                                            |
 | notifications                                          | in-app alerts                                              |
 | payments                                               | Stripe audit log                                           |
-| folders                                                | in schema — **not used in app code** (do not touch in migrations without explicit instruction) |
+| folders                                                | DEAD: not in live DB and not referenced in app/frontend code (confirmed 2026-06-19). Stale schema-file artifact; migration_06 guards it with IF EXISTS. No folders feature exists. |
 
 ---
 
@@ -331,6 +331,8 @@ Cloudflare SSL/TLS mode confirmed **Full** (dashboard verified): browser↔CF an
 ---
 
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
+
+**STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
 
 **How the app reaches Postgres:** the FastAPI backend uses the Supabase **service-role key** (`get_supabase_client()` in `app/services/supabase_client.py`), which **bypasses Row Level Security**, and filters by `user_id` in Python. The anon key is used only for auth (`get_auth_client()`) and is **never shipped to browsers** — the React frontend has no Supabase client (only `VITE_API_URL`), it talks exclusively to the backend.
 
