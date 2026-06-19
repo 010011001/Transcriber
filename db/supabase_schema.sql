@@ -391,6 +391,18 @@ ALTER TABLE ONLY public.transcriptions
     ADD CONSTRAINT transcriptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE;
 
 
+-- ============================================================================
+-- ROW LEVEL SECURITY
+--
+-- ⚠️ NOT THE AUTHORITY FOR RLS. This file is a historical pg_dump snapshot and
+-- has drifted from the live database. The authoritative, current RLS posture is
+-- re-asserted idempotently in db/migration_06_rls_hardening.sql (2026-06-19) —
+-- run that, not this section, to (re)establish policies. The live DB also has
+-- tables not represented here (e.g. payments, credit_transactions, notifications,
+-- api_keys, hermes_*, admin_*) and may LACK ones listed here (e.g. folders).
+-- Verify against the live DB before trusting any policy below.
+-- ============================================================================
+
 --
 -- Name: folders; Type: ROW SECURITY; Schema: public; Owner: postgres
 --
@@ -414,7 +426,8 @@ ALTER TABLE public.generated_outputs ENABLE ROW LEVEL SECURITY;
 -- Name: generated_outputs generated_outputs_all_own; Type: POLICY; Schema: public; Owner: postgres
 --
 
-CREATE POLICY generated_outputs_all_own ON public.generated_outputs USING ((auth.uid() = user_id));
+-- HARDENED 2026-06-19 (migration_06): added WITH CHECK (INSERT-spoofing guard).
+CREATE POLICY generated_outputs_all_own ON public.generated_outputs USING ((auth.uid() = user_id)) WITH CHECK ((auth.uid() = user_id));
 
 
 --
@@ -432,9 +445,13 @@ CREATE POLICY profiles_select_own ON public.profiles FOR SELECT USING ((auth.uid
 
 --
 -- Name: profiles profiles_update_own; Type: POLICY; Schema: public; Owner: postgres
+-- HARDENED 2026-06-19 (migration_06): UPDATE is BLOCKED via the Data API
+-- (USING false / WITH CHECK false) so users cannot self-edit credits. Profile
+-- writes happen only through the service-role backend + handle_new_user() trigger.
+-- Do NOT revert this to `USING (auth.uid() = id)` — that reopens credit farming.
 --
 
-CREATE POLICY profiles_update_own ON public.profiles FOR UPDATE USING ((auth.uid() = id));
+CREATE POLICY profiles_update_own ON public.profiles FOR UPDATE TO authenticated USING (false) WITH CHECK (false);
 
 
 --
@@ -447,7 +464,9 @@ ALTER TABLE public.transcriptions ENABLE ROW LEVEL SECURITY;
 -- Name: transcriptions transcriptions_all_own; Type: POLICY; Schema: public; Owner: postgres
 --
 
-CREATE POLICY transcriptions_all_own ON public.transcriptions USING ((auth.uid() = user_id));
+-- HARDENED 2026-06-19 (migration_06): added WITH CHECK so a direct Data-API
+-- INSERT cannot be stamped with another user's user_id.
+CREATE POLICY transcriptions_all_own ON public.transcriptions USING ((auth.uid() = user_id)) WITH CHECK ((auth.uid() = user_id));
 
 
 --

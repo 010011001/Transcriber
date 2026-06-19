@@ -330,6 +330,25 @@ Cloudflare SSL/TLS mode confirmed **Full** (dashboard verified): browser↔CF an
 
 ---
 
+## Database Access Model (RLS) — audited & hardened 2026-06-19
+
+**How the app reaches Postgres:** the FastAPI backend uses the Supabase **service-role key** (`get_supabase_client()` in `app/services/supabase_client.py`), which **bypasses Row Level Security**, and filters by `user_id` in Python. The anon key is used only for auth (`get_auth_client()`) and is **never shipped to browsers** — the React frontend has no Supabase client (only `VITE_API_URL`), it talks exclusively to the backend.
+
+**Why RLS still matters:** Supabase's REST Data API (`https://rlmvwqbnmqlqojdxrpzr.supabase.co/rest/v1/`) is public. Anyone with the anon key (a semi-public JWT) or a logged-in user's token can hit it directly, bypassing the backend. For that path, **RLS policies are the only protection**.
+
+**Verified posture (live DB, not the schema file):**
+- **All public tables have RLS ENABLED** (22/22). Empirically confirmed a user CANNOT: read another user's profile, self-grant credits, or read others' transcripts/payments.
+- `profiles`: SELECT own (`auth.uid()=id`); **UPDATE is `USING false / WITH CHECK false`** → credits cannot be self-edited via the Data API. Writes happen only via service-role + `handle_new_user()` trigger.
+- `transcriptions`, `generated_outputs`: owner-scoped ALL **with `WITH CHECK`** (closes INSERT-spoofing of `user_id`).
+- `payments`: SELECT own only; `url_cache`: world-readable by design (global cache, no user_id), writes service-role only.
+- 8 internal tables (`credit_transactions`, `global_translation_cache`, `user_card_*`, `hermes_*`, `admin_*`) are RLS-on + **0 policies = deny-all** to anon/authenticated; only the service-role backend touches them.
+
+**⚠️ Authority:** `db/migration_06_rls_hardening.sql` (idempotent) is the authoritative, current RLS definition — **not** `db/supabase_schema.sql`, which is a stale pg_dump snapshot (it still showed the dangerous `profiles UPDATE USING (auth.uid()=id)` before this audit). Re-assert RLS by running migration_06, never the schema file.
+
+**Re-verify quickly (read-only):** the audit's smoke test (anon REST probe + authenticated psycopg2 simulation with rollback) is described in memory `database-rls.md`.
+
+---
+
 ## Operations — Verification Commands
 
 After any fix, verify with the appropriate layer:
