@@ -1,7 +1,7 @@
 """Auth routes: register, login, logout, me, forgot/reset/change password, delete account."""
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 
 from app.middleware.auth import require_auth
 from app.services.supabase_client import get_supabase_client, get_auth_client
@@ -60,6 +60,13 @@ class RegisterRequest(BaseModel):
     full_name: str
     birthdate: str
     gender: str
+
+    @field_validator("password")
+    @classmethod
+    def password_min_length(cls, v: str) -> str:
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return v
 
 
 class LoginRequest(BaseModel):

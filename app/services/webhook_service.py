@@ -67,6 +67,15 @@ def deliver_webhook(
     if not webhook_url:
         return False
 
+    # SSRF guard: never POST to an internal/non-public address even if the user
+    # configured one (localhost, private ranges, cloud metadata endpoint, etc.).
+    from app.services.url_security import validate_public_url, UnsafeURLError
+    try:
+        validate_public_url(webhook_url)
+    except UnsafeURLError as e:
+        logger.warning(f"Blocked webhook to unsafe URL for user {user_id}: {e}")
+        return False
+
     # Check event-specific toggle
     if event in ("transcription.completed", "transcription.failed"):
         if not config.get("webhook_transcript_enabled", False):

@@ -11,7 +11,7 @@ def build_client(store):
     fake_redis = fakeredis.FakeStrictRedis(decode_responses=True)
     fake_supabase = MagicMock()
     sel = fake_supabase.table.return_value.select.return_value.eq.return_value
-    sel.execute.return_value = MagicMock(data=[{"id": "r1", "user_id": "u1",
+    sel.execute.return_value = MagicMock(data=[{"id": "11111111-1111-1111-1111-111111111111", "user_id": "u1",
                                                 "user_email": "u@x.com",
                                                 "telegram_message_id": 10,
                                                 "hermes_episode_id": "ep1"}])
@@ -48,7 +48,7 @@ def test_resolve_callback_marks_resolved():
          patch.object(tg, "record_feedback") as fb:
         resp = client.post("/telegram/webhook",
                            headers={"X-Telegram-Bot-Api-Secret-Token": "secret"},
-                           json={"callback_query": {"id": "c", "data": "resolve:r1",
+                           json={"callback_query": {"id": "c", "data": "resolve:11111111-1111-1111-1111-111111111111",
                                                     "from": {"id": 999},
                                                     "message": {"chat": {"id": 999}}}})
     assert resp.status_code == 200
