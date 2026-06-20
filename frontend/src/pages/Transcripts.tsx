@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check, FileText, Clock, Activity, Settings, Pencil, Trash2, X } from 'lucide-react';
+import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check, FileText, Settings, Pencil, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useTranscripts } from '../hooks';
@@ -15,7 +15,10 @@ export default function Transcripts() {
   const { showToast } = useToast();
   const { pushLocalNotification } = useNotificationContext();
   const [searchQuery, setSearchQuery] = useState('');
-  
+  const [statusFilter, setStatusFilter] = useState<'all' | 'fileurl' | 'live'>('all');
+  // Collapsed by default so the feed stays a contained, scrollable panel; "View more" expands it.
+  const [feedExpanded, setFeedExpanded] = useState(false);
+
   // Upload State
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -171,12 +174,62 @@ export default function Transcripts() {
     }
   };
 
+  // Parse a task's timestamp into a Date (handles unix seconds or ISO-ish strings).
+  const toDate = (val: string | number | undefined): Date | null => {
+    if (val === undefined || val === null || val === '--') return null;
+    let d: Date;
+    if (!isNaN(Number(val))) d = new Date(Number(val) * 1000);
+    else d = new Date(String(val).replace(' ', 'T'));
+    return isNaN(d.getTime()) ? null : d;
+  };
+
+  // Relative "time ago" for recent items; falls back to absolute date for old ones.
+  const relativeTime = (val: string | number | undefined) => {
+    const d = toDate(val);
+    if (!d) return '—';
+    const diff = (Date.now() - d.getTime()) / 1000;
+    if (diff < 60) return 'just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    if (diff < 172800) return 'yesterday';
+    return formatDate(val);
+  };
+
   const allTasks = [...activeTasks, ...recentTasks];
   const filteredTasks = allTasks.filter(task => {
     const name = task.source_name || task.filename || task.id || '';
-    return name.toLowerCase().includes(searchQuery.toLowerCase());
+    if (!name.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+    if (statusFilter === 'all') return true;
+    const isLive = task.source_type === 'live';
+    if (statusFilter === 'live') return isLive;
+    if (statusFilter === 'fileurl') return !isLive; // file or URL uploads
+    return true;
   });
-  
+
+  // Group the filtered feed into day buckets for the timeline.
+  const groupLabel = (val: string | number | undefined): string => {
+    const d = toDate(val);
+    if (!d) return 'Earlier';
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const t = d.getTime();
+    if (t >= startToday) return 'Today';
+    if (t >= startToday - 86400000) return 'Yesterday';
+    if (t >= startToday - 7 * 86400000) return 'This week';
+    return 'Earlier';
+  };
+  const GROUP_ORDER = ['Today', 'Yesterday', 'This week', 'Earlier'];
+  const groupedTasks = GROUP_ORDER
+    .map(label => ({
+      label,
+      tasks: filteredTasks.filter(t => {
+        const isProc = t.status !== 'completed' && t.status !== 'failed';
+        // In-flight items always belong to "Today" at the top of the feed.
+        return isProc ? label === 'Today' : groupLabel(t.time) === label;
+      }),
+    }))
+    .filter(g => g.tasks.length > 0);
+
   const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
   const firstName = user?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'User';
 
@@ -261,55 +314,34 @@ export default function Transcripts() {
 
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-        <div className="relative bg-white border border-[#e5e7eb] rounded-2xl p-6 overflow-hidden flex flex-col shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:-translate-y-1 hover:shadow-md transition-all duration-300 cursor-default">
-          <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-purple-100/50"></div>
-          <div className="w-12 h-12 rounded-xl bg-purple-100 flex items-center justify-center text-purple-600 mb-6 relative z-10 transition-transform hover:scale-105 duration-300">
-            <FileText size={20} />
+      {/* ── Library: timeline feed ─────────────────────────────────── */}
+      <div className="flex flex-col gap-4">
+        {/* Toolbar: filter tabs + search */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="flex items-center gap-1 bg-[#f8f9fc] border border-outline/40 rounded-xl p-1 w-full md:w-auto overflow-x-auto">
+            {([
+              { k: 'all', label: 'All' },
+              { k: 'fileurl', label: 'File / URL' },
+              { k: 'live', label: 'Live' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.k}
+                onClick={() => setStatusFilter(tab.k)}
+                className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap transition-colors ${
+                  statusFilter === tab.k
+                    ? 'bg-[#5a55d1] text-white shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
-          <div className="text-4xl font-bold text-on-surface mb-1 relative z-10">{totalTranscripts}</div>
-          <div className="text-[13px] font-medium text-on-surface-variant mb-4 relative z-10">Transcripts made</div>
-          <div className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-700 w-fit relative z-10">
-            all time
-          </div>
-        </div>
-
-        <div className="relative bg-white border border-[#e5e7eb] rounded-2xl p-6 overflow-hidden flex flex-col shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:-translate-y-1 hover:shadow-md transition-all duration-300 cursor-default">
-          <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-emerald-100/50"></div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-600 mb-6 relative z-10 transition-transform hover:scale-105 duration-300">
-            <Clock size={20} />
-          </div>
-          <div className="text-4xl font-bold text-on-surface mb-1 relative z-10">{totalMinutes}</div>
-          <div className="text-[13px] font-medium text-on-surface-variant mb-4 relative z-10">Minutes transcribed</div>
-          <div className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 w-fit relative z-10">
-            all time
-          </div>
-        </div>
-
-        <div className="relative bg-white border border-[#e5e7eb] rounded-2xl p-6 overflow-hidden flex flex-col shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:-translate-y-1 hover:shadow-md transition-all duration-300 cursor-default">
-          <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-orange-100/50"></div>
-          <div className="w-12 h-12 rounded-xl bg-orange-100 flex items-center justify-center text-orange-600 mb-6 relative z-10 transition-transform hover:scale-105 duration-300">
-            <Activity size={20} />
-          </div>
-          <div className="text-4xl font-bold text-on-surface mb-1 relative z-10">{totalCredits}</div>
-          <div className="text-[13px] font-medium text-on-surface-variant mb-4 relative z-10">Credits remaining today</div>
-          <div className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-700 w-fit relative z-10">
-            resets at noon UTC
-          </div>
-        </div>
-      </div>
-
-      {/* Recent Transcripts Table */}
-      <div className="w-full bg-white border border-outline/30 rounded-2xl flex flex-col shadow-[0_2px_10px_rgba(0,0,0,0.02)] overflow-hidden">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between p-5 border-b border-outline/30 gap-4 bg-gradient-to-r from-[#f8f9fc] to-white">
-          <h3 className="text-[16px] font-bold text-on-surface">Recent transcripts</h3>
-          <div className="relative w-full sm:w-64 group">
+          <div className="relative w-full md:w-64 group">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant group-focus-within:text-[#5a55d1] transition-colors" />
-            <input 
-              type="text" 
-              placeholder="Search..." 
+            <input
+              type="text"
+              placeholder="Search your transcripts…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-4 py-2 bg-white border border-outline/50 text-[13px] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5a55d1]/20 focus:border-[#5a55d1] transition-all text-on-surface shadow-sm"
@@ -317,176 +349,188 @@ export default function Transcripts() {
           </div>
         </div>
 
-        {/* Column Headers */}
-        <div className="hidden lg:grid grid-cols-12 px-6 py-3 border-b border-outline/30 bg-[#f8f9fc] text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
-          <div className="col-span-5">FILE</div>
-          <div className="col-span-3 text-left">DATE</div>
-          <div className="col-span-1 text-left">CREDITS</div>
-          <div className="col-span-2 text-center">STATUS</div>
-          <div className="col-span-1 text-right"></div>
-        </div>
-
-        {/* Rows */}
-        <div className="flex flex-col max-h-[500px] overflow-y-auto">
-          {filteredTasks.length === 0 ? (
-            <div className="py-12 text-center text-[13px] text-on-surface-variant font-medium">
-              {searchQuery ? 'No transcripts match your search.' : 'No recent transcriptions found.'}
+        {/* Feed */}
+        {filteredTasks.length === 0 ? (
+          <div className="py-20 flex flex-col items-center text-center gap-3 border border-dashed border-outline/50 rounded-2xl">
+            <div className="w-12 h-12 rounded-full bg-[#f8f9fc] flex items-center justify-center text-on-surface-variant">
+              <FileText size={20} />
             </div>
-          ) : (
-            filteredTasks.map((task) => {
-              const taskId = task.task_id || task.id || '';
-              const isProcessing = task.status !== 'completed' && task.status !== 'failed';
-              const isDone = task.status === 'completed';
-              const isRenaming = renamingId === taskId;
-              
-              return (
-                <div
-                  key={taskId}
-                  onClick={() => {
-                    if (isRenaming || openMenuId === taskId) return;
-                    navigate(isDone ? `/transcript/${taskId}` : `/processing/${taskId}`);
-                  }}
-                  className="flex flex-col lg:grid lg:grid-cols-12 lg:items-center px-4 lg:px-6 py-3 lg:py-4 border-b border-outline/10 hover:bg-[#f8f9fc] transition-colors duration-200 group cursor-pointer relative gap-2 lg:gap-0"
-                >
-                  {/* FILE column */}
-                  <div className="lg:col-span-5 pr-8 lg:pr-4 flex items-center gap-2 min-w-0 w-full">
-                    {isRenaming ? (
-                      <form
-                        className="flex items-center gap-1.5 w-full"
-                        onSubmit={(e) => { e.preventDefault(); handleRenameSubmit(taskId); }}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          autoFocus
-                          value={renameValue}
-                          onChange={(e) => setRenameValue(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Escape') setRenamingId(null); }}
-                          className="flex-1 text-[13px] font-semibold bg-white border border-[#5a55d1] rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-[#5a55d1]/30 text-on-surface min-w-0"
-                          disabled={actionLoading}
-                        />
-                        <button type="submit" disabled={actionLoading} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded shrink-0">
-                          <Check size={14} strokeWidth={3} />
-                        </button>
-                        <button type="button" onClick={() => setRenamingId(null)} className="p-1 text-gray-400 hover:bg-gray-100 rounded shrink-0">
-                          <X size={14} />
-                        </button>
-                      </form>
-                    ) : (
-                      <>
-                        <span className="text-[13px] font-semibold text-on-surface truncate block group-hover:text-primary transition-colors">
-                          {task.source_name || task.filename || 'Unknown File'}
-                        </span>
-                        {task.source_type === 'live' && (
-                          <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-rose-100 text-rose-600">
-                            Live
-                          </span>
-                        )}
-                        {task.created_via && (
-                          <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-surface-variant text-on-surface-variant">
-                            {task.created_via === 'api' ? 'API' : 'Web'}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  {/* Desktop columns / Mobile flex container */}
-                  <div className="flex items-center gap-4 w-full lg:contents mt-1 lg:mt-0">
-                    {/* DATE column */}
-                    <div className="lg:col-span-3">
-                      <span className="text-[12px] font-semibold text-on-surface-variant">
-                        {isProcessing ? 'Just now' : formatDate(task.time || '--')}
-                      </span>
-                    </div>
-
-                    {/* CREDITS column */}
-                    <div className="lg:col-span-1 flex items-center">
-                      <div className="flex items-center gap-1.5 text-primary">
-                        <div className="w-3 h-3 rounded-full border border-primary flex items-center justify-center shrink-0">
-                          <span className="text-[8px] font-bold">i</span>
-                        </div>
-                        <span className="text-[12px] font-bold">{task.credits_cost ?? 1}</span>
-                      </div>
-                    </div>
-
-                    {/* STATUS column */}
-                    <div className="lg:col-span-2 flex items-center lg:justify-center">
-                      {isDone && (
-                        <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-100/80 border border-emerald-200/50 text-emerald-700 rounded-full shadow-sm shrink-0">
-                          <Check size={12} strokeWidth={3} className="text-emerald-600" />
-                          <span className="text-[11px] font-bold tracking-wide">Done</span>
-                        </div>
-                      )}
-                      {isProcessing && (
-                        <div className="flex items-center gap-1.5 px-3 py-1 bg-orange-500/10 border border-orange-500/20 text-orange-600 rounded-full shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
-                          <span className="text-[11px] font-bold tracking-wide">
-                            Processing {task.age_seconds ? `· ${Math.floor(task.age_seconds)}s` : ''}
-                          </span>
-                        </div>
-                      )}
-                      {task.status === 'failed' && (
-                        <div className="flex items-center gap-1.5 px-3 py-1 bg-error/10 border border-error/20 text-error rounded-full shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-error"></span>
-                          <span className="text-[11px] font-bold tracking-wide">Failed</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* ACTIONS column */}
-                  <div className="absolute right-3 top-2.5 lg:static lg:col-span-1 flex items-center justify-end z-10 shrink-0" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      onClick={() => setOpenMenuId(openMenuId === taskId ? null : taskId)}
-                      className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-all duration-200"
-                      title="Settings"
-                    >
-                      <Settings size={16} />
-                    </button>
-
-                    {openMenuId === taskId && (
-                      <div ref={menuRef} className="absolute right-0 top-full mt-1 z-50 bg-white border border-outline/30 rounded-xl shadow-lg py-1 w-40 animate-in fade-in slide-in-from-top-1">
-                        <button
-                          onClick={() => {
-                            setRenamingId(taskId);
-                            setRenameValue(task.source_name || task.filename || '');
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] font-medium text-on-surface hover:bg-[#f8f9fc] transition-colors"
-                        >
-                          <Pencil size={14} className="text-gray-400" />
-                          Rename
-                        </button>
-                        <button
-                          onClick={() => {
-                            setDeleteConfirmId(taskId);
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] font-medium text-red-600 hover:bg-red-50 transition-colors"
-                        >
-                          <Trash2 size={14} />
-                          Delete
-                        </button>
-                      </div>
-                    )}
-                  </div>
+            <p className="text-[15px] font-medium text-on-surface">
+              {searchQuery || statusFilter !== 'all' ? 'Nothing matches that filter' : 'No transcripts yet'}
+            </p>
+            <p className="text-[13px] text-on-surface-variant max-w-xs">
+              {searchQuery || statusFilter !== 'all'
+                ? 'Try a different search or filter.'
+                : 'Drop a recording or paste a link above to create your first transcript.'}
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {/* Contained, scrollable feed panel — keeps the page from growing huge */}
+            <div
+              className={`flex flex-col gap-7 overflow-y-auto pr-1 transition-[max-height] duration-300 ${
+                feedExpanded ? 'max-h-[80vh]' : 'max-h-[520px]'
+              }`}
+            >
+            {groupedTasks.map((group) => (
+              <div key={group.label} className="flex flex-col gap-2">
+                {/* Day heading */}
+                <div className="flex items-center gap-3 px-1">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-on-surface-variant shrink-0">
+                    {group.label}
+                  </span>
+                  <span className="flex-1 h-px bg-outline/40" />
+                  <span className="text-[11px] font-bold text-on-surface-variant tabular-nums shrink-0">
+                    {group.tasks.length}
+                  </span>
                 </div>
-              );
-            })
-          )}
 
-          {hasMore && !searchQuery && (
-            <div className="p-4 flex justify-center">
-              <button 
-                onClick={loadMore}
-                disabled={loadingMore}
-                className="px-6 py-2 border border-outline rounded-lg text-[13px] font-bold text-on-surface-variant hover:text-primary hover:border-primary/50 transition-colors flex items-center gap-2"
+                {/* Entries */}
+                <div className="flex flex-col">
+                  {group.tasks.map((task) => {
+                    const taskId = task.task_id || task.id || '';
+                    const isProcessing = task.status !== 'completed' && task.status !== 'failed';
+                    const isDone = task.status === 'completed';
+                    const isFailed = task.status === 'failed';
+                    const isRenaming = renamingId === taskId;
+
+                    return (
+                      <div
+                        key={taskId}
+                        onClick={() => {
+                          if (isRenaming || openMenuId === taskId) return;
+                          navigate(isDone ? `/transcript/${taskId}` : `/processing/${taskId}`);
+                        }}
+                        className="group relative flex items-center gap-4 px-3 sm:px-4 py-3.5 rounded-xl border border-transparent hover:border-outline/50 hover:bg-[#f8f9fc] transition-all duration-200 cursor-pointer"
+                      >
+                        {/* Status glyph */}
+                        <div className={`shrink-0 w-10 h-10 rounded-lg flex items-center justify-center ${
+                          isFailed ? 'bg-error/10 text-error'
+                          : isProcessing ? 'bg-orange-500/10 text-orange-600'
+                          : task.source_type === 'live' ? 'bg-rose-100 text-rose-600'
+                          : 'bg-[#5a55d1]/10 text-[#5a55d1]'
+                        }`}>
+                          {isProcessing ? <Loader2 size={18} className="animate-spin" />
+                            : isFailed ? <X size={18} strokeWidth={2.5} />
+                            : <Check size={18} strokeWidth={2.5} />}
+                        </div>
+
+                        {/* Title + meta */}
+                        <div className="flex-1 min-w-0">
+                          {isRenaming ? (
+                            <form
+                              className="flex items-center gap-1.5"
+                              onSubmit={(e) => { e.preventDefault(); handleRenameSubmit(taskId); }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                autoFocus
+                                value={renameValue}
+                                onChange={(e) => setRenameValue(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === 'Escape') setRenamingId(null); }}
+                                className="flex-1 text-[14px] font-semibold bg-white border border-[#5a55d1] rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-[#5a55d1]/30 text-on-surface min-w-0"
+                                disabled={actionLoading}
+                              />
+                              <button type="submit" disabled={actionLoading} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded shrink-0">
+                                <Check size={14} strokeWidth={3} />
+                              </button>
+                              <button type="button" onClick={() => setRenamingId(null)} className="p-1 text-gray-400 hover:bg-gray-100 rounded shrink-0">
+                                <X size={14} />
+                              </button>
+                            </form>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-[14px] font-semibold text-on-surface truncate group-hover:text-[#5a55d1] transition-colors">
+                                  {task.source_name || task.filename || 'Untitled recording'}
+                                </span>
+                                {task.source_type === 'live' && (
+                                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-rose-100 text-rose-600">Live</span>
+                                )}
+                                {task.created_via && (
+                                  <span className="shrink-0 hidden sm:inline px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-surface-variant text-on-surface-variant">
+                                    {task.created_via === 'api' ? 'API' : 'Web'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 mt-0.5 text-[12px] text-on-surface-variant">
+                                <span className="tabular-nums">
+                                  {isProcessing ? 'just now' : relativeTime(task.time)}
+                                </span>
+                                <span className="text-outline">·</span>
+                                <span className="tabular-nums">{task.credits_cost ?? 1} cr</span>
+                                {isFailed && <><span className="text-outline">·</span><span className="text-error font-semibold">Failed</span></>}
+                              </div>
+                              {/* Inline progress bar while processing */}
+                              {isProcessing && (
+                                <div className="mt-2 h-1 w-full max-w-xs bg-surface-container rounded-full overflow-hidden">
+                                  <div className="h-full w-1/2 bg-orange-500 rounded-full animate-pulse" />
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        {/* Actions */}
+                        <div className="shrink-0 flex items-center" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={() => setOpenMenuId(openMenuId === taskId ? null : taskId)}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
+                            title="Options"
+                          >
+                            <Settings size={16} />
+                          </button>
+                          {openMenuId === taskId && (
+                            <div ref={menuRef} className="absolute right-2 top-12 z-50 bg-white border border-outline/30 rounded-xl shadow-lg py-1 w-40 animate-in fade-in slide-in-from-top-1">
+                              <button
+                                onClick={() => {
+                                  setRenamingId(taskId);
+                                  setRenameValue(task.source_name || task.filename || '');
+                                  setOpenMenuId(null);
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] font-medium text-on-surface hover:bg-[#f8f9fc] transition-colors"
+                              >
+                                <Pencil size={14} className="text-gray-400" />
+                                Rename
+                              </button>
+                              <button
+                                onClick={() => { setDeleteConfirmId(taskId); setOpenMenuId(null); }}
+                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] font-medium text-red-600 hover:bg-red-50 transition-colors"
+                              >
+                                <Trash2 size={14} />
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            </div>{/* /scroll panel */}
+
+            {/* Footer controls: expand/collapse the panel + load older from server */}
+            <div className="flex items-center justify-center gap-3 pt-1">
+              <button
+                onClick={() => setFeedExpanded(v => !v)}
+                className="px-4 py-1.5 text-[13px] font-semibold text-on-surface-variant hover:text-[#5a55d1] transition-colors"
               >
-                {loadingMore ? <><Loader2 size={14} className="animate-spin" /> Loading...</> : 'Load More'}
+                {feedExpanded ? 'View less' : 'View more'}
               </button>
+              {hasMore && !searchQuery && statusFilter === 'all' && (
+                <button
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="px-4 py-1.5 border border-outline rounded-lg text-[13px] font-semibold text-on-surface-variant hover:text-[#5a55d1] hover:border-[#5a55d1]/50 transition-colors flex items-center gap-2"
+                >
+                  {loadingMore ? <><Loader2 size={14} className="animate-spin" /> Loading…</> : 'Load older'}
+                </button>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* SoundInked AI Promo Banner */}
