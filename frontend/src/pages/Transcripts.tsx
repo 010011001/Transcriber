@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Loader2, UploadCloud, Link as LinkIcon, Check, FileText, Clock, Activity, Settings, Pencil, Trash2, X } from 'lucide-react';
+import { Search, Loader2, UploadCloud, Link as LinkIcon, Check, FileText, FileAudio, Radio, Clock, Activity, Settings, Pencil, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useTranscripts } from '../hooks';
@@ -442,16 +442,19 @@ export default function Transcripts() {
                         }}
                         className="group relative flex items-center gap-4 px-3 sm:px-4 py-3.5 rounded-xl border border-transparent hover:border-outline/50 hover:bg-[#f8f9fc] transition-all duration-200 cursor-pointer"
                       >
-                        {/* Status glyph */}
+                        {/* Source-type glyph (with processing / failed states) */}
                         <div className={`shrink-0 w-10 h-10 rounded-lg flex items-center justify-center ${
                           isFailed ? 'bg-error/10 text-error'
                           : isProcessing ? 'bg-orange-500/10 text-orange-600'
                           : task.source_type === 'live' ? 'bg-rose-100 text-rose-600'
+                          : task.source_type === 'url' ? 'bg-sky-100 text-sky-600'
                           : 'bg-[#5a55d1]/10 text-[#5a55d1]'
                         }`}>
                           {isProcessing ? <Loader2 size={18} className="animate-spin" />
                             : isFailed ? <X size={18} strokeWidth={2.5} />
-                            : <Check size={18} strokeWidth={2.5} />}
+                            : task.source_type === 'live' ? <Radio size={18} strokeWidth={2.25} />
+                            : task.source_type === 'url' ? <LinkIcon size={18} strokeWidth={2.25} />
+                            : <FileAudio size={18} strokeWidth={2.25} />}
                         </div>
 
                         {/* Title + meta */}
