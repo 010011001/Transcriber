@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Loader2, UploadCloud, Link as LinkIcon, Sparkles, Check, FileText, Settings, Pencil, Trash2, X } from 'lucide-react';
+import { Search, Loader2, UploadCloud, Link as LinkIcon, Check, FileText, Clock, Activity, Settings, Pencil, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useTranscripts } from '../hooks';
@@ -314,6 +314,45 @@ export default function Transcripts() {
 
       </div>
 
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+        <div className="relative bg-white border border-[#e5e7eb] rounded-2xl p-6 overflow-hidden flex flex-col shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:-translate-y-1 hover:shadow-md transition-all duration-300 cursor-default">
+          <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-purple-100/50"></div>
+          <div className="w-12 h-12 rounded-xl bg-purple-100 flex items-center justify-center text-purple-600 mb-6 relative z-10 transition-transform hover:scale-105 duration-300">
+            <FileText size={20} />
+          </div>
+          <div className="text-4xl font-bold text-on-surface mb-1 relative z-10">{totalTranscripts}</div>
+          <div className="text-[13px] font-medium text-on-surface-variant mb-4 relative z-10">Transcripts made</div>
+          <div className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-700 w-fit relative z-10">
+            all time
+          </div>
+        </div>
+
+        <div className="relative bg-white border border-[#e5e7eb] rounded-2xl p-6 overflow-hidden flex flex-col shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:-translate-y-1 hover:shadow-md transition-all duration-300 cursor-default">
+          <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-emerald-100/50"></div>
+          <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-600 mb-6 relative z-10 transition-transform hover:scale-105 duration-300">
+            <Clock size={20} />
+          </div>
+          <div className="text-4xl font-bold text-on-surface mb-1 relative z-10">{totalMinutes}</div>
+          <div className="text-[13px] font-medium text-on-surface-variant mb-4 relative z-10">Minutes transcribed</div>
+          <div className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 w-fit relative z-10">
+            all time
+          </div>
+        </div>
+
+        <div className="relative bg-white border border-[#e5e7eb] rounded-2xl p-6 overflow-hidden flex flex-col shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:-translate-y-1 hover:shadow-md transition-all duration-300 cursor-default">
+          <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-orange-100/50"></div>
+          <div className="w-12 h-12 rounded-xl bg-orange-100 flex items-center justify-center text-orange-600 mb-6 relative z-10 transition-transform hover:scale-105 duration-300">
+            <Activity size={20} />
+          </div>
+          <div className="text-4xl font-bold text-on-surface mb-1 relative z-10">{totalCredits}</div>
+          <div className="text-[13px] font-medium text-on-surface-variant mb-4 relative z-10">Credits remaining today</div>
+          <div className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-700 w-fit relative z-10">
+            resets at noon UTC
+          </div>
+        </div>
+      </div>
+
       {/* ── Library: timeline feed ─────────────────────────────────── */}
       <div className="flex flex-col gap-4">
         {/* Toolbar: filter tabs + search */}
@@ -531,22 +570,6 @@ export default function Transcripts() {
             </div>
           </div>
         )}
-      </div>
-
-      {/* SoundInked AI Promo Banner */}
-      <div className="w-full bg-gradient-to-r from-[#f5f3ff] to-[#fff1f2] border border-[#e5e7eb] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center gap-5 shadow-sm hover:shadow-md transition-shadow">
-        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#5a55d1] to-[#e11d48] flex items-center justify-center text-white shrink-0 shadow-md">
-          <Sparkles size={20} className="fill-white" />
-        </div>
-        <div>
-          <h3 className="text-[14px] font-bold text-gray-900 mb-1">SoundInked AI &mdash; open any transcript to unlock</h3>
-          <p className="text-[12px] text-gray-600 font-medium mb-3">Generate speaker breakdowns, summaries, and action items on demand</p>
-          <div className="flex items-center flex-wrap gap-2">
-            <span className="px-3 py-1 text-[11px] font-bold tracking-wide text-[#5a55d1] bg-white border border-[#5a55d1]/20 rounded-full shadow-sm">Speakers</span>
-            <span className="px-3 py-1 text-[11px] font-bold tracking-wide text-[#5a55d1] bg-white border border-[#5a55d1]/20 rounded-full shadow-sm">Summaries</span>
-            <span className="px-3 py-1 text-[11px] font-bold tracking-wide text-[#5a55d1] bg-white border border-[#5a55d1]/20 rounded-full shadow-sm">Action items</span>
-          </div>
-        </div>
       </div>
 
       {/* Delete Confirmation Modal */}

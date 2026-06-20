@@ -2,6 +2,13 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+// Dev-server proxy target. Defaults to the host-published API (127.0.0.1:8002).
+// Override with VITE_PROXY_TARGET when the API is only reachable on the Docker
+// network IP (e.g. LAN preview: VITE_PROXY_TARGET=http://172.18.0.4:8002).
+// This affects `vite dev` ONLY — production builds never use the proxy.
+const API_TARGET = process.env.VITE_PROXY_TARGET || 'http://127.0.0.1:8002'
+const WS_TARGET = API_TARGET.replace(/^http/, 'ws')
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -16,80 +23,80 @@ export default defineConfig({
     ],
     proxy: {
       '/auth': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/api': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/profile/me': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/profile/avatar': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/profile/update': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/profile/stats': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/profile/transcriptions': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/profile/change-password': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/status': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/dashboard-stats': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/transcribe': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
         timeout: 300000, // 5 minute timeout for large file uploads
       },
       '/admin/auth': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/admin/stats': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/admin/groq-pool': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/admin/ollama-pool': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/admin/users': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/usage-stats': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/generate': {
-        target: 'http://127.0.0.1:8002',
+        target: API_TARGET,
         changeOrigin: true,
       },
       '/ws': {
-        target: 'ws://127.0.0.1:8002',
+        target: WS_TARGET,
         ws: true,
         changeOrigin: true,
       },
