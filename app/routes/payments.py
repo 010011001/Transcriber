@@ -1,9 +1,9 @@
 """Dodo Payments integration for SoundInked.
 
 One-time Checkout for credit packs/plans (Dodo `checkout_sessions`, no
-subscriptions). Replaces the prior Stripe integration; the `payments` table
-columns are still named `stripe_*` and now carry Dodo IDs (rename is a
-follow-up migration).
+subscriptions). Replaces the prior Stripe integration. The `payments` table
+uses provider-neutral columns: `payment_provider` ('dodo'),
+`provider_session_id` (Dodo payment_id), `provider_event_id` (webhook-id).
 """
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -303,7 +303,7 @@ def _already_processed(event_id: str) -> bool:
         from app.services.supabase_client import get_supabase_client
         sb = get_supabase_client()
         existing = sb.table("payments").select("id").eq(
-            "stripe_event_id", event_id
+            "provider_event_id", event_id
         ).limit(1).execute()
         return bool(existing.data)
     except Exception as e:
@@ -476,9 +476,9 @@ def _insert_payment_record(
     status: str,
 ):
     """Insert a payment record. Returns True if a new row was inserted, False if
-    this is a duplicate (unique violation on stripe_event_id) or insert failed.
+    this is a duplicate (unique violation on provider_event_id) or insert failed.
 
-    The partial UNIQUE index on stripe_event_id makes this the HARD idempotency
+    The partial UNIQUE index on provider_event_id makes this the HARD idempotency
     gate: even if the Redis pre-check is bypassed (Redis down) and two duplicate
     webhooks race, only one insert wins — the caller adds credits only on True.
     """
@@ -487,10 +487,11 @@ def _insert_payment_record(
         sb = get_supabase_client()
         sb.table("payments").insert({
             "user_id": user_id,
-            "stripe_session_id": session_id,
+            "payment_provider": "dodo",
+            "provider_session_id": session_id,
             # Store NULL (not "") when there's no event id, so the partial unique
-            # index on stripe_event_id never collides on blank strings.
-            "stripe_event_id": event_id or None,
+            # index on provider_event_id never collides on blank strings.
+            "provider_event_id": event_id or None,
             "type": "plan" if pack.get("is_plan") else "bundle",
             "pack": pack_key,
             "label": pack.get("label", pack_key),

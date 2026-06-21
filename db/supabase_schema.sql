@@ -647,8 +647,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON T
 CREATE TABLE IF NOT EXISTS public.payments (
     id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-    stripe_session_id text UNIQUE NOT NULL,
-    stripe_event_id text,
+    payment_provider text DEFAULT 'dodo',     -- 'dodo' (current) | 'stripe' (legacy)
+    provider_session_id text UNIQUE NOT NULL,  -- Dodo payment_id (was stripe_session_id)
+    provider_event_id text,                    -- Dodo webhook-id (was stripe_event_id)
     type text NOT NULL,
     pack text NOT NULL,
     label text NOT NULL,
@@ -660,4 +661,7 @@ CREATE TABLE IF NOT EXISTS public.payments (
 );
 CREATE INDEX IF NOT EXISTS payments_user_id_idx ON public.payments(user_id);
 CREATE INDEX IF NOT EXISTS payments_created_at_idx ON public.payments(created_at DESC);
+-- HARD idempotency backstop on the webhook-id (behind the Redis guard in payments.py)
+CREATE UNIQUE INDEX IF NOT EXISTS payments_provider_event_id_uniq
+    ON public.payments (provider_event_id) WHERE provider_event_id IS NOT NULL;
 

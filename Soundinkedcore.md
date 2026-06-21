@@ -257,7 +257,7 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 | user_webhooks                                          | outbound webhook config per user (webhook_url + transcript/live toggles) |
 | api_keys                                               | hashed API keys                                            |
 | notifications                                          | in-app alerts                                              |
-| payments                                               | payment audit log (Dodo). ⚠️ columns still named `stripe_session_id`/`stripe_event_id` but now carry Dodo payment_id / webhook-id (rename = pending follow-up) |
+| payments                                               | payment audit log. Provider-neutral cols: `payment_provider` ('dodo'), `provider_session_id` (Dodo payment_id), `provider_event_id` (webhook-id, partial-unique idempotency index). Renamed from `stripe_*` 2026-06-22 |
 | bug_reports                                            | "report a problem" submissions (Hermes analyst pipeline)   |
 | session_consent_logs                                   | live-session consent records (`consent.py`)                |
 | admin_audit_log, admin_cost_config                     | admin dashboard audit trail + cost config                  |
