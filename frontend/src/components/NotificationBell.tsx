@@ -13,14 +13,18 @@ const TYPE_ICONS: Record<string, string> = {
 };
 
 // Notifications carry the same `type` for both outcomes (e.g. "transcription"
-// for complete AND failed), so derive success/failure from the title and show
-// a distinct icon — otherwise a failed event looks identical to a success.
-const FAIL_RE = /\b(fail|failed|error|unsuccessful|couldn'?t|could not|denied)\b/i;
-const OK_RE = /\b(complete|completed|ready|saved|success|succeeded|done)\b/i;
+// for complete AND failed), so derive success/failure from the title/message and
+// show a distinct icon — otherwise a failed event looks identical to a success.
+// FAIL is checked FIRST and includes negated phrasings ("not completed",
+// "didn't go through") so e.g. "Payment not completed" is never read as success
+// just because it contains the word "completed".
+const FAIL_RE = /\b(fail|failed|error|unsuccessful|couldn'?t|could ?not|did ?n'?t|denied|declined|insufficient|cancell?ed|not completed|not complete)\b/i;
+const OK_RE = /\b(complete|completed|ready|saved|success|succeeded|activated|purchased|done)\b/i;
 
 function statusIcon(n: Notification): string {
-  if (FAIL_RE.test(n.title)) return '❌';
-  if (OK_RE.test(n.title)) return '✅';
+  const text = `${n.title} ${n.message}`;
+  if (FAIL_RE.test(text)) return '❌';   // failure wins over a stray "completed"
+  if (OK_RE.test(text)) return '✅';
   return TYPE_ICONS[n.type] || '🔔';
 }
 

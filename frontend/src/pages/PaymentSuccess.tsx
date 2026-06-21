@@ -44,6 +44,7 @@ export default function PaymentSuccess() {
               title: `${label} activated`,
               message: `Your ${label} is now active with ${credits} credits.`,
               link: '/profile',
+              dedup_key: paymentId,
             });
           } else if (bundle) {
             const bundleInfo: Record<string, { credits: number; label: string; price: string }> = {
@@ -59,6 +60,7 @@ export default function PaymentSuccess() {
               title: `${info.label} purchased`,
               message: `${info.credits} credits (${info.price}) have been added to your account.`,
               link: '/profile',
+              dedup_key: paymentId,
             });
           }
 
@@ -79,6 +81,7 @@ export default function PaymentSuccess() {
             title: 'Payment not completed',
             message: friendly,
             link: '/pricing',
+            dedup_key: paymentId,
           });
         }
       } catch {
