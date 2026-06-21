@@ -12,14 +12,37 @@ def create_notification(
     title: str,
     message: str,
     link: Optional[str] = None,
+    dedup_key: Optional[str] = None,
 ) -> bool:
     """Insert a notification row for a user.
-    
+
     Uses service role client which bypasses RLS,
     allowing inserts even though no INSERT policy exists for authenticated users.
+
+    If ``dedup_key`` is given, it is appended to ``link`` as a stable per-event
+    anchor (e.g. the payment_id), and an existing notification for this user
+    with that SAME link is treated as a duplicate and the insert is skipped.
+    This stops a re-loaded payment-result page (which re-runs verify) from
+    creating the same notification twice, while still allowing two genuinely
+    different failed payments (distinct payment_id) to each notify. No schema
+    change is needed — the dedup anchor rides in the existing ``link`` column.
     """
     try:
         client = get_supabase_client()
+        if dedup_key:
+            sep = "&" if (link and "?" in link) else "?"
+            link = f"{link or ''}{sep}ref={dedup_key}"
+            existing = (
+                client.table("notifications")
+                .select("id")
+                .eq("user_id", user_id)
+                .eq("link", link)
+                .limit(1)
+                .execute()
+            )
+            if existing.data:
+                logger.info(f"Notification deduped for user {user_id} (ref={dedup_key}): {title}")
+                return True
         client.table("notifications").insert({
             "user_id": user_id,
             "type": type,

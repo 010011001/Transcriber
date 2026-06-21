@@ -11,7 +11,11 @@ export interface Notification {
   created_at: string;
 }
 
-export type NewNotification = Omit<Notification, 'id' | 'created_at' | 'is_read'>;
+export type NewNotification = Omit<Notification, 'id' | 'created_at' | 'is_read'> & {
+  // Optional per-event anchor (e.g. payment_id) so the backend can dedup
+  // repeated creates (e.g. a payment-result page reload re-running verify).
+  dedup_key?: string;
+};
 
 export function useNotifications(isAuthenticated: boolean = false) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -109,6 +113,7 @@ export function useNotifications(isAuthenticated: boolean = false) {
       title: notif.title,
       message: notif.message,
       link: notif.link,
+      dedup_key: notif.dedup_key,
     }).then(() => {
       // Remove from temp ref — the next fetch will pick up the real DB record
       tempNotifsRef.current = tempNotifsRef.current.filter(n => n.id !== tempNotif.id);

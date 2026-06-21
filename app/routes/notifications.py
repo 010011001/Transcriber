@@ -19,6 +19,9 @@ class CreateNotificationRequest(BaseModel):
     title: str
     message: str
     link: Optional[str] = None
+    # Optional per-event anchor (e.g. a payment_id). When set, repeated creates
+    # for the same key are deduped so a page reload can't double-notify.
+    dedup_key: Optional[str] = None
 
 
 @router.get("")
@@ -40,6 +43,7 @@ async def create_user_notification(body: CreateNotificationRequest, user=Depends
         title=body.title,
         message=body.message,
         link=body.link,
+        dedup_key=body.dedup_key,
     )
     return {"success": success}
 
