@@ -70,6 +70,12 @@ SoundInk is a distributed transcription platform with context-aware document syn
 
 **Workers do not run Ollama at job completion.** Summaries and cards are on-demand via `/generate/*` and `/transcribe/process`.
 
+### Live AI Assistant ("coach") + Coaching-Tips Layer
+
+The live assistant in `app/services/coach_service.py` generates the words the user reads aloud during a call. **3 modes** via the `MODE_CONFIG` registry: `interview` (answers questions), `sales` (answers customer + advances the sale), `discovery` (sells the user to an inbound client). Fires on each AssemblyAI final segment from `live.py` (regex trigger → 15s Redis cooldown → profile knowledge → light model `OLLAMA_INTERVIEW_MODEL` → WS push). Per-(user,mode) profile in `assistant_profiles` + `assistant_knowledge` (built in the UI or via CV upload).
+
+**Coaching-Tips Layer (2026-06-21, `app/services/coaching_tips_service.py`):** a daily Celery-beat job (`refresh-coaching-tips`, 06:00 UTC) transcribes curated PUBLIC URLs in `app/config/coaching_sources.json` (via Groq Whisper) and distills them with the heavy `OLLAMA_MODEL` into ≤10 technique tips per category, cached in Redis `coaching:tips:{category}`. `_build_prompt` injects them as a STYLE-only "Technique reminders" block + an `_ANTI_AI_TELLS` rule set so answers read rich/human. **GUARANTEE:** tips shape HOW it phrases, never WHAT facts it states — facts come ONLY from the user's profile (no hallucination). `get_tips()` is fail-`[]` so the live path is fully backward-compatible. Swap source URLs in the config (small lists, bounds Groq cost).
+
 ---
 
 ## Architecture
