@@ -38,7 +38,7 @@ SoundInk is a distributed transcription platform with context-aware document syn
 - **FFmpeg + yt-dlp** — media ingestion and canonical ID extraction
 - **Supabase** — Auth, Postgres, Storage (service role server-side; ES256 JWKS for JWT)
 - **React 19 + Vite + TypeScript** frontend (`frontend/`)
-- **Stripe** — one-time Checkout for credit packs (`mode="payment"`, not recurring subscriptions)
+- **Dodo Payments** — one-time hosted Checkout for credit packs (Merchant of Record; not recurring subscriptions). Replaced Stripe 2026-06-21
 - **Docker Compose** — services: `api`, `nginx`, `redis`, `worker-1`…`worker-8`
 
 ### LLM Models (3 distinct, by purpose)
@@ -72,7 +72,7 @@ SoundInk is a distributed transcription platform with context-aware document syn
    → content type detected (`OLLAMA_MODEL`, first ~800 words or DB cache)
    → synthesis cards generated on-demand, cached in generated_outputs
 4. Optional: translation, live WebSocket transcription (/ws/live),
-   outbound user webhooks, Stripe top-ups
+   outbound user webhooks, Dodo Payments top-ups
 ```
 
 **Workers do not run Ollama at job completion.** Summaries and cards are on-demand via `/generate/*` and `/transcribe/process`.
@@ -107,7 +107,7 @@ Transcriber/
 │   │   ├── transcribe.py          # /transcribe/file|url|process
 │   │   ├── status.py              # /status/{task_id}  ← no ownership check (known gap)
 │   │   ├── generate.py            # Synthesis, translation
-│   │   ├── payments.py            # Stripe checkout + inbound webhook
+│   │   ├── payments.py            # Dodo Payments checkout + inbound webhook (Standard Webhooks sig)
 │   │   ├── api_v1.py              # Public API (X-API-Key)
 │   │   ├── api_keys.py, notifications.py, report.py
 │   │   ├── assistant.py           # Live-coach profile/knowledge CRUD
@@ -155,7 +155,7 @@ Transcriber/
 | Audio         | FFmpeg              | 16 kHz mono WAV output                                         |
 | URLs          | yt-dlp              | Canonical ID via `--print id`                                  |
 | Auth + DB     | Supabase            | JWT (ES256 JWKS), service role server-side                     |
-| Payments      | Stripe              | `app/routes/payments.py` webhook                               |
+| Payments      | Dodo Payments       | `app/routes/payments.py`; `dodopayments` SDK, Standard-Webhooks sig (replaced Stripe 2026-06-21) |
 | Frontend      | React 19 + Vite     | `frontend/src/`                                                |
 | Markdown      | react-markdown      | TranscriptView synthesis cards (not `static/marked.min.js`)    |
 
@@ -180,8 +180,8 @@ Credits live in `profiles`: `free_credits`, `basic_credits`, `pro_credits`.
 | Pool  | Default    | Notes                                            |
 |-------|------------|--------------------------------------------------|
 | Free  | 5/day      | Reset 12:00 UTC (`reset_all_free_credits` + per-consume) |
-| Basic | 0          | Stripe plan +100, or bundles                     |
-| Pro   | 0          | Stripe plan +300, or bundles                     |
+| Basic | 0          | Dodo plan +100, or bundles                       |
+| Pro   | 0          | Dodo plan +300, or bundles                       |
 
 **Transcription billing** (`consume_transcription_credit` in `user_service.py`):
 - Free: `ceil(duration_minutes / 10)` from free pool
@@ -196,7 +196,7 @@ Credits live in `profiles`: `free_credits`, `basic_credits`, `pro_credits`.
 
 **`groq_tokens`** on `transcriptions` is analytics only (`len(transcript)//4`) — not billed.
 
-**Stripe:** `mode="payment"` (one-time) — Basic $9.99 (+100), Pro $24.99 (+300), bundles for paid tiers.
+**Dodo Payments:** one-time hosted checkout — Basic $9.99 (+100), Pro $29.99 (+300); bundles starter $3/25, standard $6/60, plus $10/100, bulk $45/500 (paid tiers only). ⚠️ The **Dodo dashboard product price is authoritative** for what the customer is charged; `PACK_AMOUNTS`/`PACKS.price` + `Pricing.tsx` are recorded-amount + display only and must be kept in sync with the dashboard by hand.
 
 ---
 
@@ -236,7 +236,7 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 
 ## Webhooks (Two Kinds)
 
-1. **Stripe inbound** — `POST /api/payments/webhook` → adds credits on `checkout.session.completed`
+1. **Dodo Payments inbound** — `POST /api/payments/webhook` → Standard-Webhooks signature verify (`dodo.webhooks.unwrap`), adds credits on `payment.succeeded` (records `payment.failed`). Idempotency on the `webhook-id` header (Redis `dodo_event:{id}`)
 2. **User outbound** — config in the **`user_webhooks`** table (`webhook_url`, `webhook_transcript_enabled`, `webhook_live_enabled`); `webhook_service.deliver_webhook` signs with HMAC using **`WEBHOOK_SIGNING_SECRET`** (falls back to `ADMIN_JWT_SECRET` if unset); events: `transcription.completed`, `transcription.failed`, `live.saved`
 
 ---
@@ -257,7 +257,7 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 | user_webhooks                                          | outbound webhook config per user (webhook_url + transcript/live toggles) |
 | api_keys                                               | hashed API keys                                            |
 | notifications                                          | in-app alerts                                              |
-| payments                                               | Stripe audit log                                           |
+| payments                                               | payment audit log (Dodo). ⚠️ columns still named `stripe_session_id`/`stripe_event_id` but now carry Dodo payment_id / webhook-id (rename = pending follow-up) |
 | bug_reports                                            | "report a problem" submissions (Hermes analyst pipeline)   |
 | session_consent_logs                                   | live-session consent records (`consent.py`)                |
 | admin_audit_log, admin_cost_config                     | admin dashboard audit trail + cost config                  |
@@ -274,7 +274,7 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 | `/status/{task_id}`                                   | JWT             | Poll Redis task — **no ownership check** (known security gap) |
 | `/profile/*`, `/auth/*`                               | JWT             | Profile and session                |
 | `/generate/detect-type`, `/generate/card`, `/generate/custom` | JWT + paid/trial | Synthesis             |
-| `/api/payments/checkout/*`, `/webhook`                | JWT / Stripe sig | Billing                           |
+| `/api/payments/checkout/*`, `/webhook`                | JWT / Dodo Standard-Webhooks sig | Billing           |
 | `/api/v1/transcribe/*`                                | X-API-Key       | Public API                         |
 | `/api/v1/settings/webhook`                            | JWT             | Outbound webhook config            |
 | `/ws/live`                                            | JWT query token | Live transcription (AssemblyAI)    |
@@ -316,7 +316,7 @@ Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./upload
 | `ASSEMBLYAI_KEY_1`…`ASSEMBLYAI_KEY_5`, `ASSEMBLYAI_API_KEY` | Live transcription key pool (legacy single key = fallback) |
 | `HERMES_OLLAMA_KEY_*`                 | Hermes + coaching-tips Ollama pool (`minimax-m3:cloud`) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Database                         |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `FRONTEND_URL` | Payments        |
+| `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY` (the `whsec_` signing secret — NOT the endpoint URL), `DODO_ENVIRONMENT` (`test_mode`/`live_mode`), `DODO_PRODUCT_{BASIC,PRO,STARTER,STANDARD,PLUS,BULK}` (per-env product ids), `FRONTEND_URL` | Payments |
 | `ADMIN_EMAIL`, `ADMIN_JWT_SECRET`     | Admin + webhook HMAC signing           |
 | `MAX_LIVE_SESSIONS`, `LIVE_MAX_DURATION_SEC` | Live caps. Code default 5, but **`.env` sets 10** (effective); tier-priority admission pro/basic/free. ⚠️ `.env` changes need `docker compose up -d` (not just `restart`) to load |
 
@@ -376,6 +376,8 @@ Cloudflare SSL/TLS mode confirmed **Full** (dashboard verified): browser↔CF an
 ---
 
 ## Codebase Audit Fixes (2026-06-20) — LIVE
+
+> ⚠️ Historical: the "Stripe" references in this section reflect the payment provider as of 2026-06-20. **Stripe was replaced by Dodo Payments on 2026-06-21** (see System Overview / Tech Stack). The idempotency design described here carried over to Dodo (now keyed on the `webhook-id` header).
 
 Full line-by-line audit (4 parallel scans, all CRITICAL/HIGH claims personally verified). **3 agent "CRITICAL" claims were REFUTED** on verification: Stripe webhook signature IS verified (`payments.py:252`), Telegram secret IS set (43 chars), credit lock IS atomic + released in `finally` — no double-spend. All remaining real issues (authenticated-user only) fixed + deployed (restart only, no rebuild — all stdlib). 57/57 unit tests pass.
 
@@ -476,7 +478,7 @@ curl -s -H "Authorization: Bearer TOKEN" https://soundinked.com/status/TASK_ID
 - Drop or truncate any Supabase table
 - Flush Redis keys matching `task:*` or `url_processing:*`
 - Modify `docker-compose.yml` service definitions, ports, or volumes
-- Change Stripe webhook endpoint URLs or signing secrets
+- Change Dodo Payments webhook endpoint URLs or signing secrets
 - Delete or rotate `OLLAMA_KEY_*` or `GROQ_API_KEY_*` values
 - Add authentication to currently unauthenticated legacy routes
 
