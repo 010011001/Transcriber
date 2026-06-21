@@ -40,7 +40,7 @@ export default function Pricing() {
         pack: packId
       });
 
-      // Redirect to Stripe checkout page
+      // Redirect to Dodo checkout page
       window.location.href = res.data.checkout_url;
 
     } catch (e: any) {
@@ -139,7 +139,7 @@ export default function Pricing() {
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic Plan</h4>
             <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$9.99</div>
-            <p className="text-xs text-white/70 font-medium mb-1">100 credits + 5 free credits/day</p>
+            <p className="text-xs text-white/70 font-medium mb-1">100 credits + 5 free credits/day + 10 free daily Studio AI cards</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & creators</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
@@ -152,7 +152,13 @@ export default function Pricing() {
                 <span className="text-white text-xs">✓</span> 100 credits included (30 days)
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> 10 free Studio AI cards every day
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> Studio AI cards — summaries, action items, Q&A
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Live Transcription
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> API access for automation (n8n, Zapier)
@@ -161,7 +167,7 @@ export default function Pricing() {
                 <span className="text-white text-xs">✓</span> All export formats
               </div>
             </div>
-            <button 
+            <button
               onClick={() => handlePurchase('basic')}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm"
             >
@@ -172,8 +178,8 @@ export default function Pricing() {
           {/* Pro Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Pro Plan</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$24.99</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">300 credits + 5 free credits/day</p>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99</div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">300 credits + 5 free credits/day + 20 free daily Studio AI cards</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -183,17 +189,23 @@ export default function Pricing() {
                 <span className="text-[#5a55d1] text-xs">✓</span> 300 credits included (30 days)
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> 20 free Studio AI cards every day
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Priority processing
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Higher rate limits on API
               </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> AI assistance — Interview, Sales & Discovery Call
+              </div>
             </div>
-            <button 
+            <button
               onClick={() => handlePurchase('pro')}
               className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors"
             >
-              Upgrade to Pro — $24.99
+              Upgrade to Pro — $29.99
             </button>
           </div>
           
@@ -216,7 +228,7 @@ export default function Pricing() {
               { name: "Starter", credits: 25, price: "$3", id: "starter" },
               { name: "Standard", credits: 60, price: "$6", id: "standard" },
               { name: "Plus", credits: 100, price: "$10", id: "plus" },
-              { name: "Bulk", credits: 500, price: "$40", id: "bulk" },
+              { name: "Bulk", credits: 500, price: "$45", id: "bulk" },
             ].map((bundle) => (
               <div key={bundle.name} className="border border-gray-200 rounded-xl p-4 text-center hover:border-primary transition-colors bg-white">
                 <p className="font-bold text-gray-900">{bundle.name}</p>

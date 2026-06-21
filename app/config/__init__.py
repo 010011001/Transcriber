@@ -88,10 +88,17 @@ class Settings:
     PORT: int = int(os.getenv("PORT", "8000"))
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
-    # Stripe configuration
-    STRIPE_SECRET_KEY: str = os.getenv("STRIPE_SECRET_KEY", "")
-    STRIPE_PUBLISHABLE_KEY: str = os.getenv("STRIPE_PUBLISHABLE_KEY", "")
-    STRIPE_WEBHOOK_SECRET: str = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+    # Dodo Payments configuration
+    DODO_PAYMENTS_API_KEY: str = os.getenv("DODO_PAYMENTS_API_KEY", "")
+    DODO_PAYMENTS_WEBHOOK_KEY: str = os.getenv("DODO_PAYMENTS_WEBHOOK_KEY", "")
+    DODO_ENVIRONMENT: str = os.getenv("DODO_ENVIRONMENT", "test_mode")  # "test_mode" | "live_mode"
+    # Product IDs (per-environment; created in the Dodo dashboard, set in .env)
+    DODO_PRODUCT_BASIC: str = os.getenv("DODO_PRODUCT_BASIC", "")
+    DODO_PRODUCT_PRO: str = os.getenv("DODO_PRODUCT_PRO", "")
+    DODO_PRODUCT_STARTER: str = os.getenv("DODO_PRODUCT_STARTER", "")
+    DODO_PRODUCT_STANDARD: str = os.getenv("DODO_PRODUCT_STANDARD", "")
+    DODO_PRODUCT_PLUS: str = os.getenv("DODO_PRODUCT_PLUS", "")
+    DODO_PRODUCT_BULK: str = os.getenv("DODO_PRODUCT_BULK", "")
 
     # AssemblyAI configuration
     ASSEMBLYAI_API_KEY: str = os.getenv("ASSEMBLYAI_API_KEY", "")

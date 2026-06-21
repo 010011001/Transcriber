@@ -73,9 +73,9 @@ export default function ProcessingFeature() {
               <svg width="24" height="24" viewBox="0 0 76 65" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M37.5274 0L75.0548 65H0L37.5274 0Z"/></svg>
               <span>Vercel</span>
             </div>
-            {/* Stripe Placeholder */}
+            {/* Dodo Payments Placeholder */}
             <div className="flex items-center gap-1.5 font-bold text-lg font-display tracking-tighter">
-              <span className="text-xl">st</span>ripe
+              <span className="text-xl">Dodo</span> Payments
             </div>
             {/* Supabase Placeholder */}
             <div className="flex items-center gap-2 font-bold text-lg font-display">

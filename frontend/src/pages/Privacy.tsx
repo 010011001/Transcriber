@@ -44,7 +44,7 @@ export default function Privacy() {
                 <li>Device information</li>
               </ul>
               <p className="font-semibold text-on-surface mt-4 mb-2">Payment information:</p>
-              <p>Payments are processed by Stripe. We never see or store your full card details. Stripe may collect billing name and email.</p>
+              <p>Payments are processed by Dodo Payments. We never see or store your full card details. Dodo Payments may collect billing name and email.</p>
             </section>
 
             <section>
@@ -82,7 +82,7 @@ export default function Privacy() {
                     {[
                       ["Groq", "Audio transcription", "Audio files"],
                       ["Ollama", "AI card generation", "Transcript text"],
-                      ["Stripe", "Payment processing", "Email, payment info"],
+                      ["Dodo Payments", "Payment processing", "Email, payment info"],
                       ["Supabase", "Database hosting", "All account data"],
                       ["Cloudflare", "Security and DNS", "IP address, web traffic"],
                     ].map(([service, purpose, data]) => (
@@ -183,7 +183,7 @@ export default function Privacy() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">16. Third Party Processors</h2>
-              <p>AssemblyAI (<a href="https://www.assemblyai.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">assemblyai.com/legal/privacy-policy</a>), Groq (<a href="https://groq.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">groq.com/privacy</a>), Ollama (<a href="https://ollama.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">ollama.com/privacy</a>), Supabase (<a href="https://supabase.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">supabase.com/privacy</a>), Stripe (<a href="https://stripe.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">stripe.com/privacy</a>).</p>
+              <p>AssemblyAI (<a href="https://www.assemblyai.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">assemblyai.com/legal/privacy-policy</a>), Groq (<a href="https://groq.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">groq.com/privacy</a>), Ollama (<a href="https://ollama.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">ollama.com/privacy</a>), Supabase (<a href="https://supabase.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">supabase.com/privacy</a>), Dodo Payments (<a href="https://dodopayments.com/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">dodopayments.com/privacy-policy</a>).</p>
             </section>
 
           </div>

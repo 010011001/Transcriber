@@ -18,18 +18,19 @@ export default function PaymentSuccess() {
     if (hasVerified.current) return;
     hasVerified.current = true;
 
-    const sessionId = searchParams.get('session_id');
+    // Dodo appends ?payment_id=...&status=... to the checkout return_url.
+    const paymentId = searchParams.get('payment_id');
     const pack = searchParams.get('pack');
     const bundle = searchParams.get('bundle');
 
-    if (!sessionId) {
+    if (!paymentId) {
       navigate('/pricing');
       return;
     }
 
     const verify = async () => {
       try {
-        const res = await api.get(`/api/payments/verify/${sessionId}`);
+        const res = await api.get(`/api/payments/verify/${paymentId}`);
         if (res.data.paid) {
           await refreshUser();
           setStatus('success');
@@ -49,7 +50,7 @@ export default function PaymentSuccess() {
               starter: { credits: 25, label: 'Starter Bundle', price: '$3' },
               standard: { credits: 60, label: 'Standard Bundle', price: '$6' },
               plus: { credits: 100, label: 'Plus Bundle', price: '$10' },
-              bulk: { credits: 500, label: 'Bulk Bundle', price: '$40' },
+              bulk: { credits: 500, label: 'Bulk Bundle', price: '$45' },
             };
             const info = bundleInfo[bundle] || { credits: 0, label: 'Credit Bundle', price: '' };
             setMessage(`${info.credits} credits have been added to your account.`);
