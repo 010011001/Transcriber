@@ -41,6 +41,38 @@ CREDIT_RATES = {
     "pro": 30,
 }
 
+# Tier-priority admission for live sessions.
+#
+# All sessions share the hard cap MAX_LIVE_SESSIONS (set via env, default 10).
+# Lower tiers are admitted only up to a fraction of that cap, which reserves
+# headroom so a burst of free-trial / basic sessions can't lock Pro users out.
+# Pro may always use the full cap. Expressed as a fraction of MAX_LIVE_SESSIONS:
+#   pro   → 100%  (e.g. 10/10)
+#   basic →  80%  (e.g.  8/10)
+#   free  →  60%  (e.g.  6/10)  — applies to free-trial users
+_TIER_LIVE_ALLOWANCE_FRACTION = {
+    "pro": 1.0,
+    "basic": 0.8,
+    "free": 0.6,
+}
+
+
+def get_tier_live_allowance(tier: str) -> int:
+    """Max concurrent live sessions a given tier may occupy within the hard cap.
+
+    Always at least 1 (so a configured-eligible user is never structurally
+    locked out by rounding) and never above MAX_LIVE_SESSIONS.
+    """
+    cap = settings.MAX_LIVE_SESSIONS
+    fraction = _TIER_LIVE_ALLOWANCE_FRACTION.get(tier, 0.6)
+    return max(1, min(cap, int(cap * fraction)))
+
+
+# Shown to a user turned away because the server is at (their tier's) capacity.
+LIVE_AT_CAPACITY_MESSAGE = (
+    "Live transcription is at capacity right now. Please try again in a few minutes."
+)
+
 
 def _get_user_credit_info(user_id: str) -> Dict[str, Any]:
     """Get user credit info and determine which credit type to use.
@@ -244,14 +276,16 @@ def create_session(
     Raises:
         ValueError: If insufficient credits or capacity.
     """
-    # Check capacity
-    if not can_start_session():
-        active = get_active_session_count()
-        raise ValueError(
-            f"Server is at capacity ({active}/{settings.MAX_LIVE_SESSIONS} sessions). "
-            f"Please try again in a few minutes."
-        )
-    
+    # Resolve tier first — capacity admission is tier-aware (Pro > Basic > Free).
+    credit_info = _get_user_credit_info(user_id)
+
+    # Tier-priority capacity check. Each tier may occupy only up to its
+    # allowance within the hard cap, reserving headroom for higher tiers.
+    active = get_active_session_count()
+    allowance = get_tier_live_allowance(credit_info["tier"])
+    if active >= allowance:
+        raise ValueError(LIVE_AT_CAPACITY_MESSAGE)
+
     # NEW: block duplicate sessions for same user
     existing_session = get_user_active_session(user_id)
     if existing_session:
@@ -259,9 +293,8 @@ def create_session(
             "You already have an active live session on another device. "
             "Please stop that session before starting a new one."
         )
-    
+
     # Check credits
-    credit_info = _get_user_credit_info(user_id)
     if not credit_info["can_use_live"]:
         raise ValueError(
             "Live transcription is available for trial, Basic, and Pro users. "
@@ -985,27 +1018,29 @@ def preflight_check(user_id: str) -> Dict[str, Any]:
             "tier": credit_info["tier"],
         }
     
+    # Tier-aware admission — mirrors create_session().
+    allowance = get_tier_live_allowance(credit_info["tier"])
     can_start = (
         credit_info["can_use_live"]
         and credit_info["total_credits"] >= 1
-        and active_count < settings.MAX_LIVE_SESSIONS
+        and active_count < allowance
     )
-    
+
     # Calculate total minutes available
     total_minutes = 0
     free = credit_info["free_credits"]
     basic = credit_info["basic_credits"]
     pro = credit_info["pro_credits"]
     total_minutes = (free * 10) + (basic * 30) + (pro * 30)
-    
+
     reason = None
     if not credit_info["can_use_live"]:
         reason = "Live transcription requires a trial, Basic, or Pro plan."
     elif credit_info["total_credits"] < 1:
         reason = "No credits available. Please purchase credits."
-    elif active_count >= settings.MAX_LIVE_SESSIONS:
-        reason = f"Server at capacity ({active_count}/{settings.MAX_LIVE_SESSIONS}). Try again shortly."
-    
+    elif active_count >= allowance:
+        reason = LIVE_AT_CAPACITY_MESSAGE
+
     return {
         "can_start": can_start,
         "reason": reason,

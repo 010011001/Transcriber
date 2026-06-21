@@ -164,20 +164,57 @@ _SALES_RE = re.compile(
     r"out of budget|can't afford|need to think|think about it|get back to you|maybe later|"
     r"not convinced|not a priority|what if|concerned|concern|already have|already use|we use|"
     r"how much|price|pricing|cost|does it|can it|what about|compare|vs|versus|competitor|"
-    r"why should|worth it|discount|trial|how does|what's included|features?)",
+    r"why should|worth it|discount|trial|how does|what's included|features?|"
+    r"sounds good|sounds great|sounds interesting|that's great|that's interesting|"
+    r"love it|love that|makes sense|impressive|interested|tell me more|"
+    r"next step|next steps|let's|sign me up|send me|ready to|how do we|get started)",  # buying interest
     re.IGNORECASE,
 )
 
+# Pitch opportunity: positive / buying-interest signals (balanced sensitivity).
+# When the prospect shows clear interest, the coach should nudge the user to
+# advance toward closing — not just react to objections/questions. Deliberately
+# excludes weak fillers ("ok", "I see", "hmm") to avoid firing noise.
+_PITCH_OPPORTUNITY_RE = re.compile(
+    r"\b("
+    # "sounds [really/very/pretty] great" — allow adverbs between sounds + adjective
+    r"sounds (?:\w+ )?(?:good|great|interesting|perfect|amazing|awesome)|"
+    r"that(?:'s| is) (?:\w+ )?(?:great|interesting|helpful|perfect|exactly|amazing|awesome)|"
+    r"this (?:is )?(?:\w+ )?(?:great|interesting|helpful|perfect|exactly what)|"
+    r"love (?:it|this|that|the)|i (?:really )?like (?:it|this|that|what|how|where)|"
+    r"makes (?:a lot of )?sense|"
+    r"impressive|exactly what (?:i|we)(?:'re| are)? (?:need|looking|after)|"
+    r"tell me more|(?:very |really |quite )?interested|"
+    r"how (?:do|would|can) we (?:start|begin|get started|proceed|move forward)|"
+    r"what(?:'s| is| are) (?:the )?next step|next steps|"
+    r"how do i (?:sign up|get started|buy|start)|"
+    r"send (?:me|over) (?:a |the )?(?:proposal|quote|details|contract|info|information|link)|"
+    r"sign (?:me )?up|let'?s (?:do it|proceed|move forward|go ahead|get started|talk)|"
+    r"where do i (?:sign|start)|ready to (?:start|buy|move|go|proceed)|"
+    r"when can (?:we|you) (?:start|begin|deliver|set)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _is_pitch_opportunity(text: str) -> bool:
+    """True if the prospect's line is a positive/buying signal to advance on."""
+    return bool(_PITCH_OPPORTUNITY_RE.search(text or ""))
+
+
 # Discovery: questions about the user + conversational selling cues
-# (need/pain, budget/timeline, doubt). Broader than interview because a
-# discovery call is a two-way conversation, not just Q&A.
+# (need/pain, budget/timeline, doubt, buying interest). Broader than interview
+# because a discovery call is a two-way conversation, not just Q&A.
 _DISCOVERY_RE = re.compile(
     r"\?$"
     r"|\b(tell me about|have you|what's your experience|how would you|can you|why you|"
     r"what do you|do you have|walk me through|"               # questions
     r"we need|looking for|struggling with|problem is|the issue|challenge|"  # needs/pain
     r"budget|timeline|when can|how soon|how much|rate|"        # budget/timeline
-    r"not sure|concerned|concern|risk|worried|hesitant)",      # doubt
+    r"not sure|concerned|concern|risk|worried|hesitant|"       # doubt
+    r"sounds good|sounds great|sounds interesting|that's great|that's interesting|"
+    r"love it|love that|makes sense|impressive|interested|tell me more|"
+    r"next step|next steps|let's|sign me up|send me|ready to|how do we)",  # buying interest
     re.IGNORECASE,
 )
 
@@ -189,7 +226,15 @@ def _triggers(text: str, mode: str) -> bool:
     cfg = MODE_CONFIG.get(mode)
     if not cfg:
         return False
-    return bool(cfg.trigger_re.search(text.strip()))
+    t = text.strip()
+    if cfg.trigger_re.search(t):
+        return True
+    # Pitch opportunities also fire the coach in sales/discovery. Checked here
+    # (not just baked into each mode regex) so the trigger and the
+    # `pitch_opportunity` category share ONE source of truth and never disagree.
+    if mode in ("sales", "discovery") and _is_pitch_opportunity(t):
+        return True
+    return False
 
 
 # ── Prompt builders ─────────────────────────────────────────────────
@@ -216,6 +261,139 @@ _ANTI_AI_TELLS = (
 )
 
 
+# ── Number-grounding guard (anti-fabrication safety net) ────────────
+#
+# Prompt rules + low temperature reduce but do not eliminate the model
+# inventing impressive-sounding numbers not in the user's profile. This guard
+# is the hard guarantee: any numeric token in the answer that is not present in
+# the knowledge base is treated as fabricated.
+
+# Matches numbers like 80, 80%, 1,200, 3x, 10+, $8, 40-50, 2023, 500.
+_NUMBER_RE = re.compile(r"\d[\d,\.]*")
+
+
+def _numeric_tokens(text: str) -> list[str]:
+    """Return the normalized numeric tokens found in text (digits only, commas/dots stripped)."""
+    out = []
+    for m in _NUMBER_RE.findall(text or ""):
+        norm = m.replace(",", "").rstrip(".").lstrip("0") or "0"
+        out.append(norm)
+    return out
+
+
+def _fabricated_numbers(answer: str, knowledge: str) -> list[str]:
+    """Numbers present in `answer` but NOT in `knowledge` (i.e. fabricated).
+
+    Compares normalized numeric tokens so '1,200' in the answer matches '1200'
+    in the KB. If the KB is empty there is nothing to ground against, so we
+    treat ALL numbers in the answer as fabricated (no profile → no facts).
+    """
+    answer_nums = _numeric_tokens(answer)
+    if not answer_nums:
+        return []
+    kb_nums = set(_numeric_tokens(knowledge))
+    return [n for n in answer_nums if n not in kb_nums]
+
+
+# Proper-noun grounding. Conservative on purpose — only flag capitalized tokens
+# that look like a company/client/product/tool name AND are absent from the KB.
+# These common capitalized words are NOT entities (sentence starts, pronouns,
+# generic role words) so they never count as fabrication.
+_ENTITY_STOPWORDS = frozenset({
+    "i", "i'm", "i've", "i'd", "i'll", "a", "an", "the", "my", "we", "our",
+    "and", "but", "so", "then", "when", "while", "at", "in", "on", "for", "to",
+    "with", "as", "by", "of", "this", "that", "it", "they", "he", "she",
+    "ai", "api", "saas", "crm", "it", "hr", "ceo", "cto", "vp", "us", "uk",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+})
+# A capitalized word (>=3 chars) or a CamelCase/brand-y token (e.g. SoundInked,
+# n8n is lowercased so excluded — fine, we only chase Capitalized inventions).
+_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9]{2,}\b")
+
+
+def _normalize_entity(word: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", word.lower())
+
+
+def _fabricated_entities(answer: str, knowledge: str) -> list[str]:
+    """Capitalized proper-noun-like tokens in `answer` not present in `knowledge`.
+
+    Conservative: skips stopwords and the first word of each sentence (which is
+    capitalized for grammar, not because it's a name). Empty KB → returns []
+    because the mode prompts already avoid stating specific facts with no profile,
+    and capitalized-word guessing without any ground truth is too noisy.
+    """
+    if not (knowledge or "").strip():
+        return []
+    kb_norm = {_normalize_entity(w) for w in re.findall(r"[A-Za-z0-9]+", knowledge)}
+    bad = []
+    seen = set()
+    # Drop the first token after each sentence boundary (grammar-capitalized).
+    sentence_starts = set()
+    for m in re.finditer(r"(?:^|[.!?]\s+)([A-Z][A-Za-z0-9]*)", answer):
+        sentence_starts.add(m.start(1))
+    for m in _ENTITY_RE.finditer(answer):
+        word = m.group(0)
+        norm = _normalize_entity(word)
+        if norm in _ENTITY_STOPWORDS or word.lower() in _ENTITY_STOPWORDS:
+            continue
+        if m.start() in sentence_starts:
+            continue  # capitalized only because it starts a sentence
+        if norm in kb_norm:
+            continue  # grounded in the profile
+        if norm in seen:
+            continue
+        seen.add(norm)
+        bad.append(word)
+    return bad
+
+
+# A fabricated figure phrased as "by/to X%" reads naturally when swapped for a
+# qualitative word; a bare "X users" reads naturally as "many users".
+_QUAL_DEGREE = "significantly"   # for "by/to <num>" (magnitude of change)
+_QUAL_COUNT = "many"             # for a bare "<num> <noun>" (a count)
+# A number+unit token, optionally led by a magnitude preposition. Captures the
+# leading preposition (group 1) so we know whether it's a "change" or a "count".
+_FIGURE_RE = re.compile(
+    r"(\b(?:by|to|of|over|around|about|nearly|up to)\s+)?"  # 1: optional magnitude lead-in
+    r"\$?\d[\d,\.]*"                                         # the number
+    r"(?:\s?(?:%|x|\+|k|K|percent))?"                        # optional trailing unit
+    r"(?:\s?/\s?(?:month|year|week|day|hour|mo|yr))?",       # optional rate suffix ($8K/month)
+)
+
+
+def _strip_fabricated_numbers(answer: str, knowledge: str) -> str:
+    """Replace fabricated numeric figures with qualitative words; keep grounded ones.
+
+    Last-resort cleanup after a retry still produces ungrounded numbers. Rather
+    than deleting (which left broken phrasing like "we hit  sessions"), a
+    fabricated figure is SWAPPED for a word so the sentence stays fluent:
+      "cut time by 80%"  -> "cut time significantly"
+      "hit 200 users"    -> "hit many users"
+    Grounded figures (present in the KB) are left untouched.
+    """
+    kb_nums = set(_numeric_tokens(knowledge))
+
+    def _swap(m: re.Match) -> str:
+        token = m.group(0)
+        # Grounded? leave the whole match exactly as-is.
+        if set(_numeric_tokens(token)) <= kb_nums:
+            return token
+        # Fabricated: swap for a qualitative word based on phrasing. Pad with
+        # spaces so it never glues to neighbours; tidy-up below collapses extras.
+        lead = m.group(1)
+        return f" {_QUAL_DEGREE} " if lead else f" {_QUAL_COUNT} "
+
+    cleaned = _FIGURE_RE.sub(_swap, answer)
+    # Tidy double spaces, space-before-punctuation, and space-before-rate-suffix.
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.;%])", r"\1", cleaned)
+    cleaned = re.sub(r"\s+/\s*(month|year|week|day|hour|mo|yr)\b", "", cleaned)  # drop orphan rate suffix
+    return cleaned.strip()
+
+
 def _format_tips_block(tips: list) -> str:
     """Render the weekly technique tips as a STYLE-guidance block, or '' if none.
 
@@ -239,8 +417,17 @@ def _interview_prompt(triggering: str, context_text: str, knowledge: str) -> tup
         "time. Given the interviewer's question and the candidate's background, "
         "write a SHORT first-person answer (2-3 sentences max, ~40-50 words) the "
         "candidate can read aloud naturally. Use SPECIFIC details from their "
-        "background (companies, technologies, metrics, achievements) when relevant "
-        "to the question — don't be generic. Sound natural and conversational, not "
+        "background (companies, technologies, achievements) when relevant "
+        "to the question — don't be generic. "
+        "CRITICAL RULE - NO FABRICATION: Every number, percentage, metric, "
+        "revenue figure, user/customer count, date, duration, and named fact in "
+        "your answer MUST appear verbatim in the candidate's background below. "
+        "If the background does not contain a specific figure, you MUST NOT invent, "
+        "estimate, round, or imply one - describe the impact in words instead "
+        "(for example say 'cut manual work significantly', NOT 'cut manual work by 80%'). "
+        "Inventing even one number that is not in the background is a serious error. "
+        "When unsure whether a fact is in the background, leave it out. "
+        "Sound natural and conversational, not "
         "like a resume. Respond with ONLY the answer text, no preamble, no quotation marks."
         + _ANTI_AI_TELLS
         + _ANTI_INJECTION
@@ -311,6 +498,19 @@ def _build_prompt(triggering_segment: str, context_segments: list[str], mode: st
     if not cfg:
         return "", ""
     system, user = cfg.build_prompt(triggering_segment, context_text, knowledge)
+
+    # Pitch-opportunity nudge: when the prospect shows a clear buying signal in a
+    # sales/discovery call, steer the answer toward seizing the moment and
+    # proposing a concrete next step (without inventing any facts).
+    if mode in ("sales", "discovery") and _is_pitch_opportunity(triggering_segment):
+        user += (
+            "\n\nPITCH OPPORTUNITY: The other person just signalled genuine "
+            "interest. Confidently affirm their interest, reinforce ONE concrete "
+            "benefit (only if it is in the knowledge above), and propose a clear "
+            "next step to move toward closing (e.g. a demo, trial, proposal, or "
+            "scheduling a call). Do not invent facts, prices, or features."
+        )
+
     tips_block = _format_tips_block(get_tips(mode))
     if tips_block:
         system = system + tips_block
@@ -322,7 +522,11 @@ def _interview_category(text: str) -> str:
 
 
 def _sales_category(text: str) -> str:
-    return "objection" if _SALES_OBJECTION_RE.search(text or "") else "talking_point"
+    if _SALES_OBJECTION_RE.search(text or ""):
+        return "objection"
+    if _is_pitch_opportunity(text):
+        return "pitch_opportunity"
+    return "talking_point"
 
 
 _DISCOVERY_NEXTSTEP_RE = re.compile(r"\b(budget|timeline|when can|how soon|price|rate|cost)\b", re.IGNORECASE)
@@ -333,6 +537,8 @@ def _discovery_category(text: str) -> str:
     t = text or ""
     if _DISCOVERY_DOUBT_RE.search(t):
         return "objection"
+    if _is_pitch_opportunity(t):
+        return "pitch_opportunity"
     if _DISCOVERY_NEXTSTEP_RE.search(t):
         return "next_step"
     return "suggested_response"
@@ -372,7 +578,10 @@ def _call_ollama_sync(system: str, user: str, timeout_sec: int = 10) -> Optional
                 model=settings.OLLAMA_INTERVIEW_MODEL,
                 prompt=user,
                 system=system,
-                options={"temperature": 0.3, "num_predict": 160},
+                # Low temperature: real-time coach answers must stay grounded in
+                # the user's profile. Higher temps make the model "reach for"
+                # impressive but fabricated numbers/metrics.
+                options={"temperature": 0.1, "num_predict": 160},
             )
             raw = (response.get("response") or "").strip()
             logger.info(f"[CoachService DEBUG] Raw Ollama response: {repr(raw)}")
@@ -528,6 +737,53 @@ async def maybe_send_coach_suggestion(
             logger.info(f"[CoachService] No suggestion generated for session {session_id}")
             # Cooldown already set by _check_and_set_cooldown above
             return
+
+        # ── 5b. Anti-fabrication guard: every number AND every proper-noun-like
+        # name in the answer must be grounded in the user's profile. Retry once
+        # with a stricter prompt; then strip ungrounded NUMBERS as a last resort
+        # (names can't be safely stripped without breaking grammar, so a residual
+        # fabricated name after the retry is logged for visibility). Only enforced
+        # for KB-backed modes (no KB → nothing to ground against).
+        if knowledge:
+            bad_nums = _fabricated_numbers(suggestion_text, knowledge)
+            bad_ents = _fabricated_entities(suggestion_text, knowledge)
+            if bad_nums or bad_ents:
+                logger.warning(
+                    f"[CoachService] fabrication (numbers={bad_nums}, names={bad_ents}) "
+                    f"— retrying (session {session_id})"
+                )
+                strict_system = system_prompt + (
+                    "\n\nREMINDER: Your previous attempt invented details not in the "
+                    "background. Rewrite using ONLY numbers, company names, client names, "
+                    "tools, and facts that appear in the background. If a specific number "
+                    "or name is not there, describe it in general words instead — never "
+                    "invent one."
+                )
+                retry = await asyncio.get_event_loop().run_in_executor(
+                    None, _call_ollama_sync, strict_system, user_prompt, 10
+                )
+                retry_clean = bool(retry) and not _fabricated_numbers(retry, knowledge) \
+                    and not _fabricated_entities(retry, knowledge)
+                if retry_clean:
+                    suggestion_text = retry
+                else:
+                    # Prefer whichever attempt has fewer fabricated names (can't
+                    # strip names), then strip any residual ungrounded numbers.
+                    base = retry if retry else suggestion_text
+                    suggestion_text = _strip_fabricated_numbers(base, knowledge)
+                    residual_names = _fabricated_entities(suggestion_text, knowledge)
+                    if residual_names:
+                        logger.warning(
+                            f"[CoachService] residual fabricated names {residual_names} "
+                            f"after retry (session {session_id})"
+                        )
+                    else:
+                        logger.warning(
+                            f"[CoachService] stripped fabricated numbers after retry (session {session_id})"
+                        )
+                if not suggestion_text:
+                    logger.info(f"[CoachService] empty after grounding for session {session_id}")
+                    return
 
         # ── 6. Push to frontend ──────────────────────────────────────
         category = _category_for(mode, triggering)

@@ -80,9 +80,6 @@ def check_concurrent_limit(user_id: str, tier: str) -> None:
     """
     limit = TIER_CONCURRENT_LIMITS.get(tier, 1)
     active = get_user_active_task_count(user_id)
-    import sys
-    sys.stderr.write(f"[DEBUG LIMIT] user_id={user_id}, tier={tier}, limit={limit}, active={active}\n")
-    sys.stderr.flush()
     if active >= limit:
         raise ValueError(
             f"You have {active} transcription{'s' if active > 1 else ''} already "
