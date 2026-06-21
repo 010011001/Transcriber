@@ -565,7 +565,15 @@ async def verify_payment(payment_id: str, payload: dict = Depends(require_auth))
                 "pack": metadata.get("pack"),
                 "bundle": metadata.get("bundle"),
             }
-        return {"paid": False}
+        # Not paid — surface Dodo's specific reason so the UI can tell the user
+        # WHY (e.g. "Your card was declined." / "...insufficient funds.") rather
+        # than a generic failure. error_message/error_code are set on declines.
+        return {
+            "paid": False,
+            "status": payment.status,
+            "error_message": getattr(payment, "error_message", None),
+            "error_code": getattr(payment, "error_code", None),
+        }
     except HTTPException:
         raise
     except Exception as e:
