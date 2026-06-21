@@ -65,22 +65,29 @@ export default function PaymentSuccess() {
           // Redirect to dashboard after 3 seconds
           setTimeout(() => navigate('/transcripts'), 3000);
         } else {
+          // Payment didn't go through. Dodo gives a specific reason for card
+          // declines (e.g. "Your card was declined." / "...insufficient funds.")
+          // — wrap it in friendly copy and steer the user to retry, not support.
           setStatus('error');
-          setMessage('Payment could not be verified. Please contact support.');
+          const reason: string | undefined = res.data.error_message;
+          const friendly = reason
+            ? `Your payment didn't go through — ${reason} Please try a different card.`
+            : "Your payment didn't go through. Please try again or use a different card.";
+          setMessage(friendly);
           pushLocalNotification({
             type: 'credits',
-            title: 'Payment verification failed',
-            message: 'Your payment could not be verified. Please contact support.',
+            title: 'Payment not completed',
+            message: friendly,
             link: '/pricing',
           });
         }
       } catch {
         setStatus('error');
-        setMessage('Something went wrong. Please contact support.');
+        setMessage('Something went wrong while confirming your payment. No charge was made — please try again.');
         pushLocalNotification({
           type: 'credits',
           title: 'Payment error',
-          message: 'Something went wrong processing your payment.',
+          message: 'Something went wrong while confirming your payment. No charge was made — please try again.',
           link: '/pricing',
         });
       }
@@ -116,13 +123,13 @@ export default function PaymentSuccess() {
             <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center mx-auto mb-4">
               <span className="text-red-500 text-2xl">✕</span>
             </div>
-            <h2 className="text-xl font-bold text-gray-900">Something went wrong</h2>
+            <h2 className="text-xl font-bold text-gray-900">Payment not completed</h2>
             <p className="text-gray-500 mt-2 text-sm">{message}</p>
             <button
               onClick={() => navigate('/pricing')}
               className="mt-6 px-6 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all"
             >
-              Back to pricing
+              Try again
             </button>
           </>
         )}
