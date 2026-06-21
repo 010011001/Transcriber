@@ -34,6 +34,7 @@ Usage:
 import os
 import logging
 from celery import Celery
+from celery.schedules import crontab
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,11 @@ celery_app.conf.beat_schedule = {
     "hermes-sentry-digest": {
         "task": "app.worker.tasks.hermes_sentry_digest",
         "schedule": 3600.0,
+    },
+    # Daily 06:00 UTC: refresh coaching technique tips from curated public URLs.
+    "refresh-coaching-tips": {
+        "task": "app.worker.tasks.refresh_coaching_tips",
+        "schedule": crontab(hour=6, minute=0),
     },
 }
 
