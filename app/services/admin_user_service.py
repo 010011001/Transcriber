@@ -65,6 +65,6 @@ def delete_user(admin_email: str, user_id: str) -> None:
 
 def get_payments(user_id: str) -> List[Dict[str, Any]]:
     res = (get_supabase_client().table("payments")
-           .select("created_at,label,amount_usd,status,stripe_event_id,type")
+           .select("created_at,label,amount_usd,status,provider_event_id,payment_provider,type")
            .eq("user_id", user_id).order("created_at", desc=True).limit(100).execute())
     return res.data or []

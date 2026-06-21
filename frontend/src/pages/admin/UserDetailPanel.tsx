@@ -107,7 +107,7 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
                     <td className="py-1 pr-2">{p.label}</td>
                     <td className="py-1 pr-2">${(p.amount_usd || 0).toFixed(2)}</td>
                     <td className="py-1 pr-2">{p.status}</td>
-                    <td className="py-1 pr-2 font-mono text-xs">{p.stripe_event_id?.slice(0, 14) || '—'}</td>
+                    <td className="py-1 pr-2 font-mono text-xs">{p.provider_event_id?.slice(0, 14) || '—'}</td>
                   </tr>
                 ))}
               </tbody>

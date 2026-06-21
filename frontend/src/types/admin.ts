@@ -68,7 +68,8 @@ export interface UserPayment {
   label: string;
   amount_usd: number;
   status: string;
-  stripe_event_id: string | null;
+  provider_event_id: string | null;
+  payment_provider: string | null;
   type: string;
 }
 
