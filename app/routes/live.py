@@ -65,6 +65,7 @@ async def live_transcription_ws(websocket: WebSocket):
 
     session_id = None
     aai_session = None
+    aai_key_label = None  # set once a pooled AssemblyAI key is acquired; released in finally
     segments = []        # accumulated final segments
     elapsed_seconds = 0.0
     # AI coach state — set from the start message, read in on_final.
@@ -109,6 +110,21 @@ async def live_transcription_ws(websocket: WebSocket):
 
         # ── Connect to AssemblyAI ─────────────────────────────────────────────
         from app.services.assemblyai_service import AssemblyAIRealtimeSession
+        from app.services.assemblyai_key_pool import get_assemblyai_key_pool
+
+        # Reserve the least-loaded AssemblyAI key for this session. Released
+        # once in the finally block below (covers every exit path).
+        aai_pool = get_assemblyai_key_pool()
+        try:
+            aai_key, aai_key_label = aai_pool.acquire_key()
+        except RuntimeError as e:
+            await _send_error(websocket, "Live transcription is busy right now. Please try again in a few minutes.")
+            await websocket.close(code=4003, reason="No AssemblyAI capacity")
+            if session_id:
+                live_svc.abort_session(session_id)
+                session_id = None
+            logger.warning(f"[LiveWS] No AssemblyAI key available: {e}")
+            return
 
         import time
         session_start = time.time()
@@ -163,16 +179,24 @@ async def live_transcription_ws(websocket: WebSocket):
                 ))
 
         def on_aai_error(msg: str):
+            # Cool this key off if AssemblyAI rejects it (auth/limit), so a bad
+            # or maxed-out key drops out of rotation for other sessions.
+            lowered = (msg or "").lower()
+            if any(t in lowered for t in ("401", "403", "unauthorized", "forbidden", "limit", "exceed")):
+                aai_pool.report_auth_failure(aai_key_label)
             asyncio.create_task(_send_error(websocket, msg))
 
         aai_session = AssemblyAIRealtimeSession(
             on_partial=on_partial,
             on_final=on_final,
             on_error=on_aai_error,
+            api_key=aai_key,
         )
 
         connected = await aai_session.connect()
         if not connected:
+            # Connect failed — cool this key off and free its slot before bailing.
+            aai_pool.report_auth_failure(aai_key_label)
             await _send_error(websocket, "Could not connect to transcription service. Please try again.")
             await websocket.close(code=4003, reason="AssemblyAI connection failed")
             if session_id:
@@ -349,6 +373,14 @@ async def live_transcription_ws(websocket: WebSocket):
         if aai_session:
             try:
                 await aai_session.terminate()
+            except Exception:
+                pass
+
+        # Release the pooled AssemblyAI key slot (idempotent floor-at-0).
+        # Runs on every exit path; safe even if connect failed.
+        if aai_key_label:
+            try:
+                aai_pool.release_key(aai_key_label)
             except Exception:
                 pass
 

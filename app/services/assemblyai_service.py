@@ -2,7 +2,7 @@
 import asyncio
 import json
 import logging
-from typing import Callable
+from typing import Callable, Optional
 from urllib.parse import urlencode
 
 import websockets
@@ -32,10 +32,14 @@ class AssemblyAIRealtimeSession:
         on_partial: Callable[[str], None],
         on_final: Callable[[str, float, float], None],
         on_error: Callable[[str], None],
+        api_key: Optional[str] = None,
     ):
         self.on_partial = on_partial
         self.on_final = on_final
         self.on_error = on_error
+        # When a pooled key is supplied use it; otherwise fall back to the
+        # single legacy setting (backward compatible).
+        self._api_key = api_key or settings.ASSEMBLYAI_API_KEY
         self._ws = None
         self._running = False
         self._receive_task: Optional[asyncio.Task] = None
@@ -45,7 +49,7 @@ class AssemblyAIRealtimeSession:
         try:
             self._ws = await websockets.connect(
                 ASSEMBLYAI_RT_URL,
-                additional_headers={"Authorization": settings.ASSEMBLYAI_API_KEY},
+                additional_headers={"Authorization": self._api_key},
                 ping_interval=5,
                 ping_timeout=20,
             )

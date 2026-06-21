@@ -31,18 +31,25 @@ If a file, route, pattern, or behavior documented here does not exist or has dri
 SoundInk is a distributed transcription platform with context-aware document synthesis:
 
 - **FastAPI** backend (`app/`) — modular routes, services, middleware
-- **Celery + Redis** — 8 workers, concurrency 1 each
-- **Groq Whisper** (`whisper-large-v3`) — primary transcription engine
-- **Ollama cloud** — single model `OLLAMA_MODEL` (env default: `gpt-oss:120b-cloud`) for all LLM tasks: summarization, synthesis cards, translation, content-type detection
+- **Celery + Redis** — **8 workers × `--pool=threads --concurrency=4` = 32 concurrent transcriptions max** (plus a separate `hermes-worker` concurrency 2 on the `hermes` queue, and `celery-beat`)
+- **Groq Whisper** (`whisper-large-v3`) — batch (file/URL) transcription engine
+- **AssemblyAI v3 real-time** — LIVE transcription engine (`/ws/live`), via an AssemblyAI **key pool** (`assemblyai_key_pool.py`). NOT Groq, NOT Celery.
+- **Ollama cloud** — multiple models: `OLLAMA_MODEL` (`gpt-oss:120b-cloud`) for heavy tasks (summaries/synthesis cards/translation/content-type); `OLLAMA_INTERVIEW_MODEL` (`ministral-3:8b`) for the live coach; and the **Hermes pool** (`minimax-m3:cloud`) for Hermes + the coaching-tips refresh job
 - **FFmpeg + yt-dlp** — media ingestion and canonical ID extraction
 - **Supabase** — Auth, Postgres, Storage (service role server-side; ES256 JWKS for JWT)
 - **React 19 + Vite + TypeScript** frontend (`frontend/`)
 - **Stripe** — one-time Checkout for credit packs (`mode="payment"`, not recurring subscriptions)
 - **Docker Compose** — services: `api`, `nginx`, `redis`, `worker-1`…`worker-8`
 
-### LLM Model
+### LLM Models (3 distinct, by purpose)
 
-`OLLAMA_MODEL` is the **only** LLM used. Default: `gpt-oss:120b-cloud`. Do not reference any other model name. Do not assume MiniMax or a second synthesis model.
+| Model (env) | Default | Used for | Key pool |
+|---|---|---|---|
+| `OLLAMA_MODEL` | `gpt-oss:120b-cloud` | Heavy: summaries, synthesis cards, translation, content-type detect | `OllamaKeyPool` (`OLLAMA_KEY_*`) |
+| `OLLAMA_INTERVIEW_MODEL` | `ministral-3:8b` | Live coach answers (fast, low-latency) | `OllamaKeyPool` |
+| Hermes model (`hermes/config.yaml`) | `minimax-m3:cloud` | Hermes sentry/bug-report AND the daily coaching-tips refresh | `HermesKeyPool` (`HERMES_OLLAMA_KEY_*`) |
+
+`OLLAMA_MODEL` is the heavy default — but it is NOT the only model. The coach and the background coaching-tips job deliberately use lighter/separate models so they never contend with user-facing summary work.
 
 ### Core Flow
 
@@ -62,7 +69,7 @@ SoundInk is a distributed transcription platform with context-aware document syn
        ├── Write transcriptions + url_cache to Supabase
        └── Release url_processing lock
 3. User opens transcript page
-   → content type detected (qwen3.5:cloud, first ~600 words or DB cache)
+   → content type detected (`OLLAMA_MODEL`, first ~800 words or DB cache)
    → synthesis cards generated on-demand, cached in generated_outputs
 4. Optional: translation, live WebSocket transcription (/ws/live),
    outbound user webhooks, Stripe top-ups
@@ -72,9 +79,16 @@ SoundInk is a distributed transcription platform with context-aware document syn
 
 ### Live AI Assistant ("coach") + Coaching-Tips Layer
 
-The live assistant in `app/services/coach_service.py` generates the words the user reads aloud during a call. **3 modes** via the `MODE_CONFIG` registry: `interview` (answers questions), `sales` (answers customer + advances the sale), `discovery` (sells the user to an inbound client). Fires on each AssemblyAI final segment from `live.py` (regex trigger → 15s Redis cooldown → profile knowledge → light model `OLLAMA_INTERVIEW_MODEL` → WS push). Per-(user,mode) profile in `assistant_profiles` + `assistant_knowledge` (built in the UI or via CV upload).
+The live assistant in `app/services/coach_service.py` generates the words the user reads aloud during a call. **3 modes** via the `MODE_CONFIG` registry: `interview` (answers questions), `sales` (answers customer + advances the sale), `discovery` (sells the user to an inbound client). Fires on each AssemblyAI final segment from `live.py` (regex trigger → 15s Redis cooldown → profile knowledge → light model `OLLAMA_INTERVIEW_MODEL` → WS push). **Per-(user,mode) profile in `assistant_profiles` + `assistant_knowledge`** (one profile per `(user_id, mode)` via UNIQUE constraint, migration_03). **Mode isolation is structural:** `_get_knowledge(profile_id, mode)` filters `.eq("profile_id", …).in_("section", MODE_CONFIG[mode].sections)` — an interview session can NEVER read sales/discovery facts. Knowledge has NO expiration (permanent until the user edits it).
 
-**Coaching-Tips Layer (2026-06-21, `app/services/coaching_tips_service.py`):** a daily Celery-beat job (`refresh-coaching-tips`, 06:00 UTC) transcribes curated PUBLIC URLs in `app/config/coaching_sources.json` (via Groq Whisper) and distills them with the heavy `OLLAMA_MODEL` into ≤10 technique tips per category, cached in Redis `coaching:tips:{category}`. `_build_prompt` injects them as a STYLE-only "Technique reminders" block + an `_ANTI_AI_TELLS` rule set so answers read rich/human. **GUARANTEE:** tips shape HOW it phrases, never WHAT facts it states — facts come ONLY from the user's profile (no hallucination). `get_tips()` is fail-`[]` so the live path is fully backward-compatible. Swap source URLs in the config (small lists, bounds Groq cost).
+**Two separate "brains":** (1) the user's PROFILE = the FACTS (what is true; private; from `assistant_knowledge`); (2) coaching TIPS = the STYLE (how to phrase; shared; from `url_cache`). `_build_prompt` puts facts in the user msg and tips in the system msg, labelled "style guidance only, NOT facts to state." Facts and style never cross.
+
+**Coaching-Tips Layer (`app/services/coaching_tips_service.py`) — REWRITTEN 2026-06-21, source is now `url_cache`, NOT YouTube:**
+Daily Celery-beat job (`refresh-coaching-tips`, 06:00 UTC) reads NEW rows from the global `url_cache` table since a Redis watermark (`coaching:tips:last_created_at`), classifies each into interview/sales/discovery (or skip), distills ≤10 technique tips, and MERGES (dedupe, cap) into `coaching:tips:{category}` (Redis, NO TTL — replaced each run; a no-new-rows run keeps prior tips). Then sends a Hermes Telegram report (added-N OR nothing-new). **Runs on the HERMES Ollama pool** (`HermesKeyPool` + `minimax-m3:cloud`), NOT the user-facing `OLLAMA_MODEL` summary pool, so background learning never competes with live summaries. (User feeds it by transcribing relevant coaching videos → they land in `url_cache`.) `coaching_sources.json` + the old YouTube `_transcribe_url`/`refresh_category` were DELETED. `get_tips()` is fail-`[]` (backward-compatible live path).
+
+**Anti-fabrication guard (`coach_service.py`, all modes; HARD guarantee):** prompts forbid inventing facts; interview temp lowered to 0.1. In `maybe_send_coach_suggestion` step 5b (only when KB present): `_fabricated_numbers` + `_fabricated_entities` detect any number/proper-noun NOT in the user's profile → retry once stricter → else `_strip_fabricated_numbers` SWAPS the figure for a qualitative word ("by 80%"→"significantly", "200 users"→"many users"). Residual fabricated names are logged (can't strip safely). Net: no ungrounded number/name reaches the user. Latency: ~1.5–1.8s clean, ~3s when the retry fires.
+
+**Pitch-opportunity trigger (sales + discovery, 2026-06-21):** `_PITCH_OPPORTUNITY_RE`/`_is_pitch_opportunity` fire on buying signals ("sounds great", "how do we start", "send me a proposal", "makes sense", "interested") — balanced sensitivity (quiet on fillers like "ok"/"I see"). `_triggers` calls `_is_pitch_opportunity` directly = single source of truth with the `pitch_opportunity` category (objection/doubt still win over pitch). `_build_prompt` appends a "PITCH OPPORTUNITY" block telling the model to affirm interest + propose a concrete next step (demo/trial/proposal). Never added in interview mode.
 
 ---
 
@@ -85,32 +99,40 @@ Transcriber/
 ├── app/
 │   ├── main.py                    # FastAPI entry, dashboard, transcript CRUD
 │   ├── config/
-│   │   ├── settings.py            # All env var access — check here first for config patterns
+│   │   ├── __init__.py            # Settings class — ALL env var access (imported as `from app.config import settings`). NOT settings.py
 │   │   └── prompts.py             # Card prompt templates
 │   ├── celery_app.py              # Queue limits, Celery app definition
 │   ├── routes/
-│   │   ├── auth.py, profile.py
+│   │   ├── auth.py, profile.py, consent.py
 │   │   ├── transcribe.py          # /transcribe/file|url|process
 │   │   ├── status.py              # /status/{task_id}  ← no ownership check (known gap)
 │   │   ├── generate.py            # Synthesis, translation
 │   │   ├── payments.py            # Stripe checkout + inbound webhook
 │   │   ├── api_v1.py              # Public API (X-API-Key)
-│   │   ├── api_keys.py, notifications.py
-│   │   ├── live.py                # WebSocket /ws/live
+│   │   ├── api_keys.py, notifications.py, report.py
+│   │   ├── assistant.py           # Live-coach profile/knowledge CRUD
+│   │   ├── live.py                # WebSocket /ws/live (AssemblyAI)
+│   │   ├── telegram.py            # Hermes Telegram callback webhook
 │   │   └── admin.py
 │   ├── services/
 │   │   ├── transcription_service.py
 │   │   ├── user_service.py        # Credits, tiers, AI card limits
-│   │   ├── synthesis_service.py
-│   │   ├── supabase_storage_service.py
-│   │   ├── ollama_processor.py, ollama_key_pool.py
-│   │   ├── groq_whisper.py, groq_key_pool.py
+│   │   ├── synthesis_service.py, generation_service.py
+│   │   ├── supabase_storage_service.py, supabase_client.py
+│   │   ├── ollama_processor.py, ollama_key_pool.py        # heavy + coach Ollama
+│   │   ├── groq_whisper.py, groq_key_pool.py              # batch transcription
+│   │   ├── assemblyai_service.py, assemblyai_key_pool.py  # LIVE transcription
 │   │   ├── live_transcription_service.py
+│   │   ├── coach_service.py, coaching_tips_service.py     # live AI assistant + daily tips
 │   │   ├── webhook_service.py     # Outbound user webhooks (HMAC signed)
+│   │   ├── credit_ledger_service.py, rate_limit_service.py, presence_service.py
+│   │   ├── admin_*_service.py     # analytics, finance, cost, user, audit
+│   │   ├── telegram_service.py, email_service.py, r2_service.py, url_security.py
 │   │   ├── redis_service.py, queue_monitor.py, stats_service.py
 │   │   └── ...
 │   ├── middleware/                 # auth.py (JWT), admin_auth.py
-│   └── worker/tasks.py            # process_file_task, process_url_task
+│   ├── worker/tasks.py            # process_file_task, process_url_task, hermes_*, refresh_coaching_tips
+│   └── ...                         # hermes/ package (sentry, bug-report) is a top-level dir, not under app/
 ├── frontend/src/                  # React 19 SPA — primary UI
 ├── db/                            # supabase_schema.sql, migrations
 ├── docker-compose.yml
@@ -127,8 +149,9 @@ Transcriber/
 |---------------|---------------------|----------------------------------------------------------------|
 | API           | FastAPI             | `/docs`, lifespan hooks in `app/main.py`                       |
 | Queue         | Celery + Redis      | `app/celery_app.py`, `app/worker/tasks.py`                     |
-| Transcription | Groq Whisper        | `whisper-large-v3`, `GroqKeyPool`                              |
-| LLM           | Ollama cloud        | `OLLAMA_MODEL` env var — **one model, all LLM tasks**          |
+| Transcription | Groq Whisper        | BATCH (file/URL): `whisper-large-v3`, `GroqKeyPool` (10 keys)  |
+| Live transcription | AssemblyAI v3   | `/ws/live` real-time; `AssemblyAIKeyPool`; MAX_LIVE_SESSIONS=10 tier-priority |
+| LLM           | Ollama cloud        | 3 models by purpose — see "LLM Models" above (heavy / coach / Hermes) |
 | Audio         | FFmpeg              | 16 kHz mono WAV output                                         |
 | URLs          | yt-dlp              | Canonical ID via `--print id`                                  |
 | Auth + DB     | Supabase            | JWT (ES256 JWKS), service role server-side                     |
@@ -145,7 +168,7 @@ From `docker-compose.yml` / `app/celery_app.py`:
 - **8 workers** × `--pool=threads --concurrency=4` = **32 active transcriptions max** (changed from concurrency=1 on 2026-06-17)
 - **MAX_CONCURRENT_TASKS** = 32, **QUEUE_BUFFER_SIZE** = 50 → **MAX_QUEUE_SIZE** = 82
 - **STALE_TASK_TIMEOUT** = 15 minutes
-- Per-worker Groq keys: `GROQ_API_KEY_1`…`GROQ_API_KEY_8` (pool supports more via env)
+- Groq keys: `GROQ_API_KEY_1`…`GROQ_API_KEY_10` in `.env` (10 keys); `GroqKeyPool` rotates the whole pool across all worker threads (not strictly one-key-per-worker)
 - Separate `hermes` queue worker: `--pool=threads --concurrency=2` for Hermes sentry/bug-report tasks
 
 ---
@@ -200,7 +223,7 @@ URL submitted → extract_video_id()
 ## Document Synthesis Flow
 
 ```
-GET  /generate/detect-type/{task_id}     → qwen (first ~600 words) or DB cache
+GET  /generate/detect-type/{task_id}     → `OLLAMA_MODEL` (first ~800 words) or DB cache
 GET  /generate/card/{task_id}/{card_id}  → require_paid_tier; cache in generated_outputs
 POST /generate/custom/{task_id}          → not cached
 POST /generate/translate/{task_id}       → credits + user_paid_translations dedup
@@ -214,7 +237,7 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 ## Webhooks (Two Kinds)
 
 1. **Stripe inbound** — `POST /api/payments/webhook` → adds credits on `checkout.session.completed`
-2. **User outbound** — `profiles.webhook_url` + toggles; `webhook_service.deliver_webhook` with HMAC (`ADMIN_JWT_SECRET`); events: `transcription.completed`, `transcription.failed`, `live.saved`
+2. **User outbound** — config in the **`user_webhooks`** table (`webhook_url`, `webhook_transcript_enabled`, `webhook_live_enabled`); `webhook_service.deliver_webhook` signs with HMAC using **`WEBHOOK_SIGNING_SECRET`** (falls back to `ADMIN_JWT_SECRET` if unset); events: `transcription.completed`, `transcription.failed`, `live.saved`
 
 ---
 
@@ -222,15 +245,22 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 
 | Table                                                  | Purpose                                                    |
 |--------------------------------------------------------|------------------------------------------------------------|
-| profiles                                               | credits, tier, trial_ends_at, webhook_*, ai_cards_used_today |
+| profiles                                               | credits, tier, trial_ends_at, ai_cards_used_today (note: outbound-webhook config now lives in `user_webhooks`, not here) |
 | transcriptions                                         | per-user history, task_id, credits_cost, from_cache        |
-| url_cache                                              | global transcript by canonical video ID                    |
+| url_cache                                              | global transcript by canonical video ID; **also the coaching-tips training source** (no TTL) |
+| assistant_profiles                                     | live-coach profile, one per (user_id, mode) — UNIQUE(user_id,mode), migration_03 |
+| assistant_knowledge                                    | coach FACTS by profile_id + section; mode-isolated; no expiration |
 | generated_outputs                                      | synthesis card versions (by transcription_id or cache_key) |
 | user_card_preferences, user_card_seen_versions         | card UI state                                              |
-| transcript_translations, global_translation_cache, user_paid_translations | translation          |
+| global_translation_cache, user_paid_translations       | translation (cache + per-user paid dedup). NOTE: there is **no** `transcript_translations` table |
+| credit_transactions                                    | credit ledger (service-role only)                          |
+| user_webhooks                                          | outbound webhook config per user (webhook_url + transcript/live toggles) |
 | api_keys                                               | hashed API keys                                            |
 | notifications                                          | in-app alerts                                              |
 | payments                                               | Stripe audit log                                           |
+| bug_reports                                            | "report a problem" submissions (Hermes analyst pipeline)   |
+| session_consent_logs                                   | live-session consent records (`consent.py`)                |
+| admin_audit_log, admin_cost_config                     | admin dashboard audit trail + cost config                  |
 | folders                                                | DEAD: not in live DB and not referenced in app/frontend code (confirmed 2026-06-19). Stale schema-file artifact; migration_06 guards it with IF EXISTS. No folders feature exists. |
 
 ---
@@ -247,7 +277,11 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 | `/api/payments/checkout/*`, `/webhook`                | JWT / Stripe sig | Billing                           |
 | `/api/v1/transcribe/*`                                | X-API-Key       | Public API                         |
 | `/api/v1/settings/webhook`                            | JWT             | Outbound webhook config            |
-| `/ws/live`                                            | JWT query token | Live transcription                 |
+| `/ws/live`                                            | JWT query token | Live transcription (AssemblyAI)    |
+| `/api/live/preflight`                                 | JWT             | Pre-check live session capacity/credits |
+| `/api/assistant/profiles*`, `/api/assistant/knowledge/*` | JWT          | Live-coach profile + knowledge CRUD, `parse-cv` |
+| `/api/sessions/consent`                               | JWT             | Live-session consent logging       |
+| `/report/bug`, `/report/mine`                         | JWT             | Bug-report submit / list (Hermes)  |
 | `/admin/*`                                            | Admin JWT       | Ops dashboard                      |
 | `/dashboard-stats`, `/usage-stats`, `/api/queue/status` | JWT           | Monitoring                         |
 
@@ -260,9 +294,11 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 | Service      | Role                                          |
 |--------------|-----------------------------------------------|
 | api          | uvicorn :8002 (internal only)                 |
-| nginx        | reverse proxy :80/:443 → soundinked.com       |
+| nginx        | reverse proxy, origin **:80 only** (TLS terminated at Cloudflare — see TLS section); → soundinked.com / api.soundinked.com |
 | redis        | broker + task hashes                          |
-| worker-1…8   | Celery, one Groq key each                     |
+| worker-1…8   | Celery `--pool=threads --concurrency=4` (32 total); share the `GroqKeyPool` |
+| hermes-worker | Celery concurrency 2 on the `hermes` queue (sentry, bug-report, etc.) |
+| celery-beat  | Periodic scheduler (chunk cleanup, hermes sweep/digest, refresh-coaching-tips 06:00 UTC) |
 
 Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./uploads`; Supabase external volumes per README.
 
@@ -273,15 +309,18 @@ Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./upload
 | Variable                              | Description                            |
 |---------------------------------------|----------------------------------------|
 | `OLLAMA_MODEL`                        | Default `gpt-oss:120b-cloud` (all LLM calls) |
-| `OLLAMA_KEY_1`…`OLLAMA_KEY_15`        | Ollama cloud API key pool              |
+| `OLLAMA_KEY_1`…`OLLAMA_KEY_15`        | Ollama cloud key pool (pool scans 1–15; ~11 set in `.env`) — heavy + coach models |
 | `REDIS_URL`, `CELERY_BROKER_URL`      | Redis                                  |
-| `GROQ_API_KEY_1`…`GROQ_API_KEY_8`    | Worker Groq keys                       |
+| `GROQ_API_KEY_1`…`GROQ_API_KEY_10`   | Batch Groq Whisper key pool (10 keys)  |
+| `OLLAMA_INTERVIEW_MODEL`              | Live-coach model (default `ministral-3:8b`) |
+| `ASSEMBLYAI_KEY_1`…`ASSEMBLYAI_KEY_5`, `ASSEMBLYAI_API_KEY` | Live transcription key pool (legacy single key = fallback) |
+| `HERMES_OLLAMA_KEY_*`                 | Hermes + coaching-tips Ollama pool (`minimax-m3:cloud`) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Database                         |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `FRONTEND_URL` | Payments        |
 | `ADMIN_EMAIL`, `ADMIN_JWT_SECRET`     | Admin + webhook HMAC signing           |
-| `MAX_LIVE_SESSIONS`, `LIVE_MAX_DURATION_SEC` | Live transcription caps         |
+| `MAX_LIVE_SESSIONS`, `LIVE_MAX_DURATION_SEC` | Live caps. Code default 5, but **`.env` sets 10** (effective); tier-priority admission pro/basic/free. ⚠️ `.env` changes need `docker compose up -d` (not just `restart`) to load |
 
-All env var access patterns are in `app/config/settings.py` — check there before using any env value directly.
+All env var access patterns are in `app/config/__init__.py` (the `Settings` class, imported as `from app.config import settings`) — check there before using any env value directly. There is NO `app/config/settings.py` file.
 
 ---
 
@@ -543,7 +582,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - Respect Celery + Redis patterns — task IDs are HASHes, not strings
 - Supabase queries **MUST** use `.execute()` — verify every query builder call
 - Never let Supabase failures block transcription completion — Redis is source of truth for in-flight jobs
-- `app/config/settings.py` is the canonical source for env var access patterns
+- `app/config/__init__.py` (the `Settings` class) is the canonical source for env var access patterns — there is no `settings.py`
 
 ## Frontend Rules
 
@@ -567,7 +606,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - Generic explanations or tutorials
 - Vague suggestions ("maybe consider…")
 - Overengineering — one extra abstraction layer = a red flag
-- Assuming MiniMax or a second LLM — only `OLLAMA_MODEL` exists
+- Assuming `OLLAMA_MODEL` is the ONLY model — there are 3 (heavy `gpt-oss`, coach `ministral-3:8b`, Hermes/coaching-tips `minimax-m3:cloud`). See "LLM Models"
 - Documenting or modifying `static/` as the primary frontend
 - Touching the `folders` table — it's in schema but unused
 - Making destructive ops without explicit instruction (see Forbidden Operations)
