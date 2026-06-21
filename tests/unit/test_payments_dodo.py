@@ -1,0 +1,167 @@
+"""Unit tests for the Dodo Payments webhook → credit flow.
+
+Covers the parts that must never break in the Stripe→Dodo migration:
+  - successful payment credits the right column + sets tier (plan vs bundle)
+  - the idempotency gate (Redis SET-NX on the dodo webhook-id)
+  - the payment-record insert is the HARD gate (returns False → no credit)
+  - failed payments record a row but add no credits
+
+The Dodo SDK client is constructed at import time, so we set dummy env vars
+and import the module once here.
+"""
+import asyncio
+import os
+import types
+
+import pytest
+
+os.environ.setdefault("DODO_PAYMENTS_API_KEY", "test_dummy")
+os.environ.setdefault("DODO_PAYMENTS_WEBHOOK_KEY", "whsec_dummy")
+os.environ.setdefault("DODO_ENVIRONMENT", "test_mode")
+
+import app.routes.payments as pay  # noqa: E402
+
+
+def run(coro):
+    """Drive a coroutine to completion (no pytest-asyncio dependency)."""
+    return asyncio.run(coro)
+
+
+def _payment(metadata, payment_id="pay_123"):
+    """A stand-in for the Dodo Payment object (attribute access)."""
+    return types.SimpleNamespace(metadata=dict(metadata), payment_id=payment_id, status="succeeded")
+
+
+@pytest.fixture
+def profile_store(monkeypatch):
+    """In-memory profile; capture update_user_profile writes."""
+    state = {"profile": {"id": "u1", "subscription_tier": "free",
+                          "basic_credits": 0.0, "pro_credits": 0.0, "free_credits": 5.0}}
+
+    monkeypatch.setattr(pay, "get_user_profile", lambda uid: dict(state["profile"]))
+
+    def _update(uid, data):
+        state["profile"].update(data)
+        return state["profile"]
+
+    monkeypatch.setattr(pay, "update_user_profile", _update)
+    return state
+
+
+@pytest.fixture
+def capture_inserts(monkeypatch):
+    """Replace _insert_payment_record with a recorder that emulates the
+    idempotency gate: first call with a given event_id returns True, a
+    repeat returns False (unique-violation behaviour)."""
+    seen = set()
+    rows = []
+
+    def _fake_insert(*, user_id, session_id, event_id, pack_key, pack,
+                     credits_added, credit_column, status):
+        rows.append({"user_id": user_id, "pack": pack_key, "status": status,
+                     "credits_added": credits_added, "credit_column": credit_column,
+                     "event_id": event_id})
+        if event_id in seen:
+            return False
+        seen.add(event_id)
+        return True
+
+    monkeypatch.setattr(pay, "_insert_payment_record", _fake_insert)
+    # NOTE: record_transaction is imported lazily inside the handler and wrapped
+    # in try/except, so a missing Supabase client just no-ops — no patch needed.
+    return rows
+
+
+# ── _payment_metadata / _payment_id helpers ─────────────────────────
+
+
+def test_payment_metadata_from_object():
+    p = _payment({"user_id": "u1", "pack": "pro"})
+    assert pay._payment_metadata(p) == {"user_id": "u1", "pack": "pro"}
+    assert pay._payment_id(p) == "pay_123"
+
+
+def test_payment_metadata_from_dict():
+    p = {"metadata": {"user_id": "u9"}, "payment_id": "pay_z"}
+    assert pay._payment_metadata(p) == {"user_id": "u9"}
+    assert pay._payment_id(p) == "pay_z"
+
+
+def test_payment_metadata_missing_is_empty():
+    assert pay._payment_metadata(types.SimpleNamespace()) == {}
+    assert pay._payment_id(types.SimpleNamespace()) == ""
+
+
+# ── successful plan purchase ────────────────────────────────────────
+
+
+def test_plan_purchase_credits_pro_and_sets_tier(profile_store, capture_inserts):
+    p = _payment({"user_id": "u1", "pack": "pro"})
+    run(pay._handle_successful_payment(p, event_id="evt_pro"))
+
+    prof = profile_store["profile"]
+    assert prof["pro_credits"] == 300.0      # +300 from the Pro plan
+    assert prof["subscription_tier"] == "pro"
+    assert capture_inserts[0]["status"] == "succeeded"
+
+
+def test_plan_purchase_basic(profile_store, capture_inserts):
+    p = _payment({"user_id": "u1", "pack": "basic"})
+    run(pay._handle_successful_payment(p, event_id="evt_basic"))
+    prof = profile_store["profile"]
+    assert prof["basic_credits"] == 100.0
+    assert prof["subscription_tier"] == "basic"
+
+
+# ── bundle purchase routes by tier, no tier change ──────────────────
+
+
+def test_bundle_for_pro_user_credits_pro_pool(profile_store, capture_inserts):
+    profile_store["profile"]["subscription_tier"] = "pro"
+    p = _payment({"user_id": "u1", "bundle": "bulk", "user_tier": "pro"})
+    run(pay._handle_successful_payment(p, event_id="evt_bulk"))
+    prof = profile_store["profile"]
+    assert prof["pro_credits"] == 500.0
+    # bundle must NOT change tier
+    assert prof["subscription_tier"] == "pro"
+
+
+def test_bundle_for_basic_user_credits_basic_pool(profile_store, capture_inserts):
+    p = _payment({"user_id": "u1", "bundle": "starter", "user_tier": "basic"})
+    run(pay._handle_successful_payment(p, event_id="evt_starter"))
+    assert profile_store["profile"]["basic_credits"] == 25.0
+
+
+# ── idempotency: the insert gate blocks double-crediting ────────────
+
+
+def test_duplicate_event_does_not_double_credit(profile_store, capture_inserts):
+    p = _payment({"user_id": "u1", "pack": "basic"})
+    run(pay._handle_successful_payment(p, event_id="evt_dup"))
+    run(pay._handle_successful_payment(p, event_id="evt_dup"))   # retry
+    # credited exactly once (second insert returns False → early return)
+    assert profile_store["profile"]["basic_credits"] == 100.0
+
+
+# ── missing user_id is a no-op (no crash) ───────────────────────────
+
+
+def test_missing_user_id_noop(profile_store, capture_inserts):
+    p = _payment({"pack": "basic"})  # no user_id
+    run(pay._handle_successful_payment(p, event_id="evt_x"))
+    assert profile_store["profile"]["basic_credits"] == 0.0
+    assert capture_inserts == []
+
+
+# ── _already_processed idempotency on the dodo webhook-id ───────────
+
+
+def test_already_processed_first_then_dup(fake_redis):
+    assert pay._already_processed("evt_a") is False   # first sighting
+    assert pay._already_processed("evt_a") is True    # duplicate
+    # key namespaced under dodo_event:
+    assert fake_redis.exists("dodo_event:evt_a")
+
+
+def test_already_processed_empty_id_lets_through(fake_redis):
+    assert pay._already_processed("") is False

@@ -1,10 +1,14 @@
-"""Stripe payment integration for SoundInked."""
+"""Dodo Payments integration for SoundInked.
+
+One-time Checkout for credit packs/plans (Dodo `checkout_sessions`, no
+subscriptions). Replaces the prior Stripe integration; the `payments` table
+columns are still named `stripe_*` and now carry Dodo IDs (rename is a
+follow-up migration).
+"""
 import logging
-from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from typing import Optional
-import stripe
+from dodopayments import DodoPayments
 
 from app.config import settings
 from app.middleware.auth import require_auth
@@ -13,17 +17,23 @@ from app.services.user_service import get_user_profile, update_user_profile
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["payments"])
 
-# Initialize Stripe
-stripe.api_key = settings.STRIPE_SECRET_KEY
+# Initialize Dodo Payments client. webhook_key lets dodo.webhooks.unwrap()
+# verify inbound webhook signatures (Standard Webhooks spec) without passing
+# the key on every call.
+dodo = DodoPayments(
+    bearer_token=settings.DODO_PAYMENTS_API_KEY,
+    webhook_key=settings.DODO_PAYMENTS_WEBHOOK_KEY,
+    environment=settings.DODO_ENVIRONMENT,
+)
 
-# ── Price IDs ────────────────────────────────────────────────────────
-PRICE_IDS = {
-    "basic":    "price_1TSZBhQX44KEWFwSVKIjwpFj",
-    "pro":      "price_1TSZHsQX44KEWFwSPKjji8nv",
-    "starter":  "price_1TSZMXQX44KEWFwSb8VXk4GY",
-    "standard": "price_1TSZONQX44KEWFwSwVDolIaw",
-    "plus":     "price_1TSZR3QX44KEWFwSi4Ife5nZ",
-    "bulk":     "price_1TSZRpQX44KEWFwSRbuHbyyn",
+# ── Product IDs (per-environment; created in the Dodo dashboard) ──────
+PRODUCT_IDS = {
+    "basic":    settings.DODO_PRODUCT_BASIC,
+    "pro":      settings.DODO_PRODUCT_PRO,
+    "starter":  settings.DODO_PRODUCT_STARTER,
+    "standard": settings.DODO_PRODUCT_STANDARD,
+    "plus":     settings.DODO_PRODUCT_PLUS,
+    "bulk":     settings.DODO_PRODUCT_BULK,
 }
 
 # ── Pack definitions ─────────────────────────────────────────────────
@@ -42,7 +52,7 @@ PACKS = {
         "tier": "pro",
         "is_plan": True,
         "label": "Pro Plan",
-        "price": "$24.99",
+        "price": "$29.99",
     },
     "starter": {
         "credit_column": None,  # determined by user tier
@@ -74,18 +84,18 @@ PACKS = {
         "tier": None,
         "is_plan": False,
         "label": "Bulk Bundle",
-        "price": "$40",
+        "price": "$45",
     },
 }
 
 
 PACK_AMOUNTS = {
     "basic": 9.99,
-    "pro": 24.99,
+    "pro": 29.99,
     "starter": 3.00,
     "standard": 6.00,
     "plus": 10.00,
-    "bulk": 40.00,
+    "bulk": 45.00,
 }
 
 
@@ -108,7 +118,7 @@ async def create_checkout_session(
     payload: dict = Depends(require_auth)
 ):
     """
-    Create a Stripe Checkout session for plan purchase.
+    Create a Dodo Checkout session for plan purchase.
     Returns checkout_url — frontend redirects user there.
     """
     user_id = payload.get("sub")
@@ -123,45 +133,36 @@ async def create_checkout_session(
             detail="Invalid plan. Choose 'basic' or 'pro'."
         )
 
-    price_id = PRICE_IDS.get(pack_key)
-    if not price_id:
-        raise HTTPException(status_code=400, detail="Price not configured")
+    product_id = PRODUCT_IDS.get(pack_key)
+    if not product_id:
+        raise HTTPException(status_code=400, detail="Product not configured")
 
     profile = get_user_profile(user_id)
     user_email = profile.get("email", "")
 
     try:
-        session = stripe.checkout.Session.create(
-            payment_method_types=["card"],
-            line_items=[{
-                "price": price_id,
-                "quantity": 1,
-            }],
-            mode="payment",
-            success_url=f"{settings.FRONTEND_URL}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&pack={pack_key}",
-            cancel_url=f"{settings.FRONTEND_URL}/pricing?cancelled=true",
-            customer_email=user_email,
+        session = dodo.checkout_sessions.create(
+            product_cart=[{"product_id": product_id, "quantity": 1}],
+            customer={"email": user_email} if user_email else None,
             metadata={
                 "user_id": user_id,
                 "pack": pack_key,
             },
-            expires_at=int(
-                (datetime.now(timezone.utc) + timedelta(hours=1)).timestamp()
-            ),
+            return_url=f"{settings.FRONTEND_URL}/payment/success?pack={pack_key}",
         )
 
         logger.info(
-            f"Created checkout session {session.id} "
+            f"Created checkout session {session.session_id} "
             f"for user {user_id} pack={pack_key}"
         )
 
         return CheckoutSessionResponse(
-            checkout_url=session.url,
-            session_id=session.id,
+            checkout_url=session.checkout_url,
+            session_id=session.session_id,
         )
 
-    except stripe.StripeError as e:
-        logger.error(f"Stripe error creating session: {e}")
+    except Exception as e:
+        logger.error(f"Dodo error creating session: {e}")
         raise HTTPException(status_code=500, detail=f"Payment error: {str(e)}")
 
 
@@ -171,7 +172,7 @@ async def create_bundle_checkout(
     payload: dict = Depends(require_auth)
 ):
     """
-    Create Stripe Checkout session for credit bundle purchase.
+    Create a Dodo Checkout session for credit bundle purchase.
     Only available to Basic and Pro subscribers.
     """
     user_id = payload.get("sub")
@@ -202,92 +203,81 @@ async def create_bundle_checkout(
             detail="Invalid bundle. Choose: starter, standard, plus, bulk."
         )
 
-    price_id = PRICE_IDS.get(bundle_key)
-    if not price_id:
-        raise HTTPException(status_code=400, detail="Bundle price not configured")
+    product_id = PRODUCT_IDS.get(bundle_key)
+    if not product_id:
+        raise HTTPException(status_code=400, detail="Bundle product not configured")
 
     user_email = profile.get("email", "")
 
     try:
-        session = stripe.checkout.Session.create(
-            payment_method_types=["card"],
-            line_items=[{
-                "price": price_id,
-                "quantity": 1,
-            }],
-            mode="payment",
-            success_url=f"{settings.FRONTEND_URL}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&bundle={bundle_key}",
-            cancel_url=f"{settings.FRONTEND_URL}/pricing?cancelled=true",
-            customer_email=user_email,
+        session = dodo.checkout_sessions.create(
+            product_cart=[{"product_id": product_id, "quantity": 1}],
+            customer={"email": user_email} if user_email else None,
             metadata={
                 "user_id": user_id,
                 "bundle": bundle_key,
                 "user_tier": tier,
             },
-            expires_at=int(
-                (datetime.now(timezone.utc) + timedelta(hours=1)).timestamp()
-            ),
+            return_url=f"{settings.FRONTEND_URL}/payment/success?bundle={bundle_key}",
         )
 
         return CheckoutSessionResponse(
-            checkout_url=session.url,
-            session_id=session.id,
+            checkout_url=session.checkout_url,
+            session_id=session.session_id,
         )
 
-    except stripe.StripeError as e:
-        logger.error(f"Stripe bundle error: {e}")
+    except Exception as e:
+        logger.error(f"Dodo bundle error: {e}")
         raise HTTPException(status_code=500, detail=f"Payment error: {str(e)}")
 
 
 @router.post("/webhook")
-async def stripe_webhook(request: Request):
+async def dodo_webhook(request: Request):
     """
-    Stripe webhook — handles payment completion.
-    Updates user credits and tier after successful payment.
+    Dodo Payments webhook — handles payment completion.
+    Updates user credits and tier after a successful payment.
+
+    Dodo follows the Standard Webhooks spec: the signature is verified with the
+    webhook secret over (webhook-id, webhook-timestamp, webhook-signature)
+    headers. Idempotency uses the unique `webhook-id` header.
     """
     payload = await request.body()
-    sig_header = request.headers.get("stripe-signature")
+    headers = {
+        "webhook-id": request.headers.get("webhook-id", ""),
+        "webhook-signature": request.headers.get("webhook-signature", ""),
+        "webhook-timestamp": request.headers.get("webhook-timestamp", ""),
+    }
 
     try:
-        event = stripe.Webhook.construct_event(
-            payload,
-            sig_header,
-            settings.STRIPE_WEBHOOK_SECRET
-        )
-    except ValueError as e:
-        logger.error(f"Webhook ValueError: {e}")
-        raise HTTPException(status_code=400, detail="Invalid payload")
-    except stripe.SignatureVerificationError as e:
-        logger.error(f"Webhook SignatureVerificationError: {e}")
+        # unwrap() verifies the signature (using the client's webhook_key) and
+        # returns a typed event. Raises on bad/expired signature.
+        event = dodo.webhooks.unwrap(payload.decode("utf-8"), headers=headers)
+    except Exception as e:
+        logger.error(f"Webhook verification failed: {e}")
         raise HTTPException(status_code=400, detail="Invalid signature")
 
-    # NOTE: stripe.Event (StripeObject, stripe-python 15.x) does NOT support
-    # dict-style .get() — `event.get("id")` raises KeyError/AttributeError and
-    # 500s the whole webhook. Use subscript access (works, like event["type"]).
-    event_id = event["id"] if "id" in event else ""
+    # Idempotency key is the unique webhook-id header (events may be retried
+    # up to 8 times and can arrive out of order).
+    event_id = headers["webhook-id"]
 
-    # Idempotency guard — Stripe can deliver the same event multiple times.
-    # Without this, a retried "completed" event would credit the user again.
     if _already_processed(event_id):
         logger.info(f"Webhook event {event_id} already processed — skipping (idempotent)")
         return {"status": "ok", "idempotent": True}
 
-    if event["type"] == "checkout.session.completed":
-        session = event["data"]["object"]
-        await _handle_successful_payment(session, event_id)
+    if event.type == "payment.succeeded":
+        await _handle_successful_payment(event.data, event_id)
 
-    elif event["type"] in ("checkout.session.async_payment_failed", "checkout.session.expired"):
-        session = event["data"]["object"]
-        await _handle_failed_payment(session, event["type"], event_id)
+    elif event.type == "payment.failed":
+        await _handle_failed_payment(event.data, event.type, event_id)
 
     return {"status": "ok"}
 
 
 def _already_processed(event_id: str) -> bool:
-    """Return True if this Stripe event was already handled (idempotency).
+    """Return True if this webhook event was already handled (idempotency).
 
-    Primary mechanism: an atomic Redis SET-if-not-exists keyed on the Stripe
-    event id. If the key already existed, this is a duplicate delivery.
+    Primary mechanism: an atomic Redis SET-if-not-exists keyed on the Dodo
+    webhook-id. If the key already existed, this is a duplicate delivery.
 
     Fallback (Redis down): check the payments table for the event id. If both
     Redis and the DB check fail, we fail OPEN (return False) so a genuine first
@@ -301,8 +291,8 @@ def _already_processed(event_id: str) -> bool:
         from app.services.redis_service import get_redis_client
         r = get_redis_client()
         # nx=True -> only sets if absent. Returns truthy on first set, None on dupe.
-        # Keep for 7 days, well beyond Stripe's retry window (~3 days).
-        first_time = r.set(f"stripe_event:{event_id}", "1", nx=True, ex=604800)
+        # Keep for 7 days, well beyond Dodo's retry window (~28h across 8 retries).
+        first_time = r.set(f"dodo_event:{event_id}", "1", nx=True, ex=604800)
         if first_time:
             return False  # we are the first to see it
         return True  # key already existed -> duplicate
@@ -321,10 +311,25 @@ def _already_processed(event_id: str) -> bool:
         return False
 
 
-async def _handle_failed_payment(session: dict, event_type: str, event_id: str = ""):
-    """Record failed or expired payment — no credit changes."""
-    session_dict = session.to_dict() if hasattr(session, "to_dict") else dict(session)
-    metadata = session_dict.get("metadata", {})
+def _payment_metadata(payment) -> dict:
+    """Extract the metadata dict from a Dodo Payment object (or dict)."""
+    md = getattr(payment, "metadata", None)
+    if md is None and isinstance(payment, dict):
+        md = payment.get("metadata")
+    return md or {}
+
+
+def _payment_id(payment) -> str:
+    """Extract the payment_id from a Dodo Payment object (or dict)."""
+    pid = getattr(payment, "payment_id", None)
+    if pid is None and isinstance(payment, dict):
+        pid = payment.get("payment_id")
+    return pid or ""
+
+
+async def _handle_failed_payment(payment, event_type: str, event_id: str = ""):
+    """Record a failed payment — no credit changes."""
+    metadata = _payment_metadata(payment)
     user_id = metadata.get("user_id")
     pack_key = metadata.get("pack") or metadata.get("bundle")
 
@@ -337,26 +342,25 @@ async def _handle_failed_payment(session: dict, event_type: str, event_id: str =
         logger.error(f"Unknown pack in failed payment: {pack_key}")
         return
 
-    status = "expired" if event_type == "checkout.session.expired" else "failed"
     credit_column = pack.get("credit_column") or "basic_credits"
 
     _insert_payment_record(
         user_id=user_id,
-        session_id=session_dict.get("id", ""),
+        session_id=_payment_id(payment),
         event_id=event_id,
         pack_key=pack_key,
         pack=pack,
         credits_added=0,
         credit_column=credit_column,
-        status=status,
+        status="failed",
     )
-    logger.info(f"Recorded {status} payment: user={user_id} pack={pack_key}")
+    logger.info(f"Recorded failed payment: user={user_id} pack={pack_key}")
 
 
-async def _handle_successful_payment(session: dict, event_id: str = ""):
+async def _handle_successful_payment(payment, event_id: str = ""):
     """Process successful payment — update user credits and tier."""
-    session_dict = session.to_dict() if hasattr(session, "to_dict") else dict(session)
-    metadata = session_dict.get("metadata", {})
+    metadata = _payment_metadata(payment)
+    session_id = _payment_id(payment)
     user_id = metadata.get("user_id")
     pack_key = metadata.get("pack")
     bundle_key = metadata.get("bundle")
@@ -369,7 +373,6 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
     try:
         profile = get_user_profile(user_id)
         update_data = {}
-        now_utc = datetime.now(timezone.utc)
 
         # ── Plan purchase ─────────────────────────────────────────────
         if pack_key:
@@ -394,7 +397,7 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
             # event is a duplicate (or insert failed); skip crediting entirely.
             if not _insert_payment_record(
                 user_id=user_id,
-                session_id=session_dict.get("id", ""),
+                session_id=session_id,
                 event_id=event_id,
                 pack_key=pack_key,
                 pack=pack,
@@ -430,7 +433,7 @@ async def _handle_successful_payment(session: dict, event_id: str = ""):
             # Insert FIRST — idempotency gate (see plan branch above).
             if not _insert_payment_record(
                 user_id=user_id,
-                session_id=session_dict.get("id", ""),
+                session_id=session_id,
                 event_id=event_id,
                 pack_key=bundle_key,
                 pack=bundle,
@@ -508,11 +511,12 @@ def _insert_payment_record(
 
 
 @router.get("/config")
-async def get_stripe_config():
-    """Return Stripe publishable key to frontend."""
-    return {
-        "publishable_key": settings.STRIPE_PUBLISHABLE_KEY
-    }
+async def get_payment_config():
+    """Return payment provider info to the frontend.
+
+    Dodo uses a hosted-redirect checkout, so there is no publishable key.
+    """
+    return {"provider": "dodo"}
 
 
 @router.get("/history")
@@ -537,23 +541,24 @@ async def get_payment_history(payload: dict = Depends(require_auth)):
         raise HTTPException(status_code=500, detail="Failed to fetch payment history")
 
 
-@router.get("/verify/{session_id}")
-async def verify_payment(session_id: str, payload: dict = Depends(require_auth)):
+@router.get("/verify/{payment_id}")
+async def verify_payment(payment_id: str, payload: dict = Depends(require_auth)):
     """
-    Verify a completed Stripe session.
-    Called from success page to confirm payment went through.
+    Verify a Dodo payment by its payment_id.
+    Called from the success page to confirm the payment went through.
+    Dodo appends ?payment_id=...&status=... to the checkout return_url.
     """
     try:
-        logger.info(f"Verifying session: {session_id}")
-        session = stripe.checkout.Session.retrieve(session_id)
-        logger.info(f"Session status: {session.payment_status}")
-        metadata = session.metadata.to_dict() if session.metadata else {}
-        # Ownership check: a user may only verify their OWN checkout session.
-        # Without this, any authenticated user could read another user's pack /
-        # paid status by guessing/observing a session id.
+        logger.info(f"Verifying payment: {payment_id}")
+        payment = dodo.payments.retrieve(payment_id)
+        logger.info(f"Payment status: {payment.status}")
+        metadata = dict(payment.metadata or {})
+        # Ownership check: a user may only verify their OWN payment. Without
+        # this, any authenticated user could read another user's pack / paid
+        # status by guessing/observing a payment id.
         if metadata.get("user_id") != payload.get("sub"):
-            raise HTTPException(status_code=403, detail="Not your session")
-        if session.payment_status == "paid":
+            raise HTTPException(status_code=403, detail="Not your payment")
+        if payment.status == "succeeded":
             return {
                 "paid": True,
                 "pack": metadata.get("pack"),
@@ -562,9 +567,6 @@ async def verify_payment(session_id: str, payload: dict = Depends(require_auth))
         return {"paid": False}
     except HTTPException:
         raise
-    except stripe.StripeError as e:
-        logger.error(f"Stripe verify error: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Verify error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))

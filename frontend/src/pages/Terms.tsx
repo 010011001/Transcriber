@@ -68,7 +68,7 @@ export default function Terms() {
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
-                  <p className="font-semibold text-on-surface mb-1">Pro Plan ($24.99)</p>
+                  <p className="font-semibold text-on-surface mb-1">Pro Plan ($29.99)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>300 credits included + 5 free credits per day</li>
                     <li>1 paid credit = 30 minutes of audio</li>
@@ -81,7 +81,7 @@ export default function Terms() {
               <p className="mt-4 font-semibold text-on-surface">Payment terms:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2">
                 <li>All purchases are one-time payments — no automatic renewals</li>
-                <li>Payments are processed by Stripe</li>
+                <li>Payments are processed by Dodo Payments</li>
                 <li>All sales are final — no refunds except where required by law</li>
                 <li>Credits are non-transferable between accounts</li>
                 <li>When your plan expires, unused credits remain in your account</li>
