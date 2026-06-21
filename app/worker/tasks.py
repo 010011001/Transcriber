@@ -1117,3 +1117,10 @@ def hermes_sentry_sweep():
 @celery_app.task(name="app.worker.tasks.hermes_sentry_digest")
 def hermes_sentry_digest():
     _sentry_digest()
+
+
+@celery_app.task(name="app.worker.tasks.refresh_coaching_tips")
+def refresh_coaching_tips():
+    """Daily: distill curated coaching URLs into technique tips (Redis cache)."""
+    from app.services.coaching_tips_service import refresh_all
+    return refresh_all()
