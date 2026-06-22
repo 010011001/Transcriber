@@ -505,9 +505,56 @@ def _insert_payment_record(
     except Exception as e:
         msg = str(e).lower()
         if "duplicate" in msg or "unique" in msg or "23505" in msg:
+            # A row already exists for this payment_id / event_id. Normally a
+            # duplicate → block (don't re-credit). ONE exception: if we're now
+            # recording a SUCCESS and the existing row for this payment_id is a
+            # prior 'failed' record (same payment retried/settled under the same
+            # id), upgrade it to succeeded so the legitimate credit isn't lost.
+            # We NEVER upgrade a 'succeeded' row → no double-credit window.
+            if status == "succeeded" and _upgrade_failed_to_succeeded(
+                sb, session_id, event_id, credits_added, credit_column
+            ):
+                logger.info(f"Upgraded prior failed payment {session_id} → succeeded; crediting")
+                return True
             logger.warning(f"Duplicate payment event {event_id} blocked by unique index — not re-crediting")
             return False
         logger.error(f"Failed to insert payment record: {e}")
+        return False
+
+
+def _upgrade_failed_to_succeeded(sb, session_id, event_id, credits_added, credit_column) -> bool:
+    """If the existing row for this payment_id is 'failed', flip it to
+    'succeeded' and return True (so the caller credits). Returns False if the
+    existing row is anything else (e.g. already 'succeeded' = real duplicate),
+    keeping the no-double-credit guarantee intact.
+    """
+    try:
+        existing = (
+            sb.table("payments")
+            .select("id,status")
+            .eq("provider_session_id", session_id)
+            .limit(1)
+            .execute()
+        )
+        if not existing.data or existing.data[0]["status"] != "failed":
+            return False  # no row, or already succeeded → do NOT credit
+        # Conditional update on status='failed' makes the flip atomic: if two
+        # success events race, only the FIRST update matches a 'failed' row and
+        # returns it; the second matches 0 rows → returns False → no 2nd credit.
+        upd = (
+            sb.table("payments").update({
+                "status": "succeeded",
+                "credits_added": credits_added,
+                "credit_column": credit_column,
+                "provider_event_id": event_id or None,
+            })
+            .eq("id", existing.data[0]["id"])
+            .eq("status", "failed")
+            .execute()
+        )
+        return bool(upd.data)  # True only if THIS update actually flipped the row
+    except Exception as e:
+        logger.error(f"Failed to upgrade failed→succeeded for {session_id}: {e}")
         return False
 
 
