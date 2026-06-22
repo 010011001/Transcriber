@@ -17,18 +17,24 @@ ARG YTDLP_VERSION=2026.06.09
 #   - curl/ca-certificates/gnupg: fetch yt-dlp + Node repo key
 #   - nodejs (Node 20 from NodeSource): yt-dlp's required JS runtime for YouTube.
 #     Debian's apt `nodejs` is too old for modern yt-dlp, so we use NodeSource.
+# Deno version — yt-dlp's SUPPORTED JS runtime for solving YouTube's "n-challenge".
+# Node is marked "unsupported" by yt-dlp's challenge solver; Deno is required to
+# get audio/video formats for many videos (otherwise only thumbnails are offered).
+ARG DENO_VERSION=v2.8.3
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
     ca-certificates \
-    gnupg \
-    && mkdir -p /etc/apt/keyrings \
-    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
-    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update && apt-get install -y --no-install-recommends nodejs \
+    unzip \
     # CHANGE 3: Download pinned version instead of /releases/latest/download/yt-dlp
     && curl -Ls https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp -o /usr/local/bin/yt-dlp \
     && chmod a+x /usr/local/bin/yt-dlp \
+    # Install Deno (single static binary) as the JS challenge solver runtime
+    && curl -fsSL -o /tmp/deno.zip https://github.com/denoland/deno/releases/download/${DENO_VERSION}/deno-x86_64-unknown-linux-gnu.zip \
+    && unzip -o /tmp/deno.zip -d /tmp \
+    && install -m755 /tmp/deno /usr/local/bin/deno \
+    && rm -f /tmp/deno.zip /tmp/deno \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

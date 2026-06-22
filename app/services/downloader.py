@@ -70,7 +70,7 @@ class Downloader:
         # _convert_to_wav will handle the extraction and downsampling safely
         cmd = [
             "yt-dlp",
-            "--js-runtimes", "node:/usr/bin/node",
+            "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
             *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
             "--format", "bestaudio/best",
@@ -151,7 +151,7 @@ class Downloader:
         temp_output = str(self.output_dir / f"temp_title_{task_id}")
         cmd = [
             "yt-dlp",
-            "--js-runtimes", "node:/usr/bin/node",
+            "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
             *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
             "--get-title",
