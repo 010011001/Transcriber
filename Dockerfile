@@ -8,13 +8,24 @@ WORKDIR /app
 
 # CHANGE 3: Pin yt-dlp to a specific version via ARG so builds are reproducible.
 # "latest" can silently break all transcription if a bad release ships.
-ARG YTDLP_VERSION=2026.03.17
+# Bumped 2026-06-23: YouTube changes fast; a modern yt-dlp is required to cope
+# with bot-detection + the new mandatory JS-runtime extraction.
+ARG YTDLP_VERSION=2026.06.09
 
-# Install system dependencies (ffmpeg for audio extraction, yt-dlp for downloads, nodejs for yt-dlp JS runtime)
-RUN apt-get update && apt-get install -y \
+# Install system dependencies:
+#   - ffmpeg: audio extraction
+#   - curl/ca-certificates/gnupg: fetch yt-dlp + Node repo key
+#   - nodejs (Node 20 from NodeSource): yt-dlp's required JS runtime for YouTube.
+#     Debian's apt `nodejs` is too old for modern yt-dlp, so we use NodeSource.
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
-    nodejs \
+    ca-certificates \
+    gnupg \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update && apt-get install -y --no-install-recommends nodejs \
     # CHANGE 3: Download pinned version instead of /releases/latest/download/yt-dlp
     && curl -Ls https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp -o /usr/local/bin/yt-dlp \
     && chmod a+x /usr/local/bin/yt-dlp \
