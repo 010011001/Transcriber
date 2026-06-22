@@ -255,6 +255,11 @@ def transcribe_url(
         TranscriptionResponse with task_id and pending status.
     """
     try:
+        # Feature flag: URL transcription can be temporarily disabled (e.g. when the
+        # YouTube download path is unavailable on this host). File uploads unaffected.
+        if not settings.URL_TRANSCRIPTION_ENABLED:
+            raise HTTPException(status_code=503, detail=settings.URL_TRANSCRIPTION_DISABLED_MESSAGE)
+
         # Validate URL format
         _validate_url_format(api_request.video_url)
 
