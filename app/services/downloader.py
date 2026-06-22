@@ -37,6 +37,21 @@ class Downloader:
             return ["--cookies", cookies_path]
         return []
 
+    @staticmethod
+    def _proxy_args() -> list:
+        """Return ['--proxy', url] if a proxy is configured.
+
+        YouTube serves media fragments with HTTP 403 to datacenter IPs (AWS/GCP),
+        even when cookies + JS-challenge succeed. Routing yt-dlp through a
+        residential proxy makes YouTube see a residential IP and serve media
+        normally. Set YTDLP_PROXY to e.g. http://user:pass@host:port. If unset,
+        returns [] (no proxy = current behavior).
+        """
+        proxy = os.getenv("YTDLP_PROXY", "").strip()
+        if proxy:
+            return ["--proxy", proxy]
+        return []
+
     def download_audio_from_url(self, url: str, task_id: str = None) -> Tuple[str, str]:
         """Download audio from URL and extract as WAV file.
 
@@ -73,6 +88,7 @@ class Downloader:
             "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
             *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
+            *self._proxy_args(),  # route via residential proxy to avoid 403 on media
             "--format", "bestaudio/best",
             "--max-filesize", "500M",  # cap download size to prevent disk-fill DoS
             "--output", temp_output,
@@ -154,6 +170,7 @@ class Downloader:
             "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
             *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
+            *self._proxy_args(),  # route via residential proxy to avoid 403 on media
             "--get-title",
             "--output", temp_output,
             "--no-playlist",
