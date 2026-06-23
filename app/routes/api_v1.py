@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from urllib.parse import unquote
 from datetime import datetime, timezone
 
+from app.config import settings
 from app.middleware.auth import require_api_key, require_auth
 from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
@@ -87,6 +88,10 @@ async def api_transcribe_url(
     - Cache hit: returns transcript immediately (status: completed).
     - Cache miss: queues job, returns task_id + estimated_seconds for polling.
     """
+    # Feature flag: URL transcription can be temporarily disabled (file uploads unaffected).
+    if not settings.URL_TRANSCRIPTION_ENABLED:
+        raise HTTPException(status_code=503, detail=settings.URL_TRANSCRIPTION_DISABLED_MESSAGE)
+
     from urllib.parse import urlparse
     parsed = urlparse(body.url)
     if not parsed.scheme or not parsed.netloc:

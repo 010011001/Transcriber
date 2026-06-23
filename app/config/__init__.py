@@ -88,6 +88,16 @@ class Settings:
     PORT: int = int(os.getenv("PORT", "8000"))
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
+    # Feature flag: URL (YouTube/link) transcription. Temporarily disable when the
+    # download path is unavailable (e.g. YouTube 403s media on a cloud IP without a
+    # proxy). Set URL_TRANSCRIPTION_ENABLED=false to reject URL jobs with a clear
+    # message; file uploads are unaffected. Default enabled.
+    URL_TRANSCRIPTION_ENABLED: bool = os.getenv("URL_TRANSCRIPTION_ENABLED", "true").strip().lower() not in ("false", "0", "no", "off")
+    URL_TRANSCRIPTION_DISABLED_MESSAGE: str = os.getenv(
+        "URL_TRANSCRIPTION_DISABLED_MESSAGE",
+        "URL/link transcription is temporarily unavailable. Please upload an audio or video file instead — file transcription is working normally.",
+    )
+
     # Dodo Payments configuration
     DODO_PAYMENTS_API_KEY: str = os.getenv("DODO_PAYMENTS_API_KEY", "")
     DODO_PAYMENTS_WEBHOOK_KEY: str = os.getenv("DODO_PAYMENTS_WEBHOOK_KEY", "")

@@ -1,0 +1,32 @@
+# =============================================================================
+# LOCAL DEVELOPMENT override — copy to `docker-compose.override.yml` to use.
+# -----------------------------------------------------------------------------
+# Docker Compose AUTO-LOADS `docker-compose.override.yml` when it exists and
+# merges it on top of docker-compose.yml. Production does NOT have this file,
+# so prod is completely unaffected. This file is the *.example template; the
+# actual `docker-compose.override.yml` is gitignored.
+#
+# Usage:
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+#   cp .env.example .env            # then fill in the keys you need locally
+#   docker compose up -d            # api(:8002) + redis + workers
+#   cd frontend && npm ci && npm run dev   # Vite :5173 proxies /api -> :8002
+#
+# See LOCAL.md for the full runbook.
+# =============================================================================
+
+services:
+  # Publish the API port to the host so the Vite dev server (running outside
+  # Docker on :5173) can reach it at http://127.0.0.1:8002. In production the
+  # api only `expose`s 8002 (reachable inside the Docker network via nginx).
+  api:
+    ports:
+      - "8002:8002"
+
+  # nginx is NOT needed for local dev (Vite serves the UI and proxies the API).
+  # If you want a prod-like local run with nginx on :80, mount a catch-all
+  # server_name config and remove this block — but the default local flow uses
+  # Vite directly, so we skip nginx to keep startup light.
+  nginx:
+    profiles:
+      - prod-like   # only starts with: docker compose --profile prod-like up -d

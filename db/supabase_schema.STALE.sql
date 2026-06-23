@@ -1,3 +1,17 @@
+-- =============================================================================
+-- ⚠️  DO NOT RUN THIS FILE  ⚠️
+-- -----------------------------------------------------------------------------
+-- This is a STALE pg_dump snapshot kept for historical reference only.
+-- It is OUT OF DATE and DANGEROUS to apply:
+--   * It still contains the OLD `profiles UPDATE` RLS policy that lets users
+--     self-edit credits — running it would UNDO the security hardening in
+--     db/migrations/14_rls_hardening.sql.
+--   * It references the DEAD `folders` table (no folders feature exists).
+-- Authoritative schema = the ordered files in db/migrations/ (see db/README.md),
+-- with 14_rls_hardening.sql as the current RLS truth.
+-- For a fresh database, follow db/README.md — do NOT execute this snapshot.
+-- =============================================================================
+
 --
 -- PostgreSQL database dump
 --

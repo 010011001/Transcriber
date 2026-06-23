@@ -49,6 +49,8 @@ const STATUS_MAP: Record<number, ToastData> = {
  * so internal details (file paths, stack traces) never leak to users.
  */
 const PATTERN_MAP: Array<{ pattern: RegExp; result: ToastData }> = [
+  // URL transcription temporarily disabled (server feature flag) — show the real guidance.
+  { pattern: /temporarily unavailable/i,   result: { type: 'warning', message: 'URL/link transcription is temporarily unavailable. Please upload an audio or video file instead — file transcription is working normally.' } },
   // URL / download errors (yt-dlp)
   { pattern: /unsupported url/i,           result: { type: 'error',   message: 'This URL is not supported. Please use a YouTube, Vimeo, or direct media link.' } },
   { pattern: /failed to download/i,        result: { type: 'error',   message: 'Could not download the video. The link may be private, removed, or unsupported.' } },
