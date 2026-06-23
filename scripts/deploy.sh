@@ -45,18 +45,32 @@ if echo "${CHANGED}" | grep -qE '^frontend/'; then
   REBUILD_FRONTEND=true
 fi
 
+# Self-healing guards (cover first-run / idempotent re-runs where the diff is
+# empty but the artifact is missing — e.g. the very first deploy, or after a
+# checkout that predated these files):
+#   - no built image yet  -> build it
+#   - no built frontend yet -> build it
+if ! docker image inspect transcriber-api:latest >/dev/null 2>&1; then
+  echo "==> No transcriber-api image found — forcing image build"
+  REBUILD_IMAGE=true
+fi
+if [ ! -f static/index.html ]; then
+  echo "==> No built frontend (static/index.html missing) — forcing frontend build"
+  REBUILD_FRONTEND=true
+fi
+
 if [ "${REBUILD_FRONTEND}" = true ]; then
-  echo "==> frontend/ changed — rebuilding the frontend bundle"
+  echo "==> Rebuilding the frontend bundle"
   ( cd frontend && npm ci && npm run build )
 else
-  echo "==> frontend/ unchanged — skipping frontend build"
+  echo "==> frontend/ unchanged and bundle present — skipping frontend build"
 fi
 
 if [ "${REBUILD_IMAGE}" = true ]; then
-  echo "==> Dockerfile/requirements changed — rebuilding image"
+  echo "==> Rebuilding image"
   docker compose build
 else
-  echo "==> Image inputs unchanged — skipping image build (live bind mounts)"
+  echo "==> Image inputs unchanged and image present — skipping image build (live bind mounts)"
 fi
 
 echo "==> Bringing the stack up (docker compose up -d)"
