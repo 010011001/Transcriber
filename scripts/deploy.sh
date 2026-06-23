@@ -65,7 +65,7 @@ docker compose up -d
 echo "==> Health check (api /health)"
 ok=false
 for i in $(seq 1 10); do
-  if curl -fsS http://localhost:8002/health >/dev/null 2>&1; then
+  if docker compose exec api curl -fsS http://localhost:8002/health >/dev/null 2>&1; then
     ok=true
     break
   fi
