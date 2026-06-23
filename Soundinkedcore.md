@@ -319,8 +319,37 @@ Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./upload
 | `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY` (the `whsec_` signing secret — NOT the endpoint URL), `DODO_ENVIRONMENT` (`test_mode`/`live_mode`), `DODO_PRODUCT_{BASIC,PRO,STARTER,STANDARD,PLUS,BULK}` (per-env product ids), `FRONTEND_URL` | Payments |
 | `ADMIN_EMAIL`, `ADMIN_JWT_SECRET`     | Admin + webhook HMAC signing           |
 | `MAX_LIVE_SESSIONS`, `LIVE_MAX_DURATION_SEC` | Live caps. Code default 5, but **`.env` sets 10** (effective); tier-priority admission pro/basic/free. ⚠️ `.env` changes need `docker compose up -d` (not just `restart`) to load |
+| `UPLOADS_HOST_DIR`, `REDIS_DATA_DIR` | Host bind-mount paths for `docker-compose.yml` (uploads + Redis AOF). Default to the original home-server paths; set on a fresh VM (EC2 uses `/opt/soundinked/...`). Added for VM portability 2026-06-22 |
+| `YTDLP_COOKIES_FILE` | Optional path to a Netscape cookies.txt (logged-in YouTube). Bypasses bot-detection on cloud IPs. On EC2 = `/app/uploads/cookies.txt`. ⚠️ cookies EXPIRE (re-export periodically) |
+| `YTDLP_PROXY` | Optional `http://user:pass@host:port` residential proxy. The ONLY reliable fix for YouTube 403-ing media fragments on datacenter IPs (AWS). Unset = no proxy. Code ready, not yet active |
+| `URL_TRANSCRIPTION_ENABLED` | Feature flag (default true). `false` → `/transcribe/url` (web) + `/api/v1/transcribe/url` return 503 "temporarily unavailable, upload a file instead" before any work/credit. **Currently `false` on EC2** (URL/YouTube off until a proxy is set). File uploads unaffected |
 
 All env var access patterns are in `app/config/__init__.py` (the `Settings` class, imported as `from app.config import settings`) — check there before using any env value directly. There is NO `app/config/settings.py` file.
+
+---
+
+## AWS EC2 Deployment (LIVE since 2026-06-23)
+
+Production migrated off the PlayGrounds home server to **AWS EC2 (Sydney, ap-southeast-2)** — same region as the Supabase DB. Live at soundinked.com.
+
+- **Host:** t3.large (2 vCPU/8GB) + 4GB swap, Ubuntu 24.04. **Elastic IP `15.134.108.140`** (survives stop/start). App at `/opt/soundinked/app`; data at `/opt/soundinked/{uploads,redis}` (via `UPLOADS_HOST_DIR`/`REDIS_DATA_DIR`).
+- **Cloudflare:** home server used a **Tunnel** (no public IP) — SUPERSEDED. EC2 uses **A records** → `15.134.108.140` (Proxied), **SSL/TLS = Flexible** (origin is HTTP :80 only; Full → 522). MX/TXT email records untouched.
+- **`.env`** is copied from the home server verbatim except the two path vars; it is gitignored and never overwritten by deploys.
+- **Frontend** must be rebuilt on the host (`cd frontend && npm run build` → `../static`) — only 2 svgs are git-tracked in `static/`, the real bundle is built, not committed. `nginx` serves it from `/var/www/static`.
+- **YouTube on a cloud IP** is the one thing that breaks (see env vars): Deno + `--remote-components ejs:github` + cookies fix the bot/JS-challenge, but YouTube still **403s media fragments** from datacenter IPs → needs `YTDLP_PROXY` (residential). Until then `URL_TRANSCRIPTION_ENABLED=false`. File uploads work 100%. **Changing VPS provider does NOT fix this** (all clouds share datacenter-IP reputation).
+
+### Running locally (full stack)
+`docker compose` auto-loads `docker-compose.override.yml` when present (gitignored; copy from `docker-compose.override.yml.example`). The override publishes the api on `:8002` (prod only `expose`s it). Then:
+1. `cp .env.example .env` (fill Supabase + ≥1 GROQ key, etc.); `cp docker-compose.override.yml.example docker-compose.override.yml`
+2. `docker compose up -d` (api :8002 + redis + workers)
+3. `cd frontend && npm ci && npm run dev` → Vite :5173 proxies `/api`,`/auth`,`/ws` to :8002 (do NOT set `VITE_API_URL`). Open http://localhost:5173. See `LOCAL.md`.
+
+### CI/CD (GitHub Actions)
+- **`.github/workflows/ci.yml`** — on PR/push: `backend` (pytest 144) + `frontend` (npm ci/lint/build), parallel.
+- **`.github/workflows/deploy.yml`** — on push to `main`, `needs:` CI green → `appleboy/ssh-action` → `scripts/deploy.sh` on EC2.
+- **`scripts/deploy.sh`** (committed) — idempotent: `git reset --hard origin/main` (safe; runtime state gitignored) → conditional frontend rebuild (`frontend/` changed) + image rebuild (`Dockerfile`/`requirements*` changed) → `docker compose up -d` → `/health` poll.
+- **One-time EC2 setup (manual):** read-only GitHub deploy key on EC2 (remote → SSH so `git pull` works) + GitHub Secrets `EC2_HOST`/`EC2_USER`(ubuntu)/`EC2_SSH_KEY`. See `DEPLOY.md`.
+- ⚠️ Prod runs branch `chore/vm-migration-readiness`; CI/CD keys off `main` → that branch must be **merged to main** (after hand-testing `deploy.sh`) before `deploy.yml` is enabled.
 
 ---
 

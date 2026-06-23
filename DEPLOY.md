@@ -267,8 +267,81 @@ generate a card, and do a test payment in Dodo test mode. Watch `docker compose 
   ```bash
   sudo systemctl enable docker
   ```
-- Update later with: `git pull && docker compose build && docker compose up -d`.
+- Update later with: `git pull && docker compose build && docker compose up -d` — or use the automated CI/CD below.
 - Logs: `docker compose logs -f <service>`.
+
+---
+
+## 14. CI/CD — automated deploy on merge to `main`
+
+Once set up, every merge to `main` runs the tests and (if green) auto-deploys to this
+EC2 box over SSH. Files: `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`,
+`scripts/deploy.sh`.
+
+### One-time setup (do this once, in order)
+
+**A. Give EC2 read-only access to GitHub** (so `git pull` works in the deploy script):
+```bash
+# On EC2, as the ubuntu user:
+ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N ""
+cat ~/.ssh/github_deploy.pub          # copy this
+```
+- In GitHub: repo → **Settings → Deploy keys → Add deploy key** → paste the `.pub`,
+  leave **"Allow write access" UNCHECKED** (read-only).
+- Tell SSH to use it for GitHub and switch the repo to SSH:
+  ```bash
+  printf 'Host github.com\n  IdentityFile ~/.ssh/github_deploy\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+  cd /opt/soundinked/app
+  git remote set-url origin git@github.com:010011001/Transcriber.git
+  git fetch origin            # confirm it works without a password
+  ```
+
+**B. Let GitHub Actions SSH into EC2.** Create (or reuse) a key whose **public** half is
+in EC2's `~/.ssh/authorized_keys`, then add these **GitHub Actions secrets**
+(repo → Settings → Secrets and variables → Actions → New repository secret):
+
+| Secret | Value |
+|--------|-------|
+| `EC2_HOST` | `15.134.108.140` (the Elastic IP) |
+| `EC2_USER` | `ubuntu` |
+| `EC2_SSH_KEY` | the **private** key (full PEM contents) for that EC2 login |
+
+**C. Hand-test the deploy script first** (most important — never let the first run be
+automated). On EC2:
+```bash
+cd /opt/soundinked/app
+./scripts/deploy.sh
+```
+Confirm it pulls, (re)builds only if needed, brings the stack up, the `/health` check
+passes, and `git status` shows `.env` untouched.
+
+### How it runs after setup
+- **Any PR / push** → `ci.yml` runs backend pytest + frontend lint/build.
+- **Push to `main`** → `deploy.yml` re-runs the tests, then SSHes in and runs
+  `scripts/deploy.sh`. The script rebuilds the frontend only if `frontend/` changed and
+  rebuilds the image only if `Dockerfile`/`requirements*` changed; otherwise it just
+  `docker compose up -d` (live bind mounts).
+
+### Rollback
+If a deploy misbehaves, on EC2:
+```bash
+cd /opt/soundinked/app
+git reset --hard <previous-good-sha>
+docker compose up -d
+```
+`.env`, `uploads/`, and `static/` are gitignored, so a reset never touches your data.
+
+> ⚠️ **Order matters:** prod currently runs branch `chore/vm-migration-readiness`. CI/CD
+> keys off `main`, so that branch must be **merged to `main`** (after step C) before
+> `deploy.yml` will deploy the right code. Until the merge, leave deploy disabled.
+
+---
+
+## Running locally (before you push)
+
+See **[LOCAL.md](LOCAL.md)** — copy `docker-compose.override.yml.example` →
+`docker-compose.override.yml`, `docker compose up -d`, then `cd frontend && npm run dev`,
+and open http://localhost:5173.
 
 ---
 
