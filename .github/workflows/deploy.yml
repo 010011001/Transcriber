@@ -1,0 +1,28 @@
+name: Deploy
+
+# Auto-deploys to the EC2 production host on merge/push to main — but ONLY after
+# the full CI suite passes (the `test` job below reuses ci.yml via workflow_call).
+on:
+  push:
+    branches: [main]
+
+jobs:
+  # Re-run the same backend + frontend checks as CI. Deploy depends on this, so
+  # a red test suite blocks the deploy.
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy to EC2
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH deploy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            cd /opt/soundinked/app
+            ./scripts/deploy.sh
