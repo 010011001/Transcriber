@@ -348,8 +348,9 @@ Production migrated off the PlayGrounds home server to **AWS EC2 (Sydney, ap-sou
 - **`.github/workflows/ci.yml`** — on PR/push: `backend` (pytest 144) + `frontend` (npm ci/lint/build), parallel.
 - **`.github/workflows/deploy.yml`** — on push to `main`, `needs:` CI green → `appleboy/ssh-action` → `scripts/deploy.sh` on EC2.
 - **`scripts/deploy.sh`** (committed) — idempotent: `git reset --hard origin/main` (safe; runtime state gitignored) → conditional frontend rebuild (`frontend/` changed) + image rebuild (`Dockerfile`/`requirements*` changed) → `docker compose up -d` → `/health` poll.
-- **One-time EC2 setup (manual):** read-only GitHub deploy key on EC2 (remote → SSH so `git pull` works) + GitHub Secrets `EC2_HOST`/`EC2_USER`(ubuntu)/`EC2_SSH_KEY`. See `DEPLOY.md`.
-- ⚠️ Prod runs branch `chore/vm-migration-readiness`; CI/CD keys off `main` → that branch must be **merged to main** (after hand-testing `deploy.sh`) before `deploy.yml` is enabled.
+- **EC2 setup (done):** read-only GitHub deploy key on EC2 (remote → SSH) + GitHub Secrets `EC2_HOST`/`EC2_USER`(ubuntu)/`EC2_SSH_KEY`. Branch merged to `main` via PR #1; EC2 synced + smoke-tested. See `DEPLOY.md §14`.
+- `deploy.sh` has self-healing guards (forces an image build if `transcriber-api:latest` is missing, frontend build if `static/index.html` is missing) so a first-run / empty-diff deploy can't skip a needed rebuild. Health check runs `docker compose exec api curl …` (8002 is `expose`-only, not host-published).
+- ⚠️ **Known:** auto-deploy on push-to-`main` hasn't been confirmed firing; the reliable path is hand-running `ssh ubuntu@<host> 'cd /opt/soundinked/app && ./scripts/deploy.sh'` (idempotent, safe).
 
 ---
 
