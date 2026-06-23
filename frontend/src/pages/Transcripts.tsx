@@ -129,11 +129,12 @@ export default function Transcripts() {
         const toastData = parseApiError(err);
         setError(toastData.message);
         showToast(toastData);
+        const isCreditError = err.response?.status === 402;
         pushLocalNotification({
           type: 'transcription',
           title: 'Transcription failed',
-          message: 'Not enough credits. Please purchase more to continue.',
-          link: '/pricing',
+          message: toastData.message,
+          link: isCreditError ? '/pricing' : undefined,
         });
       }
     } finally {

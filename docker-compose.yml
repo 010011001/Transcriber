@@ -21,7 +21,9 @@ x-worker-base: &worker-base
     - LOG_LEVEL=${LOG_LEVEL:-INFO}
     - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
   volumes:
-    - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+    # Host upload dir is env-driven for portability across machines (EC2/Hostinger/etc.).
+    # Defaults to the current home-server path, so existing deployments are unchanged.
+    - ${UPLOADS_HOST_DIR:-/mnt/external/Projects/Transcriber/uploads}:/app/uploads
     - ./app:/app/app
     - ./hermes:/app/hermes
   depends_on:
@@ -64,7 +66,8 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - SUPABASE_DB_URL=${SUPABASE_DB_URL}
     volumes:
-      - /mnt/external/Projects/Transcriber/uploads:/app/uploads
+      # Env-driven host upload dir (see worker-base note). Default = current path.
+      - ${UPLOADS_HOST_DIR:-/mnt/external/Projects/Transcriber/uploads}:/app/uploads
       - ./app:/app/app
       - ./hermes:/app/hermes
       - ./static:/app/static:ro
@@ -116,7 +119,10 @@ services:
     ports:
       - "6379:6379"
     volumes:
-      - /mnt/external/docker-data/redis:/data
+      # Env-driven host data dir for Redis AOF persistence. Default = current path,
+      # so existing deployments are unchanged. On a fresh VM, set REDIS_DATA_DIR to a
+      # path that exists there (e.g. /opt/soundink/redis) — see DEPLOY.md.
+      - ${REDIS_DATA_DIR:-/mnt/external/docker-data/redis}:/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

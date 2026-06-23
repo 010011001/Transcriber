@@ -22,6 +22,36 @@ class Downloader:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
+    @staticmethod
+    def _cookies_args() -> list:
+        """Return ['--cookies', path] if a valid cookies file is configured.
+
+        YouTube blocks datacenter IPs (e.g. AWS) with bot-detection. Supplying
+        cookies exported from a logged-in browser makes yt-dlp authenticate as a
+        real user and bypasses most of those challenges. Set YTDLP_COOKIES_FILE
+        to the path of a Netscape-format cookies.txt. If unset or missing, we
+        return [] so behavior is unchanged (no cookies = current behavior).
+        """
+        cookies_path = os.getenv("YTDLP_COOKIES_FILE", "").strip()
+        if cookies_path and os.path.isfile(cookies_path):
+            return ["--cookies", cookies_path]
+        return []
+
+    @staticmethod
+    def _proxy_args() -> list:
+        """Return ['--proxy', url] if a proxy is configured.
+
+        YouTube serves media fragments with HTTP 403 to datacenter IPs (AWS/GCP),
+        even when cookies + JS-challenge succeed. Routing yt-dlp through a
+        residential proxy makes YouTube see a residential IP and serve media
+        normally. Set YTDLP_PROXY to e.g. http://user:pass@host:port. If unset,
+        returns [] (no proxy = current behavior).
+        """
+        proxy = os.getenv("YTDLP_PROXY", "").strip()
+        if proxy:
+            return ["--proxy", proxy]
+        return []
+
     def download_audio_from_url(self, url: str, task_id: str = None) -> Tuple[str, str]:
         """Download audio from URL and extract as WAV file.
 
@@ -55,8 +85,10 @@ class Downloader:
         # _convert_to_wav will handle the extraction and downsampling safely
         cmd = [
             "yt-dlp",
-            "--js-runtimes", "node:/usr/bin/node",
+            "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
+            *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
+            *self._proxy_args(),  # route via residential proxy to avoid 403 on media
             "--format", "bestaudio/best",
             "--max-filesize", "500M",  # cap download size to prevent disk-fill DoS
             "--output", temp_output,
@@ -135,8 +167,10 @@ class Downloader:
         temp_output = str(self.output_dir / f"temp_title_{task_id}")
         cmd = [
             "yt-dlp",
-            "--js-runtimes", "node:/usr/bin/node",
+            "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
+            *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
+            *self._proxy_args(),  # route via residential proxy to avoid 403 on media
             "--get-title",
             "--output", temp_output,
             "--no-playlist",
