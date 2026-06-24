@@ -9,6 +9,12 @@
 #     `uploads/`, and `static/` are gitignored, so they are NEVER clobbered.
 #   - Rebuilds the Docker image ONLY when Dockerfile/requirements change.
 #   - Rebuilds the frontend ONLY when frontend/ changes.
+#   - app/ and hermes/ are bind-mounted (not baked into the image) into every
+#     container — api, all 8 workers, hermes-worker, celery-beat. When those
+#     paths change but no image rebuild was triggered, the affected containers
+#     are restarted so the already-running process picks up the new code
+#     (Python caches imports in memory for the life of the process — editing
+#     the file on disk does not reload it on its own).
 #   - Verifies /health before declaring success (non-zero exit on failure so CI
 #     goes red).
 # =============================================================================
@@ -37,12 +43,16 @@ fi
 
 REBUILD_IMAGE=false
 REBUILD_FRONTEND=false
+RESTART_SOURCE=false
 
 if echo "${CHANGED}" | grep -qE '^(Dockerfile|requirements.*\.txt)$'; then
   REBUILD_IMAGE=true
 fi
 if echo "${CHANGED}" | grep -qE '^frontend/'; then
   REBUILD_FRONTEND=true
+fi
+if echo "${CHANGED}" | grep -qE '^(app|hermes)/'; then
+  RESTART_SOURCE=true
 fi
 
 # Self-healing guards (cover first-run / idempotent re-runs where the diff is
@@ -79,6 +89,13 @@ docker compose exec -T redis redis-cli SET sentry:deploy_in_progress 1 EX 600 >/
 echo "==> Bringing the stack up (docker compose up -d)"
 docker compose up -d
 
+if [ "${RESTART_SOURCE}" = true ] && [ "${REBUILD_IMAGE}" = false ]; then
+  echo "==> app/ or hermes/ changed (bind-mounted, no image rebuild) — restarting containers to load new code"
+  docker compose restart api worker-1 worker-2 worker-3 worker-4 worker-5 worker-6 worker-7 worker-8 hermes-worker celery-beat
+elif [ "${RESTART_SOURCE}" = true ]; then
+  echo "==> app/ or hermes/ changed, but image was rebuilt — 'docker compose up -d' already recreated containers with new code"
+fi
+
 echo "==> Health check (api /health)"
 ok=false
 for i in $(seq 1 10); do
@@ -98,4 +115,4 @@ fi
 
 docker compose exec -T redis redis-cli DEL sentry:deploy_in_progress >/dev/null 2>&1 || true
 
-echo "==> Deploy OK: ${BEFORE} -> ${AFTER} (image_rebuilt=${REBUILD_IMAGE}, frontend_rebuilt=${REBUILD_FRONTEND})"
+echo "==> Deploy OK: ${BEFORE} -> ${AFTER} (image_rebuilt=${REBUILD_IMAGE}, frontend_rebuilt=${REBUILD_FRONTEND}, source_restarted=${RESTART_SOURCE})"
