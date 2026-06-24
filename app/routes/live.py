@@ -147,17 +147,31 @@ async def live_transcription_ws(websocket: WebSocket):
             # audio_start from AssemblyAI is ms from stream start — convert to seconds
             start_sec = round(audio_start, 2) if audio_start > 0 else round(elapsed, 2)
             end_sec = round(audio_end, 2) if audio_end > start_sec else round(start_sec + max(1.0, len(text.split()) * 0.35), 2)
-            seg = {
-                "start": start_sec,
-                "end": end_sec,
-                "text": text,
-                "elapsed": elapsed,
-            }
-            segments.append(seg)
+
+            # The turn text is now punctuated (format_turns=true), so split it
+            # into one row per sentence. A turn that holds several sentences then
+            # renders as several lines instead of one run-on block — this is the
+            # readability the user asked for ("put it on the next line"). The
+            # splitter also drops hallucinated fragments. Falls back to the whole
+            # turn when there's only one sentence (or no punctuation).
+            turn_seg = {"start": start_sec, "end": end_sec, "text": text}
+            sentence_segs = live_svc.expand_segments_to_sentences([turn_seg]) or [turn_seg]
+
+            new_segments = []
+            for s in sentence_segs:
+                seg = {
+                    "start": s.get("start", start_sec),
+                    "end": s.get("end", end_sec),
+                    "text": s.get("text", text),
+                    "elapsed": elapsed,
+                }
+                segments.append(seg)
+                new_segments.append(seg)
+
             asyncio.create_task(websocket.send_json({
                 "type": "transcript",
                 "text": text,
-                "segments": [seg],
+                "segments": new_segments,
                 "elapsed_seconds": elapsed,
             }))
 

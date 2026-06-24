@@ -16,10 +16,18 @@ logger = logging.getLogger(__name__)
 # flat timestamped list. Uploaded-file transcriptions can still use diarization
 # via a separate path. Drop `speaker_labels` (and `max_speakers`) to skip
 # per-word speaker classification on the wire.
+#
+# format_turns=true is the ACCURACY/READABILITY win: AssemblyAI returns the
+# finalized turn with punctuation, casing, and inverse-text-normalization
+# (dates/times/numbers in human form). Default is false → raw, unpunctuated,
+# run-on text that reads as "mis-transcribed" even when the words are right.
+# With this on we use the server-formatted turn text (see _receive_loop) and
+# the downstream sentence splitter can actually break lines on real punctuation.
 _PARAMS = urlencode({
     "sample_rate": 16000,
     "encoding": "pcm_s16le",
     "speech_model": settings.ASSEMBLYAI_LIVE_MODEL,
+    "format_turns": "true",
 })
 ASSEMBLYAI_RT_URL = f"wss://streaming.assemblyai.com/v3/ws?{_PARAMS}"
 
@@ -43,6 +51,9 @@ class AssemblyAIRealtimeSession:
         self._ws = None
         self._running = False
         self._receive_task: Optional[asyncio.Task] = None
+        # Mirrors the format_turns wire param. When True the receive loop waits
+        # for the FORMATTED (punctuated) turn and skips the raw duplicate.
+        self._format_turns = "format_turns=true" in ASSEMBLYAI_RT_URL
 
     async def connect(self) -> bool:
         """Open connection to AssemblyAI real-time v3 API."""
@@ -116,6 +127,10 @@ class AssemblyAIRealtimeSession:
                     if msg_type == "Turn":
                         transcript = msg.get("transcript", "").strip()
                         end_of_turn = msg.get("end_of_turn", False)
+                        # v3 + format_turns: end-of-turn fires TWICE — first the
+                        # raw turn (turn_is_formatted=false), then the polished
+                        # one with punctuation/casing (turn_is_formatted=true).
+                        is_formatted = bool(msg.get("turn_is_formatted", False))
                         utterance = msg.get("utterance", "").strip()
                         words = msg.get("words", [])
 
@@ -131,13 +146,27 @@ class AssemblyAIRealtimeSession:
                             audio_end = final_words[-1].get("end", 0) / 1000.0
 
                         if end_of_turn:
-                            if not final_words:
-                                final_text = utterance if utterance else transcript
+                            # With format_turns on, wait for the FORMATTED turn so
+                            # the committed text has punctuation/casing — that is
+                            # what lets the downstream splitter put each sentence
+                            # on its own line. Skip the raw (unformatted) duplicate
+                            # to avoid emitting every utterance twice.
+                            if self._format_turns and not is_formatted:
+                                # Still surface the raw text as an interim so the UI
+                                # isn't blank while the formatted version arrives.
+                                if transcript:
+                                    self.on_partial(transcript)
+                            else:
+                                # Prefer the server-formatted turn transcript; fall
+                                # back to utterance, then a raw word-join only if
+                                # nothing better exists.
+                                final_text = transcript or utterance
+                                if not final_text and final_words:
+                                    final_text = " ".join(
+                                        cw.get("text", "") for cw in final_words
+                                    ).strip()
                                 if final_text:
                                     self.on_final(final_text, audio_start, audio_end)
-                            elif final_words:
-                                chunk_text = " ".join(cw.get("text", "") for cw in final_words).strip()
-                                self.on_final(chunk_text, audio_start, audio_end)
                         else:
                             if transcript:
                                 self.on_partial(transcript)
