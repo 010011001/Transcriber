@@ -96,6 +96,21 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const startTimeRef = useRef<number>(0);
   const warningIdRef = useRef(0);
 
+  // Mirror `status` into a ref so async callbacks (ws.onclose, track.onended,
+  // the audio watchdog) always read the CURRENT status. Reading `status`
+  // directly inside those handlers captured a stale value (the handlers are
+  // created in `start`, whose deps don't include `status`), which is why a
+  // dropped session never surfaced "Connection lost" and just froze.
+  const statusRef = useRef<LiveStatus>(status);
+  useEffect(() => { statusRef.current = status; }, [status]);
+
+  // Tracks the last time the audio worklet produced PCM data. The watchdog
+  // compares against this to detect a silently-dead capture device.
+  const lastAudioTsRef = useRef<number>(0);
+  const audioWatchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Guards against handleAudioLost firing more than once per session.
+  const audioLostRef = useRef<boolean>(false);
+
   // Clean up on unmount
   useEffect(() => {
     return () => {
@@ -112,7 +127,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       clearInterval(chunkTimerRef.current);
       chunkTimerRef.current = null;
     }
-    
+    if (audioWatchdogRef.current) {
+      clearInterval(audioWatchdogRef.current);
+      audioWatchdogRef.current = null;
+    }
+
     // We delegate MediaRecorder logic to useLocalRecording hook, so we don't manage recorderRef here.
     
     if (streamRef.current) {
@@ -140,6 +159,32 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     }
   }, []);
 
+  // Called when the audio source dies mid-session — either a capture track
+  // ends/mutes (device unplugged, tab-share stopped, OS audio device changed)
+  // or the watchdog sees no PCM for too long. Surfaces a clear message and
+  // tears the session down cleanly instead of letting it freeze silently.
+  // The server auto-saves whatever was transcribed up to this point.
+  const handleAudioLost = useCallback((reason: string) => {
+    if (audioLostRef.current) return;            // fire once per session
+    if (statusRef.current !== 'recording' && statusRef.current !== 'connecting') return;
+    audioLostRef.current = true;
+    console.error(`[LiveHook] Audio source lost: ${reason}`);
+    // Tell the server to finalize/save before we tear down, best-effort.
+    try {
+      const w = wsRef.current;
+      if (w && w.readyState === WebSocket.OPEN) {
+        w.send(JSON.stringify({ type: 'stop' }));
+      }
+    } catch {}
+    setError(
+      'Audio source was lost (the microphone or shared tab stopped sending ' +
+      'audio). Your transcript up to this point has been saved. Please start ' +
+      'a new session to continue.'
+    );
+    setStatus('error');
+    cleanup();
+  }, [cleanup]);
+
   const checkPreflight = useCallback(async (): Promise<PreflightResult | null> => {
     try {
       setStatus('preflight');
@@ -166,6 +211,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     setSuggestions([]);
     setElapsed(0);
     setCompletedTaskId(null);
+    audioLostRef.current = false;       // reset audio-loss guard for new session
 
     let fileStream: any = null;
 
@@ -301,6 +347,30 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       setError('Failed to access audio. Please check your browser permissions.');
       setStatus('error');
       return;
+    }
+
+    // ── Detect a dying audio source ──
+    // Attach ended/mute listeners to the PHYSICAL capture tracks (mic / system
+    // audio). When the device disappears mid-session (unplugged, tab-share
+    // stopped, OS default device switched) the browser fires `ended` on the
+    // track — without this the worklet just goes quiet and the session froze.
+    try {
+      const physicalTracks = streamRef.current?.getAudioTracks() || [];
+      physicalTracks.forEach((track) => {
+        track.addEventListener('ended', () =>
+          handleAudioLost(`track "${track.label || 'audio'}" ended`));
+        // `mute` can be transient (browser may unmute), so only treat a
+        // mute that PERSISTS as a loss — re-check after a short grace period.
+        track.addEventListener('mute', () => {
+          setTimeout(() => {
+            if (track.muted && statusRef.current === 'recording') {
+              handleAudioLost(`track "${track.label || 'audio'}" muted`);
+            }
+          }, 3000);
+        });
+      });
+    } catch (listenErr) {
+      console.warn('[LiveHook] Could not attach track-loss listeners:', listenErr);
     }
 
     // ── Step 1.5: Start local recording if opted in ──
@@ -530,8 +600,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         };
 
         ws2.onclose = () => {
-          if (status === 'recording') {
-            // Unexpected close
+          // Read the LIVE status via the ref — `status` captured here is stale
+          // (this handler is created in `start`, whose deps don't include
+          // `status`), which previously skipped this branch and froze the UI.
+          if (statusRef.current === 'recording' && !audioLostRef.current) {
+            // Unexpected close (e.g. server's no-audio timeout fired)
             setStatus('error');
             setError('Connection lost. Your transcript has been saved automatically.');
             cleanup();
@@ -597,6 +670,7 @@ registerProcessor('pcm-processor', PCMProcessor);
 
       const processor = new AudioWorkletNode(audioContext, 'pcm-processor');
       processor.port.onmessage = (event) => {
+        lastAudioTsRef.current = Date.now();   // heartbeat: real audio flowed
         const w = wsRef.current;
         if (w && w.readyState === WebSocket.OPEN) w.send(event.data);
       };
@@ -615,13 +689,27 @@ registerProcessor('pcm-processor', PCMProcessor);
         setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
       }, 1000);
 
+      // ── Audio watchdog ──
+      // Belt-and-suspenders backstop: even if no track 'ended'/'mute' event
+      // fires (some platforms/devices don't emit it reliably), a dead capture
+      // means the worklet stops posting PCM. If we've seen NO audio for the
+      // grace window while still recording, treat the source as lost.
+      lastAudioTsRef.current = Date.now();
+      const AUDIO_SILENCE_LIMIT_MS = 12000;  // < server's 15s receive timeout
+      audioWatchdogRef.current = setInterval(() => {
+        if (statusRef.current !== 'recording') return;
+        if (Date.now() - lastAudioTsRef.current > AUDIO_SILENCE_LIMIT_MS) {
+          handleAudioLost(`no audio for ${AUDIO_SILENCE_LIMIT_MS / 1000}s`);
+        }
+      }, 2000);
+
     } catch (err: any) {
       console.error('[LiveHook] Start error:', err);
       setError(err.message || 'Failed to start live transcription.');
       setStatus('error');
       cleanup();
     }
-  }, [cleanup, localRecording]);
+  }, [cleanup, localRecording, handleAudioLost]);
 
   const stop = useCallback(async () => {
     setStatus('stopping');
