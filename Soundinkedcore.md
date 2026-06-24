@@ -88,6 +88,12 @@ Daily Celery-beat job (`refresh-coaching-tips`, 06:00 UTC) reads NEW rows from t
 
 **Anti-fabrication guard (`coach_service.py`, all modes; HARD guarantee):** prompts forbid inventing facts; interview temp lowered to 0.1. In `maybe_send_coach_suggestion` step 5b (only when KB present): `_fabricated_numbers` + `_fabricated_entities` detect any number/proper-noun NOT in the user's profile → retry once stricter → else `_strip_fabricated_numbers` SWAPS the figure for a qualitative word ("by 80%"→"significantly", "200 users"→"many users"). Residual fabricated names are logged (can't strip safely). Net: no ungrounded number/name reaches the user. Latency: ~1.5–1.8s clean, ~3s when the retry fires.
 
+### Live transcript quality & resilience (2026-06-24/25)
+
+**Punctuation / sentence-splitting (`format_turns`):** the AssemblyAI v3 WS now connects with `format_turns=true` (`assemblyai_service.py`), so finalized turns come back punctuated/cased/ITN-formatted. v3 then fires end-of-turn TWICE (raw, then formatted); `_receive_loop` commits the FORMATTED turn and SKIPS the raw duplicate (surfacing raw only as an interim so the UI never blanks). `live.py`'s `on_final` runs each turn through `expand_segments_to_sentences`, so a multi-sentence turn renders one sentence per line — live view now matches the saved transcript. Before this, transcripts were raw lowercase run-on text (read as "mis-transcribed"); the model was already correct (`universal-streaming-english` in prod+local, NOT multilingual — verified). See [[live-transcription-assemblyai]].
+
+**Audio-source-loss handling (`useLiveTranscription.ts`, client-side):** when the browser capture device dies mid-session (`getUserMedia NotFoundError`), the audio worklet silently stops producing PCM. Now guarded three ways: (1) `track.onended`/`onmute` listeners on the physical capture tracks (mute grace-checked 3s); (2) a `statusRef` so async handlers read live status — fixes a stale-closure where `ws.onclose` never surfaced "Connection lost"; (3) an audio watchdog (no PCM for 12s while recording, < server's 15s timeout) as a backstop for platforms that don't fire a reliable `ended` event. On loss → best-effort `stop` (server saves the partial) + a clear "Audio source was lost…" message instead of a silent freeze. Validated by a 1h50m local long-run (full transcript captured).
+
 **Pitch-opportunity trigger (sales + discovery, 2026-06-21):** `_PITCH_OPPORTUNITY_RE`/`_is_pitch_opportunity` fire on buying signals ("sounds great", "how do we start", "send me a proposal", "makes sense", "interested") — balanced sensitivity (quiet on fillers like "ok"/"I see"). `_triggers` calls `_is_pitch_opportunity` directly = single source of truth with the `pitch_opportunity` category (objection/doubt still win over pitch). `_build_prompt` appends a "PITCH OPPORTUNITY" block telling the model to affirm interest + propose a concrete next step (demo/trial/proposal). Never added in interview mode.
 
 ---
@@ -372,6 +378,9 @@ These are real, recurring failure modes. Check for them first before proposing f
 | Credit race condition | Concurrent credit deductions without `lock:user_credits:{user_id}` |
 | Stale URL processing lock | `url_processing:{canonical_id}` stuck in Redis blocks duplicate URL jobs |
 | API v1 cache credit gap | `/api/v1` URL cache hits return transcript **without** credit deduction (asymmetric vs web flow) |
+| Live segments are in-memory until finalize | `live.py`'s `/ws/live` accumulates AssemblyAI segments in a **per-handler Python list** and only writes them to Redis at finalize. A WS reconnect = a NEW handler with an empty list + a new transcript record — long sessions that drop/reconnect can split or lose transcript. Segments key TTL is rolling `SESSION_HEARTBEAT_TTL=300s` (refreshed by the audio heartbeat). |
+| Live audio source dies silently | If the browser capture device disappears mid-session (unplugged / tab-share stopped / OS default device switched → `getUserMedia NotFoundError`), the audio worklet just stops producing PCM with no error. Handled client-side now (see live-transcription note below); if you see a frozen live transcript, check `track.onended`/the audio watchdog in `useLiveTranscription.ts`. |
+| Cross-env "logged out" confusion | Local (`localhost:5173`) and prod (`soundinked.com`) are different origins with **separate** `localStorage` tokens. A logout on one does NOT affect the other. A stale/idle prod tab showing "logged out" is unrelated to a local session. |
 
 ---
 
