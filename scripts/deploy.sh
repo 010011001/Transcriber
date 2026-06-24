@@ -83,8 +83,15 @@ else
   echo "==> Image inputs unchanged and image present — skipping image build (live bind mounts)"
 fi
 
-echo "==> Marking deploy-in-progress (suppresses Hermes Sentry false alerts during restart)"
-docker compose exec -T redis redis-cli SET sentry:deploy_in_progress 1 EX 600 >/dev/null 2>&1 || true
+# Mark a deploy window that OUTLIVES the full restart ripple. The api can pass
+# /health while the 8 Celery workers are still re-registering (their healthcheck
+# has a 30s start_period), so the worker_liveness + external probe checks must
+# stay suppressed past that. We set a generous TTL and let it EXPIRE naturally —
+# we deliberately do NOT delete it the instant /health passes (that was the old
+# bug that let "0/8 workers" page during a deploy). The Sentry sweep runs every
+# 120s, so 300s guarantees the next 1-2 sweeps see the deploy flag.
+echo "==> Marking deploy-in-progress (suppresses Hermes Sentry false alerts through full restart settle)"
+docker compose exec -T redis redis-cli SET sentry:deploy_in_progress 1 EX 300 >/dev/null 2>&1 || true
 
 echo "==> Bringing the stack up (docker compose up -d)"
 docker compose up -d
@@ -113,6 +120,9 @@ if [ "${ok}" != true ]; then
   exit 1
 fi
 
-docker compose exec -T redis redis-cli DEL sentry:deploy_in_progress >/dev/null 2>&1 || true
+# NOTE: we intentionally do NOT delete sentry:deploy_in_progress here. It expires
+# on its own (EX 300 above) so the suppression window covers the workers still
+# settling after /health goes green. Deleting it early is what let Hermes page
+# "0/8 workers" / "endpoint unhealthy" mid-deploy.
 
 echo "==> Deploy OK: ${BEFORE} -> ${AFTER} (image_rebuilt=${REBUILD_IMAGE}, frontend_rebuilt=${REBUILD_FRONTEND}, source_restarted=${RESTART_SOURCE})"

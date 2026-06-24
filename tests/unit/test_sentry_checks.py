@@ -89,3 +89,49 @@ def test_redis_reachable_fires_on_failure(monkeypatch):
     monkeypatch.setattr(C, "get_redis_client", lambda: Boom())
     inc = C._redis_reachable()
     assert inc and inc.severity == "critical"
+
+
+def test_worker_liveness_quiet_when_full(monkeypatch):
+    monkeypatch.setattr(C, "_count_live_workers", lambda: (8, True))
+    assert C._worker_liveness() is None
+
+
+def test_worker_liveness_recovers_on_retry(monkeypatch):
+    calls = {"n": 0}
+
+    def fake_count():
+        calls["n"] += 1
+        return (0, False) if calls["n"] == 1 else (8, True)
+
+    monkeypatch.setattr(C, "_count_live_workers", fake_count)
+    monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    assert C._worker_liveness() is None
+
+
+def test_worker_liveness_fires_critical_when_no_deploy(monkeypatch):
+    monkeypatch.setattr(C, "_count_live_workers", lambda: (0, False))
+    monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    r = fakeredis.FakeStrictRedis(decode_responses=True)  # no deploy flag set
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    inc = C._worker_liveness()
+    assert inc and inc.severity == "critical"
+    assert inc.metric["deploy_in_progress"] is False
+
+
+def test_worker_liveness_downgrades_during_deploy(monkeypatch):
+    monkeypatch.setattr(C, "_count_live_workers", lambda: (0, False))
+    monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    r.set("sentry:deploy_in_progress", "1")
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    inc = C._worker_liveness()
+    assert inc and inc.severity == "medium"
+    assert inc.metric["deploy_in_progress"] is True
+
+
+def test_deploy_in_progress_helper(monkeypatch):
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    assert C._deploy_in_progress() is False
+    r.set("sentry:deploy_in_progress", "1")
+    assert C._deploy_in_progress() is True
