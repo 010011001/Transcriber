@@ -106,6 +106,21 @@ def _inflight_mismatch() -> Optional[Incident]:
 
 
 # ── infra ─────────────────────────────────────────────────
+def _deploy_in_progress() -> bool:
+    """Single source of truth for 'is a deploy/restart happening right now?'.
+
+    deploy.sh sets sentry:deploy_in_progress with a TTL that outlives the full
+    container-restart ripple, and lets it EXPIRE rather than deleting it early.
+    Every infra check consults this so a rolling restart never pages us — the
+    workers being briefly down / the public endpoint briefly unreachable during
+    a deploy is expected, not an incident.
+    """
+    try:
+        return bool(get_redis_client().get("sentry:deploy_in_progress"))
+    except Exception:
+        return False
+
+
 def _probe_once() -> list:
     targets = ["https://api.soundinked.com/health", "https://soundinked.com/"]
     bad = []
@@ -131,13 +146,7 @@ def _external_health_probe() -> Optional[Incident]:
     if not bad:
         return None
 
-    deploying = False
-    try:
-        deploying = bool(get_redis_client().get("sentry:deploy_in_progress"))
-    except Exception:
-        pass
-
-    if deploying:
+    if _deploy_in_progress():
         return Incident("external_health_probe", "infra", "medium",
                         "Public endpoint unhealthy during deploy",
                         f"Non-200 / unreachable: {', '.join(bad)} — a deploy is in "
@@ -151,8 +160,7 @@ def _external_health_probe() -> Optional[Incident]:
                     f"no deploy in progress).", {"urls": bad, "deploy_in_progress": False})
 
 
-@check("worker_liveness", "infra")
-def _worker_liveness() -> Optional[Incident]:
+def _count_live_workers():
     from app.celery_app import celery_app
     try:
         pong = celery_app.control.inspect(timeout=5).ping() or {}
@@ -161,13 +169,39 @@ def _worker_liveness() -> Optional[Incident]:
     names = list(pong.keys())
     workers = [n for n in names if "worker-" in n and "hermes" not in n]
     hermes_up = any("hermes-worker" in n for n in names)
+    return len(workers), hermes_up
+
+
+@check("worker_liveness", "infra")
+def _worker_liveness() -> Optional[Incident]:
+    n_workers, hermes_up = _count_live_workers()
     min_w = scfg()["min_workers"]
-    if len(workers) < min_w or not hermes_up:
-        return Incident("worker_liveness", "infra", "critical", "Workers missing",
-                        f"{len(workers)}/{min_w} transcription workers; "
-                        f"hermes-worker={'up' if hermes_up else 'DOWN'}.",
-                        {"workers": len(workers), "hermes_up": hermes_up})
-    return None
+    if n_workers >= min_w and hermes_up:
+        return None
+
+    # Confirm before paging: a rolling restart (deploy) takes the whole fleet
+    # down for a few seconds. Re-check once after a short delay; if it recovers,
+    # it was just a restart settling, not an outage.
+    time.sleep(5)
+    n_workers, hermes_up = _count_live_workers()
+    if n_workers >= min_w and hermes_up:
+        return None
+
+    if _deploy_in_progress():
+        return Incident("worker_liveness", "infra", "medium",
+                        "Workers restarting during deploy",
+                        f"{n_workers}/{min_w} transcription workers; "
+                        f"hermes-worker={'up' if hermes_up else 'DOWN'} — a deploy is "
+                        f"in progress on EC2; the fleet is mid-restart, not an outage.",
+                        {"workers": n_workers, "hermes_up": hermes_up,
+                         "deploy_in_progress": True})
+
+    return Incident("worker_liveness", "infra", "critical", "Workers missing",
+                    f"{n_workers}/{min_w} transcription workers; "
+                    f"hermes-worker={'up' if hermes_up else 'DOWN'} (confirmed on retry, "
+                    f"no deploy in progress).",
+                    {"workers": n_workers, "hermes_up": hermes_up,
+                     "deploy_in_progress": False})
 
 
 @check("redis_reachable", "infra")
