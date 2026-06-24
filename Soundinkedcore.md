@@ -344,13 +344,17 @@ Production migrated off the PlayGrounds home server to **AWS EC2 (Sydney, ap-sou
 2. `docker compose up -d` (api :8002 + redis + workers)
 3. `cd frontend && npm ci && npm run dev` → Vite :5173 proxies `/api`,`/auth`,`/ws` to :8002 (do NOT set `VITE_API_URL`). Open http://localhost:5173. See `LOCAL.md`.
 
-### CI/CD (GitHub Actions)
+### CI/CD (GitHub Actions) — **fully automatic, confirmed working 2026-06-24**
+
+**Policy: CI/CD is the only way changes reach prod.** Push to `main` → CI green → auto-deploy to EC2, with no manual SSH/restart step. Do not hand-run `deploy.sh` over SSH as routine practice — if it ever becomes necessary (e.g. CI itself is down), treat that as a sign something here is broken, not the normal path.
+
 - **`.github/workflows/ci.yml`** — on PR/push: `backend` (pytest 144) + `frontend` (npm ci/lint/build), parallel.
 - **`.github/workflows/deploy.yml`** — on push to `main`, `needs:` CI green → `appleboy/ssh-action` → `scripts/deploy.sh` on EC2.
-- **`scripts/deploy.sh`** (committed) — idempotent: `git reset --hard origin/main` (safe; runtime state gitignored) → conditional frontend rebuild (`frontend/` changed) + image rebuild (`Dockerfile`/`requirements*` changed) → `docker compose up -d` → `/health` poll.
+- **`scripts/deploy.sh`** (committed) — idempotent: `git reset --hard origin/main` (safe; runtime state gitignored) → conditional frontend rebuild (`frontend/` changed) + image rebuild (`Dockerfile`/`requirements*` changed) → `docker compose up -d` → **auto-restart `api` + all 8 workers + `hermes-worker` + `celery-beat` if `app/` or `hermes/` changed and no image rebuild already happened** → `/health` poll.
+  - Why the restart step exists: `app/` and `hermes/` are bind-mounted (not baked into the image) into every one of those containers. A long-running uvicorn/Celery process caches its Python imports in memory — overwriting the file on disk does NOT make it reload. Before 2026-06-24, a source-only deploy left the containers serving stale code under a green CI/CD checkmark, requiring a manual `docker compose restart`. Fixed in commit `71c1b7e`.
 - **EC2 setup (done):** read-only GitHub deploy key on EC2 (remote → SSH) + GitHub Secrets `EC2_HOST`/`EC2_USER`(ubuntu)/`EC2_SSH_KEY`. Branch merged to `main` via PR #1; EC2 synced + smoke-tested. See `DEPLOY.md §14`.
 - `deploy.sh` has self-healing guards (forces an image build if `transcriber-api:latest` is missing, frontend build if `static/index.html` is missing) so a first-run / empty-diff deploy can't skip a needed rebuild. Health check runs `docker compose exec api curl …` (8002 is `expose`-only, not host-published).
-- ⚠️ **Known:** auto-deploy on push-to-`main` hasn't been confirmed firing; the reliable path is hand-running `ssh ubuntu@<host> 'cd /opt/soundinked/app && ./scripts/deploy.sh'` (idempotent, safe).
+- ✅ **Verified end-to-end 2026-06-24:** pushed a real commit touching only `app/`, confirmed via GitHub Actions + EC2 container `StartedAt` timestamps that `api`/all 8 workers/`hermes-worker`/`celery-beat` auto-restarted within the same deploy run, with zero manual steps. `nginx`/`redis` (no source bind-mount) correctly stayed untouched.
 
 ---
 
