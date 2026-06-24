@@ -19,7 +19,7 @@ def _send(text: str) -> None:
 
 def send_incident(inc: Incident, explanation: str, recall: list) -> None:
     lines = [f"{_EMOJI.get(inc.severity, '🟡')} SENTRY · {inc.severity} · {inc.category}",
-             inc.title, inc.detail, "", f"🔎 Hermes: {explanation}"]
+             inc.title, inc.detail, "", f"🔎 SoundinkedAI: {explanation}"]
     if recall:
         lines.append(f"🧠 Seen {len(recall)}× before "
                      f"(most recent: \"{(recall[0].get('detail') or '')[:80]}\").")
