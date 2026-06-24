@@ -121,43 +121,83 @@ def _deploy_in_progress() -> bool:
         return False
 
 
-def _probe_once() -> list:
-    targets = ["https://api.soundinked.com/health", "https://soundinked.com/"]
-    bad = []
-    for url in targets:
-        try:
-            if httpx.get(url, timeout=10).status_code != 200:
-                bad.append(url)
-        except Exception:
-            bad.append(url)
-    return bad
+def _url_ok(url: str, timeout: float = 5.0) -> bool:
+    """True if GET url returns 200. Any non-200/exception is a failure."""
+    try:
+        return httpx.get(url, timeout=timeout).status_code == 200
+    except Exception:
+        return False
+
+
+# Number of consecutive origin failures (spaced by _PROBE_GAP_SEC) required
+# before we call the app down. A single miss is never enough — that is what let
+# a one-off blip page us.
+_ORIGIN_STRIKES = 3
+_PROBE_GAP_SEC = 5.0
 
 
 @check("external_health_probe", "infra")
 def _external_health_probe() -> Optional[Incident]:
-    bad = _probe_once()
-    if not bad:
-        return None
-    # Confirm before declaring critical: a single failed probe can just be a
-    # container mid-recreate during a deploy. Re-check once after a short
-    # delay; only alert if it's still down.
-    time.sleep(5)
-    bad = _probe_once()
-    if not bad:
-        return None
+    """Is the EC2 service itself up?
 
-    if _deploy_in_progress():
-        return Incident("external_health_probe", "infra", "medium",
-                        "Public endpoint unhealthy during deploy",
-                        f"Non-200 / unreachable: {', '.join(bad)} — a deploy is in "
-                        f"progress on EC2 (sentry:deploy_in_progress set); likely a "
-                        f"container restart, not an infra failure.",
-                        {"urls": bad, "deploy_in_progress": True})
+    We probe the ORIGIN directly (SENTRY_ORIGIN_HEALTH_URL, e.g.
+    http://api:8002/health, reached inside the Docker network) — NOT the public
+    Cloudflare URL. That isolates "our app is down" from "the Cloudflare edge had
+    a slow moment", which is the false-alarm source after the tunnel→A-record
+    migration (the public path now traverses the internet and jitters).
 
-    return Incident("external_health_probe", "infra", "critical",
-                    "Public endpoint unhealthy",
-                    f"Non-200 / unreachable: {', '.join(bad)} (confirmed on retry, "
-                    f"no deploy in progress).", {"urls": bad, "deploy_in_progress": False})
+    Only a sustained origin failure (3 consecutive misses) pages critical. The
+    public URL is a secondary signal: if the origin is healthy but the public URL
+    is not, that's an edge/CDN issue → low severity (digest, no page).
+    """
+    from app.config import settings
+
+    origin_url = settings.SENTRY_ORIGIN_HEALTH_URL
+    public_url = settings.SENTRY_PUBLIC_HEALTH_URL
+
+    # ── Origin: the authoritative "is our service up?" check ──────────────
+    if origin_url:
+        misses = 0
+        for i in range(_ORIGIN_STRIKES):
+            if _url_ok(origin_url):
+                misses = 0
+                break
+            misses += 1
+            if i < _ORIGIN_STRIKES - 1:
+                time.sleep(_PROBE_GAP_SEC)
+
+        if misses >= _ORIGIN_STRIKES:
+            # The app itself is unreachable from inside EC2 — this is real.
+            if _deploy_in_progress():
+                return Incident("external_health_probe", "infra", "medium",
+                                "Origin unhealthy during deploy",
+                                f"{origin_url} failed {misses}× in a row — a deploy "
+                                f"is in progress on EC2; the service is mid-restart, "
+                                f"not a true outage.",
+                                {"origin_url": origin_url, "deploy_in_progress": True})
+            return Incident("external_health_probe", "infra", "critical",
+                            "EC2 service unhealthy",
+                            f"Origin {origin_url} returned non-200 / unreachable "
+                            f"{misses}× consecutively from inside EC2 (this is the "
+                            f"service itself, not the Cloudflare edge).",
+                            {"origin_url": origin_url, "deploy_in_progress": False})
+
+    # ── Public: secondary edge-reachability signal (origin is healthy here) ──
+    # A public-only failure means our app is fine but Cloudflare couldn't reach
+    # us cleanly. That's an edge blip — informational, never a page. Confirm once
+    # to avoid flagging a single slow request.
+    if public_url and not _url_ok(public_url, timeout=10) and not _deploy_in_progress():
+        time.sleep(_PROBE_GAP_SEC)
+        if not _url_ok(public_url, timeout=10):
+            return Incident("external_health_probe", "infra", "low",
+                            "Public edge unreachable (origin healthy)",
+                            f"Origin is up, but {public_url} is not returning 200 "
+                            f"via Cloudflare — likely a transient edge/CDN hop "
+                            f"issue, not an app outage.",
+                            {"public_url": public_url, "origin_healthy": True,
+                             "deploy_in_progress": False})
+
+    return None
 
 
 def _count_live_workers():

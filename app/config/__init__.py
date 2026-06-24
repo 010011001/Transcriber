@@ -114,6 +114,20 @@ class Settings:
     ASSEMBLYAI_API_KEY: str = os.getenv("ASSEMBLYAI_API_KEY", "")
     ASSEMBLYAI_LIVE_MODEL: str = os.getenv("ASSEMBLYAI_LIVE_MODEL", "universal-streaming-multilingual")
 
+    # Hermes Sentry health-probe targets.
+    #   SENTRY_ORIGIN_HEALTH_URL — the EC2 service itself, reached from INSIDE the
+    #     Docker network (no Cloudflare, no internet hop, no TLS edge). This is the
+    #     authoritative "is our app actually up?" signal and is what drives the
+    #     critical page. Default targets the api container by its compose name.
+    #   SENTRY_PUBLIC_HEALTH_URL — the public Cloudflare URL. Probed only as a
+    #     secondary "is the edge reaching us?" signal; a public-only failure
+    #     (origin healthy) is an edge/CDN blip, NOT an app outage, so it never
+    #     pages — it goes to the digest. Empty disables the public check.
+    SENTRY_ORIGIN_HEALTH_URL: str = os.getenv(
+        "SENTRY_ORIGIN_HEALTH_URL", "http://api:8002/health")
+    SENTRY_PUBLIC_HEALTH_URL: str = os.getenv(
+        "SENTRY_PUBLIC_HEALTH_URL", "https://api.soundinked.com/health")
+
     # Resend email configuration
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
     RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "support@soundinked.com")

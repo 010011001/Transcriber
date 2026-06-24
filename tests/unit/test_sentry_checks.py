@@ -38,42 +38,65 @@ def test_stuck_pending_quiet_when_fresh(monkeypatch):
     assert C._stuck_pending_tasks() is None
 
 
-def test_external_probe_fires_on_non200(monkeypatch):
-    class R:
-        status_code = 502
-    monkeypatch.setattr(C.httpx, "get", lambda *a, **k: R())
+ORIGIN_URL = "http://api:8002/health"
+PUBLIC_URL = "https://api.soundinked.com/health"
+
+
+def _mock_urls(monkeypatch, ok_map):
+    """Mock C._url_ok so each URL returns ok_map[url] (default False)."""
+    monkeypatch.setattr(C, "_url_ok", lambda url, timeout=5.0: ok_map.get(url, False))
     monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
-    r = fakeredis.FakeStrictRedis(decode_responses=True)
+
+
+def test_external_probe_critical_when_origin_down(monkeypatch):
+    # Origin (the EC2 service itself) unreachable → real critical page.
+    _mock_urls(monkeypatch, {ORIGIN_URL: False, PUBLIC_URL: False})
+    r = fakeredis.FakeStrictRedis(decode_responses=True)  # no deploy flag
     monkeypatch.setattr(C, "get_redis_client", lambda: r)
     inc = C._external_health_probe()
     assert inc and inc.severity == "critical"
     assert inc.metric["deploy_in_progress"] is False
+    assert "origin_url" in inc.metric
 
 
-def test_external_probe_recovers_on_retry(monkeypatch):
+def test_external_probe_ok_when_origin_healthy(monkeypatch):
+    # Origin up AND public up → nothing.
+    _mock_urls(monkeypatch, {ORIGIN_URL: True, PUBLIC_URL: True})
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    assert C._external_health_probe() is None
+
+
+def test_external_probe_origin_recovers_on_retry(monkeypatch):
+    # First origin probe fails, next succeeds → not enough strikes → no incident.
     calls = {"n": 0}
 
-    class Ok:
-        status_code = 200
+    def fake_ok(url, timeout=5.0):
+        if url == ORIGIN_URL:
+            calls["n"] += 1
+            return calls["n"] != 1  # miss once, then healthy
+        return True
 
-    class Bad:
-        status_code = 502
-
-    def fake_get(*a, **k):
-        calls["n"] += 1
-        return Bad() if calls["n"] == 1 else Ok()
-
-    monkeypatch.setattr(C.httpx, "get", fake_get)
+    monkeypatch.setattr(C, "_url_ok", fake_ok)
     monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    assert C._external_health_probe() is None
+
+
+def test_external_probe_public_only_failure_is_low_not_page(monkeypatch):
+    # Origin healthy but public (Cloudflare) unreachable → edge blip → LOW, no page.
+    _mock_urls(monkeypatch, {ORIGIN_URL: True, PUBLIC_URL: False})
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
     inc = C._external_health_probe()
-    assert inc is None
+    assert inc and inc.severity == "low"
+    assert inc.metric["origin_healthy"] is True
 
 
 def test_external_probe_downgrades_during_deploy(monkeypatch):
-    class R:
-        status_code = 502
-    monkeypatch.setattr(C.httpx, "get", lambda *a, **k: R())
-    monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    # Origin down but a deploy is in progress → medium, not critical.
+    _mock_urls(monkeypatch, {ORIGIN_URL: False, PUBLIC_URL: False})
     r = fakeredis.FakeStrictRedis(decode_responses=True)
     r.set("sentry:deploy_in_progress", "1")
     monkeypatch.setattr(C, "get_redis_client", lambda: r)
