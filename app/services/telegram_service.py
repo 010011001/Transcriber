@@ -21,7 +21,7 @@ def format_report_text(report: dict, findings: dict) -> str:
         f"Doing: {report.get('what_doing', '')}\n"
         f"Wrong: {report.get('what_wrong', '')}\n"
         f"Expected: {report.get('what_expected', '') or '—'}\n\n"
-        f"🔎 Hermes\n"
+        f"🔎 SoundinkedAI\n"
         f"Root cause: {findings.get('root_cause', '')}\n"
         f"Suggestion: {findings.get('suggestion', '')}\n"
         f"{findings.get('summary', '')}"

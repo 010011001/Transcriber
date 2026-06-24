@@ -12,7 +12,7 @@ OLLAMA_CLOUD_HOST = "https://ollama.com"
 
 _DEGRADED = {
     "category": "other", "severity": "medium",
-    "root_cause": "Hermes could not complete analysis (model unavailable or unparseable response).",
+    "root_cause": "SoundinkedAI could not complete analysis (model unavailable or unparseable response).",
     "suggestion": "Review the raw report manually.", "summary": "Automated analysis unavailable.",
 }
 

@@ -42,8 +42,44 @@ def test_external_probe_fires_on_non200(monkeypatch):
     class R:
         status_code = 502
     monkeypatch.setattr(C.httpx, "get", lambda *a, **k: R())
+    monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
     inc = C._external_health_probe()
     assert inc and inc.severity == "critical"
+    assert inc.metric["deploy_in_progress"] is False
+
+
+def test_external_probe_recovers_on_retry(monkeypatch):
+    calls = {"n": 0}
+
+    class Ok:
+        status_code = 200
+
+    class Bad:
+        status_code = 502
+
+    def fake_get(*a, **k):
+        calls["n"] += 1
+        return Bad() if calls["n"] == 1 else Ok()
+
+    monkeypatch.setattr(C.httpx, "get", fake_get)
+    monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    inc = C._external_health_probe()
+    assert inc is None
+
+
+def test_external_probe_downgrades_during_deploy(monkeypatch):
+    class R:
+        status_code = 502
+    monkeypatch.setattr(C.httpx, "get", lambda *a, **k: R())
+    monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    r.set("sentry:deploy_in_progress", "1")
+    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    inc = C._external_health_probe()
+    assert inc and inc.severity == "medium"
+    assert inc.metric["deploy_in_progress"] is True
 
 
 def test_redis_reachable_fires_on_failure(monkeypatch):

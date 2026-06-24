@@ -73,6 +73,9 @@ else
   echo "==> Image inputs unchanged and image present — skipping image build (live bind mounts)"
 fi
 
+echo "==> Marking deploy-in-progress (suppresses Hermes Sentry false alerts during restart)"
+docker compose exec -T redis redis-cli SET sentry:deploy_in_progress 1 EX 600 >/dev/null 2>&1 || true
+
 echo "==> Bringing the stack up (docker compose up -d)"
 docker compose up -d
 
@@ -92,5 +95,7 @@ if [ "${ok}" != true ]; then
   docker compose logs --tail=50 api || true
   exit 1
 fi
+
+docker compose exec -T redis redis-cli DEL sentry:deploy_in_progress >/dev/null 2>&1 || true
 
 echo "==> Deploy OK: ${BEFORE} -> ${AFTER} (image_rebuilt=${REBUILD_IMAGE}, frontend_rebuilt=${REBUILD_FRONTEND})"

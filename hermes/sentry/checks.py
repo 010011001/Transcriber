@@ -106,8 +106,7 @@ def _inflight_mismatch() -> Optional[Incident]:
 
 
 # ── infra ─────────────────────────────────────────────────
-@check("external_health_probe", "infra")
-def _external_health_probe() -> Optional[Incident]:
+def _probe_once() -> list:
     targets = ["https://api.soundinked.com/health", "https://soundinked.com/"]
     bad = []
     for url in targets:
@@ -116,11 +115,40 @@ def _external_health_probe() -> Optional[Incident]:
                 bad.append(url)
         except Exception:
             bad.append(url)
-    if bad:
-        return Incident("external_health_probe", "infra", "critical",
-                        "Public endpoint unhealthy",
-                        f"Non-200 / unreachable: {', '.join(bad)}", {"urls": bad})
-    return None
+    return bad
+
+
+@check("external_health_probe", "infra")
+def _external_health_probe() -> Optional[Incident]:
+    bad = _probe_once()
+    if not bad:
+        return None
+    # Confirm before declaring critical: a single failed probe can just be a
+    # container mid-recreate during a deploy. Re-check once after a short
+    # delay; only alert if it's still down.
+    time.sleep(5)
+    bad = _probe_once()
+    if not bad:
+        return None
+
+    deploying = False
+    try:
+        deploying = bool(get_redis_client().get("sentry:deploy_in_progress"))
+    except Exception:
+        pass
+
+    if deploying:
+        return Incident("external_health_probe", "infra", "medium",
+                        "Public endpoint unhealthy during deploy",
+                        f"Non-200 / unreachable: {', '.join(bad)} — a deploy is in "
+                        f"progress on EC2 (sentry:deploy_in_progress set); likely a "
+                        f"container restart, not an infra failure.",
+                        {"urls": bad, "deploy_in_progress": True})
+
+    return Incident("external_health_probe", "infra", "critical",
+                    "Public endpoint unhealthy",
+                    f"Non-200 / unreachable: {', '.join(bad)} (confirmed on retry, "
+                    f"no deploy in progress).", {"urls": bad, "deploy_in_progress": False})
 
 
 @check("worker_liveness", "infra")
