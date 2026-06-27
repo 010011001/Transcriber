@@ -221,23 +221,13 @@ def verify(secret, payload_bytes, signature_header):
                       </div>
                     </div>
                     <p className="text-[11px] font-medium text-on-surface-variant mt-1">Response</p>
-                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`// Cache hit (already transcribed):
-{
-    "status": "completed",
-    "source_name": "Rick Astley - Never Gonna Give You Up",
-    "transcript": "Full transcript text...",
-    "duration_seconds": 212,
-    "task_id": null
-}
-
-// Cache miss (new transcription queued):
-{
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`{
     "status": "processing",
     "task_id": "abc123",
-    "source_name": null,
-    "transcript": null,
+    "source_name": "My recording",
     "estimated_seconds": 45
 }`}</pre>
+                    <p className="text-[11px] text-on-surface-variant">Poll <code className="text-primary">GET /api/v1/status/{'{task_id}'}</code> until <code className="text-primary">status</code> is <code className="text-primary">completed</code> to get the transcript.</p>
                   </div>
                 )}
               </div>

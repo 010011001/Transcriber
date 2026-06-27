@@ -11,9 +11,7 @@ from app.middleware.auth import require_api_key, require_auth
 from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
     transcribe_file as service_transcribe_file,
-    extract_video_id,
 )
-from app.services.supabase_storage_service import check_url_cache
 from app.services.redis_service import get_task
 from app.services.supabase_client import get_supabase_client
 
@@ -85,8 +83,8 @@ async def api_transcribe_url(
     """
     Submit a YouTube or video URL for transcription.
 
-    - Cache hit: returns transcript immediately (status: completed).
-    - Cache miss: queues job, returns task_id + estimated_seconds for polling.
+    Queues the job and returns a task_id plus estimated_seconds. Poll
+    GET /status/{task_id} until status is "completed" to retrieve the transcript.
     """
     # Feature flag: URL transcription can be temporarily disabled (file uploads unaffected).
     if not settings.URL_TRANSCRIPTION_ENABLED:
@@ -97,25 +95,11 @@ async def api_transcribe_url(
     if not parsed.scheme or not parsed.netloc:
         raise HTTPException(status_code=400, detail="Invalid URL format")
 
-    # ── Step 1: Check global cache ─────────────────────────────────────────
-    try:
-        canonical_id = extract_video_id(body.url)
-        cached = check_url_cache(canonical_id)
-    except Exception:
-        canonical_id = None
-        cached = None
-
-    if cached:
-        # Transcript already exists — return immediately, no polling needed
-        dur = cached.get("duration_seconds")
-        return TranscribeResponse(
-            status="completed",
-            transcript=_clean_transcript(cached.get("transcript", "")),
-            source_name=cached.get("source_name") or None,
-            duration_seconds=float(dur) if dur else None,
-        )
-
-    # ── Step 2: Cache miss — fetch metadata + queue job ───────────────────
+    # Always queue through the transcription service, which handles the global
+    # cache internally (a previously-transcribed URL is replayed as a normal
+    # background task via simulate_processing_delay). The caller always receives
+    # the same processing + task_id shape and polls /status/{task_id} — there is
+    # no separate "served from cache" response path here.
     duration_seconds = None
     source_name = body.source_name or None
 
