@@ -17,6 +17,22 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _safe_send(websocket: WebSocket, payload: dict) -> None:
+    """Fire-and-forget send that LOGS failures instead of swallowing them.
+
+    Segment/partial sends are scheduled with `asyncio.create_task` so the receive
+    loop never blocks on a slow client. An un-awaited bare `send_json`, however,
+    drops its exception on the floor — a finalized segment can silently fail to
+    reach the browser (broken pipe, half-open socket) even though it was already
+    persisted to Redis. Wrapping the send makes that failure observable in logs.
+    """
+    try:
+        await websocket.send_json(payload)
+    except Exception as e:
+        ptype = payload.get("type", "?")
+        logger.warning(f"[LiveWS] send '{ptype}' failed: {e}")
+
+
 @router.get("/api/live/preflight")
 async def live_preflight(user: dict = Depends(require_auth)):
     """Pre-flight check: can the user start a live session?"""
@@ -193,7 +209,7 @@ async def live_transcription_ws(websocket: WebSocket):
         def on_partial(text: str):
             nonlocal last_partial_text
             last_partial_text = text
-            asyncio.create_task(websocket.send_json({
+            asyncio.create_task(_safe_send(websocket, {
                 "type": "partial",
                 "text": text,
             }))
@@ -234,7 +250,7 @@ async def live_transcription_ws(websocket: WebSocket):
                 # finalize_session reads from.
                 live_svc.persist_segment(session_id, seg)
 
-            asyncio.create_task(websocket.send_json({
+            asyncio.create_task(_safe_send(websocket, {
                 "type": "transcript",
                 "text": text,
                 "segments": new_segments,

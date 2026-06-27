@@ -23,11 +23,20 @@ logger = logging.getLogger(__name__)
 # run-on text that reads as "mis-transcribed" even when the words are right.
 # With this on we use the server-formatted turn text (see _receive_loop) and
 # the downstream sentence splitter can actually break lines on real punctuation.
+# Turn-detection tuning (see settings docs). Without these, AssemblyAI uses its
+# conversational defaults and a continuous source (a playing video) never closes
+# a turn until it's paused — so segments clump and only flush on pause. Lowering
+# the silence/confidence thresholds makes turns commit during steady speech.
+# These params are Universal-streaming-model only; our active model is
+# `universal-streaming-english`, so they apply.
 _PARAMS = urlencode({
     "sample_rate": 16000,
     "encoding": "pcm_s16le",
     "speech_model": settings.ASSEMBLYAI_LIVE_MODEL,
     "format_turns": "true",
+    "max_turn_silence": settings.ASSEMBLYAI_MAX_TURN_SILENCE,
+    "min_end_of_turn_silence_when_confident": settings.ASSEMBLYAI_MIN_EOT_SILENCE,
+    "end_of_turn_confidence_threshold": settings.ASSEMBLYAI_EOT_CONFIDENCE,
 })
 ASSEMBLYAI_RT_URL = f"wss://streaming.assemblyai.com/v3/ws?{_PARAMS}"
 
