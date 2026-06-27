@@ -114,6 +114,21 @@ class Settings:
     ASSEMBLYAI_API_KEY: str = os.getenv("ASSEMBLYAI_API_KEY", "")
     ASSEMBLYAI_LIVE_MODEL: str = os.getenv("ASSEMBLYAI_LIVE_MODEL", "universal-streaming-multilingual")
 
+    # AssemblyAI v3 turn-detection tuning (Universal-streaming model only).
+    # A turn (= one committed segment) only closes when AssemblyAI detects a
+    # pause. The API defaults are tuned for conversational turn-taking (a person
+    # waiting for a reply), so a CONTINUOUS audio source — e.g. a playing video —
+    # never closes a turn until it is paused, making segments clump and only
+    # flush on pause. Lowering these makes turns commit during steady speech.
+    #   max_turn_silence — max silence (ms) inside a turn before end-of-turn fires
+    #   min_eot_silence  — min silence (ms) to end a turn when confident
+    #   eot_confidence   — 0.0-1.0 confidence to call end-of-turn (lower = readier)
+    # All three are overridable via .env so the cadence can be retuned WITHOUT a
+    # redeploy (app/ is bind-mounted; a container restart picks up new env).
+    ASSEMBLYAI_MAX_TURN_SILENCE: int = int(os.getenv("ASSEMBLYAI_MAX_TURN_SILENCE", "2400"))
+    ASSEMBLYAI_MIN_EOT_SILENCE: int = int(os.getenv("ASSEMBLYAI_MIN_EOT_SILENCE", "400"))
+    ASSEMBLYAI_EOT_CONFIDENCE: float = float(os.getenv("ASSEMBLYAI_EOT_CONFIDENCE", "0.4"))
+
     # Hermes Sentry health-probe targets.
     #   SENTRY_ORIGIN_HEALTH_URL — the EC2 service itself, reached from INSIDE the
     #     Docker network (no Cloudflare, no internet hop, no TLS edge). This is the
