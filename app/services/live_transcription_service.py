@@ -32,7 +32,11 @@ ACTIVE_COUNT_KEY = "live:active_count"
 # Rolling TTL for active sessions — refreshed on every audio heartbeat chunk.
 # As long as audio flows the key stays alive; if no audio arrives for this
 # many seconds (app crash, tab closed, network drop) the key expires cleanly.
-SESSION_HEARTBEAT_TTL = 300  # 5 minutes of silence = session considered dead
+# MUST comfortably exceed STALE_SESSION_GRACE_SEC + a few sweep cycles so the
+# sweep finalizes (saves) a dropped session BEFORE Redis expires it. With a
+# 300s grace + 60s sweep interval, 600s gives ~5 sweep cycles of margin — vs
+# the old 360s which left only a 60s window a `compose down` could miss.
+SESSION_HEARTBEAT_TTL = 600  # 10 min — wide margin so the grace sweep always wins
 
 # Credit rates (minutes per 1 credit)
 CREDIT_RATES = {
@@ -223,33 +227,44 @@ def refund_single_credit(user_id: str, credit_type: str) -> None:
 # ── Session Management ─────────────────────────────────────────────────
 
 def get_active_session_count() -> int:
-    """Return current number of active live sessions."""
+    """Return current number of active live sessions.
+
+    Counts actual `recording`/`stopping` session keys rather than trusting the
+    incr/decr counter (which can drift out of sync if a handler dies mid-update,
+    leaving a phantom 'active session on another device' block or the opposite).
+    Authoritative + cheap at our scale (MAX_LIVE_SESSIONS is small).
+    """
     redis_client = get_redis_client()
-    count = redis_client.get(ACTIVE_COUNT_KEY)
-    return int(count) if count else 0
+    n = 0
+    try:
+        for key in redis_client.scan_iter(match=f"{SESSION_PREFIX}*", count=100):
+            key_str = key.decode() if isinstance(key, bytes) else key
+            sid = key_str.split(SESSION_PREFIX, 1)[-1]
+            s = get_session(sid)
+            if s and s.get("status") in ("recording", "stopping"):
+                n += 1
+    except Exception:
+        # Fall back to the counter if a scan hiccups.
+        count = redis_client.get(ACTIVE_COUNT_KEY)
+        return int(count) if count else 0
+    return n
 
 
 def get_user_active_session(user_id: str) -> Optional[str]:
-    """Return session_id if user already has an active live session, else None."""
+    """Return session_id if user already has an active live session, else None.
+
+    Uses get_session() to read each session so byte/string Redis decoding is
+    handled in ONE place (works whether or not decode_responses is set).
+    """
     redis_client = get_redis_client()
-    # Scan all active session keys and check user_id
-    pattern = f"{SESSION_PREFIX}*"
-    cursor = 0
-    while True:
-        cursor, keys = redis_client.scan(cursor, match=pattern, count=100)
-        for key in keys:
-            data = redis_client.hgetall(key)
-            if not data:
-                continue
-            uid = data.get(b"user_id", b"").decode() if isinstance(
-                data.get(b"user_id", b""), bytes) else data.get("user_id", "")
-            status = data.get(b"status", b"").decode() if isinstance(
-                data.get(b"status", b""), bytes) else data.get("status", "")
-            if uid == user_id and status == "recording":
-                key_str = key.decode() if isinstance(key, bytes) else key
-                return key_str.replace(SESSION_PREFIX, "")
-        if cursor == 0:
-            break
+    for key in redis_client.scan_iter(match=f"{SESSION_PREFIX}*", count=100):
+        key_str = key.decode() if isinstance(key, bytes) else key
+        sid = key_str.split(SESSION_PREFIX, 1)[-1]
+        session = get_session(sid)
+        if not session:
+            continue
+        if session.get("user_id") == user_id and session.get("status") == "recording":
+            return sid
     return None
 
 
@@ -319,6 +334,7 @@ def create_session(
         "user_id": user_id,
         "status": "recording",
         "started_at": str(now),
+        "last_seen": str(now),
         "credit_type": deduction["credit_type"],
         "minutes_per_credit": str(deduction["minutes_per_credit"]),
         "credits_consumed": "1",
@@ -361,6 +377,103 @@ def create_session(
     }
 
 
+def resume_session(session_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    """Re-attach to an EXISTING live session after a WS drop — NO side effects.
+
+    Unlike create_session this does NOT deduct a credit, does NOT increment the
+    active-session count, and does NOT mint a new id. It only validates that the
+    session is genuinely resumable and hands back the same shape create_session
+    returns, so the WS handler can keep appending to the same transcript.
+
+    Returns the session-info dict on success, or None if the session can't be
+    resumed (missing/expired, not owned by this user, or already finalized) — the
+    caller then falls back to a fresh create_session so the user keeps recording.
+    """
+    session = get_session(session_id)
+    if not session:
+        return None  # expired / never existed
+    if session.get("user_id") != user_id:
+        logger.warning(f"[LiveService] resume DENIED: {session_id} not owned by {user_id}")
+        return None  # ownership guard — can't resume someone else's session
+    if session.get("status") not in ("recording", "stopping"):
+        return None  # already finalized/aborted
+
+    # Re-arm the rolling TTLs so the reattached session + its segments stay alive.
+    redis_client = get_redis_client()
+    redis_client.expire(f"{SESSION_PREFIX}{session_id}", SESSION_HEARTBEAT_TTL)
+    redis_client.expire(f"{SEGMENTS_PREFIX}{session_id}", SESSION_HEARTBEAT_TTL)
+    # If the previous handler had marked it 'stopping' (mid-teardown), flip it
+    # back to 'recording' since the user is actively continuing.
+    if session.get("status") == "stopping":
+        redis_client.hset(f"{SESSION_PREFIX}{session_id}", "status", "recording")
+
+    logger.info(f"[LiveService] Session {session_id} RESUMED for user {user_id} "
+                f"(no new credit/slot).")
+
+    # Credits remaining is informational for the client; compute live.
+    try:
+        credits_remaining = _get_user_credit_info(user_id).get("total_credits", 0)
+    except Exception:
+        credits_remaining = 0
+
+    return {
+        "session_id": session_id,
+        "credit_type": session.get("credit_type", "free"),
+        "minutes_per_credit": int(session.get("minutes_per_credit", 0) or 0),
+        "credits_remaining": credits_remaining,
+        "credits_consumed": int(session.get("credits_consumed", 1) or 1),
+        "started_at": float(session.get("started_at", 0) or 0),
+        "coach_mode": session.get("coach_mode") or "off",
+        "coach_profile_id": session.get("coach_profile_id") or None,
+        "resumed": True,
+    }
+
+
+OWNER_PREFIX = "live:owner:"
+
+
+def set_session_owner(session_id: str, nonce: str) -> None:
+    """Record which WebSocket connection currently owns this session.
+
+    Used for reconnect handover: when a client reconnects (resume), the new
+    handler calls this with its own nonce, so the OLD handler's cleanup can
+    detect it's no longer the owner and skip finalizing the live session.
+    """
+    try:
+        redis_client = get_redis_client()
+        key = f"{OWNER_PREFIX}{session_id}"
+        redis_client.set(key, nonce)
+        redis_client.expire(key, SESSION_HEARTBEAT_TTL)
+    except Exception as e:
+        logger.warning(f"[LiveService] set_session_owner failed for {session_id}: {e}")
+
+
+def is_session_owner(session_id: str, nonce: str) -> bool:
+    """True if `nonce` is the CURRENT owner of the session.
+
+    If the owner key is missing (e.g. never set, or already cleaned up), we
+    default to True so existing/non-reconnect flows finalize normally — the
+    guard only suppresses finalize when a DIFFERENT connection has taken over.
+    """
+    try:
+        redis_client = get_redis_client()
+        current = redis_client.get(f"{OWNER_PREFIX}{session_id}")
+        if current is None:
+            return True
+        current = current.decode() if isinstance(current, bytes) else current
+        return current == nonce
+    except Exception:
+        return True  # fail-open: never block a legitimate finalize on a Redis hiccup
+
+
+def clear_session_owner(session_id: str) -> None:
+    """Remove the owner key (called when the session is truly finalized/aborted)."""
+    try:
+        get_redis_client().delete(f"{OWNER_PREFIX}{session_id}")
+    except Exception:
+        pass
+
+
 def get_session(session_id: str) -> Optional[Dict[str, str]]:
     """Get session data from Redis."""
     redis_client = get_redis_client()
@@ -368,8 +481,8 @@ def get_session(session_id: str) -> Optional[Dict[str, str]]:
     if not raw:
         return None
     return {
-        k.decode() if isinstance(k, bytes) else k: 
-        v.decode() if isinstance(v, bytes) else v 
+        k.decode() if isinstance(k, bytes) else k:
+        v.decode() if isinstance(v, bytes) else v
         for k, v in raw.items()
     }
 
@@ -378,14 +491,24 @@ def refresh_session_ttl(session_id: str) -> None:
     """Refresh the Redis TTL for an active session (rolling heartbeat).
 
     Called from the WebSocket audio loop every ~60 seconds to keep the
-    session key alive for arbitrarily long recordings. As long as audio
-    is actively flowing this is called before the TTL can expire.
-    Safe to call even if the key has already been cleaned up — Redis
-    EXPIRE on a missing key is a no-op.
+    session key alive for arbitrarily long recordings.
+
+    IMPORTANT: this MUST early-return if the session key no longer exists.
+    `HSET` on a missing key RE-CREATES it — so a heartbeat that fires (via
+    run_in_executor) just after the session was finalized/deleted would
+    resurrect a ZOMBIE hash containing only `last_seen` (no status/user_id).
+    Those zombies linger forever and pollute Redis / active-session counts.
+    The existence check makes the heartbeat a true no-op on a dead session.
     """
+    key = f"{SESSION_PREFIX}{session_id}"
     try:
         redis_client = get_redis_client()
-        redis_client.expire(f"{SESSION_PREFIX}{session_id}", SESSION_HEARTBEAT_TTL)
+        if not redis_client.exists(key):
+            return  # session is gone — do NOT resurrect it via hset
+        # Stamp last activity so the stale-session sweep can tell a freshly
+        # dropped session (resume still possible) from an abandoned one.
+        redis_client.hset(key, "last_seen", str(time.time()))
+        redis_client.expire(key, SESSION_HEARTBEAT_TTL)
         redis_client.expire(f"{SEGMENTS_PREFIX}{session_id}", SESSION_HEARTBEAT_TTL)
     except Exception:
         pass
@@ -681,6 +804,24 @@ def get_all_segments(session_id: str) -> List[Dict]:
     return segments
 
 
+def persist_segment(session_id: str, seg: Dict) -> None:
+    """Append ONE finalized segment to Redis immediately (durable write).
+
+    Called from the live WS handler's on_final as each segment is produced, so
+    a dropped/crashed connection never loses transcript that was already spoken
+    (previously segments lived only in the handler's in-memory list and were
+    flushed to Redis at finalize). Refreshes the rolling TTL like the heartbeat.
+    Best-effort: a Redis hiccup must never break the live stream.
+    """
+    try:
+        redis_client = get_redis_client()
+        key = f"{SEGMENTS_PREFIX}{session_id}"
+        redis_client.rpush(key, json.dumps(seg))
+        redis_client.expire(key, SESSION_HEARTBEAT_TTL)
+    except Exception as e:
+        logger.warning(f"[LiveService] persist_segment failed for {session_id}: {e}")
+
+
 # Split on sentence-ending punctuation (keep delimiter on prior part)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
 
@@ -757,11 +898,75 @@ def clean_live_segments(segments: List[Dict]) -> List[Dict]:
     return sentences
 
 
+# ── Stale-session sweep (grace-window finalizer) ──────────────────────
+
+# How long after the last heartbeat we keep a dropped session resumable before
+# the sweep finalizes (saves) it. Matched to the client's 5-min reconnect window
+# so a patient reconnect (tunnel/elevator/outage) can re-attach. MUST stay well
+# below SESSION_HEARTBEAT_TTL (600s) — with the 60s sweep interval, the invariant
+# is GRACE + (2 * 60) < TTL — so the sweep saves the session BEFORE Redis expires
+# it (otherwise the transcript would be lost, as happened on a `compose down`).
+STALE_SESSION_GRACE_SEC = 300  # 5 minutes
+
+
+def sweep_stale_live_sessions() -> int:
+    """Finalize live sessions that dropped and were never resumed.
+
+    On an unexpected disconnect the WS handler leaves the session alive
+    (status='recording') so a reconnect can resume it. If no reconnect comes
+    within STALE_SESSION_GRACE_SEC of the last heartbeat, this sweep finalizes
+    the session so the transcript is saved to the DB instead of silently
+    expiring from Redis. Returns the number of sessions finalized.
+
+    Intended to run on a short Celery-beat interval (~60s).
+    """
+    redis_client = get_redis_client()
+    now = time.time()
+    finalized = 0
+    try:
+        for key in redis_client.scan_iter(match=f"{SESSION_PREFIX}*", count=100):
+            key_s = key.decode() if isinstance(key, bytes) else key
+            session_id = key_s.split(SESSION_PREFIX, 1)[-1]
+            session = get_session(session_id)
+            if not session:
+                continue
+            # Self-heal: a session hash missing status OR user_id is a ZOMBIE
+            # (e.g. resurrected by a stray heartbeat hset). It can never be
+            # finalized and just pollutes Redis/active counts — delete it.
+            if not session.get("status") or not session.get("user_id"):
+                redis_client.delete(key_s)
+                redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
+                clear_session_owner(session_id)
+                logger.info(f"[LiveSweep] Deleted zombie session key {session_id} "
+                            f"(missing status/user_id).")
+                continue
+            if session.get("status") not in ("recording", "stopping"):
+                continue
+            try:
+                last_seen = float(session.get("last_seen") or session.get("started_at") or 0)
+            except (TypeError, ValueError):
+                last_seen = 0
+            if last_seen and (now - last_seen) < STALE_SESSION_GRACE_SEC:
+                continue  # still within the reconnect grace window — leave it
+
+            # Past grace and nobody reconnected → finalize (save) the session.
+            try:
+                result = finalize_session(session_id)
+                finalized += 1
+                logger.info(f"[LiveSweep] Finalized stale session {session_id} "
+                            f"(idle {now - last_seen:.0f}s): {result.get('segment_count', 0)} segments.")
+            except Exception as e:
+                logger.warning(f"[LiveSweep] Failed to finalize stale session {session_id}: {e}")
+    except Exception as e:
+        logger.warning(f"[LiveSweep] sweep error: {e}")
+    return finalized
+
+
 # ── Session Finalization ──────────────────────────────────────────────
 
 def finalize_session(session_id: str) -> Dict[str, Any]:
     """Finalize a live session: stitch transcript, save to DB, cleanup.
-    
+
     Returns:
         Dict with task_id, duration_seconds, credits_used, transcript.
     """
@@ -799,6 +1004,7 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
         # Cleanup Redis
         redis_client.delete(session_key)
         redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
+        clear_session_owner(session_id)
         coach_service.clear_session_qa(session_id)
 
         # Decrement active count
@@ -857,6 +1063,7 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
     # Cleanup Redis
     redis_client.delete(session_key)
     redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
+    clear_session_owner(session_id)
     coach_service.clear_session_qa(session_id)
 
     # Decrement active count
@@ -900,6 +1107,7 @@ def abort_session(session_id: str) -> None:
     # Cleanup
     redis_client.delete(f"{SESSION_PREFIX}{session_id}")
     redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
+    clear_session_owner(session_id)
     from app.services import coach_service
     coach_service.clear_session_qa(session_id)
 
@@ -1002,13 +1210,16 @@ def preflight_check(user_id: str) -> Dict[str, Any]:
     credit_info = _get_user_credit_info(user_id)
     active_count = get_active_session_count()
     
-    # NEW: check for existing session
+    # Existing session for this user. This is usually a session that DROPPED
+    # (network blip) and is waiting in its grace window — so we offer to RESUME
+    # it rather than hard-blocking. The client shows a "Resume last session"
+    # action; if the user instead wants a fresh start they can stop the old one.
     existing_session = get_user_active_session(user_id)
     if existing_session:
         return {
             "can_start": False,
-            "reason": "You already have an active live session on another device. "
-                      "Please stop that session before starting a new one.",
+            "resumable_session_id": existing_session,
+            "reason": "Your previous live session was saved. Stop it to start a new one.",
             "credits_available": credit_info["total_credits"],
             "credit_type": credit_info["credit_type"],
             "minutes_available": 0,

@@ -107,6 +107,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.refresh_coaching_tips",
         "schedule": crontab(hour=6, minute=0),
     },
+    # Every 60s: finalize live sessions that dropped and were never resumed
+    # (grace window) so their transcript is saved instead of expiring from Redis.
+    "sweep-stale-live-sessions": {
+        "task": "app.worker.tasks.sweep_stale_live_sessions",
+        "schedule": 60.0,
+    },
 }
 
 

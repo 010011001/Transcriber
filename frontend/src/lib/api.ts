@@ -47,11 +47,21 @@ api.interceptors.response.use(
               }
             }
           } catch (e) {
-            // Fall through to logout
+            // Fall through — but distinguish transient vs real failure below.
           }
         }
-        
-        // If retried or refresh failed, force logout
+
+        // Only force logout on a GENUINE expired session. silentRefresh clears
+        // the refresh token ONLY on a real 401 (session truly dead); a transient
+        // network failure (e.g. WiFi dropped mid-session) leaves it in place and
+        // returns false. If the refresh token still exists, this was transient —
+        // do NOT log the user out; let them retry once the network is back.
+        const refreshTokenStillPresent = !!localStorage.getItem('soundink_refresh_token');
+        if (refreshTokenStillPresent) {
+          return Promise.reject(error);  // transient — keep the user logged in
+        }
+
+        // Refresh token is gone → session is genuinely dead → log out.
         const forceLogout = (api as any).__forceLogout;
         if (forceLogout) {
           forceLogout();

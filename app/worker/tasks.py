@@ -1124,3 +1124,11 @@ def refresh_coaching_tips():
     """Daily: distill curated coaching URLs into technique tips (Redis cache)."""
     from app.services.coaching_tips_service import refresh_all
     return refresh_all()
+
+
+@celery_app.task(name="app.worker.tasks.sweep_stale_live_sessions")
+def sweep_stale_live_sessions():
+    """Every 60s: finalize live sessions that dropped and were never resumed,
+    so their transcript is saved instead of expiring from Redis."""
+    from app.services.live_transcription_service import sweep_stale_live_sessions as _sweep
+    return _sweep()
