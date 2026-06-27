@@ -33,6 +33,7 @@ export default function LiveTranscription() {
     checkPreflight,
     start,
     stop,
+    stopOrphaned,
   } = useLiveTranscription();
 
   useTranscriptionLock(status === 'recording');
@@ -115,6 +116,8 @@ export default function LiveTranscription() {
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const hasCheckedRef = useRef(false);
 
+  const [stoppingOrphan, setStoppingOrphan] = useState(false);
+
   // Run preflight check on mount
   useEffect(() => {
     if (!hasCheckedRef.current) {
@@ -122,6 +125,16 @@ export default function LiveTranscription() {
       checkPreflight();
     }
   }, [checkPreflight]);
+
+  // User chose to discard/finalize a dropped session so they can start fresh.
+  const handleStopOrphaned = async () => {
+    setStoppingOrphan(true);
+    const ok = await stopOrphaned();
+    if (ok) {
+      await checkPreflight();   // re-check; block should clear
+    }
+    setStoppingOrphan(false);
+  };
 
   // Fetch AI Assistant profiles on mount. Best-effort — if the user has
   // none yet, the dropdown will be empty and the [+ New] button takes
@@ -452,8 +465,18 @@ export default function LiveTranscription() {
               </div>
 
               {preflight && !preflight.can_start && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20">
-                  <p className="text-[13px] text-red-500">{preflight.reason}</p>
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 space-y-2">
+                  <p className="text-[13px] text-amber-600 dark:text-amber-400">{preflight.reason}</p>
+                  {preflight.resumable_session_id && (
+                    <button
+                      type="button"
+                      onClick={handleStopOrphaned}
+                      disabled={stoppingOrphan}
+                      className="text-[12px] font-medium px-3 py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 disabled:opacity-50 transition-colors"
+                    >
+                      {stoppingOrphan ? 'Saving previous…' : 'Save previous & start new'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

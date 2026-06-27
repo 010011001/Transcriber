@@ -15,6 +15,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
   const hashHandled = useRef(false);
   const refreshPromise = useRef<Promise<boolean> | null>(null);
+  // Timestamp of the last SUCCESSFUL refresh. Used as a short cooldown so
+  // bursty callers (heartbeat + 401 interceptor + reconnect attempts) don't
+  // each POST /auth/refresh with a token that a prior call just rotated — that
+  // race is what produced spurious 401 logouts after a WiFi outage.
+  const lastRefreshTs = useRef<number>(0);
+  const REFRESH_COOLDOWN_MS = 5000;
 
   const saveTokens = (accessToken: string, refreshToken?: string) => {
     localStorage.setItem(TOKEN_KEY, accessToken);
@@ -57,12 +63,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         ai_cards_reset_date: userData.ai_cards_reset_date || null,
       });
     } catch (error: any) {
-      // The 401 interceptor already attempted refresh + force-logout on hard failure.
-      // If we got here with a 401, refresh didn't work — interceptor already cleared tokens.
-      if (error?.response?.status !== 401) {
+      const status = error?.response?.status;
+      // A NETWORK error (no response — WiFi down, server unreachable) is NOT an
+      // auth failure. Logging the user out here is what caused the "logged out
+      // after a long WiFi outage" bug. Only clear the user on a genuine auth
+      // failure (real 401, and only if the refresh token is truly gone — the
+      // 401 interceptor already tried to refresh). Otherwise keep them logged in
+      // and let them retry when the network returns.
+      const isNetworkError = !error?.response;
+      const refreshTokenGone = !localStorage.getItem(REFRESH_TOKEN_KEY);
+      if (isNetworkError) {
+        console.warn('[auth] checkAuth network error — keeping session (transient).');
+        // leave `user` as-is; do NOT log out
+      } else if (status === 401 && refreshTokenGone) {
+        setUser(null);  // session genuinely dead
+      } else if (status !== 401) {
         console.error('checkAuth failed:', error);
+        // non-auth server error — don't force logout either
       }
-      setUser(null);
     } finally {
       setLoading(false);
     }
@@ -105,6 +123,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       return refreshPromise.current;
     }
 
+    // Rotation cooldown: if we just refreshed successfully, the token in
+    // localStorage is already fresh — skip a redundant POST (which would reuse
+    // a possibly-rotated token and 401). Covers all callers.
+    if (Date.now() - lastRefreshTs.current < REFRESH_COOLDOWN_MS) {
+      return true;
+    }
+
     const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
     if (!refreshToken) return false;
 
@@ -117,6 +142,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         );
         if (response.data.access_token && response.data.refresh_token) {
           saveTokens(response.data.access_token, response.data.refresh_token);
+          lastRefreshTs.current = Date.now();   // start cooldown
           return true;
         }
         return false;

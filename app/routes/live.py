@@ -23,9 +23,40 @@ async def live_preflight(user: dict = Depends(require_auth)):
     user_id = user.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
-    
+
     result = live_svc.preflight_check(user_id)
     return result
+
+
+@router.post("/api/live/stop-orphaned")
+async def live_stop_orphaned(user: dict = Depends(require_auth)):
+    """Finalize (save) the user's orphaned live session so they can start fresh.
+
+    Used when a session lost connection and the user chooses 'stop it' instead of
+    'resume'. Finalizes the existing session (saving whatever was transcribed) and
+    clears the active-session block. Ownership is enforced via the JWT user id.
+    """
+    user_id = user.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    sid = live_svc.get_user_active_session(user_id)
+    if not sid:
+        return {"stopped": False, "reason": "No active session."}
+    try:
+        result = await asyncio.get_event_loop().run_in_executor(
+            None, live_svc.finalize_session, sid
+        )
+        return {"stopped": True, "task_id": result.get("task_id"),
+                "segment_count": result.get("segment_count", 0)}
+    except Exception as e:
+        logger.warning(f"[LiveWS] stop-orphaned failed for {sid}: {e}")
+        # Best-effort: force-clear so the user isn't stuck even if finalize raised.
+        try:
+            live_svc.abort_session(sid)
+        except Exception:
+            pass
+        return {"stopped": True, "task_id": None, "forced": True}
 
 
 @router.websocket("/ws/live")
@@ -68,6 +99,12 @@ async def live_transcription_ws(websocket: WebSocket):
     aai_key_label = None  # set once a pooled AssemblyAI key is acquired; released in finally
     segments = []        # accumulated final segments
     elapsed_seconds = 0.0
+    # Unique id for THIS WebSocket connection. Written to live:owner:{session_id}
+    # so that if the client reconnects (resume), the new handler takes ownership
+    # and this (old) handler's finally block will NOT finalize/abort a session
+    # the new handler is actively using. "Owner handover" guard for reconnects.
+    import uuid as _uuid
+    connection_nonce = _uuid.uuid4().hex
     # AI coach state — set from the start message, read in on_final.
     # None/empty means the coach is disabled for this session.
     coach_mode: str = "off"
@@ -97,16 +134,32 @@ async def live_transcription_ws(websocket: WebSocket):
         else:
             coach_profile_id = None
 
-        # ── Create billing session ────────────────────────────────────────────
-        try:
-            session_info = live_svc.create_session(
-                user_id, coach_mode=coach_mode, coach_profile_id=coach_profile_id
-            )
-            session_id = session_info["session_id"]
-        except ValueError as e:
-            await _send_error(websocket, str(e))
-            await websocket.close(code=4003, reason="Cannot start session")
-            return
+        # ── Create OR resume the billing session ──────────────────────────────
+        # A reconnecting client passes resume=true + the existing session_id so
+        # we re-attach to the SAME session (no new credit, no new slot, same
+        # transcript) instead of starting fresh. resume_session validates
+        # ownership + state; if it can't resume (expired/finalized/foreign) we
+        # fall back to a fresh create_session so the user keeps recording.
+        resumed = False
+        want_resume = bool(start_data.get("resume")) and bool(start_data.get("session_id"))
+        if want_resume:
+            resume_info = live_svc.resume_session(start_data["session_id"], user_id)
+            if resume_info:
+                session_info = resume_info
+                session_id = resume_info["session_id"]
+                resumed = True
+                logger.info(f"[LiveWS] Resumed session {session_id} for user {user_id}")
+
+        if not resumed:
+            try:
+                session_info = live_svc.create_session(
+                    user_id, coach_mode=coach_mode, coach_profile_id=coach_profile_id
+                )
+                session_id = session_info["session_id"]
+            except ValueError as e:
+                await _send_error(websocket, str(e))
+                await websocket.close(code=4003, reason="Cannot start session")
+                return
 
         # ── Connect to AssemblyAI ─────────────────────────────────────────────
         from app.services.assemblyai_service import AssemblyAIRealtimeSession
@@ -127,8 +180,15 @@ async def live_transcription_ws(websocket: WebSocket):
             return
 
         import time
-        session_start = time.time()
+        # On resume, continue the ORIGINAL session clock so elapsed time and
+        # segment timestamps stay consistent across the reconnect; otherwise
+        # start from now.
+        session_start = float(session_info.get("started_at")) if resumed and session_info.get("started_at") \
+            else time.time()
         last_partial_text = None  # Track the most recent interim text
+
+        # Claim ownership of this session for this connection (handover guard).
+        live_svc.set_session_owner(session_id, connection_nonce)
 
         def on_partial(text: str):
             nonlocal last_partial_text
@@ -167,6 +227,12 @@ async def live_transcription_ws(websocket: WebSocket):
                 }
                 segments.append(seg)
                 new_segments.append(seg)
+                # Durable write: persist each segment to Redis the moment it is
+                # finalized, so a drop/crash can't lose already-spoken transcript.
+                # The in-memory `segments` list is kept only for the coach's
+                # rolling context window below; Redis is the source of truth that
+                # finalize_session reads from.
+                live_svc.persist_segment(session_id, seg)
 
             asyncio.create_task(websocket.send_json({
                 "type": "transcript",
@@ -219,9 +285,12 @@ async def live_transcription_ws(websocket: WebSocket):
             return
 
         # ── Send ready ────────────────────────────────────────────────────────
+        # `resumed: true` tells the client this is a reconnect to the SAME
+        # session — it should keep its existing transcript on screen, not reset.
         await websocket.send_json({
             "type": "ready",
             "session_id": session_id,
+            "resumed": resumed,
             "credit_type": session_info["credit_type"],
             "minutes_per_credit": session_info["minutes_per_credit"],
             "credits_remaining": session_info["credits_remaining"],
@@ -234,14 +303,46 @@ async def live_transcription_ws(websocket: WebSocket):
 
         # ── Main loop: receive PCM audio from client ───────────────────────────
         last_ttl_refresh = 0.0  # tracks last Redis TTL heartbeat (epoch seconds)
+        # True ONLY when the user explicitly clicks Stop. An unexpected drop
+        # (network blip, api restart/deploy) leaves this False so the handler
+        # does NOT finalize — the session stays alive in Redis for a reconnect
+        # to resume (or for the heartbeat TTL + sweep to finalize if no one
+        # comes back). This is what makes a session survive a deploy.
+        explicit_stop = False
+        # Server→client keepalive: on each receive timeout we send a `ping` so
+        # the client always has a recent "connection is alive" signal even during
+        # silence. This is what lets the client detect a HALF-OPEN socket (e.g.
+        # WiFi dropped: audio still flows OUT but nothing comes back, and the
+        # browser never fires onclose) and trigger a reconnect. We only give up
+        # after MAX_RECEIVE_SILENCE_SEC of total silence (truly dead client).
+        last_recv = time.time()
+        MAX_RECEIVE_SILENCE_SEC = 30
         while True:
             try:
                 message = await asyncio.wait_for(
                     websocket.receive(),
-                    timeout=15,
+                    timeout=10,
                 )
+                last_recv = time.time()
             except asyncio.TimeoutError:
-                logger.info(f"[LiveWS] Session {session_id}: timeout")
+                # No data for 10s — probe the client with a ping, then keep
+                # waiting unless we've been totally silent past the max.
+                if time.time() - last_recv >= MAX_RECEIVE_SILENCE_SEC:
+                    logger.info(f"[LiveWS] Session {session_id}: silent > {MAX_RECEIVE_SILENCE_SEC}s — closing")
+                    break
+                try:
+                    await websocket.send_json({"type": "ping"})
+                except Exception:
+                    # Can't even send → socket is dead; let the drop path handle it.
+                    logger.info(f"[LiveWS] Session {session_id}: ping failed — connection dead")
+                    break
+                continue
+
+            # Starlette delivers a disconnect as a message dict; calling
+            # receive() again after it raises "Cannot call receive once a
+            # disconnect message has been received". Detect it and break cleanly.
+            if message.get("type") == "websocket.disconnect":
+                logger.info(f"[LiveWS] Session {session_id}: client disconnected (drop)")
                 break
 
             # Text control messages
@@ -250,6 +351,7 @@ async def live_transcription_ws(websocket: WebSocket):
                     text_data = json.loads(message["text"])
                     if text_data.get("type") == "stop":
                         logger.info(f"[LiveWS] Session {session_id}: stop requested")
+                        explicit_stop = True
                         break
                 except (json.JSONDecodeError, TypeError):
                     pass
@@ -287,6 +389,7 @@ async def live_transcription_ws(websocket: WebSocket):
                         await websocket.send_json(credit_event)
                         if credit_event["type"] == "credit_depleted":
                             logger.info(f"[LiveWS] Session {session_id}: credits depleted")
+                            explicit_stop = True  # genuinely over — finalize now
                             break
                 except Exception as e:
                     logger.warning(f"[LiveWS] Credit check error: {e}")
@@ -299,8 +402,10 @@ async def live_transcription_ws(websocket: WebSocket):
 
         # ── Commit any remaining partial text that wasn't finalized ───────────
         # AssemblyAI may not flush the last partial as a final before terminate.
-        # If there's still uncommitted partial text, append it as a segment so
-        # the user doesn't lose their last spoken words.
+        # If there's still uncommitted partial text, persist it so the user
+        # doesn't lose their last spoken words. (Final segments were already
+        # persisted live in on_final via persist_segment — only this trailing
+        # partial still needs writing here, so we do NOT re-push the whole list.)
         if last_partial_text and last_partial_text.strip():
             elapsed = round(time.time() - session_start, 2)
             seg = {
@@ -309,23 +414,25 @@ async def live_transcription_ws(websocket: WebSocket):
                 "text": last_partial_text.strip(),
                 "elapsed": elapsed,
             }
-            segments.append(seg)
+            live_svc.persist_segment(session_id, seg)
             logger.info(f"[LiveWS] Session {session_id}: committed remaining partial text ({len(last_partial_text)} chars)")
 
         # ── Finalize billing session ──────────────────────────────────────────
-        # IMPORTANT: finalize_session() MUST run before any websocket.send_json()
-        # calls. If the client is already dead (OS-killed PWA), send_json raises
-        # and aborts the entire block — leaving the session lock in Redis forever.
+        # ONLY finalize on an explicit user Stop (or credit depletion). On an
+        # unexpected exit (timeout / drop / api restart) we leave the session in
+        # Redis with status='recording' so a reconnect can RESUME it; if no one
+        # reconnects, the heartbeat TTL lapses and the stale-session sweep
+        # finalizes it. This is what lets a session survive a network blip OR a
+        # deploy without losing/splitting the transcript.
+        # NOTE: segments are already in Redis (persisted live in on_final), so
+        # finalize_session just reads them via get_all_segments — no bulk push.
+        if session_id and not explicit_stop:
+            logger.info(f"[LiveWS] Session {session_id}: connection ended without explicit "
+                        f"stop — leaving session alive for reconnect/sweep (NOT finalizing).")
+            session_id = None  # don't run the finalize block; don't touch the session
+
         if session_id:
             try:
-                # Store segments into Redis before finalizing
-                import json as _json
-                from app.services.redis_service import get_redis_client
-                redis_client = get_redis_client()
-                segments_key = f"live:segments:{session_id}"
-                for seg in segments:
-                    redis_client.rpush(segments_key, _json.dumps(seg))
-
                 # Notify client we're saving — best-effort, ignore failures
                 try:
                     await websocket.send_json({"type": "interim", "text": "Saving transcript..."})
@@ -398,11 +505,26 @@ async def live_transcription_ws(websocket: WebSocket):
             except Exception:
                 pass
 
-        # Finalize billing session if not already done
+        # Finalize billing session if not already done — BUT only if this
+        # connection is still the session owner. If the client reconnected
+        # (resume), a newer handler now owns the session; this stale handler
+        # must NOT finalize/abort it out from under the active one.
+        if session_id and not live_svc.is_session_owner(session_id, connection_nonce):
+            logger.info(f"[LiveWS] Session {session_id}: ownership handed over to a "
+                        f"reconnect — skipping finalize in the old handler.")
+            session_id = None  # prevent the finalize block below from running
+
+        # Session disposition on an UNEXPECTED exit (drop / disconnect / restart):
+        #   - <10s session  -> abort (genuine abandon; nothing worth keeping).
+        #   - otherwise      -> LEAVE IT ALIVE. Do NOT finalize. A reconnect can
+        #     resume it; if none comes, the rolling heartbeat TTL lapses and the
+        #     stale-session sweep finalizes it. This is the grace window that
+        #     lets a session survive a network blip OR an api restart/deploy.
+        # (Explicit stop / credit depletion already finalized above and cleared
+        # session_id, so reaching here means this was an unexpected exit.)
         if session_id:
             try:
                 import time as _time
-                import json as _json
                 from app.services.redis_service import get_redis_client
 
                 session = live_svc.get_session(session_id)
@@ -414,13 +536,11 @@ async def live_transcription_ws(websocket: WebSocket):
                         live_svc.abort_session(session_id)
                         logger.info(f"[LiveWS] Session {session_id} aborted (< 10s)")
                     else:
-                        # Push any collected segments before finalize
-                        redis_client = get_redis_client()
-                        segments_key = f"live:segments:{session_id}"
-                        for seg in segments:
-                            redis_client.rpush(segments_key, _json.dumps(seg))
-                        live_svc.finalize_session(session_id)
-                        logger.info(f"[LiveWS] Session {session_id} auto-finalized")
+                        # Refresh the TTL so the session comfortably outlives a
+                        # deploy/restart window, then leave it for resume/sweep.
+                        live_svc.refresh_session_ttl(session_id)
+                        logger.info(f"[LiveWS] Session {session_id}: connection dropped "
+                                    f"(not an explicit stop) — left ALIVE for reconnect/sweep.")
             except Exception as e:
                 logger.error(f"[LiveWS] Cleanup error: {e}")
                 # FIX: Force-clear the session lock even if finalize raised.

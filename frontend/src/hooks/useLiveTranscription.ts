@@ -38,6 +38,9 @@ export interface CreditWarning {
 export interface PreflightResult {
   can_start: boolean;
   reason: string | null;
+  // Present when the user has a live session that dropped and is still within
+  // its grace window — the UI offers to resume it or stop it to start fresh.
+  resumable_session_id?: string | null;
   credits_available: number;
   credit_type: string;
   minutes_available: number;
@@ -72,6 +75,9 @@ export interface UseLiveTranscriptionResult {
     assistantProfileId?: string | null,
   ) => Promise<void>;
   stop: () => void;
+  // Finalize an orphaned (dropped) session so the user can start fresh. Returns
+  // true on success; the caller then re-runs preflight.
+  stopOrphaned: () => Promise<boolean>;
 }
 
 export function useLiveTranscription(): UseLiveTranscriptionResult {
@@ -110,6 +116,34 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const audioWatchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // Guards against handleAudioLost firing more than once per session.
   const audioLostRef = useRef<boolean>(false);
+  // Tracks the last time ANY message arrived FROM the server (transcript,
+  // partial, or the periodic ping). If this goes stale while we're recording,
+  // the socket is half-open (e.g. WiFi dropped) even though the browser never
+  // fired onclose — the connection watchdog then forces a reconnect.
+  const lastServerMsgRef = useRef<number>(0);
+  const connWatchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Safety timeout for Stop & Save: if the server never confirms (e.g. api is
+  // down during a deploy), we must not hang on "Saving…" forever.
+  const stoppingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ── Reconnect state (Part C) ──
+  // session_id from the server's `ready` — needed to RESUME the same session.
+  const sessionIdRef = useRef<string | null>(null);
+  // coach config captured at start, replayed on the resume `start` message.
+  const coachCfgRef = useRef<{ mode: AssistantMode; profileId: string | null }>({
+    mode: 'off', profileId: null,
+  });
+  const reconnectAttemptsRef = useRef<number>(0);
+  const reconnectingRef = useRef<boolean>(false);
+  const reconnectDeadlineRef = useRef<number>(0);
+  // Keep retrying for ~5 min — matched to the server's STALE_SESSION_GRACE_SEC
+  // and the session TTL. A disconnect doesn't mean a fast reconnect (tunnel,
+  // elevator, brief outage), so we stay patient. Beyond this the server's sweep
+  // finalizes (saves) the session, so retrying longer is pointless.
+  const RECONNECT_WINDOW_MS = 300000;  // 5 minutes
+  // Stable handle to the latest processPayload (defined inside start) so the
+  // reconnect handler can dispatch server messages without a stale closure.
+  const processPayloadRef = useRef<(data: any) => void>(() => {});
 
   // Clean up on unmount
   useEffect(() => {
@@ -130,6 +164,14 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     if (audioWatchdogRef.current) {
       clearInterval(audioWatchdogRef.current);
       audioWatchdogRef.current = null;
+    }
+    if (connWatchdogRef.current) {
+      clearInterval(connWatchdogRef.current);
+      connWatchdogRef.current = null;
+    }
+    if (stoppingTimeoutRef.current) {
+      clearTimeout(stoppingTimeoutRef.current);
+      stoppingTimeoutRef.current = null;
     }
 
     // We delegate MediaRecorder logic to useLocalRecording hook, so we don't manage recorderRef here.
@@ -185,6 +227,133 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     cleanup();
   }, [cleanup]);
 
+  // ── Part C: auto-reconnect to the SAME session after an unexpected drop ──
+  // Reuses the existing audio pipeline (the worklet sends via wsRef.current, so
+  // swapping the socket is enough — no need to re-request mic/audio). Opens a
+  // resume WS with a fresh token; the server re-attaches to the same session
+  // (no new credit) and the transcript on screen is preserved. Bounded retries
+  // with backoff; if all fail, surface "connection lost" and clean up.
+  const reconnect = useCallback(async () => {
+    if (reconnectingRef.current) return;          // single in-flight reconnect
+    const sid = sessionIdRef.current;
+    if (!sid) { return; }                          // nothing to resume
+    if (statusRef.current !== 'recording') return; // only while recording
+    if (audioLostRef.current) return;              // audio already gone — don't fight it
+
+    reconnectingRef.current = true;
+    // Keep trying until the ~90s window elapses (matched to the server grace),
+    // not a fixed attempt count — so a 1-2 min outage is survivable as long as
+    // the network returns before the server finalizes the session.
+    if (!reconnectDeadlineRef.current) {
+      reconnectDeadlineRef.current = Date.now() + RECONNECT_WINDOW_MS;
+    }
+    try {
+      while (Date.now() < reconnectDeadlineRef.current) {
+        reconnectAttemptsRef.current += 1;
+        const attempt = reconnectAttemptsRef.current;
+        const backoffMs = Math.min(1000 * 2 ** (attempt - 1), 8000); // 1,2,4,8,8…s
+        const secsLeft = Math.max(0, Math.round((reconnectDeadlineRef.current - Date.now()) / 1000));
+        setError(`Reconnecting… (retrying, ${secsLeft}s left)`);
+        await new Promise((r) => setTimeout(r, backoffMs));
+
+        // Bail out if the session ended or audio died while we waited.
+        if (statusRef.current !== 'recording' || audioLostRef.current) break;
+
+        // Reuse the current token — do NOT refresh here. Supabase refresh
+        // tokens are single-use/rotating, so calling silentRefresh on every
+        // retry (~40×) burns rotated tokens and eventually triggers a real 401
+        // that logs the user out. The WS only needs a valid token AT CONNECT,
+        // and a session access token is good for ~1h. If it IS expired, the WS
+        // connect fails and the centralized 401 interceptor refreshes ONCE.
+        const token = localStorage.getItem('soundink_token') || '';
+        if (!token) break;
+
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsHost = import.meta.env.VITE_API_URL
+          ? new URL(import.meta.env.VITE_API_URL).host
+          : window.location.host;
+        const wsUrl = `${wsProtocol}//${wsHost}/ws/live?token=${token}`;
+
+        const ok = await new Promise<boolean>((resolve) => {
+          let settled = false;
+          const ws = new WebSocket(wsUrl);
+          const to = setTimeout(() => { if (!settled) { settled = true; try { ws.close(); } catch {} resolve(false); } }, 10000);
+          ws.onopen = () => {
+            ws.send(JSON.stringify({
+              type: 'start',
+              resume: true,
+              session_id: sid,
+              coach_mode: coachCfgRef.current.mode,
+              coach_profile_id: coachCfgRef.current.profileId,
+            }));
+          };
+          ws.onmessage = (event) => {
+            try {
+              const data = JSON.parse(event.data);
+              if (data.type === 'ready') {
+                if (settled) return;
+                settled = true;
+                clearTimeout(to);
+                // Swap the live socket — the audio worklet reads wsRef.current,
+                // so PCM resumes flowing immediately. Re-install ongoing handlers.
+                wsRef.current = ws;
+                lastServerMsgRef.current = Date.now();  // reset conn watchdog
+                lastAudioTsRef.current = Date.now();    // reset audio watchdog too
+                // CRITICAL: the browser SUSPENDS the AudioContext when the
+                // network/tab changes (e.g. WiFi off). A suspended context stops
+                // calling the worklet's process(), so NO PCM is produced and the
+                // server sees silence → it closes → reconnect loops every 30s.
+                // Resume it so audio actually flows again after reconnect.
+                try {
+                  const ctx = (wsRef as any)?._audioContext as AudioContext | undefined;
+                  if (ctx && ctx.state === 'suspended') {
+                    ctx.resume().catch(() => {});
+                  }
+                } catch { /* ignore */ }
+                ws.onmessage = (e2) => {
+                  try { processPayloadRef.current(JSON.parse(e2.data)); }
+                  catch (err) { console.warn('[LiveHook] WS parse (resumed):', err); }
+                };
+                ws.onclose = () => {
+                  if (statusRef.current === 'recording' && !audioLostRef.current) {
+                    reconnect();   // dropped again → retry
+                  }
+                };
+                ws.onerror = () => {};
+                resolve(true);
+              } else if (data.type === 'error') {
+                if (settled) return;
+                settled = true; clearTimeout(to); try { ws.close(); } catch {}
+                resolve(false);
+              }
+            } catch { /* ignore */ }
+          };
+          ws.onerror = () => { if (!settled) { settled = true; clearTimeout(to); resolve(false); } };
+          ws.onclose = () => { if (!settled) { settled = true; clearTimeout(to); resolve(false); } };
+        });
+
+        if (ok) {
+          reconnectAttemptsRef.current = 0;     // success → reset counter
+          reconnectDeadlineRef.current = 0;     // fresh 90s window for next drop
+          setError(null);
+          reconnectingRef.current = false;
+          return;
+        }
+        // else loop and try again after backoff
+      }
+
+      // Window elapsed without reconnecting.
+      reconnectDeadlineRef.current = 0;
+      if (statusRef.current === 'recording') {
+        setStatus('error');
+        setError('Connection lost and could not reconnect. Your transcript has been saved automatically.');
+        cleanup();
+      }
+    } finally {
+      reconnectingRef.current = false;
+    }
+  }, [cleanup]);
+
   const checkPreflight = useCallback(async (): Promise<PreflightResult | null> => {
     try {
       setStatus('preflight');
@@ -200,6 +369,18 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     }
   }, []);
 
+  // Finalize an orphaned (dropped) session so the user can start a new one.
+  const stopOrphaned = useCallback(async (): Promise<boolean> => {
+    try {
+      await api.post('/api/live/stop-orphaned');
+      return true;
+    } catch (err: any) {
+      console.error('[LiveHook] stop-orphaned error:', err);
+      setError('Could not stop the previous session. Please try again.');
+      return false;
+    }
+  }, []);
+
   const start = useCallback(async (
     saveLocally: boolean,
     assistantMode: AssistantMode = 'off',
@@ -212,6 +393,12 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     setElapsed(0);
     setCompletedTaskId(null);
     audioLostRef.current = false;       // reset audio-loss guard for new session
+    // Reset reconnect state + capture coach config for replay on resume.
+    sessionIdRef.current = null;
+    reconnectAttemptsRef.current = 0;
+    reconnectingRef.current = false;
+    reconnectDeadlineRef.current = 0;
+    coachCfgRef.current = { mode: assistantMode, profileId: assistantProfileId };
 
     let fileStream: any = null;
 
@@ -387,7 +574,26 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     setStatus('connecting');
 
     try {
-      // Get auth token
+      // ── Ensure a FRESH auth token before connecting ──────────────────
+      // The WS captures the token once at connect and the server only
+      // validates it then — but a long session (or a Part-C reconnect) needs
+      // a token that won't be stale. The HTTP layer refreshes on a 20-min
+      // heartbeat, but a session could start late in a token's life. Proactively
+      // refresh so the connect (and any reconnect) uses a token good for the
+      // next ~hour. Best-effort: a transient refresh failure must not block the
+      // session — the existing token may still be valid.
+      try {
+        const silentRefresh = (api as any).__silentRefresh as
+          | (() => Promise<boolean>)
+          | undefined;
+        if (silentRefresh) {
+          await silentRefresh();
+        }
+      } catch (refreshErr) {
+        console.warn('[LiveHook] Pre-connect token refresh failed (continuing with existing token):', refreshErr);
+      }
+
+      // Get auth token (now refreshed if a refresh token was available)
       const token = localStorage.getItem('soundink_token') || '';
 
       if (!token) {
@@ -403,6 +609,13 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       // Defined inside start() so it closes over the state setters
       // (which are stable React refs) and warningIdRef.
       const processPayload = (data: any) => {
+        // Any message from the server proves the connection is alive — stamp it
+        // for the connection watchdog (detects half-open sockets / WiFi drops).
+        lastServerMsgRef.current = Date.now();
+        // Periodic server keepalive — nothing to render, just liveness.
+        if (data.type === 'ping') return;
+        // ignore the `resumed` flag on a resume `ready` — handled by reconnect()
+        if (data.type === 'ready' && data.resumed) return;
         switch (data.type) {
           case 'partial':
             // Update interim text in place — don't append as a new segment
@@ -482,6 +695,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
           }
 
           case 'complete':
+            // Server confirmed the save — cancel the Stop & Save safety timeout.
+            if (stoppingTimeoutRef.current) {
+              clearTimeout(stoppingTimeoutRef.current);
+              stoppingTimeoutRef.current = null;
+            }
             if (data.segment_count === 0) {
               setError('No audio captured. Session discarded and credits refunded.');
               setStatus('error');
@@ -555,6 +773,8 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               const data = JSON.parse(event.data);
               
               if (data.type === 'ready') {
+                // Remember session_id so an unexpected drop can RESUME it.
+                if (data.session_id) sessionIdRef.current = data.session_id;
                 setCreditInfo({
                   creditsUsed: data.credits_consumed || 1,
                   creditsRemaining: data.credits_remaining,
@@ -591,6 +811,9 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         const ws2 = wsRef.current;
         if (!ws2) return;
 
+        // Expose processPayload via a stable ref so reconnect() can dispatch.
+        processPayloadRef.current = processPayload;
+
         ws2.onmessage = (event) => {
           try {
             processPayload(JSON.parse(event.data));
@@ -604,10 +827,16 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
           // (this handler is created in `start`, whose deps don't include
           // `status`), which previously skipped this branch and froze the UI.
           if (statusRef.current === 'recording' && !audioLostRef.current) {
-            // Unexpected close (e.g. server's no-audio timeout fired)
-            setStatus('error');
-            setError('Connection lost. Your transcript has been saved automatically.');
-            cleanup();
+            // Unexpected close. Don't give up immediately — try to RESUME the
+            // same session (Part C). reconnect() keeps the transcript and only
+            // surfaces "connection lost" if all retries fail.
+            if (sessionIdRef.current) {
+              reconnect();
+            } else {
+              setStatus('error');
+              setError('Connection lost. Your transcript has been saved automatically.');
+              cleanup();
+            }
           }
         };
 
@@ -703,13 +932,32 @@ registerProcessor('pcm-processor', PCMProcessor);
         }
       }, 2000);
 
+      // ── Connection watchdog ──
+      // Detects a HALF-OPEN socket (WiFi dropped: audio flows OUT, the worklet
+      // keeps posting PCM, but the browser never fires onclose and nothing comes
+      // back). The server pings every ~10s, so if we've heard NOTHING from the
+      // server for SERVER_SILENCE_LIMIT_MS while recording, the connection is
+      // dead → force a reconnect (which the onclose path would otherwise miss).
+      lastServerMsgRef.current = Date.now();
+      const SERVER_SILENCE_LIMIT_MS = 18000;  // > server ping interval (~10s)
+      connWatchdogRef.current = setInterval(() => {
+        if (statusRef.current !== 'recording') return;
+        if (reconnectingRef.current || audioLostRef.current) return;
+        if (Date.now() - lastServerMsgRef.current > SERVER_SILENCE_LIMIT_MS) {
+          console.warn('[LiveHook] No server messages for >18s — connection looks dead, reconnecting');
+          // Proactively close the dead socket so the reconnect path is clean.
+          try { wsRef.current?.close(); } catch { /* ignore */ }
+          if (sessionIdRef.current) reconnect();
+        }
+      }, 3000);
+
     } catch (err: any) {
       console.error('[LiveHook] Start error:', err);
       setError(err.message || 'Failed to start live transcription.');
       setStatus('error');
       cleanup();
     }
-  }, [cleanup, localRecording, handleAudioLost]);
+  }, [cleanup, localRecording, handleAudioLost, reconnect]);
 
   const stop = useCallback(async () => {
     setStatus('stopping');
@@ -747,11 +995,31 @@ registerProcessor('pcm-processor', PCMProcessor);
       return copy;
     });
 
-    // Signal stop
+    // Signal stop. If the WS is open, the server will reply with `complete`
+    // (handled elsewhere) and we clear the safety timeout there.
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'stop', final_segments: finalSegments }));
+      // Safety net: if no `complete`/`error` arrives in time (api died mid-save),
+      // don't hang on "Saving…". The transcript is safe — segments were persisted
+      // live and the server's sweep finalizes the session — so resolve to a clear
+      // terminal state instead of a frozen spinner.
+      if (stoppingTimeoutRef.current) clearTimeout(stoppingTimeoutRef.current);
+      stoppingTimeoutRef.current = setTimeout(() => {
+        if (statusRef.current === 'stopping') {
+          setError('Saved on the server — your transcript will appear in Transcripts shortly.');
+          setStatus('error');
+          cleanup();
+        }
+      }, 10000);
+    } else {
+      // WS is NOT open (api down / connection already dropped). The stop message
+      // can't be sent, but the session is safe server-side (persisted segments +
+      // grace sweep). Unblock the UI immediately rather than hanging on "Saving…".
+      setError('Saved on the server — your transcript will appear in Transcripts shortly.');
+      setStatus('error');
+      cleanup();
     }
-  }, [localRecording, segments]);
+  }, [localRecording, segments, cleanup]);
 
   return {
     status,
@@ -767,5 +1035,6 @@ registerProcessor('pcm-processor', PCMProcessor);
     checkPreflight,
     start,
     stop,
+    stopOrphaned,
   };
 }
