@@ -306,9 +306,9 @@ export default function Processing() {
             <div className="flex items-center justify-center gap-3 text-xs font-semibold text-on-surface-variant mb-12">
                <span className="flex items-center gap-1"><Upload size={14}/> Upload</span>
                <span className="opacity-40">•</span>
-               <span className="flex items-center gap-1"><AudioLines size={14}/> Whisper</span>
+               <span className="flex items-center gap-1"><AudioLines size={14}/> SoundInked Transcript</span>
                <span className="opacity-40">•</span>
-               <span className="flex items-center gap-1"><Cpu size={14}/> Ollama</span>
+               <span className="flex items-center gap-1"><Cpu size={14}/> AI</span>
                <span className="opacity-40">•</span>
                <span className="flex items-center gap-1"><Save size={14}/> Save</span>
             </div>

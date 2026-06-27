@@ -140,9 +140,9 @@ export default function ProcessingFeature() {
           <div className="flex items-center justify-center gap-3 text-xs font-semibold text-on-surface-variant border-t border-outline/30 pt-4">
             <span className="flex items-center gap-1 text-primary"><UploadCloud size={14}/> Upload</span>
             <span>•</span>
-            <span className="flex items-center gap-1">Whisper</span>
+            <span className="flex items-center gap-1">SoundInked Transcript</span>
             <span>•</span>
-            <span className="flex items-center gap-1">Ollama</span>
+            <span className="flex items-center gap-1">AI</span>
             <span>•</span>
             <span className="flex items-center gap-1">Save</span>
           </div>
