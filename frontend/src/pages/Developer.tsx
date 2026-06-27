@@ -122,7 +122,7 @@ def verify(secret, payload_bytes, signature_header):
   return (
     <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
       <div>
-        <h1 className="text-[20px] font-semibold text-on-surface">Developer</h1>
+        <h1 className="text-[20px] font-semibold text-on-surface">Integration</h1>
         <p className="text-[13px] text-on-surface-variant mt-1">API access and webhook configuration</p>
       </div>
 

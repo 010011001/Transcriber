@@ -1144,11 +1144,6 @@ export default function TranscriptView() {
                     <span className="font-bold text-[15px] text-on-surface text-left">{card.label}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    {totalVersions > 0 && (
-                      <span className="text-[11px] text-on-surface-variant/60 font-medium">
-                        v{state.currentVersion}
-                      </span>
-                    )}
                     {state?.expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                   </div>
                 </button>
