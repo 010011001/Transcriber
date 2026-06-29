@@ -2,15 +2,19 @@
 the /profiles/active `mode` query param still rejects bad input with 422.
 
 These exercise the *validation layer* (which runs before the handler body), so we
-override require_auth with a fake user and don't need a live Supabase connection —
-a malformed UUID / bad mode is rejected by FastAPI before any DB call.
+override require_auth with a fake user. The Supabase client is mocked so the
+"valid input passes validation" cases don't try to build a real client (CI has no
+Supabase credentials) — a valid UUID/mode falls through to the handler, which then
+queries Supabase; we only assert it was NOT rejected at the 422 validation gate.
 """
 import uuid
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import app.routes.assistant as assistant
 from app.routes.assistant import router as assistant_router
 from app.middleware.auth import require_auth, enforce_browser_origin
 
@@ -22,7 +26,18 @@ def client():
     app.dependency_overrides[require_auth] = lambda: {"sub": "u1", "email": "u@x.com"}
     app.dependency_overrides[enforce_browser_origin] = lambda: None
     app.include_router(assistant_router)
-    return TestClient(app)
+
+    # Mock the Supabase client so handler bodies that run after a VALID path/query
+    # param don't try to build a real client (CI has no SUPABASE_URL). Chained
+    # builder calls return self; .execute() yields empty data.
+    fake = MagicMock()
+    fake.from_.return_value = fake
+    for m in ("select", "eq", "order", "maybe_single", "insert", "update", "delete", "limit"):
+        getattr(fake, m).return_value = fake
+    fake.execute.return_value = MagicMock(data=[])
+
+    with patch.object(assistant, "get_supabase_client", return_value=fake):
+        yield TestClient(app)
 
 
 # ── F-005: malformed UUID path param → 422 (was 500 "Failed to fetch profile") ──
@@ -51,9 +66,9 @@ def test_update_knowledge_malformed_uuid_returns_422(client):
 
 
 def test_valid_uuid_is_not_rejected_at_validation_layer(client):
-    """A well-formed (but non-existent) UUID must pass format validation — i.e.
-    NOT 422. It will fail later (500/404 because there's no DB here); the point is
-    the format gate accepts it, proving 422 above was format-only."""
+    """A well-formed UUID must pass format validation — i.e. NOT 422. The point is
+    the format gate accepts it (proving the 422s above were format-only); the
+    mocked Supabase client lets the handler run without a real DB."""
     valid = str(uuid.uuid4())
     resp = client.get(f"/api/assistant/profiles/{valid}/knowledge")
     assert resp.status_code != 422
