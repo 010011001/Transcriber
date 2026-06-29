@@ -365,8 +365,9 @@ Production migrated off the PlayGrounds home server to **AWS EC2 (Sydney, ap-sou
 
 - **`.github/workflows/ci.yml`** — on PR/push: `backend` (pytest 144) + `frontend` (npm ci/lint/build), parallel.
 - **`.github/workflows/deploy.yml`** — on push to `main`, `needs:` CI green → `appleboy/ssh-action` → `scripts/deploy.sh` on EC2.
-- **`scripts/deploy.sh`** (committed) — idempotent: `git reset --hard origin/main` (safe; runtime state gitignored) → conditional frontend rebuild (`frontend/` changed) + image rebuild (`Dockerfile`/`requirements*` changed) → `docker compose up -d` → **auto-restart `api` + all 8 workers + `hermes-worker` + `celery-beat` if `app/` or `hermes/` changed and no image rebuild already happened** → `/health` poll.
+- **`scripts/deploy.sh`** (committed) — idempotent: `git reset --hard origin/main` (safe; runtime state gitignored) → conditional frontend rebuild (`frontend/` changed) + image rebuild (`Dockerfile`/`requirements*` changed) → `docker compose up -d` → **auto-restart `api` + all 8 workers + `hermes-worker` + `celery-beat` if `app/` or `hermes/` changed and no image rebuild already happened** → **recreate `nginx` if `nginx.conf` changed** → `/health` poll.
   - Why the restart step exists: `app/` and `hermes/` are bind-mounted (not baked into the image) into every one of those containers. A long-running uvicorn/Celery process caches its Python imports in memory — overwriting the file on disk does NOT make it reload. Before 2026-06-24, a source-only deploy left the containers serving stale code under a green CI/CD checkmark, requiring a manual `docker compose restart`. Fixed in commit `71c1b7e`.
+  - **nginx handling (added 2026-06-29):** `nginx.conf` is bind-mounted read-only and was previously NOT a deploy trigger — a CSP/header edit pushed to `main` silently never went live. Now on an `nginx.conf` change, deploy.sh validates (`nginx -t` via a throwaway `docker compose run`) then **`docker compose up -d --force-recreate --no-deps nginx`**. ⚠️ **`nginx -s reload` does NOT work** on the long-lived prod container (reload logged success but the origin kept serving the old config; a fresh container loads it). ⚠️ **deploy.sh self-update lags one run** — a change to deploy.sh takes effect on the NEXT deploy (the shell already loaded the prior version before `git reset`); to exercise new deploy.sh logic, push it then push a second trivial trigger. See memory `deploy-nginx-recreate-gotcha`.
 - **EC2 setup (done):** read-only GitHub deploy key on EC2 (remote → SSH) + GitHub Secrets `EC2_HOST`/`EC2_USER`(ubuntu)/`EC2_SSH_KEY`. Branch merged to `main` via PR #1; EC2 synced + smoke-tested. See `DEPLOY.md §14`.
 - `deploy.sh` has self-healing guards (forces an image build if `transcriber-api:latest` is missing, frontend build if `static/index.html` is missing) so a first-run / empty-diff deploy can't skip a needed rebuild. Health check runs `docker compose exec api curl …` (8002 is `expose`-only, not host-published).
 - ✅ **Verified end-to-end 2026-06-24:** pushed a real commit touching only `app/`, confirmed via GitHub Actions + EC2 container `StartedAt` timestamps that `api`/all 8 workers/`hermes-worker`/`celery-beat` auto-restarted within the same deploy run, with zero manual steps. `nginx`/`redis` (no source bind-mount) correctly stayed untouched.
@@ -397,6 +398,7 @@ These are real, recurring failure modes. Check for them first before proposing f
 
 - `/status/{task_id}` has no ownership check — any authenticated user can poll any task ID
 - Some `/generate/analyze/*` routes have no auth — capability-token style, intentional
+- **F-001 (DEFERRED 2026-06-29):** the SPA stores the access + refresh JWT in `localStorage` (`soundink_token`/`soundink_refresh_token`), XSS-stealable. Moving to an httpOnly cookie is a high-blast-radius rewrite — it forces the `/ws/live?token=` WebSocket auth to switch to cookie auth (touches the stabilized live-transcription resilience flow) plus backend `Set-Cookie` on login/refresh, the silent-refresh/heartbeat logic, and the admin token flow. Tracked for a dedicated branch; CSP (F-003) + Origin check (F-009) shipped 2026-06-29 reduce its urgency.
 
 Document these in **Findings** when relevant but do not modify unless tasked.
 
@@ -446,6 +448,21 @@ Full line-by-line audit (4 parallel scans, all CRITICAL/HIGH claims personally v
 | LOW batch | telegram/auth/downloader | Telegram: constant-time `secrets.compare_digest` + fail-closed if secret unset + UUID-validate `report_id`. `auth.py`: generic 401 (no `{e}` leak) + register password min-8 validator. `downloader.py`: yt-dlp `--max-filesize 500M`. |
 
 ⚠️ Note: the `requests`/`socket` SSRF guard resolves DNS at submit time — a public name that *later* re-points to a private IP (DNS rebinding) isn't covered; acceptable given yt-dlp re-resolves and content is transcribed not raw-returned. Frontend (71 files) not deeply scanned — low risk (no secrets, talks only to backend).
+
+---
+
+## Pentest Hardening (2026-06-29) — LIVE
+
+Four of five pentest findings fixed + deployed (commits `97f91db`→`fa827bb`, all verified live on prod). **F-001 deferred** — see Known Security Gaps.
+
+| Fix | Where | What |
+|-----|-------|------|
+| F-003 CSP + headers | `nginx.conf` frontend block, `app/main.py` `add_security_headers` | `Content-Security-Policy` + COOP/CORP/Permissions-Policy. **CSP re-emitted in every `location`** (nginx `add_header` does NOT inherit once a location sets its own). CSP allows the YouTube transcript-preview iframe (`frame-src youtube.com`) + `api.soundinked.com` REST/WSS; `*.supabase.co` dropped (no browser Supabase client). Backend also emits COOP/CORP/Permissions-Policy. ⚠️ `/assets/*` are CF-cached (`max-age=86400`) — header changes show on HTML at once, on assets after TTL/CF-purge. |
+| F-005 UUID → 422 | `app/routes/assistant.py` | 7 path params `str`→`uuid.UUID` (+`str()` at handler boundary). Malformed UUID now 422, not 500 "Failed to fetch profile". Scoped to assistant.py only — `{task_id}`/`{session_id}` elsewhere are Celery hash IDs, intentionally left `str`. Guard test `test_assistant_uuid_validation.py`. |
+| F-009 Origin/CSRF check | `app/middleware/auth.py` `enforce_browser_origin`, `app/config/__init__.py` `ALLOWED_ORIGINS` | Present-but-foreign `Origin` on POST/PUT/PATCH/DELETE → 403; **missing Origin allowed** (RFC 6454 — keeps curl/API-key clients working). `ALLOWED_ORIGINS` is the single env-gated source of truth (also feeds CORS). Attached per-router to authed routers; per-route on `/api/v1/settings/webhook` + payment checkout. **EXEMPT (never attach):** `/auth/*`, `/generate/*` (anon capability-token), Dodo `/api/payments/webhook`, Telegram webhook. Guard test `test_payments_security.py`. |
+| F-010 payment-error leak | `app/routes/payments.py` `verify_payment` | Replaced `detail=str(e)` (leaked raw Dodo `Error code: 404 - {...}`) with generic `"Payment record not found or not accessible."` (404); full error still `logger.error`'d server-side. Success/decline/IDOR paths unchanged. |
+
+Tests: 195 unit pass (191 + 4 new), verified under CI-parity (Supabase env unset — CI has no creds; route tests must mock `get_supabase_client`).
 
 ---
 
