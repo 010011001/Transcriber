@@ -44,6 +44,7 @@ fi
 REBUILD_IMAGE=false
 REBUILD_FRONTEND=false
 RESTART_SOURCE=false
+RELOAD_NGINX=false
 
 if echo "${CHANGED}" | grep -qE '^(Dockerfile|requirements.*\.txt)$'; then
   REBUILD_IMAGE=true
@@ -53,6 +54,14 @@ if echo "${CHANGED}" | grep -qE '^frontend/'; then
 fi
 if echo "${CHANGED}" | grep -qE '^(app|hermes)/'; then
   RESTART_SOURCE=true
+fi
+# nginx.conf is bind-mounted read-only into the nginx container; editing the file
+# on disk does NOT reload the running nginx, and `docker compose up -d` won't
+# recreate the container either (the mount path is unchanged). So on an nginx.conf
+# change we validate the new config and hot-reload nginx explicitly. Closes the gap
+# where a CSP/header edit pushed to main silently never went live.
+if echo "${CHANGED}" | grep -qE '^nginx\.conf$'; then
+  RELOAD_NGINX=true
 fi
 
 # Self-healing guards (cover first-run / idempotent re-runs where the diff is
@@ -103,6 +112,20 @@ elif [ "${RESTART_SOURCE}" = true ]; then
   echo "==> app/ or hermes/ changed, but image was rebuilt — 'docker compose up -d' already recreated containers with new code"
 fi
 
+if [ "${RELOAD_NGINX}" = true ]; then
+  echo "==> nginx.conf changed — validating and hot-reloading nginx"
+  # Validate FIRST: a bad config must NOT take down the running nginx. `nginx -t`
+  # against the freshly-mounted file; only reload (zero-downtime, keeps workers
+  # serving) if it passes. Fail the deploy loudly if the new config is invalid.
+  if docker compose exec -T nginx nginx -t; then
+    docker compose exec -T nginx nginx -s reload
+    echo "==> nginx reloaded with new config"
+  else
+    echo "!! nginx config test FAILED — leaving the running config in place and failing the deploy"
+    exit 1
+  fi
+fi
+
 echo "==> Health check (api /health)"
 ok=false
 for i in $(seq 1 10); do
@@ -125,4 +148,4 @@ fi
 # settling after /health goes green. Deleting it early is what let Hermes page
 # "0/8 workers" / "endpoint unhealthy" mid-deploy.
 
-echo "==> Deploy OK: ${BEFORE} -> ${AFTER} (image_rebuilt=${REBUILD_IMAGE}, frontend_rebuilt=${REBUILD_FRONTEND}, source_restarted=${RESTART_SOURCE})"
+echo "==> Deploy OK: ${BEFORE} -> ${AFTER} (image_rebuilt=${REBUILD_IMAGE}, frontend_rebuilt=${REBUILD_FRONTEND}, source_restarted=${RESTART_SOURCE}, nginx_reloaded=${RELOAD_NGINX})"
