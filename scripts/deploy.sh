@@ -113,26 +113,29 @@ elif [ "${RESTART_SOURCE}" = true ]; then
 fi
 
 if [ "${RELOAD_NGINX}" = true ]; then
-  echo "==> nginx.conf changed — validating and hot-reloading nginx"
-  # Validate FIRST: a bad config must NOT take down the running nginx. `nginx -t`
-  # against the freshly-mounted file; only reload (zero-downtime, keeps workers
-  # serving) if it passes. Fail the deploy loudly if the new config is invalid.
-  if docker compose exec -T nginx nginx -t; then
-    docker compose exec -T nginx nginx -s reload
-    echo "==> nginx reloaded with new config"
-    # ORIGIN self-check (bypasses Cloudflare): confirm the reloaded nginx actually
-    # emits the security headers on the SPA host. If present here but absent at the
-    # public edge, the stripping is Cloudflare-side (Transform Rules / managed
-    # headers), not nginx. We log rather than fail — a header diff shouldn't block
-    # a deploy, but we want the evidence in the deploy record.
+  echo "==> nginx.conf changed — validating, then RECREATING the nginx container"
+  # Validate FIRST against the freshly-checked-out file (a bad config must not take
+  # the site down). We RECREATE rather than `nginx -s reload`: the running nginx
+  # container was created before this config existed, and an in-place reload on the
+  # long-lived container did NOT pick up the bind-mounted file change on prod
+  # (verified 2026-06-29 — reload logged success but the origin still served the
+  # old config; a fresh container loads it correctly). --force-recreate guarantees
+  # the new config is loaded, matching a clean `up`.
+  if docker compose run --rm --no-deps --entrypoint nginx nginx -t -c /etc/nginx/nginx.conf; then
+    docker compose up -d --force-recreate --no-deps nginx
+    echo "==> nginx container recreated with new config"
+    sleep 2
+    # ORIGIN self-check (bypasses Cloudflare): prove the new nginx emits the
+    # security headers on the SPA host. If present here but absent at the public
+    # edge, the stripping is Cloudflare-side, not nginx. Logged, not fatal.
     echo "==> Origin header self-check (nginx -> localhost, Host: soundinked.com):"
     if docker compose exec -T nginx wget -qS -O /dev/null --header="Host: soundinked.com" http://127.0.0.1/ 2>&1 | grep -i "content-security-policy"; then
       echo "    origin EMITS Content-Security-Policy (any edge-level absence is Cloudflare)."
     else
-      echo "    origin does NOT emit CSP — investigate nginx config/reload, not Cloudflare."
+      echo "    origin does NOT emit CSP — investigate nginx config, not Cloudflare."
     fi
   else
-    echo "!! nginx config test FAILED — leaving the running config in place and failing the deploy"
+    echo "!! nginx config test FAILED — leaving the running nginx in place and failing the deploy"
     exit 1
   fi
 fi
