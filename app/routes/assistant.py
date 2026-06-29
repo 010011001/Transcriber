@@ -20,6 +20,7 @@ Routes:
 import io
 import logging
 import os
+import uuid
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -219,12 +220,13 @@ async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)
 
 
 @router.put("/profiles/{profile_id}")
-async def update_profile(profile_id: str, body: ProfileUpdate, user: dict = Depends(require_auth)):
+async def update_profile(profile_id: uuid.UUID, body: ProfileUpdate, user: dict = Depends(require_auth)):
     """Update a profile's name and/or is_active. Verifies ownership first.
 
     When toggling is_active to true, cascades the deactivate to other
     profiles of the same mode for this user.
     """
+    profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
     client = get_supabase_client()
 
@@ -263,8 +265,9 @@ async def update_profile(profile_id: str, body: ProfileUpdate, user: dict = Depe
 
 
 @router.delete("/profiles/{profile_id}")
-async def delete_profile(profile_id: str, user: dict = Depends(require_auth)):
+async def delete_profile(profile_id: uuid.UUID, user: dict = Depends(require_auth)):
     """Delete a profile and (via FK cascade) all its knowledge sections."""
+    profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
     client = get_supabase_client()
 
@@ -286,8 +289,9 @@ async def delete_profile(profile_id: str, user: dict = Depends(require_auth)):
 
 
 @router.get("/profiles/{profile_id}/knowledge")
-async def list_knowledge(profile_id: str, user: dict = Depends(require_auth)):
+async def list_knowledge(profile_id: uuid.UUID, user: dict = Depends(require_auth)):
     """List all knowledge sections for a profile. Verifies profile ownership."""
+    profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
     client = get_supabase_client()
     _get_owned_profile(client, profile_id, user_id)
@@ -309,8 +313,9 @@ async def list_knowledge(profile_id: str, user: dict = Depends(require_auth)):
 
 
 @router.post("/profiles/{profile_id}/knowledge")
-async def create_knowledge(profile_id: str, body: KnowledgeCreate, user: dict = Depends(require_auth)):
+async def create_knowledge(profile_id: uuid.UUID, body: KnowledgeCreate, user: dict = Depends(require_auth)):
     """Add a knowledge section to a profile. Verifies profile ownership."""
+    profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
     client = get_supabase_client()
     _get_owned_profile(client, profile_id, user_id)
@@ -338,11 +343,12 @@ async def create_knowledge(profile_id: str, body: KnowledgeCreate, user: dict = 
 
 
 @router.put("/knowledge/{knowledge_id}")
-async def update_knowledge(knowledge_id: str, body: KnowledgeUpdate, user: dict = Depends(require_auth)):
+async def update_knowledge(knowledge_id: uuid.UUID, body: KnowledgeUpdate, user: dict = Depends(require_auth)):
     """Update a knowledge section's content and/or sort_order.
 
     Verifies the section belongs to a profile owned by the user (via
     a join-style fetch)."""
+    knowledge_id = str(knowledge_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
     client = get_supabase_client()
 
@@ -392,8 +398,9 @@ async def update_knowledge(knowledge_id: str, body: KnowledgeUpdate, user: dict 
 
 
 @router.delete("/knowledge/{knowledge_id}")
-async def delete_knowledge(knowledge_id: str, user: dict = Depends(require_auth)):
+async def delete_knowledge(knowledge_id: uuid.UUID, user: dict = Depends(require_auth)):
     """Delete a knowledge section. Verifies ownership via profile join."""
+    knowledge_id = str(knowledge_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
     client = get_supabase_client()
 
@@ -514,7 +521,7 @@ def _extract_docx_text(data: bytes) -> str:
 
 @router.post("/profiles/{profile_id}/parse-cv")
 async def parse_cv(
-    profile_id: str,
+    profile_id: uuid.UUID,
     file: UploadFile = File(...),
     user: dict = Depends(require_auth),
 ):
@@ -528,6 +535,7 @@ async def parse_cv(
     Returns:
         {"sections": {"experience": "...", "skills": "...", ...}}
     """
+    profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
     client = get_supabase_client()
 

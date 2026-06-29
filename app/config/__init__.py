@@ -12,6 +12,28 @@ class Settings:
     # "production" disables /docs, /redoc, /openapi.json. Anything else (e.g. "development") leaves them on.
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "production")
 
+    # Browser origins allowed to make credentialed / state-changing requests.
+    # Single source of truth for BOTH the CORS allow-list (app/main.py) and the
+    # Origin-enforcement dependency (app/middleware/auth.enforce_browser_origin).
+    # In production only the real domains are accepted; in dev we also accept
+    # localhost so local browser testing against a dev backend works. A forged
+    # localhost Origin can never impersonate https://soundinked.com in prod.
+    _PROD_ORIGINS = (
+        "https://soundinked.com",
+        "https://www.soundinked.com",
+    )
+    _DEV_ORIGINS = (
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:8000",
+    )
+    ALLOWED_ORIGINS: tuple = (
+        _PROD_ORIGINS if ENVIRONMENT.lower() == "production" else _PROD_ORIGINS + _DEV_ORIGINS
+    )
+
     # Redis configuration for Celery
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))

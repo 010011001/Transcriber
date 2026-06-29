@@ -27,7 +27,7 @@ from app.routes.consent import router as consent_router
 from app.routes.assistant import router as assistant_router
 from app.routes.report import router as report_router
 from app.routes.telegram import router as telegram_router
-from app.middleware.auth import require_auth
+from app.middleware.auth import require_auth, enforce_browser_origin
 
 # Configure logging
 logging.basicConfig(
@@ -126,16 +126,9 @@ app = FastAPI(
 # Configure CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "http://localhost:8000",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:8000",
-        "https://soundinked.com",
-        "https://www.soundinked.com",
-    ],
+    # Single source of truth shared with enforce_browser_origin (env-gated:
+    # localhost only outside production). See app/config Settings.ALLOWED_ORIGINS.
+    allow_origins=list(settings.ALLOWED_ORIGINS),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
@@ -148,6 +141,12 @@ async def add_security_headers(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    # Cross-origin isolation + capability lockdown (defense in depth — CSP for the
+    # SPA shell is set at the nginx layer; the API host serves no HTML so CSP here
+    # is unnecessary). microphone=(self) keeps live transcription working.
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
     if _is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -184,24 +183,42 @@ if static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 # Include routers
+#
+# enforce_browser_origin (F-009): attached to authed, state-changing routers to
+# reject cross-site browser writes (present-but-wrong Origin → 403; missing Origin
+# → allowed for curl/API-key/server-to-server). Deliberately NOT attached to:
+#   - auth_router       : login/register/refresh/logout/forgot-password are
+#                         cross-origin by design (marketing site, password managers).
+#   - generate_router   : intentionally-unauthenticated capability-token routes
+#                         (see core doc "Known Security Gaps"); their internal/anon
+#                         callers send no Origin and must not be blocked. Out of
+#                         F-009's "authed state-changing" scope.
+#   - status_routes     : read-only GET polling (no state change).
+#   - report_router     : public unauthenticated bug report (not an authed write).
+#   - telegram_router   : inbound Telegram webhook, verified by bot secret header.
+#   - payments_router / api_v1_router : contain an exempt inbound webhook, so the
+#                         Origin dep is attached PER-ROUTE on their browser-facing
+#                         endpoints instead (see payments.py checkout routes and
+#                         api_v1.py /settings/webhook).
+_origin_guard = [Depends(enforce_browser_origin)]
 app.include_router(auth_router, prefix="/auth")
-app.include_router(profile_router, prefix="/profile")
-app.include_router(transcribe.router)
+app.include_router(profile_router, prefix="/profile", dependencies=_origin_guard)
+app.include_router(transcribe.router, dependencies=_origin_guard)
 app.include_router(status_routes.router)
 app.include_router(generate_router)
 app.include_router(payments_router, prefix="/api/payments")
 
 # Include admin router
 from app.routes.admin import router as admin_router
-app.include_router(admin_router)
+app.include_router(admin_router, dependencies=_origin_guard)
 
 # Include API key management and public API v1
-app.include_router(api_keys_router, prefix="/auth")
+app.include_router(api_keys_router, prefix="/auth", dependencies=_origin_guard)
 app.include_router(api_v1_router)
-app.include_router(notifications_router)
-app.include_router(live_router)
-app.include_router(consent_router)
-app.include_router(assistant_router)
+app.include_router(notifications_router, dependencies=_origin_guard)
+app.include_router(live_router, dependencies=_origin_guard)
+app.include_router(consent_router, dependencies=_origin_guard)
+app.include_router(assistant_router, dependencies=_origin_guard)
 app.include_router(report_router)
 app.include_router(telegram_router)
 
