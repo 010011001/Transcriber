@@ -7,7 +7,7 @@ from urllib.parse import unquote
 from datetime import datetime, timezone
 
 from app.config import settings
-from app.middleware.auth import require_api_key, require_auth
+from app.middleware.auth import require_api_key, require_auth, enforce_browser_origin
 from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
     transcribe_file as service_transcribe_file,
@@ -348,7 +348,7 @@ def get_webhook_settings(user=Depends(require_auth)):
     }
 
 
-@router.post("/settings/webhook")
+@router.post("/settings/webhook", dependencies=[Depends(enforce_browser_origin)])
 def update_webhook_settings(
     body: dict,
     user=Depends(require_auth),

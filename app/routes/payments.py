@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from dodopayments import DodoPayments
 
 from app.config import settings
-from app.middleware.auth import require_auth
+from app.middleware.auth import require_auth, enforce_browser_origin
 from app.services.user_service import get_user_profile, update_user_profile
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,11 @@ class BundleCheckoutRequest(BaseModel):
     bundle: str  # "starter" | "standard" | "plus" | "bulk"
 
 
-@router.post("/checkout/session", response_model=CheckoutSessionResponse)
+@router.post(
+    "/checkout/session",
+    response_model=CheckoutSessionResponse,
+    dependencies=[Depends(enforce_browser_origin)],
+)
 async def create_checkout_session(
     body: CheckoutRequest,
     payload: dict = Depends(require_auth)
@@ -166,7 +170,11 @@ async def create_checkout_session(
         raise HTTPException(status_code=500, detail=f"Payment error: {str(e)}")
 
 
-@router.post("/checkout/bundle", response_model=CheckoutSessionResponse)
+@router.post(
+    "/checkout/bundle",
+    response_model=CheckoutSessionResponse,
+    dependencies=[Depends(enforce_browser_origin)],
+)
 async def create_bundle_checkout(
     body: BundleCheckoutRequest,
     payload: dict = Depends(require_auth)
@@ -624,5 +632,11 @@ async def verify_payment(payment_id: str, payload: dict = Depends(require_auth))
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Verify error: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
+        # Log the FULL upstream error server-side (provider name, status, body) for
+        # debugging, but never echo it to the client — the raw Dodo message leaks the
+        # payment provider and internal error structure (info disclosure).
+        logger.error(f"Verify error for payment {payment_id}: {e}")
+        raise HTTPException(
+            status_code=404,
+            detail="Payment record not found or not accessible.",
+        )

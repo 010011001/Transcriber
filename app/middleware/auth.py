@@ -176,3 +176,29 @@ async def require_api_key(request: Request) -> dict:
         "via_api": True,
     }
 
+
+# Methods that mutate state and therefore warrant a cross-site Origin check.
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+async def enforce_browser_origin(request: Request) -> None:
+    """Reject cross-site browser requests on state-changing methods (CSRF defense
+    in depth, behind CORS).
+
+    RFC 6454: browsers set the ``Origin`` header on POST/PUT/PATCH/DELETE. We
+    reject only when ``Origin`` is PRESENT and NOT in ``settings.ALLOWED_ORIGINS``.
+    A MISSING ``Origin`` (curl, server-to-server, API-key dev clients) is allowed —
+    this keeps the public API and inbound webhooks working. ``OPTIONS`` preflight
+    is never affected (not a state-changing method; handled by CORSMiddleware).
+
+    Attach via ``dependencies=[Depends(enforce_browser_origin)]`` on authed,
+    state-changing routers/routes. Never attach to /auth/* or inbound webhooks.
+    """
+    if request.method not in _STATE_CHANGING_METHODS:
+        return
+    origin = request.headers.get("origin")
+    if origin is None:
+        return  # non-browser / same-origin client without an Origin header: allow
+    if origin not in settings.ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Forbidden origin")
+
