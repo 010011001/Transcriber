@@ -120,6 +120,17 @@ if [ "${RELOAD_NGINX}" = true ]; then
   if docker compose exec -T nginx nginx -t; then
     docker compose exec -T nginx nginx -s reload
     echo "==> nginx reloaded with new config"
+    # ORIGIN self-check (bypasses Cloudflare): confirm the reloaded nginx actually
+    # emits the security headers on the SPA host. If present here but absent at the
+    # public edge, the stripping is Cloudflare-side (Transform Rules / managed
+    # headers), not nginx. We log rather than fail — a header diff shouldn't block
+    # a deploy, but we want the evidence in the deploy record.
+    echo "==> Origin header self-check (nginx -> localhost, Host: soundinked.com):"
+    if docker compose exec -T nginx wget -qS -O /dev/null --header="Host: soundinked.com" http://127.0.0.1/ 2>&1 | grep -i "content-security-policy"; then
+      echo "    origin EMITS Content-Security-Policy (any edge-level absence is Cloudflare)."
+    else
+      echo "    origin does NOT emit CSP — investigate nginx config/reload, not Cloudflare."
+    fi
   else
     echo "!! nginx config test FAILED — leaving the running config in place and failing the deploy"
     exit 1
