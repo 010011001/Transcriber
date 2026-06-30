@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from app.middleware.auth import require_auth
+from app.services.access_control import require_service, Service
 from app.services.api_key_service import (
     generate_api_key,
     get_api_key_info,
@@ -31,7 +32,9 @@ class RevokeResponse(BaseModel):
 
 
 @router.post("/generate", response_model=ApiKeyResponse)
-async def generate_key(user=Depends(require_auth)):
+async def generate_key(
+    user=Depends(require_service(Service.API_ACCESS)),
+):
     """
     Generate a new API key for the authenticated user.
     Requires Basic or Pro subscription (or active free trial).
@@ -40,34 +43,9 @@ async def generate_key(user=Depends(require_auth)):
     """
     import asyncio
     from functools import partial
-    from app.services.user_service import get_user_profile
-    from datetime import datetime, timezone
 
     user_id = user["sub"]
-
-    # Run sync Supabase call in thread pool to avoid blocking the event loop
     loop = asyncio.get_event_loop()
-    try:
-        profile = await loop.run_in_executor(None, partial(get_user_profile, user_id))
-    except Exception as e:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "profile_not_found", "message": f"Could not load profile: {e}"}
-        )
-
-    def _has_tools_access(prof: dict) -> bool:
-        from app.services.user_service import is_premium_or_trial
-        return is_premium_or_trial(prof)
-
-    if not _has_tools_access(profile):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "api_access_denied",
-                "message": "API key generation requires Basic or Pro plan."
-            }
-        )
-
     result = await loop.run_in_executor(None, partial(generate_api_key, user_id))
     return ApiKeyResponse(key=result["key"], prefix=result["prefix"])
 

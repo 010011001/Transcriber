@@ -239,9 +239,9 @@ export default function Profile() {
                 )}
               </div>
             </div>
-            <h2 className="text-[15px] font-bold text-on-surface">{user?.full_name || 'Reymark Fallorina'}</h2>
+            <h2 className="text-[15px] font-bold text-on-surface">{user?.full_name || user?.email?.split('@')[0] || 'User'}</h2>
             <div className="text-[13px] text-on-surface-variant mt-0.5">
-              {user?.email || 'reymark.fallorina@gmail.com'}
+              {user?.email || ''}
             </div>
             <div className="mt-3 bg-primary/10 text-primary border border-primary/20 rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1">
               {getPlanBadge()}

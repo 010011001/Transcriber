@@ -101,3 +101,28 @@ export async function reportBug(payload: BugReportPayload): Promise<{ report_id:
   const res = await api.post('/report/bug', form);
   return res.data;
 }
+
+/**
+ * Extract a user-friendly error message from an axios error.
+ *
+ * FastAPI/Pydantic validation errors come back as
+ *   { detail: [{type, loc, msg, input, ctx}, ...] }
+ * which is an array of objects. React crashes if you render that directly
+ * ("Objects are not valid as a React child"). This helper flattens it to a
+ * single string suitable for display in an error banner.
+ */
+export function apiErrorMessage(err: any, fallback = 'Something went wrong. Please try again.'): string {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d: any) => d?.msg || d?.message || (typeof d === 'string' ? d : JSON.stringify(d)))
+      .filter(Boolean)
+      .join('; ') || fallback;
+  }
+  if (detail && typeof detail === 'object') {
+    return detail.msg || detail.message || JSON.stringify(detail);
+  }
+  if (typeof err?.message === 'string') return err.message;
+  return fallback;
+}

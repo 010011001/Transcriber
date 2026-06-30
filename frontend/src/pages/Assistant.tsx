@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText, Lock } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
+import { useAuth } from '../contexts/AuthContext';
 import { assistantApi } from '../lib/assistant';
 import type { CvSections } from '../lib/assistant';
 import type {
@@ -31,6 +33,15 @@ const CV_SECTIONS: KnowledgeSection[] = ['about_me', 'experience', 'skills', 'ac
 
 export default function Assistant() {
   const { showError, showSuccess } = useToast();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  // Live Coach is Pro-only per Pricing.tsx (AI assistance — Interview, Sales &
+  // Discovery). Mirror the backend access_control.SERVICE_POLICY live_coach
+  // row so the UI doesn't show a button that would 403 on click.
+  const canAccessCoach = user?.access_summary?.live_coach ?? false;
+  const lockedReason =
+    'AI Assistant (Live Coach) is available on the Pro plan. Upgrade to unlock.';
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loadingProfiles, setLoadingProfiles] = useState(true);
@@ -119,6 +130,13 @@ export default function Assistant() {
   // ── Profile CRUD ──────────────────────────────────────────────
 
   const handleCreateProfile = async (mode: ProfileMode) => {
+    // Gate: Live Coach is Pro-only. Block client-side so the user gets a clear
+    // upgrade prompt instead of a 403. The backend enforces the same policy;
+    // this is purely a UX shortcut.
+    if (!canAccessCoach) {
+      showError(lockedReason);
+      return;
+    }
     const label = MODE_LABELS[mode];
     const name = window.prompt(
       `Name your new ${mode} profile:`,
@@ -363,6 +381,8 @@ export default function Assistant() {
               selectedId={selectedProfileId}
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('interview')}
+              canAccessCoach={canAccessCoach}
+              onUpgrade={() => navigate('/pricing')}
             />
             <ProfileGroup
               title="SALES"
@@ -370,6 +390,8 @@ export default function Assistant() {
               selectedId={selectedProfileId}
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('sales')}
+              canAccessCoach={canAccessCoach}
+              onUpgrade={() => navigate('/pricing')}
             />
             <ProfileGroup
               title="DISCOVERY"
@@ -377,13 +399,19 @@ export default function Assistant() {
               selectedId={selectedProfileId}
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('discovery')}
+              canAccessCoach={canAccessCoach}
+              onUpgrade={() => navigate('/pricing')}
             />
           </aside>
 
           {/* ── Right column: editor ──────────────────────────── */}
           <main>
             {!selectedProfile ? (
-              <EmptyState onCreate={() => handleCreateProfile('interview')} />
+              <EmptyState
+                onCreate={() => handleCreateProfile('interview')}
+                onUpgrade={() => navigate('/pricing')}
+                canAccessCoach={canAccessCoach}
+              />
             ) : (
               <div className="space-y-5">
                 {/* Profile name + active toggle */}
@@ -698,12 +726,16 @@ function ProfileGroup({
   selectedId,
   onSelect,
   onCreate,
+  canAccessCoach,
+  onUpgrade,
 }: {
   title: string;
   profiles: Profile[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onCreate: () => void;
+  canAccessCoach: boolean;
+  onUpgrade: () => void;
 }) {
   return (
     <div>
@@ -740,15 +772,28 @@ function ProfileGroup({
             </button>
           ))
         )}
-        {/* One profile per mode: only offer "New" when this mode has none. */}
+        {/* One profile per mode: only offer "New" when this mode has none.
+            For non-Pro users, show a locked CTA that links to /pricing instead
+            of a button that would 403 on the backend. */}
         {profiles.length === 0 && (
-          <button
-            type="button"
-            onClick={onCreate}
-            className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors"
-          >
-            <Plus size={11} className="inline mr-1" /> New
-          </button>
+          canAccessCoach ? (
+            <button
+              type="button"
+              onClick={onCreate}
+              className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors"
+            >
+              <Plus size={11} className="inline mr-1" /> New
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onUpgrade}
+              className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant/70 hover:text-primary transition-colors flex items-center gap-1"
+            >
+              <Lock size={10} className="inline shrink-0" />
+              <span className="truncate">Pro plan required</span>
+            </button>
+          )
         )}
       </div>
     </div>
@@ -805,7 +850,15 @@ function SectionEditor({
   );
 }
 
-function EmptyState({ onCreate }: { onCreate: () => void }) {
+function EmptyState({
+  onCreate,
+  onUpgrade,
+  canAccessCoach,
+}: {
+  onCreate: () => void;
+  onUpgrade: () => void;
+  canAccessCoach: boolean;
+}) {
   return (
     <div className="p-12 rounded-2xl bg-surface-container-low border border-outline/20 text-center">
       <Brain size={36} className="mx-auto text-on-surface-variant mb-3" />
@@ -813,15 +866,28 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         No profile selected
       </h2>
       <p className="text-[13px] text-on-surface-variant mb-5">
-        Create a profile to start building a knowledge base for the AI coach.
+        {canAccessCoach
+          ? 'Create a profile to start building a knowledge base for the AI coach.'
+          : 'AI Assistant is available on the Pro plan. Upgrade to build interview, sales, and discovery profiles.'}
       </p>
-      <button
-        type="button"
-        onClick={onCreate}
-        className="px-4 py-2 text-[13px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors"
-      >
-        <Plus size={13} className="inline mr-1" /> Create Interview Profile
-      </button>
+      {canAccessCoach ? (
+        <button
+          type="button"
+          onClick={onCreate}
+          className="px-4 py-2 text-[13px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors"
+        >
+          <Plus size={13} className="inline mr-1" /> Create Interview Profile
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onUpgrade}
+          className="px-4 py-2 text-[13px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors inline-flex items-center gap-1.5"
+        >
+          <Lock size={13} />
+          Upgrade to Pro
+        </button>
+      )}
     </div>
   );
 }

@@ -107,8 +107,11 @@ def _get_user_credit_info(user_id: str) -> Dict[str, Any]:
             except (ValueError, TypeError):
                 pass
     
-    # Free tier without trial cannot use live transcription
-    can_use_live = tier in ("basic", "pro") or (tier == "free" and has_trial)
+    # Free tier without trial cannot use live transcription.
+    # Centralized in app.services.access_control so the policy matches the
+    # /api/live/preflight route's gate (single source of truth).
+    from app.services.access_control import can_access, Service
+    can_use_live = can_access(profile, Service.LIVE_TRANSCRIPTION)
     
     # Determine credit type to use (priority: free → basic → pro)
     if free_credits >= 1:

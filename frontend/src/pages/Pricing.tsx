@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Sparkles, Check, Zap } from 'lucide-react';
+import { Sparkles, Check, Zap, Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotificationContext } from '../contexts/NotificationContext';
 import { api } from '../lib/api';
@@ -56,6 +56,16 @@ export default function Pricing() {
       return;
     }
 
+    // Gate: bundles are paid-only by product design (Pricing.tsx says
+    // "Available for Basic and Pro subscribers"; backend access_control
+    // marks credit_bundles.allow_trial=false). Mirror the policy here so
+    // we don't surface a click that would 403 for free or trial users.
+    const canBuyBundles = user.access_summary?.credit_bundles ?? false;
+    if (!canBuyBundles) {
+      alert('Credit bundles are available for Basic and Pro members only. Upgrade to unlock.');
+      return;
+    }
+
     setIsProcessing(bundleId);
 
     try {
@@ -68,6 +78,35 @@ export default function Pricing() {
       alert(msg);
       setIsProcessing(null);
     }
+  };
+
+  // Helper for plan-card CTA: returns the right label / onClick for a
+  // given target tier (the tier this card sells). The rule is purely
+  // ordinal (free < basic < pro):
+  //   - logged out → "Get started free" / "Get started"
+  //   - same tier  → "Current plan"
+  //   - lower tier than yours → "Included" (a paid plan already covers it)
+  //   - higher tier than yours → "Upgrade to X — $price"
+  // There is no downgrade flow — tier is derived from credit balances, not
+  // a switchable subscription.
+  const ctaFor = (targetTier: 'free' | 'basic' | 'pro') => {
+    const order: Record<'free' | 'basic' | 'pro', number> = { free: 0, basic: 1, pro: 2 };
+    const currentTier = (user?.subscription_tier as 'free' | 'basic' | 'pro') || 'free';
+
+    if (!user) {
+      // Logged out — invite them to register
+      return { label: targetTier === 'free' ? 'Get started free' : `Get started`, onClick: () => navigate('/register') };
+    }
+    if (currentTier === targetTier) {
+      // They're already on this plan — show as such, send them to dashboard
+      return { label: 'Current plan', onClick: () => navigate('/transcripts') };
+    }
+    if (order[targetTier] < order[currentTier]) {
+      // Lower tier than the user's current plan → already covered by it.
+      return { label: 'Included', onClick: () => {} };
+    }
+    // Higher tier → upgrade path.
+    return { label: `Upgrade to ${targetTier === 'basic' ? 'Basic' : 'Pro'} — ${targetTier === 'basic' ? '$9.99' : '$29.99'}`, onClick: () => handlePurchase(targetTier) };
   };
 
   return (
@@ -125,10 +164,10 @@ export default function Pricing() {
               </div>
             </div>
             <button
-              onClick={() => (!user || user?.subscription_tier === 'free') ? navigate('/') : navigate('/login')}
+              onClick={ctaFor('free').onClick}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-transparent border border-[#c7d2fe] rounded-lg hover:bg-[#e0e7ff] transition-colors"
             >
-              {user?.subscription_tier === 'free' ? "Current plan" : "Get started free"}
+              {ctaFor('free').label}
             </button>
           </div>
 
@@ -168,10 +207,10 @@ export default function Pricing() {
               </div>
             </div>
             <button
-              onClick={() => handlePurchase('basic')}
+              onClick={ctaFor('basic').onClick}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm"
             >
-              Upgrade to Basic — $9.99
+              {ctaFor('basic').label}
             </button>
           </div>
 
@@ -202,10 +241,10 @@ export default function Pricing() {
               </div>
             </div>
             <button
-              onClick={() => handlePurchase('pro')}
+              onClick={ctaFor('pro').onClick}
               className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors"
             >
-              Upgrade to Pro — $29.99
+              {ctaFor('pro').label}
             </button>
           </div>
           
@@ -219,29 +258,48 @@ export default function Pricing() {
             </span>
             <h3 className="text-2xl font-bold mt-2 text-on-surface">Credit top-up bundles</h3>
             <p className="text-gray-500 mt-2">
-              Available for Basic and Pro subscribers. Credits never expire.
+              {user?.access_summary?.credit_bundles
+                ? 'Available for Basic and Pro subscribers. Credits never expire.'
+                : 'Upgrade to Basic or Pro to unlock bundles. Credits never expire.'}
             </p>
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-3xl mx-auto">
-            {[
-              { name: "Starter", credits: 25, price: "$3", id: "starter" },
-              { name: "Standard", credits: 60, price: "$6", id: "standard" },
-              { name: "Plus", credits: 100, price: "$10", id: "plus" },
-              { name: "Bulk", credits: 500, price: "$45", id: "bulk" },
-            ].map((bundle) => (
-              <div key={bundle.name} className="border border-gray-200 rounded-xl p-4 text-center hover:border-primary transition-colors bg-white">
-                <p className="font-bold text-gray-900">{bundle.name}</p>
-                <p className="text-2xl font-bold text-primary mt-1">{bundle.price}</p>
-                <p className="text-sm text-gray-500 mt-1">{bundle.credits} credits</p>
-                <button
-                  className="mt-3 w-full py-1.5 border border-primary text-primary rounded-lg text-sm font-semibold hover:bg-primary hover:text-white transition-all"
-                  onClick={() => handleBundlePurchase(bundle.id)}
-                >
-                  Buy
-                </button>
-              </div>
-            ))}
+            {(() => {
+              // Bundles are paid-only (matches Pricing copy + backend access_control).
+              // Reflect this in the button so free / trial users see a clear gate.
+              const canBuyBundles = user?.access_summary?.credit_bundles ?? false;
+              return [
+                { name: "Starter", credits: 25, price: "$3", id: "starter" },
+                { name: "Standard", credits: 60, price: "$6", id: "standard" },
+                { name: "Plus", credits: 100, price: "$10", id: "plus" },
+                { name: "Bulk", credits: 500, price: "$45", id: "bulk" },
+              ].map((bundle) => (
+                <div key={bundle.name} className="border border-gray-200 rounded-xl p-4 text-center hover:border-primary transition-colors bg-white">
+                  <p className="font-bold text-gray-900">{bundle.name}</p>
+                  <p className="text-2xl font-bold text-primary mt-1">{bundle.price}</p>
+                  <p className="text-sm text-gray-500 mt-1">{bundle.credits} credits</p>
+                  {canBuyBundles ? (
+                    <button
+                      className="mt-3 w-full py-1.5 border border-primary text-primary rounded-lg text-sm font-semibold hover:bg-primary hover:text-white transition-all"
+                      onClick={() => handleBundlePurchase(bundle.id)}
+                    >
+                      Buy
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/pricing')}
+                      title="Upgrade to Basic or Pro to buy bundles"
+                      className="mt-3 w-full py-1.5 border border-outline text-on-surface-variant/70 rounded-lg text-sm font-semibold hover:border-primary hover:text-primary transition-all inline-flex items-center justify-center gap-1"
+                    >
+                      <Lock size={12} />
+                      Upgrade
+                    </button>
+                  )}
+                </div>
+              ));
+            })()}
           </div>
           <p className="text-center text-xs text-gray-400 mt-4">
             Basic and Pro subscribers only. Credits stack with your plan.

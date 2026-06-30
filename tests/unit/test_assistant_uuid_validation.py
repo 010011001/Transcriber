@@ -25,6 +25,13 @@ def client():
     # Auth + origin gate satisfied so we reach the param-validation layer.
     app.dependency_overrides[require_auth] = lambda: {"sub": "u1", "email": "u@x.com"}
     app.dependency_overrides[enforce_browser_origin] = lambda: None
+    # Bypass the Live Coach tier gate too — these tests are about param
+    # validation, not access control. FastAPI's dependency_overrides keys on
+    # the callable object itself; the routes already hold a reference to
+    # assistant._LIVE_COACH_GATE so this override resolves it.
+    app.dependency_overrides[assistant._LIVE_COACH_GATE] = lambda: {
+        "sub": "u1", "email": "u@x.com"
+    }
     app.include_router(assistant_router)
 
     # Mock the Supabase client so handler bodies that run after a VALID path/query

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { apiErrorMessage } from '../lib/api';
 import { SaaSCard, LogoIcon } from '../components';
 import { Eye, EyeOff } from 'lucide-react';
 
@@ -23,7 +24,7 @@ export default function Login() {
     try {
       await login(email, password);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Invalid credentials or login failed.');
+      setError(apiErrorMessage(err, 'Invalid credentials or login failed.'));
     } finally {
       setIsLoading(false);
     }

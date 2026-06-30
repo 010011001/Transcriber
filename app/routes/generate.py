@@ -15,6 +15,7 @@ from app.models import (
     TaskStatus,
 )
 from app.middleware.auth import require_auth
+from app.services.access_control import require_service, Service
 from app.services.user_service import get_user_profile, consume_ai_card, check_ai_card_limit
 
 # Consolidated inline imports
@@ -69,28 +70,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/generate", tags=["generation"])
 
 
-def _has_tools_access(profile: dict) -> bool:
-    """Check if user has access to Studio AI and API tools."""
-    from app.services.user_service import is_premium_or_trial
-    return is_premium_or_trial(profile)
-
-
-def require_paid_tier(user=Depends(require_auth)):
-    """Dependency that blocks free-tier users from Studio AI card endpoints.
-    Access = Basic/Pro tier (derived from credit balances) or an active free
-    trial (trial_ends_at in the future). Tier is credit-based; there is no
-    time-based subscription expiry in this product."""
-    profile = get_user_profile(user["sub"])
-
-    if not _has_tools_access(profile):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "free_tier_locked",
-                "message": "Studio AI cards are available on Basic, Pro, or during your free trial. Upgrade to unlock."
-            }
-        )
-    return user
+# Studio AI cards gate: re-exported under the legacy name for any other
+# callers in this file that still reference it directly. Implementation
+# is now centralized in app.services.access_control.
+require_paid_tier = require_service(Service.STUDIO_AI_CARDS)
 
 
 class CardDefinition(BaseModel):
