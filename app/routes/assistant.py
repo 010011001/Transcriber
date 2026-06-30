@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.middleware.auth import require_auth
+from app.services.access_control import require_service, Service
 from app.services.supabase_client import get_supabase_client
 
 logger = logging.getLogger(__name__)
@@ -132,8 +133,15 @@ def _get_owned_profile(client, profile_id: str, user_id: str) -> dict:
 # ── Profile endpoints ───────────────────────────────────────────────
 
 
+# Live Coach gate: Pro-only (per Pricing.tsx — "AI assistance — Interview, Sales &
+# Discovery Call" is listed under the Pro plan). Trial users are NOT included.
+# All 9 endpoints on this router are gated uniformly so a non-Pro user gets a
+# consistent 403 instead of partial access.
+_LIVE_COACH_GATE = require_service(Service.LIVE_COACH)
+
+
 @router.get("/profiles")
-async def list_profiles(user: dict = Depends(require_auth)):
+async def list_profiles(user: dict = Depends(_LIVE_COACH_GATE)):
     """List all profiles for the current user, across both modes."""
     user_id = _user_id(user)
     client = get_supabase_client()
@@ -154,7 +162,7 @@ async def list_profiles(user: dict = Depends(require_auth)):
 
 
 @router.post("/profiles")
-async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)):
+async def create_profile(body: ProfileCreate, user: dict = Depends(_LIVE_COACH_GATE)):
     """Create a new profile. If is_active=true, deactivate other profiles
     of the same mode for this user first."""
     user_id = _user_id(user)
@@ -220,7 +228,7 @@ async def create_profile(body: ProfileCreate, user: dict = Depends(require_auth)
 
 
 @router.put("/profiles/{profile_id}")
-async def update_profile(profile_id: uuid.UUID, body: ProfileUpdate, user: dict = Depends(require_auth)):
+async def update_profile(profile_id: uuid.UUID, body: ProfileUpdate, user: dict = Depends(_LIVE_COACH_GATE)):
     """Update a profile's name and/or is_active. Verifies ownership first.
 
     When toggling is_active to true, cascades the deactivate to other
@@ -265,7 +273,7 @@ async def update_profile(profile_id: uuid.UUID, body: ProfileUpdate, user: dict 
 
 
 @router.delete("/profiles/{profile_id}")
-async def delete_profile(profile_id: uuid.UUID, user: dict = Depends(require_auth)):
+async def delete_profile(profile_id: uuid.UUID, user: dict = Depends(_LIVE_COACH_GATE)):
     """Delete a profile and (via FK cascade) all its knowledge sections."""
     profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
@@ -289,7 +297,7 @@ async def delete_profile(profile_id: uuid.UUID, user: dict = Depends(require_aut
 
 
 @router.get("/profiles/{profile_id}/knowledge")
-async def list_knowledge(profile_id: uuid.UUID, user: dict = Depends(require_auth)):
+async def list_knowledge(profile_id: uuid.UUID, user: dict = Depends(_LIVE_COACH_GATE)):
     """List all knowledge sections for a profile. Verifies profile ownership."""
     profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
@@ -313,7 +321,7 @@ async def list_knowledge(profile_id: uuid.UUID, user: dict = Depends(require_aut
 
 
 @router.post("/profiles/{profile_id}/knowledge")
-async def create_knowledge(profile_id: uuid.UUID, body: KnowledgeCreate, user: dict = Depends(require_auth)):
+async def create_knowledge(profile_id: uuid.UUID, body: KnowledgeCreate, user: dict = Depends(_LIVE_COACH_GATE)):
     """Add a knowledge section to a profile. Verifies profile ownership."""
     profile_id = str(profile_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
@@ -343,7 +351,7 @@ async def create_knowledge(profile_id: uuid.UUID, body: KnowledgeCreate, user: d
 
 
 @router.put("/knowledge/{knowledge_id}")
-async def update_knowledge(knowledge_id: uuid.UUID, body: KnowledgeUpdate, user: dict = Depends(require_auth)):
+async def update_knowledge(knowledge_id: uuid.UUID, body: KnowledgeUpdate, user: dict = Depends(_LIVE_COACH_GATE)):
     """Update a knowledge section's content and/or sort_order.
 
     Verifies the section belongs to a profile owned by the user (via
@@ -398,7 +406,7 @@ async def update_knowledge(knowledge_id: uuid.UUID, body: KnowledgeUpdate, user:
 
 
 @router.delete("/knowledge/{knowledge_id}")
-async def delete_knowledge(knowledge_id: uuid.UUID, user: dict = Depends(require_auth)):
+async def delete_knowledge(knowledge_id: uuid.UUID, user: dict = Depends(_LIVE_COACH_GATE)):
     """Delete a knowledge section. Verifies ownership via profile join."""
     knowledge_id = str(knowledge_id)  # FastAPI validated the UUID format (422 on bad input)
     user_id = _user_id(user)
@@ -440,7 +448,7 @@ async def delete_knowledge(knowledge_id: uuid.UUID, user: dict = Depends(require
 @router.get("/profiles/active")
 async def get_active_profile(
     mode: str = Query(..., pattern="^(interview|sales|discovery)$"),
-    user: dict = Depends(require_auth),
+    user: dict = Depends(_LIVE_COACH_GATE),
 ):
     """Return the active profile for (user, mode) plus all its knowledge.
 
@@ -523,7 +531,7 @@ def _extract_docx_text(data: bytes) -> str:
 async def parse_cv(
     profile_id: uuid.UUID,
     file: UploadFile = File(...),
-    user: dict = Depends(require_auth),
+    user: dict = Depends(_LIVE_COACH_GATE),
 ):
     """Upload a CV/resume (PDF or DOCX) and extract sections using Ollama.
 

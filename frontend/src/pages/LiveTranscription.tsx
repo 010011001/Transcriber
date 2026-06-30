@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { assistantApi } from '../lib/assistant';
 import { useLiveTranscription } from '../hooks/useLiveTranscription';
 import { useToast } from '../contexts/ToastContext';
+import { useAuth } from '../contexts/AuthContext';
 import AppLayout from '../components/common/AppLayout';
 import { StorageFullModal } from '../components/StorageFullModal';
 import { useTranscriptionLock } from '../components/common/ActivityTracker';
@@ -35,6 +36,12 @@ export default function LiveTranscription() {
     stop,
     stopOrphaned,
   } = useLiveTranscription();
+
+  // Live Coach (AI Assistant in this page) is Pro-only. Disable the mode
+  // selector buttons client-side so non-Pro users see the gate in the UI
+  // rather than having to start a session and get a 403 from the server.
+  const { user } = useAuth();
+  const canAccessCoach = user?.access_summary?.live_coach ?? false;
 
   useTranscriptionLock(status === 'recording');
 
@@ -496,22 +503,44 @@ export default function LiveTranscription() {
                     AI Assistant
                   </p>
 
-                  {/* Mode selector: Off / Interview / Sales / Discovery */}
+                  {/* Mode selector: Off / Interview / Sales / Discovery.
+                      Interview/Sales/Discovery are Pro-only (Live Coach gate);
+                      they render disabled with a lock tooltip when the user
+                      can't access the coach. */}
                   <div className="flex gap-1 p-1 bg-surface-container-highest rounded-lg mb-3">
-                    {(['off', 'interview', 'sales', 'discovery'] as AssistantMode[]).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setAssistantMode(m)}
-                        className={`flex-1 px-2 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
-                          assistantMode === m
-                            ? 'bg-primary text-on-primary shadow-sm'
-                            : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
-                        }`}
-                      >
-                        {m === 'off' ? 'Off' : m === 'interview' ? 'Interview' : m === 'sales' ? 'Sales' : 'Discovery'}
-                      </button>
-                    ))}
+                    {(['off', 'interview', 'sales', 'discovery'] as AssistantMode[]).map((m) => {
+                      const locked = m !== 'off' && !canAccessCoach;
+                      const label =
+                        m === 'off' ? 'Off'
+                        : m === 'interview' ? 'Interview'
+                        : m === 'sales' ? 'Sales'
+                        : 'Discovery';
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            if (locked) {
+                              navigate('/pricing');
+                              return;
+                            }
+                            setAssistantMode(m);
+                          }}
+                          title={locked ? 'AI Assistant is available on the Pro plan — click to upgrade' : undefined}
+                          aria-disabled={locked}
+                          className={`flex-1 px-2 py-1.5 text-[12px] font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
+                            locked
+                              ? 'text-on-surface-variant/50 bg-surface-container-highest cursor-not-allowed hover:bg-surface-container-highest'
+                              : assistantMode === m
+                                ? 'bg-primary text-on-primary shadow-sm'
+                                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                          }`}
+                        >
+                          {locked && <Lock size={10} className="shrink-0" />}
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {/* Profile dropdown + New button — only when mode is active */}

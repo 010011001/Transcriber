@@ -78,6 +78,8 @@ class ProfileResponse(BaseModel):
     ai_cards_used_today: int | None = None
     ai_cards_reset_date: str | None = None
     terms_accepted_at: str | None = None
+    # {service_name: bool} — see app.services.access_control
+    access_summary: dict | None = None
 
 
 @router.get("/me", response_model=ProfileResponse)
@@ -89,6 +91,12 @@ async def get_profile(payload: dict = Depends(require_auth)):
 
     try:
         profile_data = get_user_profile(user_id)
+        # Attach access_summary so /profile/me matches /auth/me shape.
+        try:
+            from app.services.access_control import user_access_summary
+            profile_data["access_summary"] = user_access_summary(profile_data)
+        except Exception:
+            profile_data["access_summary"] = None
         return ProfileResponse(**profile_data)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))

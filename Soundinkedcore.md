@@ -215,6 +215,43 @@ Credits live in `profiles`: `free_credits`, `basic_credits`, `pro_credits`.
 
 ---
 
+## Access Control Registry (added 2026-06-30) — LIVE
+
+**Single source of truth** for tier-based feature gating. Replaces scattered `_has_tools_access` shims and inline `tier not in ("basic","pro")` checks across routes/services. **All gates enforced server-side**; UI consumes `access_summary` from `/auth/me` as a UX hint only (defense-in-depth).
+
+| File | Purpose |
+|---|---|
+| `app/services/access_control.py` | `SERVICE_POLICY` registry, `Service` enum, `require_service(Service.X)` FastAPI dependency, `user_access_summary(profile)` helper |
+| `tests/unit/test_access_control.py` | 41 unit tests covering all 5 services × 4 tier states (free, free+active-trial, basic, pro) |
+
+### `Service` enum + policy
+
+```python
+SERVICE_POLICY = {
+    Service.STUDIO_AI_CARDS:    {"allowed_tiers": ("basic","pro"), "allow_trial": True,  "daily_limit": {"basic":10,"pro":20}, "meter_cost": {"free":1.0,"basic":0.5,"pro":0.5}, "error_code": "free_tier_locked"},
+    Service.LIVE_TRANSCRIPTION: {"allowed_tiers": ("basic","pro"), "allow_trial": True,  "error_code": "live_locked"},
+    Service.API_ACCESS:         {"allowed_tiers": ("basic","pro"), "allow_trial": True,  "error_code": "api_access_denied"},
+    Service.CREDIT_BUNDLES:     {"allowed_tiers": ("basic","pro"), "allow_trial": False, "error_code": "bundle_access_denied"},  # paid-only by design
+    Service.LIVE_COACH:         {"allowed_tiers": ("pro",),       "allow_trial": False, "error_code": "coach_locked"},          # Pro-only per Pricing.tsx:201
+}
+```
+
+### Adding a new gated service — 3-line change
+
+1. Add enum value to `Service` (`app/services/access_control.py`)
+2. Add row to `SERVICE_POLICY` above
+3. Add `Depends(require_service(Service.YOUR_SERVICE))` to the route
+
+### Frontend consumption
+
+`/auth/me` and `/profile/me` both attach `access_summary: {studio_ai_cards, live_transcription, api_access, credit_bundles, live_coach}` so the SPA can hide/disable controls without round-tripping each route. Type: `frontend/src/types/user.ts` `User.access_summary?: Record<string, boolean>`. **UI gating is permissive** (locks + hints) — the backend is the authority.
+
+### Local dev Origin gate (F-009 fix continuation, 2026-06-30)
+
+`app/config/__init__.py` `_is_local_environment()` auto-adds dev origins to `ALLOWED_ORIGINS` when ANY of: `HOST` starts with `localhost`, `SUPABASE_URL` contains `localhost`/`127.0.0.1`, or `ENVIRONMENT != "production"`. Trigger via `ENVIRONMENT=development` env var on the api service in `docker-compose.override.yml` (gitignored — prod never loads it). `.env` is NOT modified.
+
+---
+
 ## URL Cache Flow
 
 `url_cache.source_url` stores **canonical video ID only** (no `http`, no `/`, max 100 chars).
@@ -459,10 +496,46 @@ Four of five pentest findings fixed + deployed (commits `97f91db`→`fa827bb`, a
 |-----|-------|------|
 | F-003 CSP + headers | `nginx.conf` frontend block, `app/main.py` `add_security_headers` | `Content-Security-Policy` + COOP/CORP/Permissions-Policy. **CSP re-emitted in every `location`** (nginx `add_header` does NOT inherit once a location sets its own). CSP allows the YouTube transcript-preview iframe (`frame-src youtube.com`) + `api.soundinked.com` REST/WSS; `*.supabase.co` dropped (no browser Supabase client). Backend also emits COOP/CORP/Permissions-Policy. ⚠️ `/assets/*` are CF-cached (`max-age=86400`) — header changes show on HTML at once, on assets after TTL/CF-purge. |
 | F-005 UUID → 422 | `app/routes/assistant.py` | 7 path params `str`→`uuid.UUID` (+`str()` at handler boundary). Malformed UUID now 422, not 500 "Failed to fetch profile". Scoped to assistant.py only — `{task_id}`/`{session_id}` elsewhere are Celery hash IDs, intentionally left `str`. Guard test `test_assistant_uuid_validation.py`. |
-| F-009 Origin/CSRF check | `app/middleware/auth.py` `enforce_browser_origin`, `app/config/__init__.py` `ALLOWED_ORIGINS` | Present-but-foreign `Origin` on POST/PUT/PATCH/DELETE → 403; **missing Origin allowed** (RFC 6454 — keeps curl/API-key clients working). `ALLOWED_ORIGINS` is the single env-gated source of truth (also feeds CORS). Attached per-router to authed routers; per-route on `/api/v1/settings/webhook` + payment checkout. **EXEMPT (never attach):** `/auth/*`, `/generate/*` (anon capability-token), Dodo `/api/payments/webhook`, Telegram webhook. Guard test `test_payments_security.py`. |
+| F-009 Origin/CSRF check | `app/middleware/auth.py` `enforce_browser_origin`, `app/config/__init__.py` `ALLOWED_ORIGINS` | Present-but-foreign `Origin` on POST/PUT/PATCH/DELETE → 403; **missing Origin allowed** (RFC 6454 — keeps curl/API-key clients working). `ALLOWED_ORIGINS` is the single env-gated source of truth (also feeds CORS). Attached per-router to authed routers; per-route on `/api/v1/settings/webhook` + payment checkout. **EXEMPT (never attach):** `/auth/*`, `/generate/*` (anon capability-token), Dodo `/api/payments/webhook`, Telegram webhook. **Local dev:** `ENVIRONMENT=development` (set in `docker-compose.override.yml`) auto-includes dev origins via `_is_local_environment()` — see "Access Control Registry" § "Local dev Origin gate". Guard test `test_payments_security.py`. |
 | F-010 payment-error leak | `app/routes/payments.py` `verify_payment` | Replaced `detail=str(e)` (leaked raw Dodo `Error code: 404 - {...}`) with generic `"Payment record not found or not accessible."` (404); full error still `logger.error`'d server-side. Success/decline/IDOR paths unchanged. |
 
-Tests: 195 unit pass (191 + 4 new), verified under CI-parity (Supabase env unset — CI has no creds; route tests must mock `get_supabase_client`).
+Tests: 236 unit pass (195 + 41 from `access_control`), verified under CI-parity (Supabase env unset — CI has no creds; route tests must mock `get_supabase_client`).
+
+---
+
+## Gating Hardening + Frontend Bug Fixes (2026-06-30) — LIVE
+
+After a 4-account frontend smoke test (Free / Free+Trial / Basic / Pro, each with 20 credits, walked via the React app), 5 pre-existing bugs were found and fixed. All gates now enforce correctly at both API and UI layers.
+
+| # | Bug | Where | Fix |
+|---|---|---|---|
+| 1 | Origin/CSRF gate blocked `localhost:5173` in local dev | `app/config/__init__.py` + `docker-compose.override.yml` | Added `_is_local_environment()` heuristic (HOST/SUPABASE_URL/ENVIRONMENT); `ENVIRONMENT=development` set in gitignored `docker-compose.override.yml`. Prod regression-checked: 403 still fires on prod with `ENVIRONMENT=production`. |
+| 2 | Frontend ignored `access_summary` — AI Assistant + Live page showed Pro features to free users | `frontend/src/types/user.ts`, `frontend/src/contexts/AuthContext.tsx`, `frontend/src/pages/Assistant.tsx`, `frontend/src/pages/LiveTranscription.tsx` | Added `access_summary?: Record<string, boolean>` to `User`; populated from `/auth/me`. Assistant + Live pages now gate Live Coach (Pro-only) — Interview/Sales/Discovery buttons disabled with lock, `aria-disabled=true`. |
+| 3 | Pricing page showed wrong CTAs — Basic user saw "Current plan" on Free card | `frontend/src/pages/Pricing.tsx` | New `ctaFor(targetTier)` helper computes "Current plan" / "Upgrade to X — $price" / "Included" based on `user?.subscription_tier`. 4× bundle "Buy" buttons now disabled + lock icon for non-paid users (clicking scrolls to `ctaFor("basic")`/`ctaFor("pro")`). |
+| 4 | Profile page hardcoded "Reymark Fallorina" as name fallback | `frontend/src/pages/Profile.tsx` | Removed hardcoded fallback. Now: `full_name \|\| email-prefix \|\| 'User'`. |
+| 5 | Pydantic 422 (e.g. invalid email) crashes React with "Objects are not valid as a React child" | `frontend/src/lib/api.ts` (NEW helper), `frontend/src/pages/Register.tsx`, `frontend/src/pages/Login.tsx` | New `apiErrorMessage(err, fallback)` helper flattens `{detail: [{type, loc, msg, input, ctx}, ...]}` arrays to a string. Used in Register + Login. |
+
+### Verified gating matrix (4 accounts × 5 gates)
+
+| Account | studio_ai | live | api | bundles | live_coach |
+|---|---|---|---|---|---|
+| Free (post-trial) | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Free + active trial | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Basic | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Pro | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+API-level verification (curl with `Authorization: Bearer ***`):
+- Free → `GET /api/assistant/profiles` → **403 `coach_locked`** ✅
+- Free → `POST /auth/api-keys/generate` → **403 `api_access_denied`** ✅
+
+UI-level verification (each account walked Dashboard / AI Assistant / Live Transcript / Pricing / Profile / Developer/Integration via React at `localhost:5173`). Console clean (zero React errors) across all 4 walks. Sidebar tier badges: `🆓 FREE` / `✦ TRIAL` / `⭐ BASIC` / `★ PRO`. All 4 `e2e-*` test accounts deleted from Supabase post-test.
+
+### Files modified
+
+- Backend: `app/services/access_control.py` (NEW), `tests/unit/test_access_control.py` (NEW), `app/routes/{generate,api_keys,payments,assistant,auth,profile}.py`, `app/middleware/auth.py`, `app/services/live_transcription_service.py`, `app/config/__init__.py`, `docker-compose.yml`, `docker-compose.override.yml`, `tests/unit/test_assistant_routes.py`
+- Frontend: `frontend/src/types/user.ts`, `frontend/src/contexts/AuthContext.tsx`, `frontend/src/pages/{Assistant,Pricing,Profile,LiveTranscription,Register,Login}.tsx`, `frontend/src/lib/api.ts`
+
+**Out of scope (NOT fixed):** sidebar nav link "Integration" points to `/integration` (404); actual route is `/developer`. Cosmetic only — does not affect gating or any gated feature.
 
 ---
 

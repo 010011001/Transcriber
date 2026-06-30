@@ -122,6 +122,10 @@ class ProfileResponse(BaseModel):
     ai_cards_used_today: int | None = None
     ai_cards_reset_date: str | None = None
     terms_accepted_at: str | None = None
+    # {service_name: bool} for every gated service — populated by /auth/me
+    # and /profile/me so the frontend can render upgrade prompts without
+    # making one request per service. See app.services.access_control.
+    access_summary: dict | None = None
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -340,6 +344,16 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
                     except Exception as e:
                         print(f"[auth] Failed to mark welcome_email_sent: {e}")
             background_tasks.add_task(_send_and_mark)
+
+    # Populate the access summary so the frontend can render upgrade prompts
+    # without making one request per gated service. Pure-function, no I/O.
+    try:
+        from app.services.access_control import user_access_summary
+        profile["access_summary"] = user_access_summary(profile)
+    except Exception as e:
+        # Non-fatal — omit the field rather than failing /auth/me.
+        print(f"[auth] access_summary failed: {e}")
+        profile["access_summary"] = None
 
     return ProfileResponse(**profile)
 

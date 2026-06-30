@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { apiErrorMessage } from '../lib/api';
 import { SaaSCard, LogoIcon } from '../components';
 import { Eye, EyeOff, Mail, CheckCircle2 } from 'lucide-react';
 
@@ -35,7 +36,7 @@ export default function Register() {
         setEmailSent(true);
       }
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Registration failed. Please try again.');
+      setError(apiErrorMessage(err, 'Registration failed. Please try again.'));
     } finally {
       setIsLoading(false);
     }

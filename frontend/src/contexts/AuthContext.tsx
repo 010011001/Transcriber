@@ -61,6 +61,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         trial_ends_at: userData.trial_ends_at || null,
         ai_cards_used_today: userData.ai_cards_used_today ?? 0,
         ai_cards_reset_date: userData.ai_cards_reset_date || null,
+        // Per-service access flags from /auth/me. Empty when missing so callers
+        // can use `user.access_summary?.live_coach ?? false` safely.
+        access_summary: userData.access_summary || {},
       });
     } catch (error: any) {
       const status = error?.response?.status;

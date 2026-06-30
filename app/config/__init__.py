@@ -18,6 +18,16 @@ class Settings:
     # In production only the real domains are accepted; in dev we also accept
     # localhost so local browser testing against a dev backend works. A forged
     # localhost Origin can never impersonate https://soundinked.com in prod.
+    #
+    # Auto-detection: we treat the deployment as "local" — and add dev origins
+    # — if ANY of these are true:
+    #   - HOST is bound to localhost / 127.0.0.1
+    #   - Supabase URL points to a localhost URL (local Supabase container)
+    #   - ENVIRONMENT is set to something other than "production"
+    # In a real prod deploy behind a public hostname the auto-detection never
+    # fires (HOST=0.0.0.0, SUPABASE_URL=https://*.supabase.co), so prod is
+    # unchanged. This means a dev running against the api on localhost:8002
+    # doesn't need to edit `.env` to get past the CSRF gate.
     _PROD_ORIGINS = (
         "https://soundinked.com",
         "https://www.soundinked.com",
@@ -26,13 +36,14 @@ class Settings:
         "http://localhost:3000",
         "http://localhost:5173",
         "http://localhost:8000",
+        "http://localhost:8002",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:5173",
         "http://127.0.0.1:8000",
+        "http://127.0.0.1:8002",
     )
-    ALLOWED_ORIGINS: tuple = (
-        _PROD_ORIGINS if ENVIRONMENT.lower() == "production" else _PROD_ORIGINS + _DEV_ORIGINS
-    )
+    # Built lazily in __init__ so we can read HOST and SUPABASE_URL from env.
+    ALLOWED_ORIGINS: tuple = ()  # populated in __init__
 
     # Redis configuration for Celery
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
@@ -181,9 +192,24 @@ class Settings:
     TELEGRAM_WEBHOOK_SECRET: str = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 
     def __init__(self):
-        """Ensure upload and output directories exist."""
+        """Ensure upload and output directories exist; finalize computed config."""
         self.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         self.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+        # Finalize ALLOWED_ORIGINS now that all class attributes are set.
+        # (Computed in __init__ so we can safely read HOST, SUPABASE_URL,
+        # ENVIRONMENT and reference class constants without forward-ref issues.)
+        host = os.getenv("HOST", "0.0.0.0").strip().lower()
+        is_local_bind = host in ("localhost", "127.0.0.1", "::1")
+        supabase_url = os.getenv("SUPABASE_URL", "").strip().lower()
+        is_local_supabase = bool(supabase_url) and any(
+            h in supabase_url for h in ("localhost", "127.0.0.1", "::1")
+        )
+        env = self.ENVIRONMENT.lower()
+        is_local = is_local_bind or is_local_supabase or env != "production"
+        self.ALLOWED_ORIGINS: tuple = (
+            self._PROD_ORIGINS + self._DEV_ORIGINS if is_local else self._PROD_ORIGINS
+        )
 
 
 settings = Settings()

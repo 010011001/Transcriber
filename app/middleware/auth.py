@@ -141,18 +141,16 @@ async def require_api_key(request: Request) -> dict:
 
     tier = profile.get("subscription_tier", "free")
 
-    from datetime import datetime, timezone
+    from app.services.access_control import can_access, Service
 
-    def _has_tools_access(prof: dict) -> bool:
-        from app.services.user_service import is_premium_or_trial
-        return is_premium_or_trial(prof)
-
-    if not _has_tools_access(profile):
+    if not can_access(profile, Service.API_ACCESS):
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "api_access_denied",
-                "message": "API access requires Basic or Pro plan, or an active free trial."
+                "message": "API access requires Basic or Pro plan, or an active free trial.",
+                "service": Service.API_ACCESS.value,
+                "upgrade_url": "/pricing",
             }
         )
 

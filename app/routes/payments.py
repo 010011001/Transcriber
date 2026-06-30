@@ -187,21 +187,24 @@ async def create_bundle_checkout(
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    # Bundles require a paid tier. This product is credit-based — tier is derived
-    # from credit balances by get_user_profile (self-healing) — and Stripe runs in
-    # one-time `payment` mode, so there is no subscription period to expire.
-    # (We previously also gated on subscription_ends_at, but that field is never
-    # maintained; a stale past value wrongly 403'd legitimate Basic/Pro members.)
+    # Bundles are paid-only by operator decision (trial users CANNOT buy bundles
+    # even though they're otherwise premium). The policy is centralized in
+    # app.services.access_control.SERVICE_POLICY[Service.CREDIT_BUNDLES] —
+    # never inline this check again.
+    from app.services.access_control import can_access, Service
+
     profile = get_user_profile(user_id)
-    tier = profile.get("subscription_tier", "free")
-    if tier not in ("basic", "pro"):
+    if not can_access(profile, Service.CREDIT_BUNDLES):
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "bundle_access_denied",
-                "message": "Credit bundles are available for Basic and Pro members only."
+                "message": "Credit bundles are available for Basic and Pro members only.",
+                "service": Service.CREDIT_BUNDLES.value,
+                "upgrade_url": "/pricing",
             }
         )
+    tier = profile.get("subscription_tier", "free")
 
     bundle_key = body.bundle.lower()
     bundle = PACKS.get(bundle_key)

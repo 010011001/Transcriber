@@ -16,6 +16,13 @@ export interface User {
   trial_ends_at?: string;
   ai_cards_used_today?: number;
   ai_cards_reset_date?: string | null;
+  /**
+   * Per-service access booleans, populated by /auth/me and /profile/me from
+   * `app/services/access_control.py`. Drives frontend upgrade prompts and
+   * hidden/disabled buttons for gated features (e.g. Live Coach for Pro).
+   * Keys: studio_ai_cards | live_transcription | api_access | credit_bundles | live_coach.
+   */
+  access_summary?: Record<string, boolean>;
 }
 
 export interface AuthContextType {
