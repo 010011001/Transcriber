@@ -1,15 +1,36 @@
-# Home-PC Residential Proxy for YouTube URL Transcription
+# Home-Server Residential Proxy for YouTube URL Transcription
 
 YouTube 403s media downloads from the EC2 (AWS) datacenter IP. To transcribe
 videos that have **no manual captions**, `yt-dlp` on EC2 routes its download
-through a **residential proxy** = your home PC, reached via a reverse SSH tunnel
-your PC dials out to EC2 (no home-router port-forwarding needed).
+through a **residential proxy** = the home server (`PlayGrounds`, IP 2.51.52.106),
+reached via a reverse SSH tunnel the home server dials out to EC2 (no home-router
+port-forwarding needed).
 
 Videos **with manual captions** never touch this — they're transcribed straight
 from the caption text. So this proxy only matters for the download+Whisper path.
 
 > Swapping to a paid residential proxy later = change `YTDLP_PROXY` on EC2 to the
-> paid URL. No code change, no tunnel. This home-PC setup is the $0 option.
+> paid URL, stop the two home services. No code change.
+
+---
+## ✅ LIVE CONFIG (deployed 2026-07-02) — this is what's actually running
+
+- **Home server (`PlayGrounds`):** `tinyproxy` on `127.0.0.1:8888` (systemd, enabled).
+  Reverse tunnel as a **user systemd unit** `~/.config/systemd/user/yt-proxy-tunnel.service`
+  (autossh, `Restart=always`, `enable-linger` for boot). It runs:
+  `autossh -M 0 -N -R 172.17.0.1:8890:127.0.0.1:8888 -i <Soundink.pem> ubuntu@15.134.108.140`
+- **EC2 sshd:** `GatewayPorts clientspecified` (backup: `/etc/ssh/sshd_config.bak.*`) —
+  REQUIRED so the tunnel can bind on the docker0 bridge `172.17.0.1` (containers can't
+  reach the host's `127.0.0.1`, only `172.17.0.1`). Applied via backup → `sshd -t` → `reload`.
+- **EC2 `.env`:** `YTDLP_PROXY=http://172.17.0.1:8890`, `URL_TRANSCRIPTION_ENABLED=true`
+  (backup: `.env.bak.*`). Cookies also required: `YTDLP_COOKIES_FILE=/app/uploads/cookies.txt`
+  (⚠️ cookies EXPIRE — re-export when downloads start bot-challenging again).
+- **Verify:** `docker exec transcriber_worker_1 bash -c 'yt-dlp --proxy $YTDLP_PROXY --cookies $YTDLP_COOKIES_FILE --js-runtimes deno:/usr/local/bin/deno --remote-components ejs:github --skip-download --get-title <yt-url>'`
+  → prints the title (not a 403 / not a bot-check).
+- **Health checks:** `systemctl --user status yt-proxy-tunnel` + `sudo systemctl status tinyproxy`
+  on home; `sudo ss -tlnp | grep 8890` on EC2 (should show sshd listening on 172.17.0.1:8890).
+
+The generic step-by-step below matches this; ports/addresses above are the live values.
 
 ---
 
