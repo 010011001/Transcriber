@@ -683,7 +683,11 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 # down, yt-dlp can't fetch the media → NetworkError. Surface a clean
                 # "system issue, try again later" rather than a raw yt-dlp error.
                 try:
-                    audio_path, video_title = downloader.download_audio_from_url(video_url, task_id=task_id)
+                    # Reuse the title the caption probe already fetched (avoids a
+                    # redundant yt-dlp extraction just to name the file).
+                    audio_path, video_title = downloader.download_audio_from_url(
+                        video_url, task_id=task_id, title=downloader.last_probed_title
+                    )
                 except NetworkError as e:
                     logger.error(f"Task {task_id}: URL download failed (proxy/tunnel down?): {e}")
                     raise DownloaderError(

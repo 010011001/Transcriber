@@ -26,6 +26,11 @@ class Downloader:
         """
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        # Metadata captured by the last fetch_manual_captions() probe (yt-dlp -J).
+        # Reused by download_audio_from_url on a caption MISS so we don't run a
+        # second yt-dlp extraction just to get the title.
+        self.last_probed_title: Optional[str] = None
+        self.last_probed_duration: Optional[float] = None
 
     @staticmethod
     def _cookies_args() -> list:
@@ -120,13 +125,17 @@ class Downloader:
             logger.info(f"[captions] probe failed for {url}, falling back to download: {e}")
             return None
 
+        # Stash metadata from this probe so the download path (caption MISS) can
+        # reuse the title without a second yt-dlp extraction.
+        title = info.get("title") or "video"
+        duration_seconds = float(info.get("duration") or 0.0)
+        self.last_probed_title = title
+        self.last_probed_duration = duration_seconds
+
         lang = self._pick_manual_caption_lang(info.get("subtitles") or {})
         if not lang:
             logger.info(f"[captions] no manual captions for {url} — will download+transcribe")
             return None
-
-        title = info.get("title") or "video"
-        duration_seconds = float(info.get("duration") or 0.0)
 
         # ── 2. Download the manual caption track in json3 (has precise timing) ──
         sub_output = str(self.output_dir / f"temp_subs_{task_id}")
@@ -253,13 +262,18 @@ class Downloader:
             except OSError:
                 pass
 
-    def download_audio_from_url(self, url: str, task_id: str = None) -> Tuple[str, str]:
+    def download_audio_from_url(self, url: str, task_id: str = None,
+                                title: Optional[str] = None) -> Tuple[str, str]:
         """Download audio from URL and extract as WAV file.
 
         Args:
             url: URL of the video to download.
             task_id: Unique task identifier for unique temp file paths. Falls back to
                 a hash of the URL if not provided.
+            title: Pre-fetched video title (e.g. from the caption probe's -J dump).
+                When provided we skip the extra _get_video_title yt-dlp call —
+                every yt-dlp invocation re-runs YouTube's slow JS-challenge/player
+                extraction (~15s), so reusing an already-known title saves a round.
 
         Returns:
             Tuple of (saved_file_path, video_title).
@@ -275,22 +289,27 @@ class Downloader:
             task_id = hashlib.sha256(url.encode()).hexdigest()[:16]
         temp_output = str(self.output_dir / f"temp_audio_{task_id}")
 
-        # First, get video title for naming
-        title = self._get_video_title(url, task_id)
+        # Reuse a pre-fetched title if we have one (saves a redundant yt-dlp
+        # extraction); otherwise fetch it now.
+        if not title:
+            title = self._get_video_title(url, task_id)
 
         # Sanitize title for filename
         safe_title = self._sanitize_filename(title)
         output_path = self.output_dir / f"{safe_title}.wav"
 
-        # yt-dlp command to download best audio natively (no extraction)
-        # _convert_to_wav will handle the extraction and downsampling safely
+        # Prefer the SMALLEST audio-only stream — Whisper only needs 16kHz mono,
+        # so a low-bitrate audio track transcribes identically to "bestaudio" but
+        # downloads several times faster (critical over the home residential
+        # proxy). Fallbacks widen the selection if a tiny track isn't available.
+        # _convert_to_wav downsamples to 16kHz mono regardless.
         cmd = [
             "yt-dlp",
             "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
             *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
             *self._proxy_args(),  # route via residential proxy to avoid 403 on media
-            "--format", "bestaudio/best",
+            "--format", "worstaudio/bestaudio/best",
             "--max-filesize", "500M",  # cap download size to prevent disk-fill DoS
             "--output", temp_output,
             "--no-playlist",
