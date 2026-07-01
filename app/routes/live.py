@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, HTTPException
 from starlette.websockets import WebSocketState
 
-from app.middleware.auth import require_auth, decode_token
+from app.middleware.auth import require_auth, decode_token, enforce_browser_origin
 from app.services import live_transcription_service as live_svc
 from app.services import coach_service
 from app.services.exceptions import ProcessingError
@@ -44,7 +44,7 @@ async def live_preflight(user: dict = Depends(require_auth)):
     return result
 
 
-@router.post("/api/live/stop-orphaned")
+@router.post("/api/live/stop-orphaned", dependencies=[Depends(enforce_browser_origin)])
 async def live_stop_orphaned(user: dict = Depends(require_auth)):
     """Finalize (save) the user's orphaned live session so they can start fresh.
 

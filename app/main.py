@@ -216,7 +216,13 @@ app.include_router(admin_router, dependencies=_origin_guard)
 app.include_router(api_keys_router, prefix="/auth", dependencies=_origin_guard)
 app.include_router(api_v1_router)
 app.include_router(notifications_router, dependencies=_origin_guard)
-app.include_router(live_router, dependencies=_origin_guard)
+# live_router carries a WebSocket route (/ws/live). enforce_browser_origin takes a
+# `Request` and cannot be resolved for a WebSocket scope — a router-level guard here
+# makes FastAPI call it with no arg → TypeError → 500 on the WS handshake (the live
+# transcription connection fails). The origin guard is a no-op for WS anyway (only
+# guards POST/PUT/PATCH/DELETE). So attach it PER-ROUTE on the state-changing HTTP
+# route inside live.py instead (same pattern as payments.py / api_v1.py above).
+app.include_router(live_router)
 app.include_router(consent_router, dependencies=_origin_guard)
 app.include_router(assistant_router, dependencies=_origin_guard)
 app.include_router(report_router)
