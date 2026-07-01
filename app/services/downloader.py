@@ -1,13 +1,18 @@
 """Downloader service for video/audio URLs using yt-dlp."""
+import json
 import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Tuple
+from typing import List, Optional, Tuple
 
 from app.services.exceptions import NetworkError
 
 logger = logging.getLogger(__name__)
+
+# Caption languages we accept, in preference order. Matched as a prefix so
+# "en", "en-US", "en-GB" all count as English.
+_CAPTION_LANGS = ("en",)
 
 
 class Downloader:
@@ -51,6 +56,202 @@ class Downloader:
         if proxy:
             return ["--proxy", proxy]
         return []
+
+    @staticmethod
+    def _pick_manual_caption_lang(subtitles: dict) -> Optional[str]:
+        """Return the best MANUAL caption language code available, or None.
+
+        `subtitles` is yt-dlp's manual-subtitles map (NOT automatic_captions).
+        We prefer an exact/prefix match on _CAPTION_LANGS (English). Manual
+        captions are human-authored → higher quality than ASR auto-captions,
+        which we deliberately ignore here.
+        """
+        if not isinstance(subtitles, dict) or not subtitles:
+            return None
+        available = list(subtitles.keys())
+        # Exact match first (e.g. "en"), then prefix (e.g. "en-US", "en-GB").
+        for want in _CAPTION_LANGS:
+            if want in available:
+                return want
+        for want in _CAPTION_LANGS:
+            for have in available:
+                if have.lower().startswith(want.lower()):
+                    return have
+        return None
+
+    def fetch_manual_captions(self, url: str, task_id: str = None) -> Optional[Tuple[str, str, float]]:
+        """Fetch HUMAN-authored captions for a video, if any exist.
+
+        Returns (transcript_json, title, duration_seconds) when manual captions
+        are present, or None otherwise (caller falls through to audio download).
+        `transcript_json` matches the pipeline contract: a JSON string of
+        [{"start": float, "end": float, "text": str}, ...] (same shape produced
+        by stitch_transcripts), so it flows through save/summary unchanged.
+
+        Auto-generated (ASR) captions are intentionally NOT used — only the
+        `subtitles` map (manual) is consulted, never `automatic_captions`.
+
+        This never raises into the happy path: any failure returns None.
+        """
+        import hashlib
+        if task_id is None:
+            task_id = hashlib.sha256(url.encode()).hexdigest()[:16]
+
+        # ── 1. Probe metadata: is there a MANUAL caption track? ──
+        try:
+            probe_cmd = [
+                "yt-dlp",
+                "--js-runtimes", "deno:/usr/local/bin/deno",
+                "--remote-components", "ejs:github",
+                *self._cookies_args(),
+                *self._proxy_args(),
+                "-J",              # dump single-video JSON, no download
+                "--no-warnings",
+                "--no-playlist",
+                "--no-color",
+                url,
+            ]
+            probe = subprocess.run(
+                probe_cmd, capture_output=True, text=True, check=True, timeout=90
+            )
+            info = json.loads(probe.stdout)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired,
+                json.JSONDecodeError, FileNotFoundError) as e:
+            logger.info(f"[captions] probe failed for {url}, falling back to download: {e}")
+            return None
+
+        lang = self._pick_manual_caption_lang(info.get("subtitles") or {})
+        if not lang:
+            logger.info(f"[captions] no manual captions for {url} — will download+transcribe")
+            return None
+
+        title = info.get("title") or "video"
+        duration_seconds = float(info.get("duration") or 0.0)
+
+        # ── 2. Download the manual caption track in json3 (has precise timing) ──
+        sub_output = str(self.output_dir / f"temp_subs_{task_id}")
+        fetch_cmd = [
+            "yt-dlp",
+            "--js-runtimes", "deno:/usr/local/bin/deno",
+            "--remote-components", "ejs:github",
+            *self._cookies_args(),
+            *self._proxy_args(),
+            "--write-subs",          # MANUAL subs only (NOT --write-auto-subs)
+            "--sub-langs", lang,
+            "--sub-format", "json3/vtt",
+            "--skip-download",       # captions only, no media
+            "--output", sub_output,
+            "--no-playlist",
+            "--no-color",
+            "--no-warnings",
+            url,
+        ]
+        try:
+            subprocess.run(fetch_cmd, capture_output=True, text=True, check=True, timeout=120)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
+            logger.info(f"[captions] fetch failed for {url}, falling back to download: {e}")
+            self._cleanup_caption_files(task_id)
+            return None
+
+        # yt-dlp names the file <output>.<lang>.<ext>
+        sub_files = sorted(self.output_dir.glob(f"temp_subs_{task_id}*.json3")) or \
+                    sorted(self.output_dir.glob(f"temp_subs_{task_id}*.vtt"))
+        if not sub_files:
+            logger.info(f"[captions] no caption file produced for {url} — falling back")
+            self._cleanup_caption_files(task_id)
+            return None
+
+        sub_path = sub_files[0]
+        try:
+            raw = sub_path.read_text(encoding="utf-8", errors="replace")
+            if sub_path.suffix == ".json3":
+                segments = self._parse_json3_captions(raw)
+            else:
+                segments = self._parse_vtt_captions(raw)
+        finally:
+            self._cleanup_caption_files(task_id)
+
+        if not segments:
+            logger.info(f"[captions] parsed 0 segments for {url} — falling back")
+            return None
+
+        logger.info(f"[captions] using {len(segments)} manual '{lang}' caption segments for {url}")
+        return json.dumps(segments), title, duration_seconds
+
+    @staticmethod
+    def _parse_json3_captions(raw: str) -> List[dict]:
+        """Parse YouTube json3 caption format → [{start,end,text}] segments.
+
+        json3 events: {"tStartMs": int, "dDurationMs": int, "segs": [{"utf8": str}]}
+        """
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return []
+        segments: List[dict] = []
+        for ev in data.get("events", []):
+            segs = ev.get("segs")
+            if not segs:
+                continue
+            text = "".join(s.get("utf8", "") for s in segs).strip()
+            if not text:
+                continue
+            start = float(ev.get("tStartMs", 0)) / 1000.0
+            dur = float(ev.get("dDurationMs", 0)) / 1000.0
+            segments.append({"start": round(start, 3),
+                             "end": round(start + dur, 3),
+                             "text": text})
+        return segments
+
+    @staticmethod
+    def _parse_vtt_captions(raw: str) -> List[dict]:
+        """Parse WebVTT captions → [{start,end,text}] segments (fallback format).
+
+        Handles the common `HH:MM:SS.mmm --> HH:MM:SS.mmm` cue lines and dedupes
+        the rolling-duplicate lines YouTube VTT often emits.
+        """
+        import re
+        ts = re.compile(
+            r"(\d{2}):(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[.,](\d{3})"
+        )
+
+        def _to_sec(h, m, s, ms):
+            return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
+
+        segments: List[dict] = []
+        last_text = None
+        lines = raw.splitlines()
+        i = 0
+        while i < len(lines):
+            m = ts.search(lines[i])
+            if not m:
+                i += 1
+                continue
+            start = _to_sec(*m.group(1, 2, 3, 4))
+            end = _to_sec(*m.group(5, 6, 7, 8))
+            i += 1
+            cue_lines = []
+            while i < len(lines) and lines[i].strip() and not ts.search(lines[i]):
+                # strip inline tags like <00:00:01.000> and <c> styling
+                clean = re.sub(r"<[^>]+>", "", lines[i]).strip()
+                if clean:
+                    cue_lines.append(clean)
+                i += 1
+            text = " ".join(cue_lines).strip()
+            if text and text != last_text:
+                segments.append({"start": round(start, 3),
+                                 "end": round(end, 3),
+                                 "text": text})
+                last_text = text
+        return segments
+
+    def _cleanup_caption_files(self, task_id: str) -> None:
+        """Remove temp caption files left by a caption fetch."""
+        for f in self.output_dir.glob(f"temp_subs_{task_id}*"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
 
     def download_audio_from_url(self, url: str, task_id: str = None) -> Tuple[str, str]:
         """Download audio from URL and extract as WAV file.
