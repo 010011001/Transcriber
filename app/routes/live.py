@@ -333,6 +333,29 @@ async def live_transcription_ws(websocket: WebSocket):
         # after MAX_RECEIVE_SILENCE_SEC of total silence (truly dead client).
         last_recv = time.time()
         MAX_RECEIVE_SILENCE_SEC = 30
+        # Server→client keepalive cadence. The ping MUST fire on wall-clock time,
+        # NOT only when the receive loop times out: during active transcription the
+        # client streams PCM continuously, so receive() never times out and the old
+        # timeout-only ping never fired — the client's 18s liveness watchdog then
+        # false-tripped ("connection looks dead") and force-reconnected during quiet
+        # audio passages. Pinging every ~8s regardless keeps that watchdog fed.
+        last_ping = time.time()
+        PING_INTERVAL_SEC = 8
+
+        async def maybe_ping() -> bool:
+            """Send a keepalive ping if the interval has elapsed. Returns False if
+            the socket is dead (send failed) so the caller can break."""
+            nonlocal last_ping
+            if time.time() - last_ping < PING_INTERVAL_SEC:
+                return True
+            try:
+                await websocket.send_json({"type": "ping"})
+                last_ping = time.time()
+                return True
+            except Exception:
+                logger.info(f"[LiveWS] Session {session_id}: ping failed — connection dead")
+                return False
+
         while True:
             try:
                 message = await asyncio.wait_for(
@@ -340,17 +363,17 @@ async def live_transcription_ws(websocket: WebSocket):
                     timeout=10,
                 )
                 last_recv = time.time()
+                # Ping on cadence even while audio is flowing (receive never times
+                # out under a continuous PCM stream).
+                if not await maybe_ping():
+                    break
             except asyncio.TimeoutError:
-                # No data for 10s — probe the client with a ping, then keep
-                # waiting unless we've been totally silent past the max.
+                # No data for 10s — keep the connection alive with a ping, unless
+                # we've been totally silent past the max (truly dead client).
                 if time.time() - last_recv >= MAX_RECEIVE_SILENCE_SEC:
                     logger.info(f"[LiveWS] Session {session_id}: silent > {MAX_RECEIVE_SILENCE_SEC}s — closing")
                     break
-                try:
-                    await websocket.send_json({"type": "ping"})
-                except Exception:
-                    # Can't even send → socket is dead; let the drop path handle it.
-                    logger.info(f"[LiveWS] Session {session_id}: ping failed — connection dead")
+                if not await maybe_ping():
                     break
                 continue
 
