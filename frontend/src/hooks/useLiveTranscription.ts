@@ -3,6 +3,14 @@ import { api } from '../lib/api';
 import { useLocalRecording, UseLocalRecordingReturn } from './useLocalRecording';
 import type { AssistantMode } from '../types/assistant';
 
+// Mobile browsers (Android Chrome, iOS Safari) do NOT support getDisplayMedia
+// system-audio capture, and reject a hard-forced 16kHz mic / AudioContext rate.
+// On mobile we capture the microphone only and resample to 16kHz in the worklet.
+// Desktop keeps the system-audio + mic path unchanged.
+const IS_MOBILE = typeof navigator !== 'undefined' &&
+  (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+   (navigator.maxTouchPoints > 1 && /Mobile|Tablet/i.test(navigator.userAgent)));
+
 export interface LiveSegment {
   start: number;
   end: number;
@@ -425,35 +433,49 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       let systemStream: MediaStream | null = null;
       let micStream: MediaStream | null = null;
 
-      try {
-        // System audio via getDisplayMedia (Chrome/Edge)
-        systemStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true, // Required by API, we'll stop it immediately
-          audio: {
-            // @ts-ignore — systemAudio is a newer property
-            systemAudio: 'include',
-          } as any,
-        });
+      // System audio via getDisplayMedia is desktop-only. Mobile browsers don't
+      // support it (and calling it triggers a spurious permission violation), so
+      // skip straight to mic-only on mobile.
+      if (!IS_MOBILE) {
+        try {
+          // System audio via getDisplayMedia (Chrome/Edge)
+          systemStream = await navigator.mediaDevices.getDisplayMedia({
+            video: true, // Required by API, we'll stop it immediately
+            audio: {
+              // @ts-ignore — systemAudio is a newer property
+              systemAudio: 'include',
+            } as any,
+          });
 
-        // Stop video track immediately — we only need audio
-        systemStream.getVideoTracks().forEach(t => t.stop());
-      } catch (displayErr) {
-        console.warn('[LiveHook] getDisplayMedia failed or denied:', displayErr);
-        // Fall back to mic-only
+          // Stop video track immediately — we only need audio
+          systemStream.getVideoTracks().forEach(t => t.stop());
+        } catch (displayErr) {
+          console.warn('[LiveHook] getDisplayMedia failed or denied:', displayErr);
+          // Fall back to mic-only
+        }
       }
 
       try {
+        // Best-effort constraints: do NOT force sampleRate. Mobile mics reject a
+        // hard 16kHz constraint (NotFoundError/OverconstrainedError); we let the
+        // device pick its native rate and downsample to 16kHz in the worklet.
         micStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
-            sampleRate: 16000,
           },
         });
-      } catch (micErr) {
+      } catch (micErr: any) {
         console.error('[LiveHook] getUserMedia failed:', micErr);
         if (!systemStream) {
-          setError('Microphone access denied. Please allow microphone access and try again.');
+          const name = micErr?.name || '';
+          if (name === 'NotAllowedError' || name === 'SecurityError') {
+            setError('Microphone permission was denied. Allow microphone access for this site and try again.');
+          } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+            setError('No microphone was found. Check that a mic is connected and not in use by another app, then try again.');
+          } else {
+            setError('Could not access the microphone. Please check your browser permissions and try again.');
+          }
           setStatus('error');
           return;
         }
@@ -461,7 +483,9 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
       // Mix streams if both available
       if (systemStream && micStream) {
-        const ctx = new AudioContext({ sampleRate: 16000 });
+        // Don't force 16kHz — let the context use the device rate; the streaming
+        // worklet downsamples to 16kHz. (Forcing the rate throws on some devices.)
+        const ctx = new AudioContext();
 
         // CRITICAL: resume AudioContext — browsers suspend it after async
         // permission prompts. Without this, MediaRecorder records silence.
@@ -851,44 +875,73 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       setStatus('recording');
       startTimeRef.current = Date.now();
 
-      const audioContext = new AudioContext({ sampleRate: 16000 });
+      // Don't force 16kHz on the context — mobile browsers reject it and throw
+      // (which previously dropped the socket right after it opened). Use the
+      // device's native rate and downsample to 16kHz inside the worklet.
+      const audioContext = new AudioContext();
       if (audioContext.state === 'suspended') {
         await audioContext.resume();
       }
+      const TARGET_SAMPLE_RATE = 16000;
+      const inputSampleRate = audioContext.sampleRate;
 
       const source = audioContext.createMediaStreamSource(combinedStream);
       
+      // The worklet downsamples the device's native rate (e.g. 48000 on mobile)
+      // to the 16kHz mono PCM16 that AssemblyAI requires. On desktop the input
+      // rate is usually already 16kHz, so ratio ≈ 1 and this is a no-op passthrough.
       const workletCode = `
 class PCMProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
-    this.bufferSize = 4096;
+    const opts = (options && options.processorOptions) || {};
+    this.inputRate = opts.inputRate || sampleRate;   // 'sampleRate' is a worklet global
+    this.targetRate = opts.targetRate || 16000;
+    this.ratio = this.inputRate / this.targetRate;    // input samples per output sample
+    this.bufferSize = 4096;                            // OUTPUT (16kHz) frames per chunk
     this.buffer = new Float32Array(this.bufferSize);
     this.bytesWritten = 0;
+    this.srcPos = 0;                                   // fractional read position in the input stream
   }
 
   process(inputs, outputs, parameters) {
     const input = inputs[0];
     if (input && input.length > 0) {
       const channelData = input[0];
-      
-      for (let i = 0; i < channelData.length; i++) {
-        this.buffer[this.bytesWritten++] = channelData[i];
-        
-        if (this.bytesWritten >= this.bufferSize) {
-          const pcm16 = new Int16Array(this.bufferSize);
-          for (let j = 0; j < this.bufferSize; j++) {
-            const s = Math.max(-1, Math.min(1, this.buffer[j]));
-            pcm16[j] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-          }
-          this.port.postMessage(pcm16.buffer, [pcm16.buffer]);
-          
-          this.buffer = new Float32Array(this.bufferSize);
-          this.bytesWritten = 0;
+
+      if (this.ratio <= 1.0001) {
+        // Already at (or below) target rate — passthrough, no resampling.
+        for (let i = 0; i < channelData.length; i++) {
+          this.buffer[this.bytesWritten++] = channelData[i];
+          if (this.bytesWritten >= this.bufferSize) this._flush();
         }
+      } else {
+        // Linear-interpolation decimation to the target rate.
+        // srcPos walks the input block; emit one output sample every 'ratio' inputs.
+        while (this.srcPos < channelData.length) {
+          const idx = Math.floor(this.srcPos);
+          const frac = this.srcPos - idx;
+          const s0 = channelData[idx];
+          const s1 = idx + 1 < channelData.length ? channelData[idx + 1] : s0;
+          this.buffer[this.bytesWritten++] = s0 + (s1 - s0) * frac;
+          if (this.bytesWritten >= this.bufferSize) this._flush();
+          this.srcPos += this.ratio;
+        }
+        this.srcPos -= channelData.length;  // carry the fractional remainder to the next block
       }
     }
     return true;
+  }
+
+  _flush() {
+    const pcm16 = new Int16Array(this.bufferSize);
+    for (let j = 0; j < this.bufferSize; j++) {
+      const s = Math.max(-1, Math.min(1, this.buffer[j]));
+      pcm16[j] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+    }
+    this.port.postMessage(pcm16.buffer, [pcm16.buffer]);
+    this.buffer = new Float32Array(this.bufferSize);
+    this.bytesWritten = 0;
   }
 }
 registerProcessor('pcm-processor', PCMProcessor);
@@ -897,7 +950,9 @@ registerProcessor('pcm-processor', PCMProcessor);
       const workletUrl = URL.createObjectURL(blob);
       await audioContext.audioWorklet.addModule(workletUrl);
 
-      const processor = new AudioWorkletNode(audioContext, 'pcm-processor');
+      const processor = new AudioWorkletNode(audioContext, 'pcm-processor', {
+        processorOptions: { inputRate: inputSampleRate, targetRate: TARGET_SAMPLE_RATE },
+      });
       processor.port.onmessage = (event) => {
         lastAudioTsRef.current = Date.now();   // heartbeat: real audio flowed
         const w = wsRef.current;
