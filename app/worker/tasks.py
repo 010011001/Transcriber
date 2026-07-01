@@ -633,14 +633,6 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             downloader = Downloader(settings.UPLOAD_DIR)
             whisper_service = GroqWhisperService()
 
-            # Download audio and get video title
-            update_task_status(task_id, "processing", step="downloading", worker=worker_name)
-            audio_path, video_title = downloader.download_audio_from_url(video_url, task_id=task_id)
-
-            # Use video title as source_name if not provided
-            if not source_name:
-                source_name = video_title
-
             from app.services.audio_chunker import process_audio_to_chunks
             from app.services.transcript_stitcher import stitch_transcripts
             from app.services.user_service import (
@@ -651,65 +643,120 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                 release_credits,
             )
 
-            # Pre-Process & Chunk
-            update_task_status(task_id, "processing", step="chunking")
-            chunks = process_audio_to_chunks(audio_path, task_id, settings.UPLOAD_DIR)
-            total_chunks = len(chunks)
+            # ── Captions-first: if the video has HUMAN (manual) captions, use them
+            # directly — no proxy, no media download, no Whisper. Auto-generated
+            # captions are NOT used (fetch_manual_captions ignores them), so those
+            # fall through to the download+transcribe path below. ──
+            update_task_status(task_id, "processing", step="downloading", worker=worker_name)
+            caption_result = downloader.fetch_manual_captions(video_url, task_id=task_id)
 
-            ffprobe_duration = get_media_duration_seconds(audio_path)
-            chunk_duration = get_chunk_total_duration(chunks)
-            # Use the max of ffprobe and chunk-based duration to prevent under-billing
-            media_duration_seconds = max(ffprobe_duration, chunk_duration)
-            if chunk_duration > 0 and abs(ffprobe_duration - chunk_duration) > 60:
-                logger.warning(
-                    f"Duration mismatch for task {task_id}: "
-                    f"ffprobe={ffprobe_duration:.0f}s, chunks={chunk_duration:.0f}s. "
-                    f"Using max={media_duration_seconds:.0f}s for billing."
+            chunks = []
+            total_chunks = 0
+            transcript = None
+            transcript_source = "whisper"
+
+            if caption_result is not None:
+                # ── Caption path ──
+                caption_transcript, video_title, caption_duration = caption_result
+                transcript = caption_transcript
+                transcript_source = "captions"
+                if not source_name:
+                    source_name = video_title
+                media_duration_seconds = float(caption_duration or 0.0)
+                actual_duration_minutes = media_duration_seconds / 60.0
+                estimated_credits = estimate_transcription_credits_for_user(
+                    user_id, actual_duration_minutes
                 )
-            actual_duration_minutes = media_duration_seconds / 60.0
-            estimated_credits = estimate_transcription_credits_for_user(
-                user_id, actual_duration_minutes
-            )
-            # Reserve credits up front so two concurrent jobs from the same user
-            # can't both pass this gate and then both consume at the end.
-            reservation_id = reserve_credits(user_id, estimated_credits)
-            if reservation_id is None:
-                for c in chunks:
-                    try:
-                        if os.path.exists(c["file"]):
-                            os.remove(c["file"])
-                    except OSError:
-                        pass
-                raise ValueError(
-                    f"Insufficient credits. This operation requires {int(estimated_credits)} "
-                    f"credit(s) for ~{int(media_duration_seconds // 60)} min of audio."
+                reservation_id = reserve_credits(user_id, estimated_credits)
+                if reservation_id is None:
+                    raise ValueError(
+                        f"Insufficient credits. This operation requires {int(estimated_credits)} "
+                        f"credit(s) for ~{int(media_duration_seconds // 60)} min of audio."
+                    )
+                logger.info(f"Task {task_id}: transcript from manual captions "
+                            f"(~{int(media_duration_seconds)}s), skipping download/Whisper")
+            else:
+                # ── Download + Whisper path (no manual captions) ──
+                # Download audio and get video title (routed via YTDLP_PROXY if set).
+                # The residential proxy (home-PC reverse tunnel) is what lets media
+                # download from the cloud IP without a 403. If that proxy/tunnel is
+                # down, yt-dlp can't fetch the media → NetworkError. Surface a clean
+                # "system issue, try again later" rather than a raw yt-dlp error.
+                try:
+                    audio_path, video_title = downloader.download_audio_from_url(video_url, task_id=task_id)
+                except NetworkError as e:
+                    logger.error(f"Task {task_id}: URL download failed (proxy/tunnel down?): {e}")
+                    raise DownloaderError(
+                        "We couldn't fetch this video right now (system issue). "
+                        "Please try again later, or upload the file directly."
+                    )
+
+                # Use video title as source_name if not provided
+                if not source_name:
+                    source_name = video_title
+
+                # Pre-Process & Chunk
+                update_task_status(task_id, "processing", step="chunking")
+                chunks = process_audio_to_chunks(audio_path, task_id, settings.UPLOAD_DIR)
+                total_chunks = len(chunks)
+
+                ffprobe_duration = get_media_duration_seconds(audio_path)
+                chunk_duration = get_chunk_total_duration(chunks)
+                # Use the max of ffprobe and chunk-based duration to prevent under-billing
+                media_duration_seconds = max(ffprobe_duration, chunk_duration)
+                if chunk_duration > 0 and abs(ffprobe_duration - chunk_duration) > 60:
+                    logger.warning(
+                        f"Duration mismatch for task {task_id}: "
+                        f"ffprobe={ffprobe_duration:.0f}s, chunks={chunk_duration:.0f}s. "
+                        f"Using max={media_duration_seconds:.0f}s for billing."
+                    )
+                actual_duration_minutes = media_duration_seconds / 60.0
+                estimated_credits = estimate_transcription_credits_for_user(
+                    user_id, actual_duration_minutes
                 )
+                # Reserve credits up front so two concurrent jobs from the same user
+                # can't both pass this gate and then both consume at the end.
+                reservation_id = reserve_credits(user_id, estimated_credits)
+                if reservation_id is None:
+                    for c in chunks:
+                        try:
+                            if os.path.exists(c["file"]):
+                                os.remove(c["file"])
+                        except OSError:
+                            pass
+                    raise ValueError(
+                        f"Insufficient credits. This operation requires {int(estimated_credits)} "
+                        f"credit(s) for ~{int(media_duration_seconds // 60)} min of audio."
+                    )
 
-            transcripts = []
-            
-            # Loop and process
-            for index, chunk in enumerate(chunks, 1):
-                if check_if_cancelled(task_id):
-                    logger.info(f"Task {task_id} was cancelled mid-processing. Exiting.")
-                    raise Ignore()
+            # Transcribe via Whisper only on the download path. On the caption
+            # path `transcript` is already set and there are no chunks to process.
+            if transcript_source != "captions":
+                transcripts = []
 
-                update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
-                logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
-                chunk_segments = whisper_service.transcribe_audio(
-                    chunk["file"],
-                    time_offset=chunk.get("start_offset_sec", 0.0)
-                )
-                transcripts.append(chunk_segments)
-                chunk_text = " ".join(s["text"] for s in chunk_segments)
-                task_groq_tokens += len(chunk_text) // 4
+                # Loop and process
+                for index, chunk in enumerate(chunks, 1):
+                    if check_if_cancelled(task_id):
+                        logger.info(f"Task {task_id} was cancelled mid-processing. Exiting.")
+                        raise Ignore()
 
-            # Stitch chunks
-            update_task_status(task_id, "processing", step="stitching")
-            transcript = stitch_transcripts(transcripts)
+                    update_task_status(task_id, "processing", step=f"chunk {index} of {total_chunks}")
+                    logger.info(f"Transcribing chunk {index}/{total_chunks} for {task_id}")
+                    chunk_segments = whisper_service.transcribe_audio(
+                        chunk["file"],
+                        time_offset=chunk.get("start_offset_sec", 0.0)
+                    )
+                    transcripts.append(chunk_segments)
+                    chunk_text = " ".join(s["text"] for s in chunk_segments)
+                    task_groq_tokens += len(chunk_text) // 4
+
+                # Stitch chunks
+                update_task_status(task_id, "processing", step="stitching")
+                transcript = stitch_transcripts(transcripts)
 
             update_task_status(task_id, "processing", step="saving")
 
-            # Clean up audio chunks and original download file
+            # Clean up audio chunks and original download file (download path only)
             try:
                 for c in chunks:
                     if os.path.exists(c["file"]):
