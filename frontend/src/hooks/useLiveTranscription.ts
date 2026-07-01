@@ -3,13 +3,15 @@ import { api } from '../lib/api';
 import { useLocalRecording, UseLocalRecordingReturn } from './useLocalRecording';
 import type { AssistantMode } from '../types/assistant';
 
-// Mobile browsers (Android Chrome, iOS Safari) do NOT support getDisplayMedia
-// system-audio capture, and reject a hard-forced 16kHz mic / AudioContext rate.
-// On mobile we capture the microphone only and resample to 16kHz in the worklet.
-// Desktop keeps the system-audio + mic path unchanged.
-const IS_MOBILE = typeof navigator !== 'undefined' &&
-  (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-   (navigator.maxTouchPoints > 1 && /Mobile|Tablet/i.test(navigator.userAgent)));
+// Whether the browser can capture tab/system audio via getDisplayMedia.
+// Feature-detect rather than UA-sniff: real desktops expose getDisplayMedia
+// (so the tab/screen-audio picker shows), while mobile Chrome/Safari genuinely
+// don't. UA regexes false-positive on touch laptops and under DevTools device
+// emulation, which wrongly hid the picker on desktop. When display capture is
+// unavailable (phones), we fall through to mic-only + 16kHz worklet resample.
+const CAN_CAPTURE_DISPLAY = typeof navigator !== 'undefined' &&
+  !!navigator.mediaDevices &&
+  typeof navigator.mediaDevices.getDisplayMedia === 'function';
 
 export interface LiveSegment {
   start: number;
@@ -433,10 +435,11 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       let systemStream: MediaStream | null = null;
       let micStream: MediaStream | null = null;
 
-      // System audio via getDisplayMedia is desktop-only. Mobile browsers don't
-      // support it (and calling it triggers a spurious permission violation), so
-      // skip straight to mic-only on mobile.
-      if (!IS_MOBILE) {
+      // System audio via getDisplayMedia is desktop-only. Only attempt it where
+      // the browser actually supports it (real desktops); phones fall straight
+      // through to mic-only. Feature detection avoids UA false-positives that
+      // previously hid the tab/screen-audio picker on desktop.
+      if (CAN_CAPTURE_DISPLAY) {
         try {
           // System audio via getDisplayMedia (Chrome/Edge)
           systemStream = await navigator.mediaDevices.getDisplayMedia({
