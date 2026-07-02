@@ -38,7 +38,9 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 # ── Pydantic models ─────────────────────────────────────────────────
 
 
-VALID_MODES = ("interview", "sales", "discovery")
+# 'voice' (Feature 3 — Voice Agent) reuses the interview-style knowledge
+# sections (about_me/experience/skills/achievements/free_text) as its persona.
+VALID_MODES = ("interview", "sales", "discovery", "voice")
 VALID_SECTIONS = (
     "experience", "skills", "about_me", "achievements",
     "product", "pricing", "objections", "case_studies", "projects", "free_text",
@@ -46,7 +48,7 @@ VALID_SECTIONS = (
 
 
 class ProfileCreate(BaseModel):
-    mode: Literal["interview", "sales", "discovery"]
+    mode: Literal["interview", "sales", "discovery", "voice"]
     name: str = Field(..., min_length=1, max_length=200)
     is_active: bool = False
 

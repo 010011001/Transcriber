@@ -15,6 +15,7 @@ import Processing from './pages/Processing';
 import Profile from './pages/Profile';
 import Developer from './pages/Developer';
 import TtsTranslator from './pages/TtsTranslator';
+import VoiceAgent from './pages/VoiceAgent';
 import Pricing from './pages/Pricing';
 import PaymentSuccess from './pages/PaymentSuccess';
 import Privacy from './pages/Privacy';
@@ -142,6 +143,10 @@ const router = createBrowserRouter([
       {
         path: 'tts-translator',
         element: <ProtectedRoute><AppLayout><TtsTranslator /></AppLayout></ProtectedRoute>,
+      },
+      {
+        path: 'voice-agent',
+        element: <ProtectedRoute><AppLayout><VoiceAgent /></AppLayout></ProtectedRoute>,
       },
       {
         path: 'profile',

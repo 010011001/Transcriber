@@ -5,7 +5,7 @@
 // it needs no profile/knowledge, only a source+target language pair.
 export type AssistantMode = 'off' | 'interview' | 'sales' | 'discovery' | 'translator';
 
-export type ProfileMode = 'interview' | 'sales' | 'discovery';
+export type ProfileMode = 'interview' | 'sales' | 'discovery' | 'voice';
 
 export type KnowledgeSection =
   | 'experience'
@@ -73,6 +73,8 @@ export const SECTIONS_BY_MODE: Record<ProfileMode, KnowledgeSection[]> = {
   interview: ['about_me', 'experience', 'skills', 'achievements', 'free_text'],
   sales: ['product', 'pricing', 'objections', 'case_studies', 'free_text'],
   discovery: ['experience', 'projects', 'achievements', 'case_studies', 'free_text'],
+  // 'voice' (Voice AI persona) reuses the interview-style sections.
+  voice: ['about_me', 'experience', 'skills', 'achievements', 'free_text'],
 };
 
 // Human-friendly label for each profile mode.
@@ -80,4 +82,5 @@ export const MODE_LABELS: Record<ProfileMode, string> = {
   interview: 'Interview',
   sales: 'Sales',
   discovery: 'Discovery',
+  voice: 'Voice AI',
 };
