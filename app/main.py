@@ -27,6 +27,7 @@ from app.routes.consent import router as consent_router
 from app.routes.assistant import router as assistant_router
 from app.routes.report import router as report_router
 from app.routes.telegram import router as telegram_router
+from app.routes.tts_translator import router as tts_translator_router
 from app.middleware.auth import require_auth, enforce_browser_origin
 
 # Configure logging
@@ -227,6 +228,7 @@ app.include_router(consent_router, dependencies=_origin_guard)
 app.include_router(assistant_router, dependencies=_origin_guard)
 app.include_router(report_router)
 app.include_router(telegram_router)
+app.include_router(tts_translator_router, dependencies=_origin_guard)
 
 
 @app.get("/", include_in_schema=False)

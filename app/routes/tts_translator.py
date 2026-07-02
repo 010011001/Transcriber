@@ -1,0 +1,156 @@
+"""TTS Translator (Feature 2).
+
+A record-then-process tool: user records/uploads a short audio clip, we
+transcribe it with Groq Whisper, translate it with Ollama, and return TEXT.
+Then, on demand, a voice button synthesizes the (English) translation with
+Groq Orpheus for a flat TTS_PRESS_CREDIT_COST charge.
+
+Endpoints (all require auth):
+    POST /api/tts-translator/process  — audio -> {source_text, translated_text, ...}  (FREE)
+    POST /api/tts-translator/speak    — {text} -> WAV audio                            (0.1 credit)
+"""
+import logging
+import os
+import tempfile
+import uuid
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from app.config import settings
+from app.middleware.auth import require_auth
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/tts-translator", tags=["tts-translator"])
+
+# Audio the browser MediaRecorder / uploads may send.
+_ALLOWED_EXTS = {".webm", ".ogg", ".wav", ".mp3", ".m4a", ".mp4", ".flac", ".oga"}
+_MAX_CLIP_BYTES = 25 * 1024 * 1024  # 25 MB — short clips only
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    voice: str | None = None
+
+
+class ProcessResponse(BaseModel):
+    source_text: str
+    translated_text: str
+    source_language: str
+    source_language_code: str
+    target_language: str
+
+
+@router.post("/process", response_model=ProcessResponse)
+async def process(
+    file: UploadFile = File(...),
+    target_language: str = Form(...),
+    user: dict = Depends(require_auth),
+):
+    """Transcribe (Groq Whisper) + translate (Ollama). FREE — no credit charge."""
+    filename = file.filename or "clip.webm"
+    ext = os.path.splitext(filename)[1].lower()
+    if ext and ext not in _ALLOWED_EXTS:
+        raise HTTPException(status_code=400, detail=f"Unsupported audio type: {ext}")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+    if len(data) > _MAX_CLIP_BYTES:
+        raise HTTPException(status_code=413, detail="Clip too large (max 25 MB)")
+
+    tmp_path = None
+    try:
+        # Groq Whisper reads from a file path.
+        suffix = ext or ".webm"
+        fd, tmp_path = tempfile.mkstemp(suffix=suffix, prefix=f"tts_{uuid.uuid4().hex[:8]}_")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+
+        from app.services.groq_whisper import GroqWhisperService
+        whisper = GroqWhisperService()
+        segments = whisper.transcribe_audio(tmp_path, skip_lyrics_retry=True)
+        source_text = " ".join(s.get("text", "") for s in segments).strip()
+
+        if not source_text:
+            raise HTTPException(status_code=422, detail="Could not transcribe any speech from the clip")
+
+        # Detect the source language (best-effort — display only).
+        from app.services.synthesis_service import detect_transcript_language
+        try:
+            det = detect_transcript_language(source_text)
+            src_lang = det.get("language", "Unknown")
+            src_code = det.get("code", "??")
+        except Exception:
+            src_lang, src_code = "Unknown", "??"
+
+        # Translate to the requested target language via Ollama, reusing the
+        # translator service's output cleaner so the prompt echo is stripped.
+        from app.services.ollama_processor import OllamaProcessor
+        from app.services.translator_service import _clean_translation
+        raw, _, _ = OllamaProcessor().translate(source_text, target_language)
+        translated = _clean_translation(raw, target_language)
+
+        return ProcessResponse(
+            source_text=source_text,
+            translated_text=translated,
+            source_language=src_lang,
+            source_language_code=src_code,
+            target_language=target_language,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[tts-translator] process failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to process audio")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+@router.post("/speak")
+async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
+    """Synthesize the (English) translation via Groq Orpheus. Charges TTS_PRESS_CREDIT_COST.
+
+    Credit is deducted only AFTER a successful synthesis, so a failed synth
+    never bills the user.
+    """
+    from app.services.user_service import get_available_credits, consume_transcription_credit
+    from app.services.orpheus_service import synthesize, OrpheusError
+
+    user_id = user["sub"]
+    cost = settings.TTS_PRESS_CREDIT_COST
+
+    # Gate on balance before doing the work.
+    available = get_available_credits(user_id)
+    if available < cost:
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_credits",
+            "message": f"Not enough credits. You need {cost} credit(s) but have {round(available, 1)} remaining.",
+        })
+
+    try:
+        audio = synthesize(body.text, voice=body.voice)
+    except OrpheusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    # Charge only after success.
+    try:
+        consume_transcription_credit(user_id, amount=cost)
+    except ValueError as e:
+        # Race: balance dropped between the check and here.
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_credits",
+            "message": str(e),
+        })
+
+    return Response(
+        content=audio,
+        media_type="audio/wav",
+        headers={"X-Credits-Charged": str(cost)},
+    )
