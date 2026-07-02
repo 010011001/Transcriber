@@ -51,7 +51,7 @@ Add three AI features to SoundInked, reusing existing vendors only (AssemblyAI +
 **Backend:**
 - New `app/services/orpheus_service.py`: `synthesize(text, voice="troy") -> bytes` (WAV) via `groq` SDK `client.audio.speech.create(model="canopylabs/orpheus-v1-english", ...)`, key from the Groq pool (`acquire_key`/`report_429`). Char cap (`MAX_TTS_CHARS`, default 2000) to bound cost.
 - New `app/routes/tts_translator.py` (prefix `/api/tts-translator`, behind `_origin_guard`, `require_auth`):
-  - `POST /process` — multipart audio upload → Groq Whisper transcribe → detect/translate via Ollama → returns `{source_text, translated_text, source_lang, target_lang}`. Charged as a normal translation (reuse existing credit model: 0.5cr <30min etc. — but these clips are short, so effectively 0.5cr; gate on `get_available_credits`).
+  - `POST /process` — multipart audio upload → Groq Whisper transcribe → detect/translate via Ollama → returns `{source_text, translated_text, source_lang, target_lang}`. **FREE — no credit charge** (only the voice press below is billed). Still requires `require_auth`.
   - `POST /speak` — `{text, voice?}` → charge 0.1 credit (`consume_transcription_credit(amount=0.1)`) AFTER successful synth; returns WAV (`audio/wav`). Reject if target not English at the route level is a frontend guard; backend only has English model anyway.
 - Register router in `app/main.py`.
 
