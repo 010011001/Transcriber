@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FileText, User, Zap, LogOut, Radio, Code2, Brain, Languages, AudioLines } from 'lucide-react';
+import { FileText, User, Zap, LogOut, Radio, Code2, Brain, Languages, AudioLines, MoreHorizontal } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
@@ -10,6 +10,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+
+  // Mobile "More" overflow popover — surfaces nav destinations that don't fit
+  // in the 3-slot bottom bar. Closes automatically on route change.
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => { setMoreOpen(false); }, [location.pathname]);
 
   const handleLogout = async () => {
     await logout();
@@ -200,6 +205,48 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
+      {/* Mobile "More" popover — grid of the destinations that don't fit in the
+          bottom bar. Rendered above the bar; backdrop dismisses on outside tap. */}
+      {moreOpen && (() => {
+        // Everything except the two always-visible bottom-bar tabs (Files, Live).
+        const moreItems = navItems.filter(
+          (i) => i.path !== '/transcripts' && i.path !== '/live'
+        );
+        return (
+          <div className="md:hidden">
+            {/* Backdrop (idiom mirrors ReportProblemModal) */}
+            <div
+              className="fixed inset-0 z-[55] bg-black/40"
+              onClick={() => setMoreOpen(false)}
+            />
+            <div className="fixed bottom-16 left-0 right-0 z-[60] p-3">
+              <div className="mx-auto max-w-sm rounded-2xl bg-surface-container border border-outline/20 shadow-xl p-3">
+                <div className="grid grid-cols-3 gap-2">
+                  {moreItems.map((item) => {
+                    const isActive = location.pathname === item.path;
+                    return (
+                      <Link
+                        key={item.path}
+                        to={item.path}
+                        onClick={() => setMoreOpen(false)}
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-xl py-3 px-1 transition-colors ${
+                          isActive
+                            ? 'bg-primary/10 text-primary'
+                            : 'text-on-surface-variant hover:bg-surface-container-high'
+                        }`}
+                      >
+                        {item.icon}
+                        <span className="text-[11px] font-semibold text-center leading-tight">{item.name}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Mobile Bottom Tab Bar */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 h-16 bg-surface border-t border-outline/30 flex items-center justify-around px-2 z-50">
         <Link to="/transcripts" className={`flex flex-col items-center gap-1 p-2 ${location.pathname === '/transcripts' ? 'text-primary' : 'text-on-surface-variant'}`}>
@@ -210,10 +257,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <Radio size={20} />
           <span className="text-[10px] font-semibold">Live</span>
         </Link>
-        <Link to="/profile" className={`flex flex-col items-center gap-1 p-2 ${location.pathname === '/profile' ? 'text-primary' : 'text-on-surface-variant'}`}>
-          <User size={20} />
-          <span className="text-[10px] font-semibold">Profile</span>
-        </Link>
+        <button
+          type="button"
+          onClick={() => setMoreOpen((v) => !v)}
+          aria-label="More services"
+          className={`flex flex-col items-center gap-1 p-2 ${
+            moreOpen || ['/assistant', '/tts-translator', '/voice-agent', '/developer', '/profile'].includes(location.pathname)
+              ? 'text-primary'
+              : 'text-on-surface-variant'
+          }`}
+        >
+          <MoreHorizontal size={20} />
+          <span className="text-[10px] font-semibold">More</span>
+        </button>
       </div>
     </div>
   );

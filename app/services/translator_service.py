@@ -52,11 +52,12 @@ def _clean_translation(raw: str, target_language: str) -> str:
     return text
 
 
-def _translate_sync(text: str, target_language: str) -> str:
+def _translate_sync(text: str, target_language: str, source_language: str = "") -> str:
     """Blocking Ollama translate for a single short segment. Returns clean text.
 
     Uses the heavy model for hard languages, the standard translate() path
-    otherwise. Never raises — returns "" on failure.
+    otherwise. Naming the source language (when known) helps the model on
+    ambiguous input. Never raises — returns "" on failure.
     """
     try:
         from app.services.ollama_processor import OllamaProcessor
@@ -64,20 +65,37 @@ def _translate_sync(text: str, target_language: str) -> str:
 
         op = OllamaProcessor()
         lang_key = (target_language or "").strip().lower()
+        src = (source_language or "").strip()
+        # "from X " clause only when we actually know the source language.
+        from_clause = f"from {src} " if src and src.lower() != "auto" else ""
 
         if lang_key in _HARD_LANGS:
             # Heavy model, deterministic, short output — better quality on
             # distant/low-resource languages.
             prompt = (
-                f"Translate the following text to {target_language}. "
+                f"Translate the following text {from_clause}to {target_language}. "
                 f"Output ONLY the translation, nothing else.\n\n{text}"
             )
             system = (
-                f"You are a professional translator. Translate accurately to "
+                f"You are a professional translator. Translate accurately {from_clause}to "
                 f"{target_language}. Return only the translated text with no preamble."
             )
             result, _, _ = op._generate_with_model(
                 settings.OLLAMA_MODEL, prompt, system,
+                num_predict=256, temperature=0.2,
+            )
+        elif from_clause:
+            # Light model but with an explicit source→target instruction.
+            prompt = (
+                f"Translate the following text {from_clause}to {target_language}. "
+                f"Output ONLY the translation.\n\n{text}"
+            )
+            system = (
+                f"You are a professional translator. Translate {from_clause}to "
+                f"{target_language} accurately. Return only the translated text."
+            )
+            result, _, _ = op._generate_with_model(
+                settings.OLLAMA_INTERVIEW_MODEL, prompt, system,
                 num_predict=256, temperature=0.2,
             )
         else:
@@ -109,7 +127,7 @@ async def maybe_translate_segment(
             return
 
         # Run the blocking Ollama call off the event loop.
-        translated = await asyncio.to_thread(_translate_sync, cleaned_source, target_lang)
+        translated = await asyncio.to_thread(_translate_sync, cleaned_source, target_lang, source_lang)
         if not translated:
             return
 
