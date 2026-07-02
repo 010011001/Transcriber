@@ -67,6 +67,16 @@ export interface Suggestion {
   timestamp: number;
 }
 
+// Live Translator (Feature 1): one translated segment pushed from the server.
+export interface Translation {
+  id: number;
+  sourceText: string;
+  translatedText: string;
+  sourceLang: string;
+  targetLang: string;
+  timestamp: number;
+}
+
 export interface UseLiveTranscriptionResult {
   status: LiveStatus;
   segments: LiveSegment[];
@@ -74,6 +84,7 @@ export interface UseLiveTranscriptionResult {
   creditInfo: CreditInfo | null;
   warnings: CreditWarning[];
   suggestions: Suggestion[];
+  translations: Translation[];
   error: string | null;
   completedTaskId: string | null;
   preflight: PreflightResult | null;
@@ -83,6 +94,8 @@ export interface UseLiveTranscriptionResult {
     saveLocally: boolean,
     assistantMode?: AssistantMode,
     assistantProfileId?: string | null,
+    sourceLang?: string,
+    targetLang?: string,
   ) => Promise<void>;
   stop: () => void;
   // Finalize an orphaned (dropped) session so the user can start fresh. Returns
@@ -97,6 +110,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const [creditInfo, setCreditInfo] = useState<CreditInfo | null>(null);
   const [warnings, setWarnings] = useState<CreditWarning[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [translations, setTranslations] = useState<Translation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [completedTaskId, setCompletedTaskId] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
@@ -140,9 +154,13 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   // session_id from the server's `ready` — needed to RESUME the same session.
   const sessionIdRef = useRef<string | null>(null);
   // coach config captured at start, replayed on the resume `start` message.
-  const coachCfgRef = useRef<{ mode: AssistantMode; profileId: string | null }>({
-    mode: 'off', profileId: null,
+  const coachCfgRef = useRef<{
+    mode: AssistantMode; profileId: string | null;
+    sourceLang: string; targetLang: string;
+  }>({
+    mode: 'off', profileId: null, sourceLang: '', targetLang: '',
   });
+  const translationIdRef = useRef(0);
   const reconnectAttemptsRef = useRef<number>(0);
   const reconnectingRef = useRef<boolean>(false);
   const reconnectDeadlineRef = useRef<number>(0);
@@ -295,6 +313,8 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               session_id: sid,
               coach_mode: coachCfgRef.current.mode,
               coach_profile_id: coachCfgRef.current.profileId,
+              source_lang: coachCfgRef.current.sourceLang,
+              target_lang: coachCfgRef.current.targetLang,
             }));
           };
           ws.onmessage = (event) => {
@@ -395,11 +415,14 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     saveLocally: boolean,
     assistantMode: AssistantMode = 'off',
     assistantProfileId: string | null = null,
+    sourceLang: string = '',
+    targetLang: string = '',
   ) => {
     setError(null);
     setSegments([]);
     setWarnings([]);
     setSuggestions([]);
+    setTranslations([]);
     setElapsed(0);
     setCompletedTaskId(null);
     audioLostRef.current = false;       // reset audio-loss guard for new session
@@ -408,7 +431,10 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     reconnectAttemptsRef.current = 0;
     reconnectingRef.current = false;
     reconnectDeadlineRef.current = 0;
-    coachCfgRef.current = { mode: assistantMode, profileId: assistantProfileId };
+    coachCfgRef.current = {
+      mode: assistantMode, profileId: assistantProfileId,
+      sourceLang, targetLang,
+    };
 
     let fileStream: any = null;
 
@@ -757,6 +783,24 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
             break;
           }
 
+          case 'translation': {
+            // Live Translator (Feature 1): one translated segment. Append and
+            // keep a rolling window so the pane doesn't grow unbounded.
+            const trId = ++translationIdRef.current;
+            setTranslations(prev => {
+              const next = [...prev, {
+                id: trId,
+                sourceText: data.source_text ?? '',
+                translatedText: data.translated_text ?? '',
+                sourceLang: data.source_lang ?? '',
+                targetLang: data.target_lang ?? '',
+                timestamp: data.elapsed_seconds ?? Date.now() / 1000,
+              }];
+              return next.length > 50 ? next.slice(next.length - 50) : next;
+            });
+            break;
+          }
+
           case 'interim':
             // Processing delay indicator — could display somewhere
             break;
@@ -792,6 +836,8 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               type: 'start',
               coach_mode: assistantMode,
               coach_profile_id: assistantProfileId,
+              source_lang: sourceLang,
+              target_lang: targetLang,
             }));
           };
 
@@ -1086,6 +1132,7 @@ registerProcessor('pcm-processor', PCMProcessor);
     creditInfo,
     warnings,
     suggestions,
+    translations,
     error,
     completedTaskId,
     preflight,

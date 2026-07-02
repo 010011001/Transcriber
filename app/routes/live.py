@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketState
 from app.middleware.auth import require_auth, decode_token, enforce_browser_origin
 from app.services import live_transcription_service as live_svc
 from app.services import coach_service
+from app.services import translator_service
 from app.services.exceptions import ProcessingError
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,10 @@ async def live_transcription_ws(websocket: WebSocket):
     # None/empty means the coach is disabled for this session.
     coach_mode: str = "off"
     coach_profile_id: Optional[str] = None
+    # Live Translator (Feature 1) state — when coach_mode == "translator" these
+    # hold the source + target language for per-segment translation.
+    translator_source: str = ""
+    translator_target: str = ""
 
     try:
         # ── Wait for start ────────────────────────────────────────────────────
@@ -140,7 +145,7 @@ async def live_transcription_ws(websocket: WebSocket):
         # The client (web app or extension) passes coach_mode and
         # coach_profile_id. If absent or invalid, coach is disabled.
         raw_mode = (start_data.get("coach_mode") or "off")
-        if raw_mode in ("interview", "sales", "discovery"):
+        if raw_mode in ("interview", "sales", "discovery", "translator"):
             coach_mode = raw_mode
         else:
             coach_mode = "off"
@@ -149,6 +154,19 @@ async def live_transcription_ws(websocket: WebSocket):
             coach_profile_id = raw_pid.strip()
         else:
             coach_profile_id = None
+
+        # Live Translator: capture source + target languages. Only meaningful
+        # when coach_mode == "translator"; ignored otherwise. If translator mode
+        # is requested without a target language, fall back to "off" so we don't
+        # spin up per-segment translation with nothing to translate to.
+        if coach_mode == "translator":
+            raw_src = start_data.get("source_lang")
+            raw_tgt = start_data.get("target_lang")
+            translator_source = raw_src.strip() if isinstance(raw_src, str) else ""
+            translator_target = raw_tgt.strip() if isinstance(raw_tgt, str) else ""
+            if not translator_target:
+                logger.warning("[LiveWS] translator mode without target_lang — disabling")
+                coach_mode = "off"
 
         # ── Create OR resume the billing session ──────────────────────────────
         # A reconnecting client passes resume=true + the existing session_id so
@@ -272,6 +290,21 @@ async def live_transcription_ws(websocket: WebSocket):
                     recent_segments=recent,
                     mode=coach_mode,
                     profile_id=coach_profile_id,
+                ))
+
+            # ── Live Translator fire-and-forget (Feature 1) ──────────────
+            # Translates EVERY finalized segment (no cooldown — you can't skip
+            # what the other person said). Also fire-and-forget + error-swallowing
+            # so a translation failure can never break the transcript stream.
+            elif coach_mode == "translator":
+                sid = session_id or ""
+                asyncio.create_task(translator_service.maybe_translate_segment(
+                    websocket=websocket,
+                    session_id=sid,
+                    text=text,
+                    source_lang=translator_source,
+                    target_lang=translator_target,
+                    elapsed_seconds=elapsed,
                 ))
 
         def on_aai_error(msg: str):
