@@ -115,6 +115,7 @@ class GroqWhisperService:
         time_offset: float = 0.0,
         context_prompt: Optional[str] = None,
         skip_lyrics_retry: bool = False,
+        language: Optional[str] = None,
     ) -> List[Dict]:
         """Transcribe audio file using Groq's cloud Whisper API (verbose_json).
 
@@ -126,6 +127,10 @@ class GroqWhisperService:
             audio_path: Path to the audio file.
             time_offset: Seconds to add to each segment's start/end times.
                          Used when stitching chunks of a longer recording.
+            language: Optional ISO-639-1 code (e.g. "tl", "es") to force the
+                      transcription language. None = Whisper auto-detects. Used by
+                      the Live Translator to lock STT to the user's chosen source
+                      language (incl. ones AssemblyAI can't do, like Tagalog).
 
         Returns:
             List of segment dicts: [{"start": float, "end": float, "text": str}, ...]
@@ -134,7 +139,7 @@ class GroqWhisperService:
             ProcessingError: If transcription fails.
         """
         # First pass: use context from previous chunk if available
-        segments = self._call_whisper(audio_path, time_offset, prompt=context_prompt)
+        segments = self._call_whisper(audio_path, time_offset, prompt=context_prompt, language=language)
 
         if segments or skip_lyrics_retry:
             return segments
@@ -144,7 +149,7 @@ class GroqWhisperService:
             f"First pass returned empty for {Path(audio_path).name}. "
             f"Retrying with lyrics prompt..."
         )
-        segments = self._call_whisper(audio_path, time_offset, prompt=MUSIC_LYRICS_PROMPT)
+        segments = self._call_whisper(audio_path, time_offset, prompt=MUSIC_LYRICS_PROMPT, language=language)
 
         if segments:
             logger.info(f"Lyrics prompt recovered {len(segments)} segments")
@@ -158,6 +163,7 @@ class GroqWhisperService:
         audio_path: str,
         time_offset: float = 0.0,
         prompt: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> List[Dict]:
         """Call Groq Whisper API with retry logic.
 
@@ -165,6 +171,7 @@ class GroqWhisperService:
             audio_path: Path to the audio file.
             time_offset: Seconds to add to each segment's timestamps.
             prompt: Optional prompt to guide Whisper (e.g. for music/lyrics).
+            language: Optional ISO-639-1 code to force the language (None = auto-detect).
 
         Returns:
             List of segment dicts.
@@ -196,7 +203,8 @@ class GroqWhisperService:
                     "model": self.MODEL,
                     "response_format": "verbose_json",
                     "timestamp_granularities": ["segment"],
-                    "language": None,  # Auto-detect language
+                    # Forced language (ISO code) when provided; else auto-detect.
+                    "language": language,
                 }
                 if prompt:
                     create_kwargs["prompt"] = prompt

@@ -686,8 +686,9 @@ export default function LiveTranscription() {
                         mode: assistantMode,
                         profileName: `${src?.name ?? sourceLang} → ${tgt?.name ?? targetLang}`,
                       };
-                      // Pass the English language NAMES (Ollama expects names, not codes).
-                      start(saveLocally, assistantMode, null, src?.name ?? sourceLang, tgt?.name ?? targetLang);
+                      // Pass the English language NAMES (Ollama expects names) + the
+                      // source ISO code (Whisper STT expects the code, e.g. "tl").
+                      start(saveLocally, assistantMode, null, src?.name ?? sourceLang, tgt?.name ?? targetLang, sourceLang);
                     } else {
                       activeSessionAiConfigRef.current = {
                         mode: assistantMode,

@@ -96,6 +96,7 @@ export interface UseLiveTranscriptionResult {
     assistantProfileId?: string | null,
     sourceLang?: string,
     targetLang?: string,
+    sourceLangCode?: string,
   ) => Promise<void>;
   stop: () => void;
   // Finalize an orphaned (dropped) session so the user can start fresh. Returns
@@ -156,9 +157,9 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   // coach config captured at start, replayed on the resume `start` message.
   const coachCfgRef = useRef<{
     mode: AssistantMode; profileId: string | null;
-    sourceLang: string; targetLang: string;
+    sourceLang: string; targetLang: string; sourceLangCode: string;
   }>({
-    mode: 'off', profileId: null, sourceLang: '', targetLang: '',
+    mode: 'off', profileId: null, sourceLang: '', targetLang: '', sourceLangCode: '',
   });
   const translationIdRef = useRef(0);
   const reconnectAttemptsRef = useRef<number>(0);
@@ -315,6 +316,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               coach_profile_id: coachCfgRef.current.profileId,
               source_lang: coachCfgRef.current.sourceLang,
               target_lang: coachCfgRef.current.targetLang,
+              source_lang_code: coachCfgRef.current.sourceLangCode,
             }));
           };
           ws.onmessage = (event) => {
@@ -417,6 +419,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     assistantProfileId: string | null = null,
     sourceLang: string = '',
     targetLang: string = '',
+    sourceLangCode: string = '',
   ) => {
     setError(null);
     setSegments([]);
@@ -433,7 +436,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     reconnectDeadlineRef.current = 0;
     coachCfgRef.current = {
       mode: assistantMode, profileId: assistantProfileId,
-      sourceLang, targetLang,
+      sourceLang, targetLang, sourceLangCode,
     };
 
     let fileStream: any = null;
@@ -838,6 +841,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               coach_profile_id: assistantProfileId,
               source_lang: sourceLang,
               target_lang: targetLang,
+              source_lang_code: sourceLangCode,
             }));
           };
 

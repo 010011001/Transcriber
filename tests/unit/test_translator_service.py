@@ -74,6 +74,53 @@ def test_easy_language_uses_translate(monkeypatch):
     assert calls["translate"] == ("Hi", "Spanish")
 
 
+def test_easy_language_with_source_uses_directed_prompt(monkeypatch):
+    """When a source language is known, even easy langs use a source→target
+    prompt via the light model (not the bare translate())."""
+    calls = {}
+
+    class FakeOP:
+        def translate(self, text, language):
+            calls["translate"] = True
+            return ("SHOULD_NOT_RUN", 0, 0)
+
+        def _generate_with_model(self, model, prompt, system, num_predict=256, temperature=0.2):
+            calls["prompt"] = prompt
+            calls["system"] = system
+            return ("Hola", 0, 0)
+
+    import app.services.ollama_processor as op_mod
+    monkeypatch.setattr(op_mod, "OllamaProcessor", FakeOP, raising=False)
+
+    out = ts._translate_sync("Hello", "Spanish", source_language="English")
+    assert out == "Hola"
+    assert "translate" not in calls          # did NOT use the bare path
+    assert "from English" in calls["prompt"]  # source named in the prompt
+    assert "from English" in calls["system"]
+
+
+def test_source_auto_is_ignored(monkeypatch):
+    """source_language='auto' should NOT inject a 'from auto' clause."""
+    calls = {}
+
+    class FakeOP:
+        def translate(self, text, language):
+            calls["translate"] = (text, language)
+            return ("Hola", 0, 0)
+
+        def _generate_with_model(self, *a, **k):
+            calls["heavy"] = True
+            return ("X", 0, 0)
+
+    import app.services.ollama_processor as op_mod
+    monkeypatch.setattr(op_mod, "OllamaProcessor", FakeOP, raising=False)
+
+    ts._translate_sync("Hi", "Spanish", source_language="auto")
+    # 'auto' means unknown -> falls back to bare translate(), no directed prompt.
+    assert calls.get("translate") == ("Hi", "Spanish")
+    assert "heavy" not in calls
+
+
 def test_hard_language_uses_heavy_model(monkeypatch):
     calls = {}
 
@@ -110,7 +157,7 @@ def test_translate_sync_never_raises(monkeypatch):
 # ── maybe_translate_segment: envelope + guards ─────────────────────
 
 def test_pushes_translation_envelope(monkeypatch):
-    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt: "HOLA")
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "HOLA")
     ws = FakeWebSocket()
     _run(ts.maybe_translate_segment(ws, "sess1", "Hello", "English", "Spanish", elapsed_seconds=3.0))
     assert len(ws.sent) == 1
@@ -124,21 +171,21 @@ def test_pushes_translation_envelope(monkeypatch):
 
 
 def test_empty_text_no_send(monkeypatch):
-    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt: "X")
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "X")
     ws = FakeWebSocket()
     _run(ts.maybe_translate_segment(ws, "s", "   ", "English", "Spanish"))
     assert ws.sent == []
 
 
 def test_missing_target_no_send(monkeypatch):
-    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt: "X")
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "X")
     ws = FakeWebSocket()
     _run(ts.maybe_translate_segment(ws, "s", "Hello", "English", ""))
     assert ws.sent == []
 
 
 def test_empty_translation_no_send(monkeypatch):
-    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt: "")
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "")
     ws = FakeWebSocket()
     _run(ts.maybe_translate_segment(ws, "s", "Hello", "English", "Spanish"))
     assert ws.sent == []
@@ -146,7 +193,7 @@ def test_empty_translation_no_send(monkeypatch):
 
 def test_no_cooldown_translates_every_segment(monkeypatch):
     """Unlike the coach (15s cooldown), consecutive segments all translate."""
-    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt: f"T:{text}")
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": f"T:{text}")
     ws = FakeWebSocket()
     for seg in ["one", "two", "three"]:
         _run(ts.maybe_translate_segment(ws, "s", seg, "English", "Spanish"))
@@ -154,7 +201,7 @@ def test_no_cooldown_translates_every_segment(monkeypatch):
 
 
 def test_send_failure_swallowed(monkeypatch):
-    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt: "HOLA")
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "HOLA")
 
     class BoomWS:
         async def send_json(self, payload):
