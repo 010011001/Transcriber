@@ -28,6 +28,7 @@ from app.routes.assistant import router as assistant_router
 from app.routes.report import router as report_router
 from app.routes.telegram import router as telegram_router
 from app.routes.tts_translator import router as tts_translator_router
+from app.routes.voice_agent import router as voice_agent_router
 from app.middleware.auth import require_auth, enforce_browser_origin
 
 # Configure logging
@@ -224,6 +225,10 @@ app.include_router(notifications_router, dependencies=_origin_guard)
 # guards POST/PUT/PATCH/DELETE). So attach it PER-ROUTE on the state-changing HTTP
 # route inside live.py instead (same pattern as payments.py / api_v1.py above).
 app.include_router(live_router)
+# Voice Agent WS route — registered bare like live_router. NEVER attach the
+# origin guard here: enforce_browser_origin on a router carrying a WebSocket
+# route breaks the WS handshake (see the live-transcription outage regression).
+app.include_router(voice_agent_router)
 app.include_router(consent_router, dependencies=_origin_guard)
 app.include_router(assistant_router, dependencies=_origin_guard)
 app.include_router(report_router)
