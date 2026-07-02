@@ -83,11 +83,52 @@ def test_synthesize_reports_429(monkeypatch):
             self.audio.speech.create = MagicMock(side_effect=Exception("429 rate limit exceeded"))
 
     monkeypatch.setattr(orpheus._pool, "acquire_key", lambda max_wait=30.0: "k1")
-    monkeypatch.setattr(orpheus._pool, "report_429", lambda key: reported.setdefault("k", key))
+    monkeypatch.setattr(orpheus._pool, "report_429",
+                        lambda key, cooldown_seconds=60.0: reported.setdefault("k", key))
+    # Force pool size to 1 so the retry loop tries exactly the one (mocked) key.
+    monkeypatch.setattr(orpheus._pool, "_keys", ["k1"], raising=False)
     with patch("groq.Groq", FakeClient):
         with pytest.raises(orpheus.OrpheusError):
             orpheus.synthesize("hi")
     assert reported.get("k") == "k1"
+
+
+def test_synthesize_skips_terms_unaccepted_key_and_succeeds(monkeypatch):
+    """A key that returns model_terms_required is cooled + skipped; the next
+    key succeeds. This is the mixed-pool resilience fix."""
+    keys = iter(["bad_key", "good_key"])
+    cooled = []
+
+    class FakeResp:
+        def read(self):
+            return b"GOODWAV"
+
+    class FakeClient:
+        def __init__(self, api_key=None):
+            self.api_key = api_key
+            self.audio = MagicMock()
+            self.audio.speech = MagicMock()
+            self.audio.speech.create = self._create
+
+        def _create(self, **kwargs):
+            if self.api_key == "bad_key":
+                raise Exception(
+                    "Error code: 400 - {'error': {'code': 'model_terms_required', "
+                    "'message': 'requires terms acceptance'}}"
+                )
+            return FakeResp()
+
+    monkeypatch.setattr(orpheus._pool, "acquire_key", lambda max_wait=30.0: next(keys))
+    monkeypatch.setattr(orpheus._pool, "report_429",
+                        lambda key, cooldown_seconds=60.0: cooled.append((key, cooldown_seconds)))
+    monkeypatch.setattr(orpheus._pool, "_keys", ["bad_key", "good_key"], raising=False)
+
+    with patch("groq.Groq", FakeClient):
+        out = orpheus.synthesize("hello")
+
+    assert out == b"GOODWAV"                      # succeeded on the good key
+    assert cooled and cooled[0][0] == "bad_key"   # bad key was cooled
+    assert cooled[0][1] == 3600.0                 # long cooldown (terms won't self-resolve)
 
 
 # ─────────────────────────── routes ───────────────────────────
