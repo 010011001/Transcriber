@@ -1,7 +1,9 @@
 // AI Assistant (coach) types.
 // Mirrors the Pydantic models in app/routes/assistant.py.
 
-export type AssistantMode = 'off' | 'interview' | 'sales' | 'discovery';
+// 'translator' is a live-page mode (Feature 1), not a saved profile mode —
+// it needs no profile/knowledge, only a source+target language pair.
+export type AssistantMode = 'off' | 'interview' | 'sales' | 'discovery' | 'translator';
 
 export type ProfileMode = 'interview' | 'sales' | 'discovery';
 
