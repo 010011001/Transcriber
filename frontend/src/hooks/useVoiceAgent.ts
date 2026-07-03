@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { unlockAudio, playDataUri } from '../lib/audioUnlock';
+import { unlockAudio, playDataUri, playBase64ThroughContext } from '../lib/audioUnlock';
 
 // Voice Agent (Feature 3) hook: a self-built spoken conversation loop.
 //   mic (PCM16 16kHz) --WS--> /ws/voice-agent
@@ -105,8 +105,9 @@ export function useVoiceAgent(): UseVoiceAgentResult {
   }, []);
 
   // Play queued agent audio replies one at a time so they don't overlap.
-  // Uses the shared audio element unlocked on the Start tap (mobile/iOS: a
-  // WS-triggered play() is otherwise blocked because it's not in a gesture).
+  // PRIMARY path: decode + play through the mic's AudioContext (created + resumed
+  // on the Start tap → guaranteed unlocked on Android Chrome + iOS, bypasses the
+  // HTMLMediaElement autoplay policy). FALLBACK: a fresh <audio> element.
   const playNext = useCallback(() => {
     if (playingRef.current) return;
     const b64 = audioQueueRef.current.shift();
@@ -114,12 +115,23 @@ export function useVoiceAgent(): UseVoiceAgentResult {
     playingRef.current = true;
     setAgentSpeaking(true);
     const done = () => { playingRef.current = false; playNext(); };
-    playDataUri(b64, { onended: done, onerror: done }).catch(() => {
-      // Playback blocked (should not happen post-unlock) — surface it once so
-      // the user isn't left wondering why there's no sound, then keep draining.
-      setError('Audio playback was blocked. Tap Start again to enable sound.');
-      done();
-    });
+
+    const ctx = audioCtxRef.current;
+    const viaContext = ctx
+      ? playBase64ThroughContext(ctx, b64)
+      : Promise.reject(new Error('no audio context'));
+
+    viaContext
+      .then(done)
+      .catch((ctxErr) => {
+        // Web Audio decode/play failed — try a fresh HTMLMediaElement, and if
+        // THAT fails too, surface both reasons so the failure is diagnosable.
+        playDataUri(b64, { onended: done, onerror: done }).catch((elErr) => {
+          const c = audioCtxRef.current?.state ?? 'none';
+          setError(`Audio playback failed (ctx=${c}; webaudio=${ctxErr?.message || ctxErr}; element=${elErr?.message || elErr})`);
+          done();
+        });
+      });
   }, []);
 
   const stop = useCallback(() => {
