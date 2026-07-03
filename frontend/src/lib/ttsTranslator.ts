@@ -38,6 +38,9 @@ export async function speak(text: string, voice?: string): Promise<string> {
   const res = await api.post('/api/tts-translator/speak', { text, voice }, {
     responseType: 'blob',
   });
-  const blob = res.data as Blob;
+  // Force the MIME to audio/wav. Android Chrome rejects an object URL whose blob
+  // has an empty/wrong type with "audio source not found" — re-wrap to be safe.
+  const raw = res.data as Blob;
+  const blob = new Blob([raw], { type: 'audio/wav' });
   return URL.createObjectURL(blob);
 }

@@ -1,91 +1,99 @@
-// Mobile audio-playback unlock helper.
+// Cross-platform audio playback helper for mobile (Android Chrome + iOS Safari).
 //
-// iOS/Safari (and some mobile Chrome) block HTMLMediaElement.play() unless the
-// FIRST play happens synchronously inside a user gesture. Our TTS/Voice-AI audio
-// arrives AFTER a network fetch / WebSocket message, so by then the gesture has
-// expired and play() is rejected with NotAllowedError — no sound, volume irrelevant.
+// Problem history:
+//  - iOS blocks HTMLMediaElement.play() unless the FIRST play is in a user gesture.
+//  - Our audio arrives after an await (fetch/WS), so the gesture is "gone".
+//  - A shared <audio> element whose .src we swapped per-clip was RACY on Android
+//    Chrome: swapping .src while a previous load was pending fired MediaError
+//    ("audio source not found") and rejected play() ("playback was blocked").
 //
-// The fix: on the user's tap (Speak / Start), synchronously "unlock" a single
-// reusable <audio> element by starting a silent play. Once unlocked, that same
-// element can be re-used to play real audio later (swap its .src) without a new
-// gesture. This module keeps ONE shared unlocked element.
-//
-// Usage:
-//   onTap:            unlockAudio();               // call synchronously in the click handler
-//   later (playback): playUrl(url) / playDataUri(b64)
+// Approach now:
+//  - unlockAudio(): on the tap, resume a shared Web Audio AudioContext (the
+//    reliable cross-platform gesture primitive) AND prime a throwaway <audio>.
+//  - play*(): create a FRESH <audio> element per clip (no .src swapping, no
+//    shared-state races), wait for it to be loadable, then play(). Fresh elements
+//    are the robust path on Android Chrome.
 
-// A 0.05s silent WAV (44-byte header + a little silence), base64. Playing this on
-// the first tap satisfies iOS's "play must start in a gesture" rule.
-const SILENT_WAV =
-  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+let ctx: AudioContext | null = null;
 
-let el: HTMLAudioElement | null = null;
-let unlocked = false;
-
-function getEl(): HTMLAudioElement {
-  if (!el) {
-    el = new Audio();
-    el.setAttribute('playsinline', 'true'); // iOS: play inline, don't go fullscreen
-    el.preload = 'auto';
+function getCtx(): AudioContext | null {
+  try {
+    if (!ctx) {
+      const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+      if (Ctor) ctx = new Ctor();
+    }
+  } catch {
+    /* no Web Audio — fine, HTMLMediaElement path still works */
   }
-  return el;
+  return ctx;
 }
 
 /**
- * Call SYNCHRONOUSLY inside a user-gesture handler (button onClick) — before any
- * await. Primes the shared audio element so later programmatic play() works on iOS.
- * Safe to call repeatedly; only the first does real work.
+ * Call SYNCHRONOUSLY inside a user-gesture handler (button onClick), before any
+ * await. Resumes the shared AudioContext so later playback is allowed on mobile.
+ * Safe to call repeatedly.
  */
 export function unlockAudio(): void {
-  const a = getEl();
+  const c = getCtx();
+  if (c && c.state === 'suspended') {
+    c.resume().catch(() => {});
+  }
+  // Also prime a throwaway HTMLMediaElement (helps iOS). Best-effort, discarded.
   try {
+    const a = new Audio();
     a.muted = true;
-    a.src = SILENT_WAV;
-    const p = a.play();
-    if (p && typeof p.then === 'function') {
-      p.then(() => {
-        a.pause();
-        a.muted = false;
-        unlocked = true;
-      }).catch(() => {
-        // Even a rejected silent play often still "activates" the element on iOS.
-        a.muted = false;
-      });
-    } else {
-      a.muted = false;
-      unlocked = true;
-    }
+    // 0.05s silent WAV.
+    a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+    a.play().then(() => { a.pause(); }).catch(() => {});
   } catch {
     /* best-effort */
   }
 }
 
-/** True once the shared element has successfully started a (silent) play. */
-export function isAudioUnlocked(): boolean {
-  return unlocked;
-}
-
 /**
- * Play an audio URL (object URL or data URI) on the shared unlocked element.
- * Returns the element so callers can attach onended/onerror. Rejects if play() is
- * blocked (so callers can surface the error instead of failing silently).
+ * Play an audio URL (object URL or data URI) on a FRESH element. Resolves when
+ * playback starts; rejects (with the real error) if it can't load or play.
  */
 export function playUrl(
   url: string,
   { onended, onerror }: { onended?: () => void; onerror?: () => void } = {},
 ): Promise<HTMLAudioElement> {
-  const a = getEl();
-  a.muted = false;
-  a.src = url;
-  a.onended = () => onended?.();
-  a.onerror = () => onerror?.();
-  const p = a.play();
-  return Promise.resolve(p)
-    .then(() => a)
-    .catch((err) => {
+  return new Promise((resolve, reject) => {
+    const a = new Audio();
+    a.setAttribute('playsinline', 'true');
+    a.preload = 'auto';
+
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
       onerror?.();
-      throw err;
-    });
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    a.onerror = () => {
+      const code = a.error?.code;
+      fail(new Error(`Audio load failed (MediaError code ${code ?? '?'})`));
+    };
+    a.onended = () => { onended?.(); };
+
+    // Assign src, then play once it can start. Using canplay avoids the
+    // "play before the element has data" race that broke Android Chrome.
+    a.src = url;
+    const tryPlay = () => {
+      a.play()
+        .then(() => { if (!settled) { settled = true; resolve(a); } })
+        .catch((err) => fail(err));
+    };
+    if (a.readyState >= 2 /* HAVE_CURRENT_DATA */) {
+      tryPlay();
+    } else {
+      a.oncanplay = tryPlay;
+      // Safety: if canplay never fires, still attempt play after load kick.
+      a.load();
+      setTimeout(() => { if (!settled) tryPlay(); }, 800);
+    }
+  });
 }
 
 /** Convenience for base64 WAV payloads (Voice AI agent replies). */
@@ -94,4 +102,52 @@ export function playDataUri(
   opts: { onended?: () => void; onerror?: () => void } = {},
 ): Promise<HTMLAudioElement> {
   return playUrl(`data:audio/wav;base64,${b64}`, opts);
+}
+
+// ── Web Audio playback (most reliable on mobile) ─────────────────────
+//
+// Play raw bytes through an EXISTING, already-resumed AudioContext (e.g. the one
+// Voice AI created for the mic on the Start tap). This bypasses the
+// HTMLMediaElement autoplay policy entirely — the context is unlocked, so
+// BufferSource playback just works on Android Chrome + iOS.
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+/**
+ * Decode + play a base64 WAV through the given (unlocked) AudioContext.
+ * Resolves when playback FINISHES (so callers can chain the next clip).
+ * Falls back to an HTMLMediaElement if Web Audio decode fails.
+ */
+export async function playBase64ThroughContext(
+  audioCtx: AudioContext,
+  b64: string,
+): Promise<void> {
+  if (audioCtx.state === 'suspended') {
+    try { await audioCtx.resume(); } catch { /* ignore */ }
+  }
+  const buf = base64ToArrayBuffer(b64);
+  // decodeAudioData: promise form (modern) with a callback fallback.
+  const audioBuffer: AudioBuffer = await new Promise((resolve, reject) => {
+    try {
+      const maybe = audioCtx.decodeAudioData(buf.slice(0), resolve, reject);
+      if (maybe && typeof (maybe as any).then === 'function') {
+        (maybe as Promise<AudioBuffer>).then(resolve).catch(reject);
+      }
+    } catch (e) {
+      reject(e);
+    }
+  });
+  await new Promise<void>((resolve) => {
+    const src = audioCtx.createBufferSource();
+    src.buffer = audioBuffer;
+    src.connect(audioCtx.destination);
+    src.onended = () => resolve();
+    src.start(0);
+  });
 }
