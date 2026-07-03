@@ -28,6 +28,7 @@ from app.routes.assistant import router as assistant_router
 from app.routes.report import router as report_router
 from app.routes.telegram import router as telegram_router
 from app.routes.tts_translator import router as tts_translator_router
+from app.routes.tts_translator_ws import router as tts_translator_ws_router
 from app.routes.voice_agent import router as voice_agent_router
 from app.middleware.auth import require_auth, enforce_browser_origin
 
@@ -229,6 +230,8 @@ app.include_router(live_router)
 # origin guard here: enforce_browser_origin on a router carrying a WebSocket
 # route breaks the WS handshake (see the live-transcription outage regression).
 app.include_router(voice_agent_router)
+# TTS Translator live-transcribe WS — bare (NO origin guard on a WS router).
+app.include_router(tts_translator_ws_router)
 app.include_router(consent_router, dependencies=_origin_guard)
 app.include_router(assistant_router, dependencies=_origin_guard)
 app.include_router(report_router)
