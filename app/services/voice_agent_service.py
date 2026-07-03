@@ -17,8 +17,24 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# 'voice' persona uses the same knowledge sections as the interview coach.
-VOICE_SECTIONS = ["about_me", "experience", "skills", "achievements", "free_text"]
+# 'voice' persona sections (Feature 3). A Voice AI profile is a configurable
+# agent persona (appointment assistant, customer service, etc.), so these
+# purpose-built sections shape the agent, not the interview coach's fields.
+# Order here is the order they appear in the persona blob.
+VOICE_SECTIONS = [
+    "voice_role", "voice_instructions", "voice_knowledge",
+    "voice_greeting", "voice_guardrails",
+]
+
+# Friendly labels used when building the persona blob, so the LLM reads
+# "Role: ...\nInstructions: ..." rather than raw section keys.
+_VOICE_SECTION_LABELS = {
+    "voice_role": "Role / Persona",
+    "voice_instructions": "Instructions",
+    "voice_knowledge": "Knowledge & Context",
+    "voice_greeting": "Greeting",
+    "voice_guardrails": "Guardrails (never do this)",
+}
 
 # Keep the rolling conversation context small so replies stay fast + cheap.
 MAX_HISTORY_TURNS = 6
@@ -46,8 +62,18 @@ async def get_persona(profile_id: Optional[str]) -> str:
                 .execute()
             )
             rows = getattr(res, "data", None) or []
-            chunks = [f"[{row['section']}]\n{row['content']}" for row in rows]
-            return "\n\n".join(chunks)[:1500]
+            # Order by our canonical section order, then by sort_order, using
+            # friendly labels so the persona reads naturally in the prompt.
+            order = {s: i for i, s in enumerate(VOICE_SECTIONS)}
+            rows.sort(key=lambda r: (order.get(r.get("section"), 99), r.get("sort_order", 0)))
+            chunks = []
+            for row in rows:
+                content = (row.get("content") or "").strip()
+                if not content:
+                    continue
+                label = _VOICE_SECTION_LABELS.get(row.get("section"), row.get("section"))
+                chunks.append(f"{label}:\n{content}")
+            return "\n\n".join(chunks)[:2500]
         except Exception as e:
             logger.warning(f"[VoiceAgent] persona fetch failed silently: {e}")
             return ""

@@ -122,6 +122,10 @@ export default function LiveTranscription() {
   // show Spanish — user changes both before starting.
   const [sourceLang, setSourceLang] = useState<string>('en');
   const [targetLang, setTargetLang] = useState<string>('es');
+  // Mobile-only view toggle when an AI mode is active: the transcript and the
+  // AI/translation panel can't both fit side-by-side on a phone, so on mobile
+  // we show one at a time via these tabs (desktop shows both columns).
+  const [mobileTab, setMobileTab] = useState<'transcript' | 'ai'>('transcript');
   const [assistantProfiles, setAssistantProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
@@ -177,6 +181,7 @@ export default function LiveTranscription() {
   useEffect(() => {
     if (status === 'idle') {
       setConsentChecked(false);
+      setMobileTab('transcript');  // reset the mobile view for the next session
     }
   }, [status]);
 
@@ -735,10 +740,40 @@ export default function LiveTranscription() {
       {(status === 'recording' || status === 'stopping' || status === 'complete') && (
         <div className="flex-1 flex flex-col overflow-hidden bg-background">
 
-          <div className={`w-full h-full flex ${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-row gap-6 max-w-[1400px] mx-auto' : 'flex-col gap-6'} p-4 md:p-5 min-h-0`}>
-            
-            {/* Transcript — left column or full width */}
-            <div ref={scrollContainerRef} className={`${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-[1.4]' : 'flex-1'} overflow-y-auto pr-2 pb-20 space-y-3 scrollbar-thin`}>
+          {/* Mobile-only Transcript | AI tabs (only when an AI mode is active).
+              Desktop shows both columns side-by-side, so this is md:hidden. */}
+          {activeSessionAiConfigRef.current.mode !== 'off' && (
+            <div className="md:hidden flex gap-1 p-1 mx-4 mt-3 bg-surface-container-highest rounded-lg">
+              <button
+                type="button"
+                onClick={() => setMobileTab('transcript')}
+                className={`flex-1 px-3 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
+                  mobileTab === 'transcript' ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-variant'
+                }`}
+              >
+                Transcript
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTab('ai')}
+                className={`flex-1 px-3 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
+                  mobileTab === 'ai' ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-variant'
+                }`}
+              >
+                {activeSessionAiConfigRef.current.mode === 'translator' ? 'Translation' : 'AI Assistant'}
+              </button>
+            </div>
+          )}
+
+          <div className={`w-full h-full flex ${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-col md:flex-row gap-6 max-w-[1400px] mx-auto' : 'flex-col gap-6'} p-4 md:p-5 min-h-0`}>
+
+            {/* Transcript — full width (desktop left column). On mobile, hidden
+                when the AI tab is selected. */}
+            <div ref={scrollContainerRef} className={`${
+              activeSessionAiConfigRef.current.mode !== 'off'
+                ? `${mobileTab === 'transcript' ? 'flex flex-col' : 'hidden'} md:flex md:flex-col md:flex-[1.4]`
+                : 'flex-1'
+            } overflow-y-auto pr-2 pb-20 space-y-3 scrollbar-thin`}>
               {/* Warnings and Errors */}
               {warnings.length > 0 && (
                 <div className="mb-4 space-y-2">
@@ -795,9 +830,10 @@ export default function LiveTranscription() {
               <div ref={transcriptEndRef} className="h-4" />
             </div>
 
-            {/* Right column — AI Assistant */}
+            {/* Right column — AI Assistant. On mobile, shown only when the AI
+                tab is selected; on desktop always visible side-by-side. */}
             {activeSessionAiConfigRef.current.mode !== 'off' && (
-              <div className="flex-1 flex flex-col bg-surface-container rounded-xl border border-outline/10 overflow-hidden">
+              <div className={`${mobileTab === 'ai' ? 'flex' : 'hidden'} md:flex flex-1 flex-col bg-surface-container rounded-xl border border-outline/10 overflow-hidden min-h-0`}>
                 {/* Header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-outline/10 bg-surface-container-high">
                   <span className="text-[14px] font-semibold text-on-surface flex items-center gap-2">

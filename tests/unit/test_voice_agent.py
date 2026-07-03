@@ -86,22 +86,64 @@ def test_get_persona_empty_without_profile():
     assert _run(va.get_persona(None)) == ""
 
 
-def test_get_persona_fetches_and_joins(monkeypatch):
+def test_get_persona_fetches_and_labels_voice_sections(monkeypatch):
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    fake.from_.return_value = fake
+    for m in ("select", "eq", "in_", "order"):
+        getattr(fake, m).return_value = fake
+    # Rows come back out of order — get_persona should reorder by VOICE_SECTIONS
+    # and render friendly labels.
+    fake.execute.return_value = MagicMock(data=[
+        {"section": "voice_instructions", "content": "Be concise and polite.", "sort_order": 0},
+        {"section": "voice_role", "content": "You are a dental clinic receptionist.", "sort_order": 0},
+    ])
+    import app.services.supabase_client as sc
+    monkeypatch.setattr(sc, "get_supabase_client", lambda: fake)
+
+    out = _run(va.get_persona("profile-123"))
+    assert "dental clinic receptionist" in out
+    assert "Be concise and polite." in out
+    # Friendly labels (not raw section keys).
+    assert "Role / Persona:" in out
+    assert "Instructions:" in out
+    assert "voice_role" not in out  # raw key must NOT leak into the prompt
+    # Role must be ordered before Instructions (canonical VOICE_SECTIONS order).
+    assert out.index("Role / Persona:") < out.index("Instructions:")
+
+
+def test_voice_sections_are_purpose_built():
+    """VOICE_SECTIONS should be the agent-persona set, not interview fields."""
+    assert va.VOICE_SECTIONS == [
+        "voice_role", "voice_instructions", "voice_knowledge",
+        "voice_greeting", "voice_guardrails",
+    ]
+    assert "about_me" not in va.VOICE_SECTIONS
+
+
+def test_voice_sections_validate_in_knowledge_model():
+    from app.routes.assistant import KnowledgeCreate
+    for s in ("voice_role", "voice_instructions", "voice_knowledge",
+              "voice_greeting", "voice_guardrails"):
+        k = KnowledgeCreate(section=s, content="x")
+        assert k.section == s
+
+
+def test_empty_content_section_skipped(monkeypatch):
     from unittest.mock import MagicMock
     fake = MagicMock()
     fake.from_.return_value = fake
     for m in ("select", "eq", "in_", "order"):
         getattr(fake, m).return_value = fake
     fake.execute.return_value = MagicMock(data=[
-        {"section": "about_me", "content": "I am Max.", "sort_order": 0},
-        {"section": "experience", "content": "10 years in sales.", "sort_order": 1},
+        {"section": "voice_role", "content": "Receptionist.", "sort_order": 0},
+        {"section": "voice_greeting", "content": "   ", "sort_order": 0},  # blank -> skipped
     ])
     import app.services.supabase_client as sc
     monkeypatch.setattr(sc, "get_supabase_client", lambda: fake)
-
-    out = _run(va.get_persona("profile-123"))
-    assert "I am Max." in out
-    assert "10 years in sales." in out
+    out = _run(va.get_persona("p"))
+    assert "Receptionist." in out
+    assert "Greeting:" not in out  # blank section omitted
 
 
 # ── 'voice' profile mode accepted ───────────────────────────────────
