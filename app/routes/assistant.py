@@ -38,12 +38,15 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 # ── Pydantic models ─────────────────────────────────────────────────
 
 
-# 'voice' (Feature 3 — Voice Agent) reuses the interview-style knowledge
-# sections (about_me/experience/skills/achievements/free_text) as its persona.
+# 'voice' (Feature 3 — Voice Agent) is a configurable agent persona and has its
+# OWN sections (voice_role/instructions/knowledge/greeting/guardrails), NOT the
+# interview coach's. See db/migrations/16_voice_knowledge_sections.sql.
 VALID_MODES = ("interview", "sales", "discovery", "voice")
 VALID_SECTIONS = (
     "experience", "skills", "about_me", "achievements",
     "product", "pricing", "objections", "case_studies", "projects", "free_text",
+    "voice_role", "voice_instructions", "voice_knowledge",
+    "voice_greeting", "voice_guardrails",
 )
 
 
@@ -64,7 +67,9 @@ class KnowledgeCreate(BaseModel):
     # is the actual data-integrity gate.)
     section: Literal[
         "experience", "skills", "about_me", "achievements",
-        "product", "pricing", "objections", "case_studies", "projects", "free_text"
+        "product", "pricing", "objections", "case_studies", "projects", "free_text",
+        "voice_role", "voice_instructions", "voice_knowledge",
+        "voice_greeting", "voice_guardrails",
     ]
     content: str = ""
     sort_order: int = 0

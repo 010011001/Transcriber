@@ -1,6 +1,7 @@
 import { api } from './api';
 import type {
   Profile,
+  ProfileMode,
   Knowledge,
   KnowledgeSection,
   ProfileListResponse,
@@ -16,7 +17,7 @@ export async function listProfiles(): Promise<Profile[]> {
 }
 
 export async function createProfile(body: {
-  mode: 'interview' | 'sales' | 'discovery';
+  mode: ProfileMode;
   name: string;
   is_active?: boolean;
 }): Promise<Profile> {
@@ -71,7 +72,7 @@ export async function deleteKnowledge(id: string): Promise<void> {
 // ── Active profile (used at session start) ───────────────────────
 
 export async function getActiveProfile(
-  mode: 'interview' | 'sales' | 'discovery'
+  mode: ProfileMode
 ): Promise<ActiveProfileResponse> {
   const { data } = await api.get<ActiveProfileResponse>(
     `/api/assistant/profiles/active?mode=${mode}`

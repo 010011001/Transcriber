@@ -17,7 +17,13 @@ export type KnowledgeSection =
   | 'objections'
   | 'case_studies'
   | 'projects'
-  | 'free_text';
+  | 'free_text'
+  // Voice AI persona sections (Feature 3)
+  | 'voice_role'
+  | 'voice_instructions'
+  | 'voice_knowledge'
+  | 'voice_greeting'
+  | 'voice_guardrails';
 
 export interface Profile {
   id: string;
@@ -65,6 +71,12 @@ export const SECTION_LABELS: Record<KnowledgeSection, string> = {
   case_studies: 'Case Studies',
   projects: 'Projects',
   free_text: 'Additional Context',
+  // Voice AI persona sections
+  voice_role: 'Role / Persona',
+  voice_instructions: 'Instructions',
+  voice_knowledge: 'Knowledge & Context',
+  voice_greeting: 'Greeting',
+  voice_guardrails: 'Guardrails',
 };
 
 // Sections that are valid for each mode. Used to filter the
@@ -73,8 +85,8 @@ export const SECTIONS_BY_MODE: Record<ProfileMode, KnowledgeSection[]> = {
   interview: ['about_me', 'experience', 'skills', 'achievements', 'free_text'],
   sales: ['product', 'pricing', 'objections', 'case_studies', 'free_text'],
   discovery: ['experience', 'projects', 'achievements', 'case_studies', 'free_text'],
-  // 'voice' (Voice AI persona) reuses the interview-style sections.
-  voice: ['about_me', 'experience', 'skills', 'achievements', 'free_text'],
+  // 'voice' (Voice AI persona) — purpose-built agent-persona sections.
+  voice: ['voice_role', 'voice_instructions', 'voice_knowledge', 'voice_greeting', 'voice_guardrails'],
 };
 
 // Human-friendly label for each profile mode.
