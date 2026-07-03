@@ -351,6 +351,7 @@ export default function Assistant() {
   const interviewProfiles = profiles.filter((p) => p.mode === 'interview');
   const salesProfiles = profiles.filter((p) => p.mode === 'sales');
   const discoveryProfiles = profiles.filter((p) => p.mode === 'discovery');
+  const voiceProfiles = profiles.filter((p) => p.mode === 'voice');
 
   const isInterviewProfile = selectedProfile?.mode === 'interview';
 
@@ -399,6 +400,15 @@ export default function Assistant() {
               selectedId={selectedProfileId}
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('discovery')}
+              canAccessCoach={canAccessCoach}
+              onUpgrade={() => navigate('/pricing')}
+            />
+            <ProfileGroup
+              title="VOICE AI"
+              profiles={voiceProfiles}
+              selectedId={selectedProfileId}
+              onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
+              onCreate={() => handleCreateProfile('voice')}
               canAccessCoach={canAccessCoach}
               onUpgrade={() => navigate('/pricing')}
             />

@@ -10,6 +10,7 @@ import AppLayout from '../components/common/AppLayout';
 import { StorageFullModal } from '../components/StorageFullModal';
 import { useTranscriptionLock } from '../components/common/ActivityTracker';
 import type { AssistantMode, Profile } from '../types/assistant';
+import { LANGUAGES } from '../lib/languages';
 
 function formatTimestamp(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -27,6 +28,7 @@ export default function LiveTranscription() {
     creditInfo,
     warnings,
     suggestions,
+    translations,
     error,
     completedTaskId,
     preflight,
@@ -116,6 +118,14 @@ export default function LiveTranscription() {
   // forward to the server when starting the session (null if mode='off'
   // or no matching profile exists).
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('off');
+  // Live Translator (Feature 1) language selection. Defaults: hear English,
+  // show Spanish — user changes both before starting.
+  const [sourceLang, setSourceLang] = useState<string>('en');
+  const [targetLang, setTargetLang] = useState<string>('es');
+  // Mobile-only view toggle when an AI mode is active: the transcript and the
+  // AI/translation panel can't both fit side-by-side on a phone, so on mobile
+  // we show one at a time via these tabs (desktop shows both columns).
+  const [mobileTab, setMobileTab] = useState<'transcript' | 'ai'>('transcript');
   const [assistantProfiles, setAssistantProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
@@ -171,6 +181,7 @@ export default function LiveTranscription() {
   useEffect(() => {
     if (status === 'idle') {
       setConsentChecked(false);
+      setMobileTab('transcript');  // reset the mobile view for the next session
     }
   }, [status]);
 
@@ -179,7 +190,8 @@ export default function LiveTranscription() {
   // page). If none is active, clear the selection so the user has to
   // pick one. When switching to 'off', clear the selection entirely.
   useEffect(() => {
-    if (assistantMode === 'off') {
+    // 'translator' uses languages, not a profile — never auto-select one.
+    if (assistantMode === 'off' || assistantMode === 'translator') {
       setSelectedProfileId(null);
       return;
     }
@@ -507,14 +519,15 @@ export default function LiveTranscription() {
                       Interview/Sales/Discovery are Pro-only (Live Coach gate);
                       they render disabled with a lock tooltip when the user
                       can't access the coach. */}
-                  <div className="flex gap-1 p-1 bg-surface-container-highest rounded-lg mb-3">
-                    {(['off', 'interview', 'sales', 'discovery'] as AssistantMode[]).map((m) => {
+                  <div className="flex flex-wrap gap-1 p-1 bg-surface-container-highest rounded-lg mb-3">
+                    {(['off', 'interview', 'sales', 'discovery', 'translator'] as AssistantMode[]).map((m) => {
                       const locked = m !== 'off' && !canAccessCoach;
                       const label =
                         m === 'off' ? 'Off'
                         : m === 'interview' ? 'Interview'
                         : m === 'sales' ? 'Sales'
-                        : 'Discovery';
+                        : m === 'discovery' ? 'Discovery'
+                        : 'Translator';
                       return (
                         <button
                           key={m}
@@ -543,8 +556,8 @@ export default function LiveTranscription() {
                     })}
                   </div>
 
-                  {/* Profile dropdown + New button — only when mode is active */}
-                  {assistantMode !== 'off' && (
+                  {/* Profile dropdown + New button — coach modes only */}
+                  {assistantMode !== 'off' && assistantMode !== 'translator' && (
                     <div className="flex gap-2">
                       <select
                         value={selectedProfileId || ''}
@@ -571,7 +584,7 @@ export default function LiveTranscription() {
                     </div>
                   )}
 
-                  {assistantMode !== 'off' && !selectedProfileId && (
+                  {assistantMode !== 'off' && assistantMode !== 'translator' && !selectedProfileId && (
                     <p className="text-[11px] text-on-surface-variant mt-2">
                       Create a profile in{' '}
                       <button
@@ -583,6 +596,37 @@ export default function LiveTranscription() {
                       </button>
                       {' '}to enable real-time coaching.
                     </p>
+                  )}
+
+                  {/* Translator (Feature 1): source + target language pickers */}
+                  {assistantMode === 'translator' && (
+                    <div className="flex items-end gap-2">
+                      <label className="flex-1 text-left">
+                        <span className="block text-[11px] text-on-surface-variant mb-1">They speak</span>
+                        <select
+                          value={sourceLang}
+                          onChange={(e) => setSourceLang(e.target.value)}
+                          className="w-full px-3 py-2 text-[12px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
+                        >
+                          {LANGUAGES.map((l) => (
+                            <option key={l.code} value={l.code}>{l.flag} {l.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <span className="pb-2 text-on-surface-variant text-[12px]">→</span>
+                      <label className="flex-1 text-left">
+                        <span className="block text-[11px] text-on-surface-variant mb-1">Show me in</span>
+                        <select
+                          value={targetLang}
+                          onChange={(e) => setTargetLang(e.target.value)}
+                          className="w-full px-3 py-2 text-[12px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
+                        >
+                          {LANGUAGES.map((l) => (
+                            <option key={l.code} value={l.code}>{l.flag} {l.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
                   )}
                 </div>
               )}
@@ -640,12 +684,23 @@ export default function LiveTranscription() {
                     }).catch(() => {});
 
                     const activeProfile = assistantProfiles.find(p => p.id === selectedProfileId);
-                    activeSessionAiConfigRef.current = { 
-                      mode: assistantMode, 
-                      profileName: activeProfile?.name || null 
-                    };
-
-                    start(saveLocally, assistantMode, selectedProfileId);
+                    if (assistantMode === 'translator') {
+                      const src = LANGUAGES.find(l => l.code === sourceLang);
+                      const tgt = LANGUAGES.find(l => l.code === targetLang);
+                      activeSessionAiConfigRef.current = {
+                        mode: assistantMode,
+                        profileName: `${src?.name ?? sourceLang} → ${tgt?.name ?? targetLang}`,
+                      };
+                      // Pass the English language NAMES (Ollama expects names) + the
+                      // source ISO code (Whisper STT expects the code, e.g. "tl").
+                      start(saveLocally, assistantMode, null, src?.name ?? sourceLang, tgt?.name ?? targetLang, sourceLang);
+                    } else {
+                      activeSessionAiConfigRef.current = {
+                        mode: assistantMode,
+                        profileName: activeProfile?.name || null,
+                      };
+                      start(saveLocally, assistantMode, selectedProfileId);
+                    }
                   }}
                   disabled={!consentChecked || status === 'preflight' || (preflight !== null && !preflight.can_start)}
                   title={!consentChecked ? 'Please confirm the recording notice above to continue' : undefined}
@@ -685,10 +740,40 @@ export default function LiveTranscription() {
       {(status === 'recording' || status === 'stopping' || status === 'complete') && (
         <div className="flex-1 flex flex-col overflow-hidden bg-background">
 
-          <div className={`w-full h-full flex ${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-row gap-6 max-w-[1400px] mx-auto' : 'flex-col gap-6'} p-4 md:p-5 min-h-0`}>
-            
-            {/* Transcript — left column or full width */}
-            <div ref={scrollContainerRef} className={`${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-[1.4]' : 'flex-1'} overflow-y-auto pr-2 pb-20 space-y-3 scrollbar-thin`}>
+          {/* Mobile-only Transcript | AI tabs (only when an AI mode is active).
+              Desktop shows both columns side-by-side, so this is md:hidden. */}
+          {activeSessionAiConfigRef.current.mode !== 'off' && (
+            <div className="md:hidden flex gap-1 p-1 mx-4 mt-3 bg-surface-container-highest rounded-lg">
+              <button
+                type="button"
+                onClick={() => setMobileTab('transcript')}
+                className={`flex-1 px-3 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
+                  mobileTab === 'transcript' ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-variant'
+                }`}
+              >
+                Transcript
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTab('ai')}
+                className={`flex-1 px-3 py-1.5 text-[12px] font-semibold rounded-md transition-colors ${
+                  mobileTab === 'ai' ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-variant'
+                }`}
+              >
+                {activeSessionAiConfigRef.current.mode === 'translator' ? 'Translation' : 'AI Assistant'}
+              </button>
+            </div>
+          )}
+
+          <div className={`w-full h-full flex ${activeSessionAiConfigRef.current.mode !== 'off' ? 'flex-col md:flex-row gap-6 max-w-[1400px] mx-auto' : 'flex-col gap-6'} p-4 md:p-5 min-h-0`}>
+
+            {/* Transcript — full width (desktop left column). On mobile, hidden
+                when the AI tab is selected. */}
+            <div ref={scrollContainerRef} className={`${
+              activeSessionAiConfigRef.current.mode !== 'off'
+                ? `${mobileTab === 'transcript' ? 'flex flex-col' : 'hidden'} md:flex md:flex-col md:flex-[1.4]`
+                : 'flex-1'
+            } overflow-y-auto pr-2 pb-20 space-y-3 scrollbar-thin`}>
               {/* Warnings and Errors */}
               {warnings.length > 0 && (
                 <div className="mb-4 space-y-2">
@@ -745,14 +830,15 @@ export default function LiveTranscription() {
               <div ref={transcriptEndRef} className="h-4" />
             </div>
 
-            {/* Right column — AI Assistant */}
+            {/* Right column — AI Assistant. On mobile, shown only when the AI
+                tab is selected; on desktop always visible side-by-side. */}
             {activeSessionAiConfigRef.current.mode !== 'off' && (
-              <div className="flex-1 flex flex-col bg-surface-container rounded-xl border border-outline/10 overflow-hidden">
+              <div className={`${mobileTab === 'ai' ? 'flex' : 'hidden'} md:flex flex-1 flex-col bg-surface-container rounded-xl border border-outline/10 overflow-hidden min-h-0`}>
                 {/* Header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-outline/10 bg-surface-container-high">
                   <span className="text-[14px] font-semibold text-on-surface flex items-center gap-2">
                     <Brain size={16} className="text-primary" />
-                    AI Assistant
+                    {activeSessionAiConfigRef.current.mode === 'translator' ? 'Live Translation' : 'AI Assistant'}
                   </span>
                   <div className="flex items-center gap-1.5 px-2 py-1 bg-primary/10 rounded-md">
                     <Lock size={10} className="text-primary" />
@@ -762,45 +848,67 @@ export default function LiveTranscription() {
                   </div>
                 </div>
 
-                {/* Suggestions Area */}
-                <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
-                  {suggestions.length === 0 ? (
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-[12px] text-on-surface-variant text-center leading-relaxed">
-                        Listening for {activeSessionAiConfigRef.current.mode === 'interview' ? 'questions' : activeSessionAiConfigRef.current.mode === 'discovery' ? 'conversation cues' : 'objections'}…<br />
-                        <span className="text-[11px] opacity-60">Suggestions will appear here</span>
-                      </p>
-                    </div>
-                  ) : (
-                    suggestions.map((s) => {
-                      const isPurple = s.category === 'suggested_answer' || s.category === 'talking_point';
-                      return (
-                        <div
-                          key={s.id}
-                          className={`p-3 rounded-lg border ${
-                            isPurple
-                              ? 'bg-primary/5 border-primary/20'
-                              : 'bg-[#5DCAA5]/5 border-[#5DCAA5]/20'
-                          }`}
-                        >
-                          <p className={`text-[11px] font-semibold mb-1 uppercase tracking-wider ${
-                            isPurple ? 'text-primary' : 'text-[#5DCAA5]'
-                          }`}>
-                            {s.category === 'suggested_answer' ? 'Suggested Answer' :
-                             s.category === 'objection' ? 'Objection' :
-                             s.category === 'talking_point' ? 'Talking Point' : 'Listen For'}
-                          </p>
-                          <p className="text-[13px] text-on-surface leading-relaxed">{s.text}</p>
+                {/* Body — coach suggestions OR live translations */}
+                {activeSessionAiConfigRef.current.mode === 'translator' ? (
+                  <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
+                    {translations.length === 0 ? (
+                      <div className="flex items-center justify-center h-full">
+                        <p className="text-[12px] text-on-surface-variant text-center leading-relaxed">
+                          Translating live…<br />
+                          <span className="text-[11px] opacity-60">Translated speech will appear here</span>
+                        </p>
+                      </div>
+                    ) : (
+                      translations.map((t) => (
+                        <div key={t.id} className="p-3 rounded-lg border bg-primary/5 border-primary/20">
+                          <p className="text-[11px] text-on-surface-variant/70 leading-snug mb-1 italic">{t.sourceText}</p>
+                          <p className="text-[14px] text-on-surface leading-relaxed font-medium">{t.translatedText}</p>
                         </div>
-                      );
-                    })
-                  )}
-                </div>
+                      ))
+                    )}
+                  </div>
+                ) : (
+                  <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
+                    {suggestions.length === 0 ? (
+                      <div className="flex items-center justify-center h-full">
+                        <p className="text-[12px] text-on-surface-variant text-center leading-relaxed">
+                          Listening for {activeSessionAiConfigRef.current.mode === 'interview' ? 'questions' : activeSessionAiConfigRef.current.mode === 'discovery' ? 'conversation cues' : 'objections'}…<br />
+                          <span className="text-[11px] opacity-60">Suggestions will appear here</span>
+                        </p>
+                      </div>
+                    ) : (
+                      suggestions.map((s) => {
+                        const isPurple = s.category === 'suggested_answer' || s.category === 'talking_point';
+                        return (
+                          <div
+                            key={s.id}
+                            className={`p-3 rounded-lg border ${
+                              isPurple
+                                ? 'bg-primary/5 border-primary/20'
+                                : 'bg-[#5DCAA5]/5 border-[#5DCAA5]/20'
+                            }`}
+                          >
+                            <p className={`text-[11px] font-semibold mb-1 uppercase tracking-wider ${
+                              isPurple ? 'text-primary' : 'text-[#5DCAA5]'
+                            }`}>
+                              {s.category === 'suggested_answer' ? 'Suggested Answer' :
+                               s.category === 'objection' ? 'Objection' :
+                               s.category === 'talking_point' ? 'Talking Point' : 'Listen For'}
+                            </p>
+                            <p className="text-[13px] text-on-surface leading-relaxed">{s.text}</p>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
 
                 {/* Footer */}
                 <div className="px-4 py-2 bg-surface-container-high border-t border-outline/10 text-right">
                   <span className="text-[11px] text-on-surface-variant">
-                    Profile: {activeSessionAiConfigRef.current.profileName || 'Default'}
+                    {activeSessionAiConfigRef.current.mode === 'translator'
+                      ? activeSessionAiConfigRef.current.profileName || 'Translating'
+                      : `Profile: ${activeSessionAiConfigRef.current.profileName || 'Default'}`}
                   </span>
                 </div>
               </div>

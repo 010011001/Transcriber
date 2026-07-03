@@ -1,0 +1,103 @@
+"""Groq Orpheus text-to-speech (Feature 2 voice button + Feature 3 replies).
+
+Uses the existing GROQ_API_KEY pool + `groq` SDK — no new vendor/key.
+Orpheus is ENGLISH-ONLY (`canopylabs/orpheus-v1-english`); callers must gate
+non-English text before calling. Returns WAV bytes.
+"""
+import logging
+from typing import Optional
+
+from app.config import settings
+from app.services.groq_key_pool import GroqKeyPool
+
+logger = logging.getLogger(__name__)
+
+
+class OrpheusError(Exception):
+    """Raised when TTS synthesis fails."""
+
+
+_pool = GroqKeyPool()
+
+
+def synthesize(text: str, voice: Optional[str] = None) -> bytes:
+    """Synthesize `text` to speech (WAV bytes) via Groq Orpheus.
+
+    Args:
+        text: The text to speak. Truncated to MAX_TTS_CHARS to bound cost.
+        voice: Orpheus voice id; defaults to settings.GROQ_ORPHEUS_VOICE.
+
+    Returns:
+        WAV audio bytes.
+
+    Raises:
+        OrpheusError: on empty input or synthesis failure.
+
+    NOTE: Orpheus requires per-Groq-account model-terms acceptance. Keys whose
+    org hasn't accepted the terms return HTTP 400 `model_terms_required`. Since
+    the shared Groq key pool mixes accepted + unaccepted keys, we RETRY across
+    keys, skipping (and long-cooling) any that report terms-not-accepted, so TTS
+    reliably lands on an accepted key instead of failing at random.
+    """
+    from groq import Groq
+
+    cleaned = (text or "").strip()
+    if not cleaned:
+        raise OrpheusError("No text to synthesize")
+
+    # Cost guard: cap characters so a single press can't run away.
+    if len(cleaned) > settings.MAX_TTS_CHARS:
+        cleaned = cleaned[: settings.MAX_TTS_CHARS]
+
+    voice = voice or settings.GROQ_ORPHEUS_VOICE
+    tried: set = set()
+    last_err: Optional[Exception] = None
+    # Try up to (pool size) distinct keys so we can skip terms-unaccepted ones.
+    pool_size = len(getattr(_pool, "_keys", []) or []) or 10
+    max_attempts = max(1, pool_size)
+
+    for _ in range(max_attempts):
+        try:
+            api_key = _pool.acquire_key(max_wait=30.0)
+        except RuntimeError as e:
+            last_err = e
+            break
+        if api_key in tried:
+            continue  # round-robin looped back to a key we already tried
+        tried.add(api_key)
+        try:
+            client = Groq(api_key=api_key)
+            resp = client.audio.speech.create(
+                model=settings.GROQ_ORPHEUS_MODEL,
+                voice=voice,
+                input=cleaned,
+                response_format="wav",
+            )
+            if hasattr(resp, "read"):
+                data = resp.read()
+            elif hasattr(resp, "content"):
+                data = resp.content
+            else:
+                data = bytes(resp)
+            if not data:
+                raise OrpheusError("Orpheus returned empty audio")
+            return data
+        except Exception as e:
+            last_err = e
+            msg = str(e).lower()
+            if "model_terms_required" in msg or "terms acceptance" in msg:
+                # This Groq org hasn't accepted the Orpheus terms — this key can
+                # NEVER do Orpheus until an admin accepts. Long-cool it so the
+                # pool skips it, and try the next key.
+                logger.warning(f"[Orpheus] key rejected (terms not accepted) — cooling + trying next key")
+                _pool.report_429(api_key, cooldown_seconds=3600.0)
+                continue
+            if "429" in msg or "rate limit" in msg:
+                _pool.report_429(api_key)
+                continue  # rate-limited — try another key
+            # Other errors (network, 5xx) — retry on another key too.
+            logger.warning(f"[Orpheus] attempt failed, trying next key: {e}")
+            continue
+
+    logger.error(f"[Orpheus] synthesis failed after {len(tried)} key(s): {last_err}")
+    raise OrpheusError(f"Speech synthesis failed: {last_err}") from last_err
