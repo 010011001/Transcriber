@@ -141,6 +141,36 @@ def client():
     return TestClient(app)
 
 
+def test_translate_text_free(client, monkeypatch):
+    """The live-text path translates final text with NO credit charge."""
+    import app.services.ollama_processor as op
+    fake_op = MagicMock()
+    fake_op.translate.return_value = ("Hola mundo", 0, 0)
+    monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
+
+    # Ensure NO credit is consumed by this endpoint.
+    import app.services.user_service as us
+    charged = {"called": False}
+    monkeypatch.setattr(us, "consume_transcription_credit",
+                        lambda *a, **k: charged.update(called=True), raising=False)
+
+    resp = client.post("/api/tts-translator/translate-text",
+                       json={"text": "Hello world", "target_language": "Spanish"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["translated_text"] == "Hola mundo"
+    assert charged["called"] is False  # FREE — never bills
+
+
+def test_translate_text_requires_fields(client):
+    # Missing target_language → 422 validation.
+    resp = client.post("/api/tts-translator/translate-text", json={"text": "Hi"})
+    assert resp.status_code == 422
+    # Empty text → 422.
+    resp2 = client.post("/api/tts-translator/translate-text",
+                        json={"text": "", "target_language": "Spanish"})
+    assert resp2.status_code == 422
+
+
 def test_process_transcribes_and_translates(client, monkeypatch):
     # Whisper returns segments; language detect + translate mocked.
     fake_whisper = MagicMock()
