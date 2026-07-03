@@ -1,0 +1,233 @@
+import { useCallback, useRef, useState } from 'react';
+
+// Voice Agent (Feature 3) hook: a self-built spoken conversation loop.
+//   mic (PCM16 16kHz) --WS--> /ws/voice-agent
+//     -> AssemblyAI STT -> Ollama reply -> Orpheus TTS -> played back here.
+//
+// v1 scope: no reconnect/resilience (that lives in the live hook). If the
+// socket drops, the session ends and the user restarts.
+
+export type VoiceStatus = 'idle' | 'connecting' | 'active' | 'error';
+
+export interface ConversationTurn {
+  id: number;
+  role: 'user' | 'agent';
+  text: string;
+}
+
+const WORKLET_CODE = `
+class PCMProcessor extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const opts = (options && options.processorOptions) || {};
+    this.inputRate = opts.inputRate || sampleRate;
+    this.targetRate = opts.targetRate || 16000;
+    this.ratio = this.inputRate / this.targetRate;
+    this.bufferSize = 4096;
+    this.buffer = new Float32Array(this.bufferSize);
+    this.bytesWritten = 0;
+    this.srcPos = 0;
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (input && input.length > 0) {
+      const ch = input[0];
+      if (this.ratio <= 1.0001) {
+        for (let i = 0; i < ch.length; i++) {
+          this.buffer[this.bytesWritten++] = ch[i];
+          if (this.bytesWritten >= this.bufferSize) this._flush();
+        }
+      } else {
+        while (this.srcPos < ch.length) {
+          const idx = Math.floor(this.srcPos);
+          const frac = this.srcPos - idx;
+          const s0 = ch[idx];
+          const s1 = idx + 1 < ch.length ? ch[idx + 1] : s0;
+          this.buffer[this.bytesWritten++] = s0 + (s1 - s0) * frac;
+          if (this.bytesWritten >= this.bufferSize) this._flush();
+          this.srcPos += this.ratio;
+        }
+        this.srcPos -= ch.length;
+      }
+    }
+    return true;
+  }
+  _flush() {
+    const pcm16 = new Int16Array(this.bufferSize);
+    for (let j = 0; j < this.bufferSize; j++) {
+      const s = Math.max(-1, Math.min(1, this.buffer[j]));
+      pcm16[j] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+    }
+    this.port.postMessage(pcm16.buffer, [pcm16.buffer]);
+    this.buffer = new Float32Array(this.bufferSize);
+    this.bytesWritten = 0;
+  }
+}
+registerProcessor('pcm-processor', PCMProcessor);
+`;
+
+export interface UseVoiceAgentResult {
+  status: VoiceStatus;
+  turns: ConversationTurn[];
+  partial: string;
+  error: string | null;
+  agentSpeaking: boolean;
+  start: (profileId: string | null) => Promise<void>;
+  stop: () => void;
+}
+
+export function useVoiceAgent(): UseVoiceAgentResult {
+  const [status, setStatus] = useState<VoiceStatus>('idle');
+  const [turns, setTurns] = useState<ConversationTurn[]>([]);
+  const [partial, setPartial] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [agentSpeaking, setAgentSpeaking] = useState(false);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const workletUrlRef = useRef<string | null>(null);
+  const turnIdRef = useRef(0);
+  const audioQueueRef = useRef<string[]>([]);
+  const playingRef = useRef(false);
+
+  const cleanup = useCallback(() => {
+    try { wsRef.current?.close(); } catch { /* noop */ }
+    wsRef.current = null;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (audioCtxRef.current) { try { void audioCtxRef.current.close(); } catch { /* noop */ } }
+    audioCtxRef.current = null;
+    if (workletUrlRef.current) { URL.revokeObjectURL(workletUrlRef.current); workletUrlRef.current = null; }
+    audioQueueRef.current = [];
+    playingRef.current = false;
+  }, []);
+
+  // Play queued agent audio replies one at a time so they don't overlap.
+  const playNext = useCallback(() => {
+    if (playingRef.current) return;
+    const b64 = audioQueueRef.current.shift();
+    if (!b64) { setAgentSpeaking(false); return; }
+    playingRef.current = true;
+    setAgentSpeaking(true);
+    const audio = new Audio(`data:audio/wav;base64,${b64}`);
+    const done = () => { playingRef.current = false; playNext(); };
+    audio.onended = done;
+    audio.onerror = done;
+    void audio.play().catch(done);
+  }, []);
+
+  const stop = useCallback(() => {
+    try {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'stop' }));
+      }
+    } catch { /* noop */ }
+    cleanup();
+    setStatus('idle');
+  }, [cleanup]);
+
+  const start = useCallback(async (profileId: string | null) => {
+    setError(null);
+    setTurns([]);
+    setPartial('');
+    setStatus('connecting');
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const token = localStorage.getItem('soundink_token') || '';
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const host = import.meta.env.VITE_API_URL
+        ? new URL(import.meta.env.VITE_API_URL).host
+        : window.location.host;
+      const ws = new WebSocket(`${proto}//${host}/ws/voice-agent?token=${token}`);
+      wsRef.current = ws;
+
+      const ready = await new Promise<boolean>((resolve) => {
+        const to = setTimeout(() => resolve(false), 10000);
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: 'start', profile_id: profileId }));
+        };
+        ws.onmessage = (ev) => {
+          let data: any;
+          try { data = JSON.parse(ev.data); } catch { return; }
+          if (data.type === 'ready') { clearTimeout(to); resolve(true); }
+          else if (data.type === 'error') {
+            clearTimeout(to);
+            setError(data.message || 'Voice AI error');
+            resolve(false);
+          }
+        };
+        ws.onerror = () => { clearTimeout(to); resolve(false); };
+      });
+
+      if (!ready) {
+        setStatus('error');
+        if (!error) setError('Could not start Voice AI. Please try again.');
+        cleanup();
+        return;
+      }
+
+      // Ongoing message handler for the live conversation.
+      ws.onmessage = (ev) => {
+        let data: any;
+        try { data = JSON.parse(ev.data); } catch { return; }
+        switch (data.type) {
+          case 'partial_user':
+            setPartial(data.text || '');
+            break;
+          case 'transcript_user':
+            setPartial('');
+            setTurns((prev) => [...prev, { id: ++turnIdRef.current, role: 'user', text: data.text }]);
+            break;
+          case 'agent_reply':
+            setTurns((prev) => [...prev, { id: ++turnIdRef.current, role: 'agent', text: data.text }]);
+            break;
+          case 'agent_audio':
+            audioQueueRef.current.push(data.audio_b64);
+            playNext();
+            break;
+          case 'error':
+            setError(data.message || 'Voice AI error');
+            break;
+        }
+      };
+      ws.onclose = () => {
+        if (status === 'active') {
+          setStatus('idle');
+        }
+      };
+
+      // Mic -> PCM16 worklet -> WS.
+      const audioContext = new AudioContext();
+      if (audioContext.state === 'suspended') await audioContext.resume();
+      audioCtxRef.current = audioContext;
+      const source = audioContext.createMediaStreamSource(stream);
+      const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+      const workletUrl = URL.createObjectURL(blob);
+      workletUrlRef.current = workletUrl;
+      await audioContext.audioWorklet.addModule(workletUrl);
+      const processor = new AudioWorkletNode(audioContext, 'pcm-processor', {
+        processorOptions: { inputRate: audioContext.sampleRate, targetRate: 16000 },
+      });
+      processor.port.onmessage = (e) => {
+        const w = wsRef.current;
+        if (w && w.readyState === WebSocket.OPEN) w.send(e.data);
+      };
+      source.connect(processor);
+      processor.connect(audioContext.destination);
+
+      setStatus('active');
+    } catch (e: any) {
+      setStatus('error');
+      setError(e?.name === 'NotAllowedError'
+        ? 'Microphone permission denied.'
+        : 'Could not access the microphone.');
+      cleanup();
+    }
+  }, [cleanup, error, playNext, status]);
+
+  return { status, turns, partial, error, agentSpeaking, start, stop };
+}

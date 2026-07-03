@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketState
 from app.middleware.auth import require_auth, decode_token, enforce_browser_origin
 from app.services import live_transcription_service as live_svc
 from app.services import coach_service
+from app.services import translator_service
 from app.services.exceptions import ProcessingError
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,14 @@ async def live_transcription_ws(websocket: WebSocket):
     # None/empty means the coach is disabled for this session.
     coach_mode: str = "off"
     coach_profile_id: Optional[str] = None
+    # Live Translator (Feature 1) state — when coach_mode == "translator" these
+    # hold the source + target language for per-segment translation.
+    translator_source: str = ""       # source language NAME (for Ollama prompt)
+    translator_target: str = ""       # target language NAME (for Ollama prompt)
+    translator_source_code: str = ""  # source ISO code (for Whisper `language=`)
+    # Chunked-Whisper STT buffer for translator mode (set below when applicable).
+    # Translator uses Groq Whisper (99 languages incl. Tagalog), NOT AssemblyAI.
+    translator_stt = None
 
     try:
         # ── Wait for start ────────────────────────────────────────────────────
@@ -140,7 +149,7 @@ async def live_transcription_ws(websocket: WebSocket):
         # The client (web app or extension) passes coach_mode and
         # coach_profile_id. If absent or invalid, coach is disabled.
         raw_mode = (start_data.get("coach_mode") or "off")
-        if raw_mode in ("interview", "sales", "discovery"):
+        if raw_mode in ("interview", "sales", "discovery", "translator"):
             coach_mode = raw_mode
         else:
             coach_mode = "off"
@@ -149,6 +158,21 @@ async def live_transcription_ws(websocket: WebSocket):
             coach_profile_id = raw_pid.strip()
         else:
             coach_profile_id = None
+
+        # Live Translator: capture source + target languages. Only meaningful
+        # when coach_mode == "translator"; ignored otherwise. If translator mode
+        # is requested without a target language, fall back to "off" so we don't
+        # spin up per-segment translation with nothing to translate to.
+        if coach_mode == "translator":
+            raw_src = start_data.get("source_lang")
+            raw_tgt = start_data.get("target_lang")
+            raw_src_code = start_data.get("source_lang_code")
+            translator_source = raw_src.strip() if isinstance(raw_src, str) else ""
+            translator_target = raw_tgt.strip() if isinstance(raw_tgt, str) else ""
+            translator_source_code = raw_src_code.strip() if isinstance(raw_src_code, str) else ""
+            if not translator_target:
+                logger.warning("[LiveWS] translator mode without target_lang — disabling")
+                coach_mode = "off"
 
         # ── Create OR resume the billing session ──────────────────────────────
         # A reconnecting client passes resume=true + the existing session_id so
@@ -177,23 +201,31 @@ async def live_transcription_ws(websocket: WebSocket):
                 await websocket.close(code=4003, reason="Cannot start session")
                 return
 
-        # ── Connect to AssemblyAI ─────────────────────────────────────────────
-        from app.services.assemblyai_service import AssemblyAIRealtimeSession
-        from app.services.assemblyai_key_pool import get_assemblyai_key_pool
+        # ── STT engine selection ──────────────────────────────────────────────
+        # Translator mode uses Groq Whisper (chunked) — supports ~99 languages
+        # incl. Tagalog, which AssemblyAI streaming cannot do. All other modes
+        # use AssemblyAI streaming (sub-second) as before.
+        use_whisper_translator = (coach_mode == "translator")
 
-        # Reserve the least-loaded AssemblyAI key for this session. Released
-        # once in the finally block below (covers every exit path).
-        aai_pool = get_assemblyai_key_pool()
-        try:
-            aai_key, aai_key_label = aai_pool.acquire_key()
-        except RuntimeError as e:
-            await _send_error(websocket, "Live transcription is busy right now. Please try again in a few minutes.")
-            await websocket.close(code=4003, reason="No AssemblyAI capacity")
-            if session_id:
-                live_svc.abort_session(session_id)
-                session_id = None
-            logger.warning(f"[LiveWS] No AssemblyAI key available: {e}")
-            return
+        aai_pool = None
+        if not use_whisper_translator:
+            # ── Connect to AssemblyAI ─────────────────────────────────────────
+            from app.services.assemblyai_service import AssemblyAIRealtimeSession
+            from app.services.assemblyai_key_pool import get_assemblyai_key_pool
+
+            # Reserve the least-loaded AssemblyAI key for this session. Released
+            # once in the finally block below (covers every exit path).
+            aai_pool = get_assemblyai_key_pool()
+            try:
+                aai_key, aai_key_label = aai_pool.acquire_key()
+            except RuntimeError as e:
+                await _send_error(websocket, "Live transcription is busy right now. Please try again in a few minutes.")
+                await websocket.close(code=4003, reason="No AssemblyAI capacity")
+                if session_id:
+                    live_svc.abort_session(session_id)
+                    session_id = None
+                logger.warning(f"[LiveWS] No AssemblyAI key available: {e}")
+                return
 
         import time
         # On resume, continue the ORIGINAL session clock so elapsed time and
@@ -274,6 +306,21 @@ async def live_transcription_ws(websocket: WebSocket):
                     profile_id=coach_profile_id,
                 ))
 
+            # ── Live Translator fire-and-forget (Feature 1) ──────────────
+            # Translates EVERY finalized segment (no cooldown — you can't skip
+            # what the other person said). Also fire-and-forget + error-swallowing
+            # so a translation failure can never break the transcript stream.
+            elif coach_mode == "translator":
+                sid = session_id or ""
+                asyncio.create_task(translator_service.maybe_translate_segment(
+                    websocket=websocket,
+                    session_id=sid,
+                    text=text,
+                    source_lang=translator_source,
+                    target_lang=translator_target,
+                    elapsed_seconds=elapsed,
+                ))
+
         def on_aai_error(msg: str):
             # Cool this key off if AssemblyAI rejects it (auth/limit), so a bad
             # or maxed-out key drops out of rotation for other sessions.
@@ -282,23 +329,35 @@ async def live_transcription_ws(websocket: WebSocket):
                 aai_pool.report_auth_failure(aai_key_label)
             asyncio.create_task(_send_error(websocket, msg))
 
-        aai_session = AssemblyAIRealtimeSession(
-            on_partial=on_partial,
-            on_final=on_final,
-            on_error=on_aai_error,
-            api_key=aai_key,
-        )
+        if use_whisper_translator:
+            # Translator mode: no AssemblyAI. Build the chunked-Whisper buffer;
+            # PCM is fed to it in the receive loop and transcripts are emitted
+            # via on_final(text, ...) on each flush (reusing the same segment
+            # pipeline as the AAI path).
+            from app.services.live_translator_stt import LiveTranslatorSTT
+            translator_stt = LiveTranslatorSTT(language_code=translator_source_code)
+            logger.info(
+                f"[LiveWS] Translator session {session_id} using Groq Whisper "
+                f"(lang={translator_source_code or 'auto'}) for user {user_id}"
+            )
+        else:
+            aai_session = AssemblyAIRealtimeSession(
+                on_partial=on_partial,
+                on_final=on_final,
+                on_error=on_aai_error,
+                api_key=aai_key,
+            )
 
-        connected = await aai_session.connect()
-        if not connected:
-            # Connect failed — cool this key off and free its slot before bailing.
-            aai_pool.report_auth_failure(aai_key_label)
-            await _send_error(websocket, "Could not connect to transcription service. Please try again.")
-            await websocket.close(code=4003, reason="AssemblyAI connection failed")
-            if session_id:
-                live_svc.abort_session(session_id)
-                session_id = None
-            return
+            connected = await aai_session.connect()
+            if not connected:
+                # Connect failed — cool this key off and free its slot before bailing.
+                aai_pool.report_auth_failure(aai_key_label)
+                await _send_error(websocket, "Could not connect to transcription service. Please try again.")
+                await websocket.close(code=4003, reason="AssemblyAI connection failed")
+                if session_id:
+                    live_svc.abort_session(session_id)
+                    session_id = None
+                return
 
         # ── Send ready ────────────────────────────────────────────────────────
         # `resumed: true` tells the client this is a reconnect to the SAME
@@ -313,7 +372,8 @@ async def live_transcription_ws(websocket: WebSocket):
             "credits_consumed": session_info["credits_consumed"],
         })
 
-        logger.info(f"[LiveWS] AssemblyAI session {session_id} started for user {user_id}")
+        engine = "Groq Whisper (translator)" if use_whisper_translator else "AssemblyAI"
+        logger.info(f"[LiveWS] {engine} session {session_id} started for user {user_id}")
 
 
 
@@ -396,12 +456,21 @@ async def live_transcription_ws(websocket: WebSocket):
                     pass
                 continue
 
-            # Binary = raw PCM16 audio — forward directly to AssemblyAI
+            # Binary = raw PCM16 audio.
             if "bytes" in message and message["bytes"]:
                 audio_bytes = message["bytes"]
                 if len(audio_bytes) < 32:
                     continue
-                await aai_session.send_audio(audio_bytes)
+                if use_whisper_translator:
+                    # Translator: buffer PCM, transcribe in chunks via Whisper.
+                    translator_stt.add_audio(audio_bytes)
+                    if translator_stt.should_flush():
+                        chunk_text = await asyncio.to_thread(translator_stt.flush)
+                        if chunk_text:
+                            on_final(chunk_text, 0.0, 0.0)
+                else:
+                    # Forward directly to AssemblyAI (all other live modes).
+                    await aai_session.send_audio(audio_bytes)
 
                 # Rolling Redis heartbeat — refresh session TTL every 60 s so
                 # the key stays alive for sessions of any length.  Uses
@@ -438,6 +507,17 @@ async def live_transcription_ws(websocket: WebSocket):
             await aai_session.terminate()
             await asyncio.sleep(0.5)  # Brief wait for any last finals
             aai_session = None
+
+        # ── Flush the last buffered translator audio (Whisper path) ───────────
+        # On stop/drop, transcribe whatever remains in the buffer so the user's
+        # final words aren't lost. Best-effort; never raises.
+        if translator_stt is not None and translator_stt.has_pending():
+            try:
+                tail_text = await asyncio.to_thread(translator_stt.flush)
+                if tail_text:
+                    on_final(tail_text, 0.0, 0.0)
+            except Exception as e:
+                logger.warning(f"[LiveWS] translator tail flush failed: {e}")
 
         # ── Commit any remaining partial text that wasn't finalized ───────────
         # AssemblyAI may not flush the last partial as a final before terminate.
