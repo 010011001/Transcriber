@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { unlockAudio, playDataUri } from '../lib/audioUnlock';
 
 // Voice Agent (Feature 3) hook: a self-built spoken conversation loop.
 //   mic (PCM16 16kHz) --WS--> /ws/voice-agent
@@ -104,17 +105,21 @@ export function useVoiceAgent(): UseVoiceAgentResult {
   }, []);
 
   // Play queued agent audio replies one at a time so they don't overlap.
+  // Uses the shared audio element unlocked on the Start tap (mobile/iOS: a
+  // WS-triggered play() is otherwise blocked because it's not in a gesture).
   const playNext = useCallback(() => {
     if (playingRef.current) return;
     const b64 = audioQueueRef.current.shift();
     if (!b64) { setAgentSpeaking(false); return; }
     playingRef.current = true;
     setAgentSpeaking(true);
-    const audio = new Audio(`data:audio/wav;base64,${b64}`);
     const done = () => { playingRef.current = false; playNext(); };
-    audio.onended = done;
-    audio.onerror = done;
-    void audio.play().catch(done);
+    playDataUri(b64, { onended: done, onerror: done }).catch(() => {
+      // Playback blocked (should not happen post-unlock) — surface it once so
+      // the user isn't left wondering why there's no sound, then keep draining.
+      setError('Audio playback was blocked. Tap Start again to enable sound.');
+      done();
+    });
   }, []);
 
   const stop = useCallback(() => {
@@ -128,6 +133,10 @@ export function useVoiceAgent(): UseVoiceAgentResult {
   }, [cleanup]);
 
   const start = useCallback(async (profileId: string | null) => {
+    // Unlock audio playback on this tap (mobile/iOS): agent replies arrive later
+    // over the WebSocket, outside any gesture, so we must prime the shared audio
+    // element NOW while we still have the user's activation.
+    unlockAudio();
     setError(null);
     setTurns([]);
     setPartial('');

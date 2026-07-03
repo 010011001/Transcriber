@@ -43,6 +43,34 @@ class ProcessResponse(BaseModel):
     target_language: str
 
 
+class TranslateTextRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    target_language: str = Field(..., min_length=1)
+
+
+class TranslateTextResponse(BaseModel):
+    translated_text: str
+
+
+@router.post("/translate-text", response_model=TranslateTextResponse)
+async def translate_text(body: TranslateTextRequest, user: dict = Depends(require_auth)):
+    """Translate already-transcribed text (from the live WS) to the target language.
+
+    FREE — no credit charge (only the on-demand Speak/Orpheus press is billed).
+    Used by the live-streaming TTS Translator: the WS provides the live transcript,
+    then this translates the final text once the user stops speaking.
+    """
+    try:
+        from app.services.ollama_processor import OllamaProcessor
+        from app.services.translator_service import _clean_translation
+        raw, _, _ = OllamaProcessor().translate(body.text, body.target_language)
+        translated = _clean_translation(raw, body.target_language)
+        return TranslateTextResponse(translated_text=translated)
+    except Exception as e:
+        logger.error(f"[tts-translator] translate-text failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to translate text")
+
+
 @router.post("/process", response_model=ProcessResponse)
 async def process(
     file: UploadFile = File(...),
