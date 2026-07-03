@@ -87,7 +87,10 @@ export default function TtsTranslator() {
         onerror: () => setSpeaking(false),
       });
     } catch (err) {
-      showError(apiErrorMessage(err, 'Could not play the audio. Please tap Speak again.'));
+      // Surface the REAL playback error (MediaError code etc.) so device-specific
+      // failures are diagnosable, not hidden behind a generic message.
+      const detail = err instanceof Error ? err.message : String(err);
+      showError(`Audio playback failed: ${detail}`);
       setSpeaking(false);
     }
   };
