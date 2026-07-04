@@ -125,13 +125,13 @@ SERVICE_POLICY: dict = {
         "error_code": "bundle_access_denied",
     },
     Service.LIVE_COACH: {
-        # Pro-only per Pricing.tsx (AI assistance — Interview, Sales, Discovery).
-        # Trial users are NOT included — this is a new behavior change that
-        # closes the gap where free-without-trial users could use the coach.
+        # Pro-only per Pricing.tsx (AI assistance — Interview, Sales, Discovery,
+        # Voice AI). Trial INCLUDED as of 2026-07-04 (operator decision: the
+        # 7-day trial unlocks everything) — supersedes the 2026-06-30 exclusion.
         "allowed_tiers": ("pro",),
-        "allow_trial": False,
+        "allow_trial": True,
         "upgrade_url": "/pricing",
-        "message": "Live Coach is available on the Pro plan. Upgrade to unlock.",
+        "message": "Live Coach is available on the Pro plan or during your free trial. Upgrade to unlock.",
         "error_code": "coach_locked",
     },
 }

@@ -451,7 +451,9 @@ def _sales_prompt(triggering: str, context_text: str, knowledge: str) -> tuple[s
         "directly answer the customer AND advance toward closing the sale. Speak as the "
         "salesperson, naturally. Do NOT invent product facts, prices, or features that are "
         "not in the knowledge — if a detail is missing, suggest an honest way to respond or "
-        "to follow up. Respond with ONLY the answer text, no preamble, no quotation marks."
+        "to follow up. Every number, price, or metric you state MUST appear in the knowledge; "
+        "if a figure isn't there, describe the benefit qualitatively instead of guessing. "
+        "Respond with ONLY the answer text, no preamble, no quotation marks."
         + _ANTI_AI_TELLS
         + _ANTI_INJECTION
     )
@@ -475,7 +477,9 @@ def _discovery_prompt(triggering: str, context_text: str, knowledge: str) -> tup
         "experience/project to what the client just said and moves toward closing the client "
         "(e.g. proposing a next step when natural). Sound confident and consultative, not like "
         "a resume. NEVER fabricate experience, clients, or results not in the knowledge — if "
-        "something is missing, steer to what the user genuinely offers. Respond with ONLY the "
+        "something is missing, steer to what the user genuinely offers. Every number, metric, "
+        "or client name you state MUST appear in the knowledge; if a figure isn't there, "
+        "describe the result qualitatively instead of guessing. Respond with ONLY the "
         "response text, no preamble, no quotation marks."
         + _ANTI_AI_TELLS
         + _ANTI_INJECTION

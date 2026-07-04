@@ -77,8 +77,11 @@ def _translate_sync(text: str, target_language: str, source_language: str = "") 
                 f"Output ONLY the translation, nothing else.\n\n{text}"
             )
             system = (
-                f"You are a professional translator. Translate accurately {from_clause}to "
-                f"{target_language}. Return only the translated text with no preamble."
+                f"You are a professional translator working on live speech fragments. "
+                f"Translate accurately {from_clause}to {target_language}. Keep names and "
+                f"numbers exactly as spoken. If the text is already entirely in "
+                f"{target_language}, return it unchanged. Return only the translated text — "
+                f"no preamble, no notes, no explanations."
             )
             result, _, _ = op._generate_with_model(
                 settings.OLLAMA_MODEL, prompt, system,
@@ -91,8 +94,11 @@ def _translate_sync(text: str, target_language: str, source_language: str = "") 
                 f"Output ONLY the translation.\n\n{text}"
             )
             system = (
-                f"You are a professional translator. Translate {from_clause}to "
-                f"{target_language} accurately. Return only the translated text."
+                f"You are a professional translator working on live speech fragments. "
+                f"Translate {from_clause}to {target_language} accurately, keeping names and "
+                f"numbers exactly as spoken. If the text is already entirely in "
+                f"{target_language}, return it unchanged. Return only the translated text — "
+                f"no preamble, no notes, no explanations."
             )
             result, _, _ = op._generate_with_model(
                 settings.OLLAMA_INTERVIEW_MODEL, prompt, system,

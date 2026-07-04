@@ -324,7 +324,110 @@ async def api_transcribe_history_detail(
     )
 
 
-# ── 5. Webhook Settings ───────────────────────────────────────
+# ── 5. Voice AI (turn-based conversational agent) ─────────────
+#
+# REST lifecycle over the SAME engine as the browser /ws/voice-agent flow:
+# same persona (the account's 'voice' profile), same reply generation, same
+# billing rate (1 credit / VOICE_AGENT_MIN_PER_CREDIT elapsed minutes), same
+# transcript persistence (source_type='voice_ai'), same empty-session guard.
+# Turn-based request/response — NOT real-time streaming (see docs).
+
+
+def _require_voice_ai_access(user: dict) -> dict:
+    """Voice AI over the API keeps the browser flow's Pro gate (LIVE_COACH)
+    on top of the API-key gate — same feature, same tier, different transport."""
+    from app.services.user_service import get_user_profile
+    from app.services.access_control import can_access, Service
+
+    try:
+        profile = get_user_profile(user["sub"])
+    except Exception:
+        profile = {"subscription_tier": "free"}
+    if not can_access(profile, Service.LIVE_COACH):
+        raise HTTPException(status_code=403, detail={
+            "error": "voice_ai_access_denied",
+            "message": "Voice AI is available on the Pro plan or during your free trial.",
+            "upgrade_url": "/pricing",
+        })
+    return profile
+
+
+@router.post("/voice-ai/sessions")
+async def api_voice_ai_start(user=Depends(require_api_key)):
+    """Start a Voice AI conversation session.
+
+    Uses the account's configured 'voice' assistant profile (same persona as
+    the browser Voice AI). Returns a session_id for subsequent /turn and /end
+    calls. Sessions idle for longer than idle_timeout_seconds are auto-ended
+    (billed and saved) as if /end had been called at the last activity.
+    """
+    from app.services import voice_api_service
+    from app.services.user_service import get_available_credits
+
+    profile = _require_voice_ai_access(user)
+    if get_available_credits(user["sub"]) < 1:
+        raise HTTPException(status_code=402, detail="No credits available.")
+
+    return await voice_api_service.start_session(user["sub"], profile)
+
+
+@router.post("/voice-ai/sessions/{session_id}/turn")
+async def api_voice_ai_turn(
+    session_id: str,
+    audio: Optional[UploadFile] = File(None),
+    text: Optional[str] = Form(None),
+    synthesize_audio: bool = Form(True),
+    user=Depends(require_api_key),
+):
+    """One conversation turn: send the user's speech (audio file) or text,
+    receive the agent's reply as text plus base64 WAV audio (unless
+    synthesize_audio=false). Synchronous — expect several seconds per turn
+    (STT -> LLM -> TTS)."""
+    from app.services import voice_api_service
+    from app.services.voice_api_service import VoiceApiError
+
+    _require_voice_ai_access(user)
+
+    audio_bytes = None
+    filename = ""
+    if audio is not None:
+        audio_bytes = await audio.read()
+        filename = audio.filename or ""
+    if not audio_bytes and not (text or "").strip():
+        raise HTTPException(status_code=400, detail="Provide 'audio' (file) or 'text'.")
+
+    try:
+        return await voice_api_service.run_turn(
+            session_id=session_id,
+            user_id=user["sub"],
+            text=text,
+            audio_bytes=audio_bytes,
+            audio_filename=filename,
+            synthesize_audio=synthesize_audio,
+        )
+    except VoiceApiError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+
+
+@router.post("/voice-ai/sessions/{session_id}/end")
+async def api_voice_ai_end(session_id: str, user=Depends(require_api_key)):
+    """End a Voice AI session: bills elapsed time (1 credit per
+    VOICE_AGENT_MIN_PER_CREDIT minutes, rounded up) and saves the conversation
+    to your Transcripts as a 'voice_ai' transcript. A session with zero user
+    turns is discarded free of charge."""
+    import asyncio
+    from app.services import voice_api_service
+    from app.services.voice_api_service import VoiceApiError
+
+    try:
+        return await asyncio.get_event_loop().run_in_executor(
+            None, voice_api_service.end_session, session_id, user["sub"]
+        )
+    except VoiceApiError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+
+
+# ── 6. Webhook Settings ───────────────────────────────────────
 
 @router.get("/settings/webhook")
 def get_webhook_settings(user=Depends(require_auth)):

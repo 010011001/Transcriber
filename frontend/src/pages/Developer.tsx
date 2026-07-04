@@ -35,6 +35,7 @@ export default function Developer() {
   const [expandHistory, setExpandHistory] = useState(false);
   const [expandStatus, setExpandStatus] = useState(false);
   const [expandFailedWebhook, setExpandFailedWebhook] = useState(false);
+  const [expandVoiceAi, setExpandVoiceAi] = useState(false);
 
   useEffect(() => {
     if (loading) return;        // auth not resolved yet
@@ -352,6 +353,71 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
 }`}
                   </div>
                 </div>
+                )}
+              </div>
+
+              {/* Voice AI */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandVoiceAi(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded">POST</span>
+                    <span className="text-[12px] font-mono text-on-surface">/api/v1/voice-ai/sessions…</span>
+                    <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Voice AI · Pro</span>
+                  </div>
+                  {expandVoiceAi ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandVoiceAi && (
+                  <div className="bg-surface p-3 space-y-2">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Embed your account's configured Voice AI assistant (your <span className="font-medium">voice</span> profile — same persona, knowledge, and guardrails as the in-app Voice AI) into your own product. A conversation is a session: start it, exchange turns, end it.
+                    </p>
+                    <div className="rounded border border-amber-300/50 bg-amber-500/10 px-3 py-2">
+                      <p className="text-[11px] text-on-surface leading-relaxed">
+                        <span className="font-semibold">What this is — and isn't.</span> This is a <span className="font-medium">turn-based request/response</span> API: you send one complete user utterance, and after a few seconds (speech-to-text → AI reply → voice synthesis) you get one complete reply back. It's built for embedded chat-style voice assistants. It is <span className="font-medium">not</span> real-time streaming — do not build live phone calls, meeting bots, or anything needing sub-second responses or mid-reply interruption on it.
+                      </p>
+                    </div>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">1 · Start a session</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/voice-ai/sessions \\
+  -H "X-API-Key: sk_live_YOUR_KEY"
+
+// → { "session_id": "…", "idle_timeout_seconds": 600, "minutes_per_credit": 15 }`}</pre>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">2 · Send turns (audio file or text)</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/voice-ai/sessions/SESSION_ID/turn \\
+  -H "X-API-Key: sk_live_YOUR_KEY" \\
+  -F "audio=@/path/to/utterance.wav"        # or: -F "text=What are your opening hours?"
+
+// → { "user_text": "…", "reply_text": "…", "reply_audio_b64": "<base64 WAV>", "audio_format": "wav" }`}</pre>
+                    <div className="rounded border border-outline/20 divide-y divide-outline/20">
+                      <div className="flex gap-3 px-3 py-2">
+                        <code className="text-[11px] text-primary w-24 shrink-0">audio</code>
+                        <span className="text-[11px] text-on-surface-variant">file · one of audio/text · One complete user utterance (wav, mp3, m4a, webm…)</span>
+                      </div>
+                      <div className="flex gap-3 px-3 py-2">
+                        <code className="text-[11px] text-primary w-24 shrink-0">text</code>
+                        <span className="text-[11px] text-on-surface-variant">string · one of audio/text · Skip speech-to-text and send the utterance as text</span>
+                      </div>
+                      <div className="flex gap-3 px-3 py-2">
+                        <code className="text-[11px] text-primary w-24 shrink-0">synthesize_audio</code>
+                        <span className="text-[11px] text-on-surface-variant">bool · optional (default true) · Set false for a text-only reply (faster)</span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">3 · End the session</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/voice-ai/sessions/SESSION_ID/end \\
+  -H "X-API-Key: sk_live_YOUR_KEY"
+
+// → { "duration_seconds": 312.4, "credits_used": 1, "turn_count": 5, "transcript_saved": true }`}</pre>
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">Billing — how it actually works</p>
+                    <ul className="text-[11px] text-on-surface-variant list-disc pl-4 space-y-1">
+                      <li><span className="font-medium text-on-surface">Rate:</span> 1 credit per 15 minutes of elapsed session time (wall clock from start to end, rounded up) — identical to the in-app Voice AI. Turns are not billed individually.</li>
+                      <li><span className="font-medium text-on-surface">If your app crashes or you forget to call end:</span> a session with no activity for 10 minutes is ended automatically, billed up to your <em>last activity</em> (not the idle time), and its transcript saved — exactly as if you had called <code className="text-primary">/end</code> then.</li>
+                      <li><span className="font-medium text-on-surface">Testing is free:</span> a session ended with zero user turns is discarded — no charge, no transcript.</li>
+                      <li>Every real conversation appears on the account's Transcripts page under the <span className="font-medium">Voice AI</span> tab, same as browser sessions.</li>
+                    </ul>
+                    <p className="text-[11px] text-on-surface-variant">Requires a <span className="font-medium">Pro</span> plan (same gate as the in-app Voice AI) plus API access, and at least 1 credit to start a session.</p>
+                  </div>
                 )}
               </div>
             </div>
