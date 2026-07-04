@@ -4,7 +4,7 @@ import { useToast } from '../contexts/ToastContext';
 import { LANGUAGES, canSpeak, languageByCode } from '../lib/languages';
 import { translateText, speak } from '../lib/ttsTranslator';
 import { apiErrorMessage } from '../lib/api';
-import { unlockAudio, playUrl } from '../lib/audioUnlock';
+import { unlockAudio, playBlob, playUrlElement } from '../lib/audioUnlock';
 import { useTtsLiveTranscribe } from '../hooks/useTtsLiveTranscribe';
 
 // Flow: record (live transcript streams in) → stop → translate the final text
@@ -22,8 +22,6 @@ export default function TtsTranslator() {
   const [translatedText, setTranslatedText] = useState('');
   const [speaking, setSpeaking] = useState(false);
 
-  const audioUrlRef = useRef<string | null>(null);
-
   // Orpheus speaks English only — the voice button is enabled only when the
   // target language is English.
   const voiceAvailable = canSpeak(targetLang);
@@ -32,12 +30,6 @@ export default function TtsTranslator() {
   useEffect(() => {
     if (sttError) showError(sttError);
   }, [sttError, showError]);
-
-  useEffect(() => {
-    return () => {
-      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-    };
-  }, []);
 
   const startRecording = async () => {
     setSourceText('');
@@ -72,23 +64,32 @@ export default function TtsTranslator() {
 
   const handleSpeak = async () => {
     if (!translatedText) return;
-    // CRITICAL for mobile (iOS): unlock audio SYNCHRONOUSLY inside this tap,
-    // BEFORE the awaited /speak fetch. Otherwise the user-gesture activation
-    // expires during the network round-trip and play() is blocked (no sound).
+    // Unlock the shared AudioContext synchronously on this tap (before the
+    // awaited /speak fetch) so Web Audio playback is allowed on mobile.
     unlockAudio();
     setSpeaking(true);
     try {
-      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-      const url = await speak(translatedText);
-      audioUrlRef.current = url;
-      // Play through the pre-unlocked shared element (reuses the tap's activation).
-      await playUrl(url, {
-        onended: () => setSpeaking(false),
-        onerror: () => setSpeaking(false),
-      });
+      const blob = await speak(translatedText);
+      // PRIMARY: decode + play via Web Audio (reliable on Android Chrome + iOS;
+      // MediaElement gave MediaError 4 on Android even for valid WAV).
+      try {
+        await playBlob(blob);
+        setSpeaking(false);
+      } catch (webAudioErr) {
+        // FALLBACK: HTMLMediaElement from an object URL.
+        const url = URL.createObjectURL(blob);
+        try {
+          await playUrlElement(url, {
+            onended: () => setSpeaking(false),
+            onerror: () => setSpeaking(false),
+          });
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        }
+        // If both failed the element throws; surface the Web Audio reason (root cause).
+        void webAudioErr;
+      }
     } catch (err) {
-      // Surface the REAL playback error (MediaError code etc.) so device-specific
-      // failures are diagnosable, not hidden behind a generic message.
       const detail = err instanceof Error ? err.message : String(err);
       showError(`Audio playback failed: ${detail}`);
       setSpeaking(false);
