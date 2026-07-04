@@ -216,6 +216,77 @@ def deduct_single_credit(user_id: str) -> Dict[str, Any]:
             pass
 
 
+AI_SURCHARGE_MODES = ("interview", "sales", "discovery", "translator")
+
+
+def deduct_ai_mode_surcharge(user_id: str) -> Dict[str, Any]:
+    """Flat AI surcharge for coach/translator live modes (Part of the AI-mode
+    billing layer): waived while the user still has free credits; otherwise
+    LIVE_AI_MODE_CREDIT_COST is deducted from pro then basic.
+
+    Returns {"charged": float, "pool": "pro"|"basic"|""} — charged==0 means
+    waived (free pool covers it). Raises ValueError if a charge is due but no
+    paid pool can cover it.
+    """
+    from app.services.user_service import get_user_profile, update_user_profile
+
+    cost = float(settings.LIVE_AI_MODE_CREDIT_COST)
+    if cost <= 0:
+        return {"charged": 0.0, "pool": ""}
+
+    redis_client = get_redis_client()
+    lock_key = f"lock:user_credits:{user_id}"
+    lock_acquired = False
+    for _ in range(50):
+        if redis_client.set(lock_key, "1", nx=True, ex=10):
+            lock_acquired = True
+            break
+        time.sleep(0.1)
+    if not lock_acquired:
+        raise ProcessingError("Could not acquire credit lock. System busy.")
+
+    try:
+        profile = get_user_profile(user_id)
+        free = float(profile.get("free_credits", 0))
+        basic = float(profile.get("basic_credits", 0))
+        pro = float(profile.get("pro_credits", 0))
+
+        # Free pool first: while the user still has free credit, the AI mode
+        # rides on it — no extra charge.
+        if free >= 1:
+            return {"charged": 0.0, "pool": ""}
+
+        if pro >= cost:
+            update_user_profile(user_id, {"pro_credits": pro - cost})
+            return {"charged": cost, "pool": "pro"}
+        if basic >= cost:
+            update_user_profile(user_id, {"basic_credits": basic - cost})
+            return {"charged": cost, "pool": "basic"}
+        raise ValueError(
+            f"AI-assisted live modes cost {cost} extra credit per session once "
+            f"free credits run out. Please purchase more credits."
+        )
+    finally:
+        try:
+            redis_client.delete(lock_key)
+        except Exception:
+            pass
+
+
+def refund_ai_mode_surcharge(user_id: str, amount: float, pool: str) -> None:
+    """Refund a previously charged AI-mode surcharge (empty/aborted session)."""
+    if amount <= 0 or pool not in ("pro", "basic"):
+        return
+    from app.services.user_service import get_user_profile, update_user_profile
+    try:
+        profile = get_user_profile(user_id)
+        field = f"{pool}_credits"
+        update_user_profile(user_id, {field: float(profile.get(field, 0)) + amount})
+        logger.info(f"[LiveService] Refunded AI surcharge {amount} {pool} to user {user_id}")
+    except Exception as e:
+        logger.warning(f"[LiveService] AI surcharge refund failed: {e}")
+
+
 def refund_single_credit(user_id: str, credit_type: str) -> None:
     """Refund 1 credit back to the user (e.g., session cancelled within 10s)."""
     from app.services.user_service import get_user_profile, update_user_profile
@@ -326,7 +397,22 @@ def create_session(
     
     # Pre-deduct 1 credit
     deduction = deduct_single_credit(user_id)
-    
+
+    # AI-mode surcharge (interview/sales/discovery/translator): rides free
+    # credits while they last, then a flat extra charge from paid pools.
+    # Charged ON TOP of the base duration billing; refunded on empty/abort.
+    ai_surcharge = 0.0
+    ai_surcharge_pool = ""
+    if (coach_mode or "off") in AI_SURCHARGE_MODES:
+        try:
+            surcharge = deduct_ai_mode_surcharge(user_id)
+            ai_surcharge = float(surcharge["charged"])
+            ai_surcharge_pool = surcharge["pool"]
+        except ValueError:
+            # Can't afford the surcharge — roll back the base credit and bail.
+            refund_single_credit(user_id, deduction["credit_type"])
+            raise
+
     session_id = str(uuid.uuid4())
     now = time.time()
     
@@ -351,6 +437,9 @@ def create_session(
         # because Redis hash values are bytes/strings.
         "coach_mode": str(coach_mode or "off"),
         "coach_profile_id": str(coach_profile_id) if coach_profile_id else "",
+        # AI-mode surcharge bookkeeping (for refund on empty/abort).
+        "ai_surcharge": str(ai_surcharge),
+        "ai_surcharge_pool": ai_surcharge_pool,
     }
     
     redis_client.hset(session_key, mapping=session_data)
@@ -1003,7 +1092,13 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
         # Refund consumed credits
         for _ in range(credits_consumed):
             refund_single_credit(user_id, credit_type)
-        
+        # Refund the AI-mode surcharge too, if one was charged.
+        refund_ai_mode_surcharge(
+            user_id,
+            float(session.get("ai_surcharge", 0) or 0),
+            session.get("ai_surcharge_pool", ""),
+        )
+
         # Cleanup Redis
         redis_client.delete(session_key)
         redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")
@@ -1106,7 +1201,13 @@ def abort_session(session_id: str) -> None:
     # Only refund if exactly 1 credit was consumed (just started)
     if credits_consumed == 1:
         refund_single_credit(user_id, credit_type)
-    
+    # Refund the AI-mode surcharge too, if one was charged.
+    refund_ai_mode_surcharge(
+        user_id,
+        float(session.get("ai_surcharge", 0) or 0),
+        session.get("ai_surcharge_pool", ""),
+    )
+
     # Cleanup
     redis_client.delete(f"{SESSION_PREFIX}{session_id}")
     redis_client.delete(f"{SEGMENTS_PREFIX}{session_id}")

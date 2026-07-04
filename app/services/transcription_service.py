@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 TIER_CONCURRENT_LIMITS = {
     "free": 1,
     "basic": 3,
-    "pro": 5,
+    "pro": 7,
 }
 
 
@@ -76,7 +76,7 @@ def check_concurrent_limit(user_id: str, tier: str) -> None:
     Limits by tier:
         free  → 1 concurrent task
         basic → 3 concurrent tasks
-        pro   → 5 concurrent tasks
+        pro   → 7 concurrent tasks
     """
     limit = TIER_CONCURRENT_LIMITS.get(tier, 1)
     active = get_user_active_task_count(user_id)

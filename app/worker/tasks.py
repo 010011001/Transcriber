@@ -1183,3 +1183,11 @@ def sweep_stale_live_sessions():
     so their transcript is saved instead of expiring from Redis."""
     from app.services.live_transcription_service import sweep_stale_live_sessions as _sweep
     return _sweep()
+
+
+@celery_app.task(name="app.worker.tasks.sweep_stale_voice_api_sessions")
+def sweep_stale_voice_api_sessions():
+    """Every 60s: auto-end public-API Voice AI sessions abandoned past the
+    idle grace window — billed and saved exactly as if /end had been called."""
+    from app.services.voice_api_service import sweep_stale_voice_api_sessions as _sweep
+    return _sweep()

@@ -111,7 +111,7 @@ export default function TranscriptView() {
   const isLiveTranscript = useMemo(() => {
     const sourceType = task?.source_type;
     const raw = task?.transcript || '';
-    if (sourceType === 'live') return true;
+    if (sourceType === 'live' || sourceType === 'voice_ai') return true;
     if (sourceType === 'url' || sourceType === 'file') return false;
     if (!raw.trim()) return false;
     // Fallback when API omits source_type: live saves "[MM:SS] sentence" per line
@@ -587,7 +587,7 @@ export default function TranscriptView() {
     return null;
   };
 
-  type Segment = { start: number; end: number; text: string; speaker?: string | null };
+  type Segment = { start: number; end: number; text: string; speaker?: string | null; role?: string };
 
   const parseTimestampToSeconds = (hOrM: string, mOrS: string, sOpt?: string): number => {
     if (sOpt !== undefined) {
@@ -626,6 +626,8 @@ export default function TranscriptView() {
             start: Number(s.start) || 0,
             end: Number(s.end) || Number(s.start) || 0,
             text: String(s.text).trim(),
+            // Voice AI conversations carry a role (user|assistant) per turn.
+            ...(s.role ? { role: s.role } : {}),
           }));
         }
       } catch {
@@ -713,7 +715,9 @@ export default function TranscriptView() {
           .map((seg) => {
             const cleaned = seg.text.trim();
             const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-            return `[${formatSegmentTimestamp(seg.start)}] ${display}`;
+            // Voice AI turns are labeled by role; live segments stay bare.
+            const who = seg.role ? (seg.role === 'user' ? 'You: ' : 'AI: ') : '';
+            return `[${formatSegmentTimestamp(seg.start)}] ${who}${display}`;
           })
           .join('\n');
       }

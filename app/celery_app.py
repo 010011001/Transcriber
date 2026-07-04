@@ -113,6 +113,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.sweep_stale_live_sessions",
         "schedule": 60.0,
     },
+    # Every 60s: auto-end abandoned public-API Voice AI sessions (idle past
+    # grace) so they are billed + saved instead of lingering/expiring.
+    "sweep-stale-voice-api-sessions": {
+        "task": "app.worker.tasks.sweep_stale_voice_api_sessions",
+        "schedule": 60.0,
+    },
 }
 
 

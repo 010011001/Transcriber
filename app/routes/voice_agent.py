@@ -66,7 +66,7 @@ async def voice_agent_ws(websocket: WebSocket):
     except Exception:
         profile = {"subscription_tier": "free"}
     if not can_access(profile, Service.LIVE_COACH):
-        await websocket.close(code=4003, reason="Voice AI is available on the Pro plan")
+        await websocket.close(code=4003, reason="Voice AI is available on the Pro plan or during your free trial")
         return
     if get_available_credits(user_id) < 1:
         await websocket.close(code=4003, reason="No credits available")
@@ -79,7 +79,13 @@ async def voice_agent_ws(websocket: WebSocket):
     profile_id: Optional[str] = None
     persona = ""
     history: List[Dict[str, str]] = []
+    # Structured turns for persistence — same segment shape as Live transcripts
+    # ({start,end,text}) with `role` in place of the retired speaker_label.
+    turns: List[Dict] = []
     session_start = time.time()
+    user_name = va.get_user_display_name(profile)
+    import uuid as _uuid
+    voice_session_id = str(_uuid.uuid4())
     # Serialize reply generation so overlapping turns don't interleave audio.
     reply_lock = asyncio.Lock()
 
@@ -111,13 +117,17 @@ async def voice_agent_ws(websocket: WebSocket):
         async def _handle_turn(user_text: str):
             """Generate + speak one agent reply for a completed user turn."""
             async with reply_lock:
+                elapsed = round(time.time() - session_start, 2)
                 history.append({"role": "user", "text": user_text})
+                turns.append({"role": "user", "start": elapsed, "end": elapsed, "text": user_text})
                 await _safe_send(websocket, {"type": "transcript_user", "text": user_text})
 
-                reply = await va.generate_reply(user_text, history, persona)
+                reply = await va.generate_reply(user_text, history, persona, user_name)
                 if not reply:
                     return
                 history.append({"role": "agent", "text": reply})
+                reply_elapsed = round(time.time() - session_start, 2)
+                turns.append({"role": "assistant", "start": reply_elapsed, "end": reply_elapsed, "text": reply})
                 await _safe_send(websocket, {"type": "agent_reply", "text": reply})
 
                 # Synthesize English speech (Orpheus). Best-effort — a TTS
@@ -195,13 +205,32 @@ async def voice_agent_ws(websocket: WebSocket):
                 get_assemblyai_key_pool().release_key(aai_key_label)
             except Exception:
                 pass
-        # ── Credit metering: charge for elapsed voice minutes ──────────
-        try:
-            elapsed_min = (time.time() - session_start) / 60.0
-            per_credit = max(1, settings.VOICE_AGENT_MIN_PER_CREDIT)
-            credits = math.ceil(elapsed_min / per_credit) if elapsed_min > 0 else 0
-            if credits > 0:
-                from app.services.user_service import consume_transcription_credit
-                consume_transcription_credit(user_id, amount=float(credits))
-        except Exception as e:
-            logger.warning(f"[VoiceAgentWS] credit metering failed: {e}")
+        # ── Empty-session guard (mirrors live finalize_session) ────────
+        # A session with ZERO user turns saves nothing and bills nothing.
+        user_turns = [t for t in turns if t.get("role") == "user"]
+        if not user_turns:
+            logger.info("[VoiceAgentWS] session ended EMPTY — no transcript, no charge")
+        else:
+            # ── Credit metering: charge for elapsed voice minutes ──────
+            credits = 0
+            try:
+                elapsed_min = (time.time() - session_start) / 60.0
+                per_credit = max(1, settings.VOICE_AGENT_MIN_PER_CREDIT)
+                credits = math.ceil(elapsed_min / per_credit) if elapsed_min > 0 else 0
+                if credits > 0:
+                    from app.services.user_service import consume_transcription_credit
+                    consume_transcription_credit(user_id, amount=float(credits))
+            except Exception as e:
+                logger.warning(f"[VoiceAgentWS] credit metering failed: {e}")
+
+            # ── Persist the conversation as a 'voice_ai' transcript ────
+            try:
+                va.save_voice_ai_transcript(
+                    user_id=user_id,
+                    session_id=voice_session_id,
+                    turns=turns,
+                    duration_seconds=time.time() - session_start,
+                    credits_used=float(credits),
+                )
+            except Exception as e:
+                logger.error(f"[VoiceAgentWS] failed to save voice_ai transcript: {e}")

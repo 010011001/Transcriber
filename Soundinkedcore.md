@@ -117,7 +117,25 @@ Three features shipped together (branch `feat/live-translator-tts-voice-agent`, 
 
 **F3 — Voice AI conversational agent (`/voice-agent` + `voice` profile mode).** Self-built spoken loop (NOT AssemblyAI's sealed Voice Agent product): `/ws/voice-agent` = **AssemblyAI streaming STT → Ollama `gpt-oss` (persona) → Groq Orpheus English TTS → base64 WAV to browser**. Pro-gated (`Service.LIVE_COACH`), per-turn orchestration in `app/services/voice_agent_service.py` (pure: `get_persona`/`build_prompt`/`generate_reply`), elapsed-minute credit metering (`VOICE_AGENT_MIN_PER_CREDIT`, default 10). Tradeoffs: ~4–6s/turn, English voice only, no barge-in v1. **A `voice` profile is a CONFIGURABLE AGENT PERSONA** (appointment assistant, customer service, etc.) — NOT a me/CV persona — with its own purpose-built knowledge sections: `voice_role`, `voice_instructions`, `voice_knowledge`, `voice_greeting`, `voice_guardrails` (added by migration 16). `get_persona` renders them with friendly labels ("Role / Persona:", "Instructions:") into the agent's system prompt.
 
-**Config (all have defaults; no `.env` change needed to boot):** `GROQ_ORPHEUS_MODEL`, `GROQ_ORPHEUS_VOICE=troy`, `MAX_TTS_CHARS=2000`, `TTS_PRESS_CREDIT_COST=0.1`, `VOICE_AGENT_MODEL` (=`OLLAMA_MODEL`), `VOICE_AGENT_MIN_PER_CREDIT=10`. **Migrations 15** (`voice` mode on `assistant_profiles`) + **16** (voice_* sections on `assistant_knowledge`) applied to the shared Supabase DB. Frontend adds `/tts-translator`, `/voice-agent` pages, a mobile nav "More" grid popover, and a mobile Transcript|AI tab toggle on `/live` (`flex-col md:flex-row` — desktop side-by-side, mobile one-at-a-time).
+**Config (all have defaults; no `.env` change needed to boot):** `GROQ_ORPHEUS_MODEL`, `GROQ_ORPHEUS_VOICE=troy`, `MAX_TTS_CHARS=2000`, `TTS_PRESS_CREDIT_COST=0.1`, `VOICE_AGENT_MODEL` (=`OLLAMA_MODEL`), `VOICE_AGENT_MIN_PER_CREDIT=10`. *(Historical as-shipped values — billing defaults SUPERSEDED 2026-07-04: `TTS_PRESS_CREDIT_COST=0.5`, `VOICE_AGENT_MIN_PER_CREDIT=15`; see the 2026-07-04 section below.)* **Migrations 15** (`voice` mode on `assistant_profiles`) + **16** (voice_* sections on `assistant_knowledge`) applied to the shared Supabase DB. Frontend adds `/tts-translator`, `/voice-agent` pages, a mobile nav "More" grid popover, and a mobile Transcript|AI tab toggle on `/live` (`flex-col md:flex-row` — desktop side-by-side, mobile one-at-a-time).
+
+### Voice AI Transcripts + Translator AAI Routing + Billing Overhaul (2026-07-04) — LOCAL, not yet deployed
+
+**Voice AI is now a 4th transcript type (`voice_ai`).** `transcriptions.source_type` gains the value `voice_ai` (plain TEXT column — no DB migration needed). At `/ws/voice-agent` session end, the conversation is saved via `voice_agent_service.save_voice_ai_transcript()` as structured turns `[{role: "user"|"assistant", start, end, text}]` — same JSON segment shape the Live path stores, with `role` in place of the retired `speaker_label`. Title format: `"Voice AI — Jul 4, 2026"`. **Empty-session guard mirrors `finalize_session()`:** zero user turns ⇒ no transcript saved AND no credits charged. Frontend: Transcripts page has a 4th filter tab (All / File-URL / Live / **Voice AI**) with a violet `Bot` icon badge (not the Live mic/radio glyph); `TranscriptView` renders voice_ai as timestamped lines prefixed `You:` / `AI:`.
+
+**Voice AI name fix:** the agent previously received NO user identity (any email-addressing came from persona content / model guessing). `build_prompt` now takes `user_name` — sourced by `get_user_display_name(profile)` with the same priority the app header uses (`full_name`, else email local-part) — and the system prompt instructs the agent to use that name and NEVER an email address.
+
+**F1 Live Translator — AssemblyAI routing for supported languages.** When the translator session's source language is one of AssemblyAI Universal-Streaming Multilingual's 6 languages (**en, es, fr, de, it, pt**), STT routes to AssemblyAI streaming (sub-second) instead of chunked Groq Whisper. Non-English AAI sessions pass a per-session `speech_model="universal-streaming-multilingual"` override (`AssemblyAIRealtimeSession(speech_model=…)`, `_build_rt_url()`) since the configured default is `universal-streaming-english`. **Any other/unknown source language (incl. Tagalog) stays on Groq Whisper — deliberate fallback, do not regress.** Other live modes unchanged.
+
+**Billing changes (defaults in `app/config/__init__.py`):**
+- `VOICE_AGENT_MIN_PER_CREDIT`: 10 → **15** (Voice AI = 1 credit / 15 min elapsed).
+- `TTS_PRESS_CREDIT_COST`: 0.1 → **0.5** (TTS Translator "Speak" only; the live-transcribe WS and `translate-text` stay FREE).
+- **NEW — AI-mode surcharge layer** (`LIVE_AI_MODE_CREDIT_COST=0.5`): interview/sales/discovery/translator live sessions charge a flat surcharge **on top of** base live duration billing, deducted at `create_session`. **Waived while the user still has `free_credits ≥ 1`** (free pool first); otherwise 0.5 credit from **pro then basic** (`deduct_ai_mode_surcharge`). Refunded on empty/aborted sessions (`refund_ai_mode_surcharge`; bookkeeping in session hash `ai_surcharge`/`ai_surcharge_pool`). If the surcharge can't be covered, the base credit is rolled back and session creation fails.
+- **Live base billing UNCHANGED** (decision 2026-07-04): live remains rolling per-block via `deduct_single_credit` + `check_credit_timer` with `CREDIT_RATES = {free: 10 min, basic/pro: 30 min}`. Note: the "1 credit / 30-min ceil" formula in `consume_transcription_credit` is the **file/URL** path only — a proposed live change to flat ceil(min/30) was explicitly skipped.
+
+**Public Voice AI API (same day, LOCAL).** REST lifecycle on the existing `/api/v1` surface (`X-API-Key` via `require_api_key` + the EXISTING `Service.LIVE_COACH` Pro gate — no new gate): `POST /api/v1/voice-ai/sessions` (start; uses the account's active `voice` profile persona), `POST …/sessions/{id}/turn` (multipart `audio` file OR `text`, optional `synthesize_audio=false`; STT = Groq Whisper batch per turn, reply via `voice_agent_service.generate_reply`, TTS = Orpheus best-effort base64 WAV), `POST …/sessions/{id}/end` (bills `ceil(elapsed_min/VOICE_AGENT_MIN_PER_CREDIT)` — identical to WS — and saves via `save_voice_ai_transcript`, empty-guard applies). State in Redis `voiceapi:session:{id}` + `voiceapi:turns:{id}` (`app/services/voice_api_service.py`). **Abandoned sessions:** `sweep_stale_voice_api_sessions` (Celery beat 60s, mirrors the live sweep) auto-ends sessions idle >10 min, **billed to last activity, not sweep time**; Redis TTL 2h is only the safety net. Turn-based request/response, NOT streaming — Developer page docs state the limitation, billing mechanics, timeout, and free-empty-session behavior explicitly.
+
+**Tier gating & concurrency confirmed/adjusted (same day, LOCAL).** Operator-confirmed matrix: free = file/URL only; basic = + live transcript (KEEPS AI Studio cards + API access — deliberate, matches Pricing); pro = everything; **7-day trial = everything except credit bundles** (LIVE_COACH `allow_trial` False→**True**, supersedes the 2026-06-30 trial exclusion; frontend picks it up automatically via `access_summary`). Concurrency `TIER_CONCURRENT_LIMITS`: free 1 / basic 3 / **pro 5→7** (trial deliberately stays at the free limit of 1 — access-only trial). Queue priority already correct and unchanged: pro 9 > basic 5 > free 1 (`_get_priority_for_user`, Celery priority queue).
 
 ---
 
@@ -212,11 +230,15 @@ Credits live in `profiles`: `free_credits`, `basic_credits`, `pro_credits`.
 | Basic | 0          | Dodo plan +100, or bundles                       |
 | Pro   | 0          | Dodo plan +300, or bundles                       |
 
-**Transcription billing** (`consume_transcription_credit` in `user_service.py`):
+**Transcription billing** (`consume_transcription_credit` in `user_service.py` — **file/URL path only**; live uses rolling `deduct_single_credit`/`check_credit_timer` blocks, free=10 min, basic/pro=30 min):
 - Free: `ceil(duration_minutes / 10)` from free pool
 - Remainder: `ceil(remaining_minutes / 30)` from **pro first**, then basic
 - Credits deducted **after** successful work (worker, cache simulation, translation)
 - Routes only **pre-check** (402) — never deduct at request time
+
+**AI-mode live surcharge** (added 2026-07-04, `LIVE_AI_MODE_CREDIT_COST=0.5`): interview/sales/discovery/translator sessions add a flat 0.5-credit surcharge on top of base live billing — waived while `free_credits ≥ 1`, else pro→basic; refunded on empty/aborted sessions.
+
+**Voice AI** (`VOICE_AGENT_MIN_PER_CREDIT=15`): 1 credit per 15 min elapsed, charged at session end; empty sessions (no user turns) are free. **TTS "Speak"** (`TTS_PRESS_CREDIT_COST=0.5`): flat per successful synthesis.
 
 **AI cards** (`consume_ai_card`):
 - Free trial: 1 credit/card
@@ -246,7 +268,7 @@ SERVICE_POLICY = {
     Service.LIVE_TRANSCRIPTION: {"allowed_tiers": ("basic","pro"), "allow_trial": True,  "error_code": "live_locked"},
     Service.API_ACCESS:         {"allowed_tiers": ("basic","pro"), "allow_trial": True,  "error_code": "api_access_denied"},
     Service.CREDIT_BUNDLES:     {"allowed_tiers": ("basic","pro"), "allow_trial": False, "error_code": "bundle_access_denied"},  # paid-only by design
-    Service.LIVE_COACH:         {"allowed_tiers": ("pro",),       "allow_trial": False, "error_code": "coach_locked"},          # Pro-only per Pricing.tsx:201
+    Service.LIVE_COACH:         {"allowed_tiers": ("pro",),       "allow_trial": True,  "error_code": "coach_locked"},          # Pro (+ trial as of 2026-07-04)
 }
 ```
 

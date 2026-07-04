@@ -169,14 +169,16 @@ class Settings:
     GROQ_ORPHEUS_VOICE: str = os.getenv("GROQ_ORPHEUS_VOICE", "troy")
     # Cost guard: max characters per single TTS synthesis (bounds Orpheus $/press).
     MAX_TTS_CHARS: int = int(os.getenv("MAX_TTS_CHARS", "2000"))
-    # Credits charged per on-demand voice press (Feature 2). Flat for now; revisit
-    # once real usage is seen. 0.1 credit ≈ $0.01 revenue vs ~$0.01 Orpheus cost.
-    TTS_PRESS_CREDIT_COST: float = float(os.getenv("TTS_PRESS_CREDIT_COST", "0.1"))
+    # Credits charged per on-demand voice press (Feature 2). Flat per use.
+    TTS_PRESS_CREDIT_COST: float = float(os.getenv("TTS_PRESS_CREDIT_COST", "0.5"))
     # Feature 3 Voice Agent: brain model (heavy gpt-oss) + credit metering.
     VOICE_AGENT_MODEL: str = os.getenv("VOICE_AGENT_MODEL", "") or os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
-    # Minutes of voice-agent conversation per 1 credit. Configurable/TBD — set a
-    # premium rate once the tier is priced.
-    VOICE_AGENT_MIN_PER_CREDIT: int = int(os.getenv("VOICE_AGENT_MIN_PER_CREDIT", "10"))
+    # Minutes of voice-agent conversation per 1 credit.
+    VOICE_AGENT_MIN_PER_CREDIT: int = int(os.getenv("VOICE_AGENT_MIN_PER_CREDIT", "15"))
+    # Flat AI surcharge (credits) for AI-assisted live modes (interview/sales/
+    # discovery/translator) once the free pool is exhausted. Waived while the
+    # user still has free credits; refunded if the session ends empty.
+    LIVE_AI_MODE_CREDIT_COST: float = float(os.getenv("LIVE_AI_MODE_CREDIT_COST", "0.5"))
 
     # Hermes Sentry health-probe targets.
     #   SENTRY_ORIGIN_HEALTH_URL — the EC2 service itself, reached from INSIDE the

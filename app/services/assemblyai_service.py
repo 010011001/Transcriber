@@ -29,16 +29,23 @@ logger = logging.getLogger(__name__)
 # the silence/confidence thresholds makes turns commit during steady speech.
 # These params are Universal-streaming-model only; our active model is
 # `universal-streaming-english`, so they apply.
-_PARAMS = urlencode({
-    "sample_rate": 16000,
-    "encoding": "pcm_s16le",
-    "speech_model": settings.ASSEMBLYAI_LIVE_MODEL,
-    "format_turns": "true",
-    "max_turn_silence": settings.ASSEMBLYAI_MAX_TURN_SILENCE,
-    "min_end_of_turn_silence_when_confident": settings.ASSEMBLYAI_MIN_EOT_SILENCE,
-    "end_of_turn_confidence_threshold": settings.ASSEMBLYAI_EOT_CONFIDENCE,
-})
-ASSEMBLYAI_RT_URL = f"wss://streaming.assemblyai.com/v3/ws?{_PARAMS}"
+def _build_rt_url(speech_model: Optional[str] = None) -> str:
+    """Build the v3 streaming URL. speech_model overrides the configured model
+    for a single session (e.g. translator sessions in a non-English language
+    need `universal-streaming-multilingual` while the default stays English)."""
+    params = urlencode({
+        "sample_rate": 16000,
+        "encoding": "pcm_s16le",
+        "speech_model": speech_model or settings.ASSEMBLYAI_LIVE_MODEL,
+        "format_turns": "true",
+        "max_turn_silence": settings.ASSEMBLYAI_MAX_TURN_SILENCE,
+        "min_end_of_turn_silence_when_confident": settings.ASSEMBLYAI_MIN_EOT_SILENCE,
+        "end_of_turn_confidence_threshold": settings.ASSEMBLYAI_EOT_CONFIDENCE,
+    })
+    return f"wss://streaming.assemblyai.com/v3/ws?{params}"
+
+
+ASSEMBLYAI_RT_URL = _build_rt_url()
 
 
 class AssemblyAIRealtimeSession:
@@ -50,6 +57,7 @@ class AssemblyAIRealtimeSession:
         on_final: Callable[[str, float, float], None],
         on_error: Callable[[str], None],
         api_key: Optional[str] = None,
+        speech_model: Optional[str] = None,
     ):
         self.on_partial = on_partial
         self.on_final = on_final
@@ -57,18 +65,20 @@ class AssemblyAIRealtimeSession:
         # When a pooled key is supplied use it; otherwise fall back to the
         # single legacy setting (backward compatible).
         self._api_key = api_key or settings.ASSEMBLYAI_API_KEY
+        # Per-session URL — default model unless the caller overrides it.
+        self._url = _build_rt_url(speech_model) if speech_model else ASSEMBLYAI_RT_URL
         self._ws = None
         self._running = False
         self._receive_task: Optional[asyncio.Task] = None
         # Mirrors the format_turns wire param. When True the receive loop waits
         # for the FORMATTED (punctuated) turn and skips the raw duplicate.
-        self._format_turns = "format_turns=true" in ASSEMBLYAI_RT_URL
+        self._format_turns = "format_turns=true" in self._url
 
     async def connect(self) -> bool:
         """Open connection to AssemblyAI real-time v3 API."""
         try:
             self._ws = await websockets.connect(
-                ASSEMBLYAI_RT_URL,
+                self._url,
                 additional_headers={"Authorization": self._api_key},
                 ping_interval=5,
                 ping_timeout=20,

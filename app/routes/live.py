@@ -202,10 +202,21 @@ async def live_transcription_ws(websocket: WebSocket):
                 return
 
         # ── STT engine selection ──────────────────────────────────────────────
-        # Translator mode uses Groq Whisper (chunked) — supports ~99 languages
-        # incl. Tagalog, which AssemblyAI streaming cannot do. All other modes
-        # use AssemblyAI streaming (sub-second) as before.
-        use_whisper_translator = (coach_mode == "translator")
+        # Translator mode: languages AssemblyAI Universal-Streaming Multilingual
+        # supports get true streaming (sub-second) STT; everything else (incl.
+        # Tagalog) stays on chunked Groq Whisper (~99 languages) — that fallback
+        # is deliberate, do not regress it. Unknown/auto source language also
+        # stays on Whisper (it can auto-detect; AAI streaming cannot).
+        TRANSLATOR_AAI_LANGS = {"en", "es", "fr", "de", "it", "pt"}
+        translator_lang = translator_source_code.lower().split("-")[0] if translator_source_code else ""
+        use_whisper_translator = (
+            coach_mode == "translator" and translator_lang not in TRANSLATOR_AAI_LANGS
+        )
+        # Non-English AAI translator sessions need the multilingual model —
+        # the configured default (.env) is universal-streaming-english.
+        translator_aai_model = None
+        if coach_mode == "translator" and not use_whisper_translator and translator_lang != "en":
+            translator_aai_model = "universal-streaming-multilingual"
 
         aai_pool = None
         if not use_whisper_translator:
@@ -346,6 +357,7 @@ async def live_transcription_ws(websocket: WebSocket):
                 on_final=on_final,
                 on_error=on_aai_error,
                 api_key=aai_key,
+                speech_model=translator_aai_model,
             )
 
             connected = await aai_session.connect()

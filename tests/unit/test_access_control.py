@@ -155,12 +155,14 @@ MATRIX = [
     ("free", False, Service.API_ACCESS,          False),
     ("free", False, Service.CREDIT_BUNDLES,      False),
     ("free", False, Service.LIVE_COACH,          False),
-    # ── Free + trial — Studio AI, Live, API unlocked; Bundles & Coach NOT ──
+    # ── Free + trial — everything unlocked EXCEPT Bundles (purchase perk) ──
+    # 2026-07-04 operator decision: the 7-day trial unlocks all services,
+    # including Live Coach (previously Pro-only-no-trial).
     ("free-trial", True, Service.STUDIO_AI_CARDS,    True),
     ("free-trial", True, Service.LIVE_TRANSCRIPTION,  True),
     ("free-trial", True, Service.API_ACCESS,          True),
     ("free-trial", True, Service.CREDIT_BUNDLES,      False),  # by-design
-    ("free-trial", True, Service.LIVE_COACH,          False),  # Pro-only
+    ("free-trial", True, Service.LIVE_COACH,          True),
     # ── Basic — all except Coach ──
     ("basic", None, Service.STUDIO_AI_CARDS,    True),
     ("basic", None, Service.LIVE_TRANSCRIPTION,  True),
@@ -223,13 +225,13 @@ def test_summary_for_basic_lacks_only_coach():
     assert summary["live_coach"] is False
 
 
-def test_summary_for_trial_lacks_bundles_and_coach():
+def test_summary_for_trial_lacks_only_bundles():
     summary = user_access_summary(_free_profile(trial_active=True))
     assert summary["studio_ai_cards"] is True
     assert summary["live_transcription"] is True
     assert summary["api_access"] is True
-    assert summary["credit_bundles"] is False   # by-design
-    assert summary["live_coach"] is False       # Pro-only
+    assert summary["credit_bundles"] is False   # by-design (purchase perk)
+    assert summary["live_coach"] is True        # trial unlocks all (2026-07-04)
 
 
 # ── SERVICE_POLICY contract ────────────────────────────────────────────────
