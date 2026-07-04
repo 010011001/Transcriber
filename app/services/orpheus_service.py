@@ -20,6 +20,33 @@ class OrpheusError(Exception):
 _pool = GroqKeyPool()
 
 
+def _normalize_wav(data: bytes) -> bytes:
+    """Rewrite streaming-style WAV headers so strict decoders accept them.
+
+    Groq Orpheus streams its WAV: the RIFF and `data` chunk sizes are the
+    0xFFFFFFFF "unknown length" placeholder. Desktop browsers tolerate that,
+    but Android Chrome's decoder rejects it (MediaError code 4 on playback).
+    Fix: set the RIFF size to the real file size and clamp any chunk whose
+    declared size is the placeholder / overflows the actual payload.
+    Returns the input unchanged if it isn't RIFF/WAVE or is too short.
+    """
+    import struct
+
+    if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return data
+    out = bytearray(data)
+    struct.pack_into("<I", out, 4, len(out) - 8)
+    pos = 12
+    while pos + 8 <= len(out):
+        declared = struct.unpack_from("<I", out, pos + 4)[0]
+        remaining = len(out) - (pos + 8)
+        if declared > remaining:
+            struct.pack_into("<I", out, pos + 4, remaining)
+            declared = remaining
+        pos += 8 + declared + (declared & 1)  # chunks are word-aligned
+    return bytes(out)
+
+
 def synthesize(text: str, voice: Optional[str] = None) -> bytes:
     """Synthesize `text` to speech (WAV bytes) via Groq Orpheus.
 
@@ -81,7 +108,7 @@ def synthesize(text: str, voice: Optional[str] = None) -> bytes:
                 data = bytes(resp)
             if not data:
                 raise OrpheusError("Orpheus returned empty audio")
-            return data
+            return _normalize_wav(data)
         except Exception as e:
             last_err = e
             msg = str(e).lower()
