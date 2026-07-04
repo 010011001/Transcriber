@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, AlignLeft, Clock, User, X } from 'lucide-react';
+import { Check, AlignLeft, Clock, User, X, Radio, Languages, Bot, MessagesSquare } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ProcessingFeature } from '../components';
 
@@ -161,6 +161,60 @@ const mockData = {
       }
     ]
   },
+  'Live Translator': {
+    filename: 'live-translator — Tagalog → English',
+    transcript: [
+      "Magandang umaga sa inyong lahat. Simulan natin ang pulong — gusto kong marinig muna ang update tungkol sa bagong produkto.",
+      "Sa ngayon, natapos na namin ang unang bersyon at handa na itong subukan ng mga customer sa susunod na linggo."
+    ],
+    results: [
+      {
+        title: "Instant translation",
+        badge: "live",
+        isChecklist: false,
+        items: [
+          { label: "EN:", text: '"Good morning everyone. Let\'s start the meeting — I want to hear the product update first."' },
+          { label: "EN:", text: '"We\'ve finished the first version and it\'s ready for customer testing next week."' }
+        ]
+      },
+      {
+        title: "How it works",
+        isChecklist: true,
+        items: [
+          "Speak in ~99 languages — English out in real time",
+          "Each sentence translated as it's spoken",
+          "Full bilingual transcript saved to your account"
+        ]
+      }
+    ]
+  },
+  'Voice AI': {
+    filename: 'voice-agent — "Aria" (your configurable persona)',
+    transcript: [
+      "You: Hi Aria, I have a discovery call with a logistics company in ten minutes. What should I lead with?",
+      "You: They mentioned last time that their dispatch team is drowning in phone calls."
+    ],
+    results: [
+      {
+        title: "Aria replies — out loud",
+        badge: "spoken",
+        isChecklist: false,
+        items: [
+          { label: "Aria:", text: '"Open with the dispatch pain. Ask how many calls a day they handle and what one missed call costs them."' },
+          { label: "Aria:", text: '"Then anchor your demo on call volume — that\'s the number they already feel."' }
+        ]
+      },
+      {
+        title: "You define the agent",
+        isChecklist: true,
+        items: [
+          "Set its role, greeting & guardrails",
+          "Feed it your own knowledge",
+          "Talk naturally — it listens, thinks & speaks back"
+        ]
+      }
+    ]
+  },
   'API & Webhooks': {
     filename: 'POST /api/v1/transcribe/url',
     transcript: [
@@ -193,7 +247,7 @@ const mockData = {
 };
 
 type TabType = keyof typeof mockData;
-const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview', 'Live Transcript', 'API & Webhooks'];
+const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview', 'Live Transcript', 'Live Translator', 'Voice AI', 'API & Webhooks'];
 
 export default function Home() {
   const { user } = useAuth();
@@ -283,7 +337,12 @@ export default function Home() {
             <div className="flex flex-col md:flex-row flex-1 overflow-y-auto">
               {/* Left Col: Raw Transcript */}
               <div className="flex-1 p-6 border-b md:border-b-0 md:border-r border-outline/30">
-                <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-4">Raw Transcript</p>
+                <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-4">
+                  {activeTab === 'Live Translator' ? 'Live speech — original language'
+                    : activeTab === 'Voice AI' ? 'You speak'
+                    : activeTab === 'API & Webhooks' ? 'Your request'
+                    : 'Raw Transcript'}
+                </p>
                 <div className="space-y-4">
                   {currentMockData.transcript.map((para, i) => (
                     <p key={i} className="text-sm text-on-surface-variant leading-relaxed">{para}</p>
@@ -375,6 +434,10 @@ export default function Home() {
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>Transcribe only — no translation, no voice</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
                   <span>Expensive per-minute pricing</span>
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
@@ -403,6 +466,10 @@ export default function Home() {
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
                   <span>AI analysis built-in — no extra tools needed</span>
+                </li>
+                <li className="flex gap-3 text-[15px] text-[#4b5563]">
+                  <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
+                  <span>Live translation & a talking AI agent, same credits</span>
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
@@ -589,6 +656,69 @@ export default function Home() {
                 </span>
               </div>
             </div>
+            {/* Live transcription */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#fee2e2] text-[#dc2626] flex items-center justify-center mb-1">
+                <Radio size={18} strokeWidth={2.5} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">Live transcription</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                Transcribe meetings and calls as they happen — from your mic or system audio. Survives dropped WiFi and picks up where it left off.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#dc2626] bg-[#fef2f2] px-3 py-1 rounded-full">
+                  Real-time
+                </span>
+              </div>
+            </div>
+
+            {/* Live translation */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#fef3c7] text-[#d97706] flex items-center justify-center mb-1">
+                <Languages size={18} strokeWidth={2.5} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">Speak any language</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                Live Translator turns speech in ~99 languages into English as it's spoken. TTS Translator records, translates, and speaks your words back out loud.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#d97706] bg-[#fffbeb] px-3 py-1 rounded-full">
+                  ~99 languages
+                </span>
+              </div>
+            </div>
+
+            {/* Voice AI agent */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#ede9fe] text-[#7c3aed] flex items-center justify-center mb-1">
+                <Bot size={18} strokeWidth={2.5} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">Your own Voice AI agent</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                Talk to an AI that talks back. Define its role, greeting, knowledge, and guardrails — then have a real spoken conversation, saved as a transcript.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#7c3aed] bg-[#f5f3ff] px-3 py-1 rounded-full">
+                  Pro plan
+                </span>
+              </div>
+            </div>
+
+            {/* AI coaching */}
+            <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
+              <div className="w-10 h-10 rounded-full bg-[#dbeafe] text-[#2563eb] flex items-center justify-center mb-1">
+                <MessagesSquare size={18} strokeWidth={2.5} />
+              </div>
+              <h4 className="text-base font-bold text-[#111827]">Live AI coaching</h4>
+              <p className="text-[14px] text-[#4b5563] leading-relaxed">
+                Real-time suggestions during interviews, sales calls, and discovery calls — fed by your own knowledge base, whispering the next best question.
+              </p>
+              <div className="mt-auto pt-4">
+                <span className="inline-block text-[11px] font-semibold text-[#2563eb] bg-[#eff6ff] px-3 py-1 rounded-full">
+                  Pro plan
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Works For Section */}
@@ -597,7 +727,7 @@ export default function Home() {
               Works for
             </p>
             <div className="flex flex-wrap gap-3">
-              {['Podcast episodes', 'Meeting recordings', 'YouTube videos', 'Lectures & courses', 'Voice memos', 'Interviews', 'Webinars'].map((tag) => (
+              {['Podcast episodes', 'Meeting recordings', 'YouTube videos', 'Lectures & courses', 'Voice memos', 'Interviews', 'Webinars', 'Multilingual calls', 'Sales & discovery calls', 'Interview practice'].map((tag) => (
                 <span key={tag} className="px-5 py-2 text-[13px] font-medium text-[#64748b] border border-[#e2e8f0] rounded-full bg-white hover:border-[#cbd5e1] transition-colors cursor-default">
                   {tag}
                 </span>
@@ -615,8 +745,11 @@ export default function Home() {
         <h2 className="text-3xl sm:text-4xl font-extrabold text-on-surface font-display text-center mb-3 tracking-tight">
           Simple, credit-based pricing
         </h2>
-        <p className="text-sm text-on-surface-variant text-center mb-12 max-w-sm mx-auto">
+        <p className="text-sm text-on-surface-variant text-center mb-4 max-w-sm mx-auto">
           Simple credit-based pricing. No subscriptions trapping you. No hidden fees.
+        </p>
+        <p className="text-xs font-semibold text-primary text-center mb-12">
+          ✦ Every new account starts with a 7-day free trial — all features unlocked
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
@@ -654,8 +787,8 @@ export default function Home() {
               Most popular
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic Plan</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$12</div>
-            <p className="text-xs text-white/70 font-medium mb-1">100 credits + 5 free/day</p>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$9.99</div>
+            <p className="text-xs text-white/70 font-medium mb-1">100 credits + 5 free/day + 10 daily Studio AI cards</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & creators</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
@@ -665,10 +798,16 @@ export default function Home() {
                 <span className="text-white text-xs">✓</span> 1 credit = 30 min of audio
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> All export formats
+                <span className="text-white text-xs">✓</span> Live Transcription
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Fast processing
+                <span className="text-white text-xs">✓</span> Live Translator & TTS Translator
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Studio AI cards — summaries, action items, Q&A
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> API access & all export formats
               </div>
             </div>
             <button
@@ -682,21 +821,21 @@ export default function Home() {
           {/* Pro */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Pro Plan</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">250 credits + 5 free/day</p>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99</div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">300 credits + 5 free/day + 20 daily Studio AI cards</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Priority processing
+                <span className="text-[#5a55d1] text-xs">✓</span> Voice AI — your own talking agent
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Studio AI access
+                <span className="text-[#5a55d1] text-xs">✓</span> AI coaching — Interview, Sales & Discovery
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> API access
+                <span className="text-[#5a55d1] text-xs">✓</span> Priority processing & higher API limits
               </div>
             </div>
             <button
