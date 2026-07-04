@@ -137,7 +137,7 @@ export default function Pricing() {
 
         <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 text-center mb-10 max-w-2xl mx-auto w-full">
           <p className="text-sm font-semibold text-primary">
-            ✦ All new accounts get a 7-day free trial — Studio AI and API access included
+            ✦ All new accounts get a 7-day free trial — every feature unlocked, including Studio AI, Live Transcription, translators, Voice AI, and API access
           </p>
         </div>
 
@@ -200,6 +200,15 @@ export default function Pricing() {
                 <span className="text-white text-xs">✓</span> Live Transcription
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Live Translator — real-time speech translation
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> TTS Translator — record, translate & speak
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
+                <span className="text-white text-xs">✓</span> Credit top-up bundles
+              </div>
+              <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> API access for automation (n8n, Zapier)
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
@@ -238,6 +247,9 @@ export default function Pricing() {
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> AI assistance — Interview, Sales & Discovery Call
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> Voice AI — your own configurable AI voice agent
               </div>
             </div>
             <button
@@ -304,6 +316,32 @@ export default function Pricing() {
           <p className="text-center text-xs text-gray-400 mt-4">
             Basic and Pro subscribers only. Credits stack with your plan.
           </p>
+        </div>
+
+        {/* Per-feature credit rates */}
+        <div className="mt-16 w-full max-w-3xl">
+          <div className="text-center mb-8">
+            <span className="text-sm font-semibold text-primary uppercase tracking-wide">
+              Transparent rates
+            </span>
+            <h3 className="text-2xl font-bold mt-2 text-on-surface">What credits buy</h3>
+            <p className="text-gray-500 mt-2">Every feature has a clear credit rate — no surprises.</p>
+          </div>
+          <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
+            {[
+              ["Transcription (file, URL & live)", "1 free credit = 10 min · 1 paid credit = 30 min"],
+              ["Live AI mode (Assistant or Live Translator)", "+0.5 credits per session — waived while free daily credits last"],
+              ["Text translation", "0.5 credits per translation"],
+              ["TTS Translator voice playback", "0.5 credits per playback — recording & text translation free"],
+              ["Voice AI conversation", "1 credit per 15 minutes"],
+              ["Studio AI custom analysis", "0.5 credits under 30 min · 1 credit above"],
+            ].map(([feature, rate]) => (
+              <div key={feature} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-5 py-3 border-b border-gray-100 last:border-b-0">
+                <span className="text-sm font-medium text-gray-900">{feature}</span>
+                <span className="text-sm text-gray-500">{rate}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
       </main>

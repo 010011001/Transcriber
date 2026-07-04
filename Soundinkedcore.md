@@ -249,6 +249,8 @@ Credits live in `profiles`: `free_credits`, `basic_credits`, `pro_credits`.
 
 **Dodo Payments:** one-time hosted checkout — Basic $9.99 (+100), Pro $29.99 (+300); bundles starter $3/25, standard $6/60, plus $10/100, bulk $45/500 (paid tiers only). ⚠️ The **Dodo dashboard product price is authoritative** for what the customer is charged; `PACK_AMOUNTS`/`PACKS.price` + `Pricing.tsx` are recorded-amount + display only and must be kept in sync with the dashboard by hand.
 
+**Legal & pricing pages (updated 2026-07-05):** `Terms.tsx`, `Privacy.tsx`, `Pricing.tsx`, `RecordingConsent.tsx` now itemize the per-feature credit rates above (TTS speak 0.5, Voice AI 15 min/credit, AI-mode surcharge 0.5 waived-on-free, translation 0.5, Studio custom 0.5/1.0) and cover the voice features (Live Translator, TTS Translator, Voice AI), URL-transcription caption/cache disclosure, and Groq TTS / AssemblyAI processor rows. ⚠️ When retuning any `*_CREDIT_COST` env or pack contents, update these four pages too — they state concrete numbers.
+
 ---
 
 ## Access Control Registry (added 2026-06-30) — LIVE

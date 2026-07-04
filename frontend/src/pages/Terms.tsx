@@ -12,7 +12,7 @@ export default function Terms() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Terms of Service</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: May 3, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: July 5, 2026</p>
           </div>
 
           <div className="space-y-8 text-on-surface-variant leading-relaxed">
@@ -27,10 +27,16 @@ export default function Terms() {
               <h2 className="text-lg font-bold text-on-surface mb-3">2. Description of Service</h2>
               <p>SoundInked is a web-based transcription platform that allows users to:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2">
-                <li>Transcribe audio and video files or URLs</li>
+                <li>Transcribe audio and video files or public video URLs</li>
+                <li>Transcribe conversations in real time (Live Transcription)</li>
+                <li>Translate live speech into another language in real time (Live Translator)</li>
+                <li>Record speech, translate it, and play it back as synthesized voice (TTS Translator)</li>
+                <li>Converse with a configurable AI voice agent (Voice AI)</li>
+                <li>Receive real-time AI coaching suggestions during live sessions (AI Assistant)</li>
                 <li>Generate AI-powered summaries, action items, and insights via Studio AI</li>
                 <li>Access transcription functionality via API</li>
               </ul>
+              <p className="mt-2">For URL transcription, SoundInked may use publicly available captions provided by the hosting platform or retrieve the media for transcription. You must have the right to transcribe any content you submit.</p>
             </section>
 
             <section>
@@ -55,7 +61,7 @@ export default function Terms() {
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>5 free credits per day, resetting daily at 12:00 PM UTC</li>
                     <li>1 credit = 10 minutes of audio</li>
-                    <li>Studio AI features not included (available during 7-day free trial for new accounts)</li>
+                    <li>Premium features (Studio AI, Live Transcription, translator features, Voice AI, API) are not included, but all are unlocked during the 7-day free trial for new accounts</li>
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
@@ -63,8 +69,9 @@ export default function Terms() {
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>100 credits included + 5 free credits per day</li>
                     <li>1 paid credit = 30 minutes of audio</li>
-                    <li>30 days of full access to all features</li>
+                    <li>Studio AI, Live Transcription, Live Translator, TTS Translator, and API access</li>
                     <li>10 free Studio AI card generations per day</li>
+                    <li>Credit top-up bundles available</li>
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
@@ -72,11 +79,23 @@ export default function Terms() {
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>300 credits included + 5 free credits per day</li>
                     <li>1 paid credit = 30 minutes of audio</li>
-                    <li>30 days of full access to all features</li>
+                    <li>Everything in Basic, plus AI Assistant (Interview, Sales &amp; Discovery coaching) and Voice AI</li>
                     <li>20 free Studio AI card generations per day</li>
+                    <li>Priority processing and higher API rate limits</li>
                   </ul>
                 </div>
               </div>
+
+              <p className="mt-4 font-semibold text-on-surface">Per-feature credit rates:</p>
+              <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
+                <li>File, URL, and Live Transcription: 1 free credit per 10 minutes, or 1 paid credit per 30 minutes of audio</li>
+                <li>Live session AI mode (AI Assistant or Live Translator enabled): additional flat 0.5 credits per live session; waived while you have free daily credits remaining, and refunded if the session produces no transcript</li>
+                <li>Text translation: 0.5 credits per translation</li>
+                <li>TTS Translator voice playback: 0.5 credits per spoken playback (transcription and text translation in this feature are free)</li>
+                <li>Voice AI: 1 credit per 15 minutes of conversation, metered at session end</li>
+                <li>Studio AI custom analysis: 0.5 credits for recordings under 30 minutes, 1 credit for longer recordings</li>
+              </ul>
+              <p className="mt-2 text-sm">Current rates are always displayed in the app before you use a paid feature. We may adjust rates with notice per Section 13.</p>
 
               <p className="mt-4 font-semibold text-on-surface">Payment terms:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2">
@@ -130,29 +149,37 @@ export default function Terms() {
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">9. Limitation of Liability</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">9. Voice and AI Features</h2>
+              <p>9.1 <strong className="text-on-surface">AI-generated output.</strong> Translations, AI coaching suggestions, Studio AI content, Voice AI replies, and synthesized speech are generated by machine-learning models. They may contain errors, omissions, or inaccuracies and must not be relied upon as professional, legal, medical, or financial advice. You are responsible for reviewing AI output before acting on it or sharing it.</p>
+              <p className="mt-2">9.2 <strong className="text-on-surface">Translations.</strong> Live Translator and TTS Translator produce automated translations. We do not guarantee translation accuracy, and you should not use them where a certified translation is required.</p>
+              <p className="mt-2">9.3 <strong className="text-on-surface">Voice AI personas.</strong> Voice AI lets you configure an agent persona (role, instructions, knowledge, greeting, and guardrails). You are responsible for the content of your persona configuration and must not configure agents to impersonate real people without authorization, produce unlawful content, or mislead others into believing they are speaking with a human where disclosure is required by law.</p>
+              <p className="mt-2">9.4 <strong className="text-on-surface">Synthesized voice.</strong> Voice output is machine-synthesized. You may not use synthesized speech to deceive, defraud, or impersonate any person or organization.</p>
+            </section>
+
+            <section>
+              <h2 className="text-lg font-bold text-on-surface mb-3">10. Limitation of Liability</h2>
               <p>To the maximum extent permitted by Philippine law, Reymark Fallorina shall not be liable for any indirect, incidental, special, or consequential damages arising from your use of SoundInked.</p>
               <p className="mt-2">Our total liability to you for any claim shall not exceed the amount you paid to SoundInked in the 3 months prior to the claim.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">10. Termination</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">11. Termination</h2>
               <p>You may delete your account at any time via Profile → Danger Zone. Upon deletion, your personal data and transcripts are permanently removed.</p>
               <p className="mt-2">We reserve the right to suspend or terminate your account at any time for violations of these Terms.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">11. Governing Law</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">12. Governing Law</h2>
               <p>These Terms are governed by the laws of the Republic of the Philippines. Any disputes shall be subject to the exclusive jurisdiction of the courts of the Philippines.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">12. Changes to Terms</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">13. Changes to Terms</h2>
               <p>We may update these Terms at any time. Significant changes will be communicated via email or website notice. Continued use of SoundInked after changes constitutes acceptance of the new Terms.</p>
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">13. Contact</h2>
+              <h2 className="text-lg font-bold text-on-surface mb-3">14. Contact</h2>
               <p>Email: <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a></p>
               <p>Website: <a href="https://soundinked.com" className="text-primary hover:underline">soundinked.com</a></p>
             </section>

@@ -98,7 +98,11 @@ export default function RecordingConsent() {
           <p>
             This page is for informational purposes only and does not constitute
             legal advice. Consult a licensed attorney for guidance specific to
-            your situation.
+            your situation. This guidance applies to all SoundInked features
+            that capture other people&rsquo;s speech — Live Transcription, Live
+            Translator, TTS Translator, and file uploads of recorded
+            conversations. Translating someone&rsquo;s speech is still recording
+            and processing it: the same consent obligations apply.
           </p>
         </div>
 
