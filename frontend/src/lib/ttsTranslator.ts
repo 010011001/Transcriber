@@ -33,14 +33,11 @@ export async function translateText(text: string, targetLanguageName: string): P
 }
 
 // Synthesize the (English) translation. Charges TTS_PRESS_CREDIT_COST.
-// Returns a WAV object URL the caller can play + must revoke later.
-export async function speak(text: string, voice?: string): Promise<string> {
+// Returns the raw WAV Blob so the caller can decode it via Web Audio (the
+// reliable mobile path) instead of relying on an <audio> element.
+export async function speak(text: string, voice?: string): Promise<Blob> {
   const res = await api.post('/api/tts-translator/speak', { text, voice }, {
     responseType: 'blob',
   });
-  // Force the MIME to audio/wav. Android Chrome rejects an object URL whose blob
-  // has an empty/wrong type with "audio source not found" — re-wrap to be safe.
-  const raw = res.data as Blob;
-  const blob = new Blob([raw], { type: 'audio/wav' });
-  return URL.createObjectURL(blob);
+  return new Blob([res.data as Blob], { type: 'audio/wav' });
 }
