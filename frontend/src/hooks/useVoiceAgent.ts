@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { unlockAudio, playDataUri, playBase64ThroughContext } from '../lib/audioUnlock';
+import { unlockAudio, playBase64, playUrlElement } from '../lib/audioUnlock';
 
 // Voice Agent (Feature 3) hook: a self-built spoken conversation loop.
 //   mic (PCM16 16kHz) --WS--> /ws/voice-agent
@@ -116,21 +116,17 @@ export function useVoiceAgent(): UseVoiceAgentResult {
     setAgentSpeaking(true);
     const done = () => { playingRef.current = false; playNext(); };
 
-    const ctx = audioCtxRef.current;
-    const viaContext = ctx
-      ? playBase64ThroughContext(ctx, b64)
-      : Promise.reject(new Error('no audio context'));
-
-    viaContext
+    // PRIMARY: Web Audio decode+play via the shared unlocked context. FALLBACK:
+    // HTMLMediaElement from a data URI. Surface the root (Web Audio) error if both fail.
+    playBase64(b64)
       .then(done)
-      .catch((ctxErr) => {
-        // Web Audio decode/play failed — try a fresh HTMLMediaElement, and if
-        // THAT fails too, surface both reasons so the failure is diagnosable.
-        playDataUri(b64, { onended: done, onerror: done }).catch((elErr) => {
-          const c = audioCtxRef.current?.state ?? 'none';
-          setError(`Audio playback failed (ctx=${c}; webaudio=${ctxErr?.message || ctxErr}; element=${elErr?.message || elErr})`);
-          done();
-        });
+      .catch((webAudioErr) => {
+        playUrlElement(`data:audio/wav;base64,${b64}`, { onended: done, onerror: done })
+          .then(done)
+          .catch((elErr) => {
+            setError(`Audio playback failed (webaudio: ${webAudioErr?.message || webAudioErr}; element: ${elErr?.message || elErr})`);
+            done();
+          });
       });
   }, []);
 
