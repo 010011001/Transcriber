@@ -88,11 +88,12 @@ export default function Terms() {
 
               <p className="mt-4 font-semibold text-on-surface">Per-feature credit rates:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
-                <li>File, URL, and Live Transcription: 1 free credit per 10 minutes, or 1 paid credit per 30 minutes of audio</li>
+                <li>File and URL transcription: 1 free credit per 10 minutes, or 1 paid credit per 30 minutes of audio</li>
+                <li>Live Transcription, TTS Translator voice playback, and Voice AI bill paid credits only (pro, then basic) — free daily credits are reserved for file and URL transcription. Exception: during the 7-day free trial these features run on your free daily credits.</li>
                 <li>Live session AI mode (AI Assistant or Live Translator enabled): additional flat 0.5 credits per live session; waived while you have free daily credits remaining, and refunded if the session produces no transcript</li>
                 <li>Text translation: 0.5 credits per translation</li>
-                <li>TTS Translator voice playback: 0.5 credits per spoken playback (transcription and text translation in this feature are free)</li>
-                <li>Voice AI: 1 credit per 15 minutes of conversation, metered at session end</li>
+                <li>TTS Translator voice playback: 0.5 paid credits per spoken playback (transcription and text translation in this feature are free)</li>
+                <li>Voice AI: 1 paid credit per 15 minutes of conversation, metered at session end</li>
                 <li>Studio AI custom analysis: 0.5 credits for recordings under 30 minutes, 1 credit for longer recordings</li>
               </ul>
               <p className="mt-2 text-sm">Current rates are always displayed in the app before you use a paid feature. We may adjust rates with notice per Section 13.</p>

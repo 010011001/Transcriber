@@ -227,9 +227,12 @@ def test_process_no_speech_422(client, monkeypatch):
 def test_speak_charges_credit_on_success(client, monkeypatch):
     charged = {}
     import app.services.user_service as us
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
+    # Paid user (2026-07-05 paid-only billing): route consults the profile
+    # for trial status, then the PAID balance, and bills with paid_only=True.
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
     monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda uid, amount: charged.setdefault("amt", amount))
+                        lambda uid, amount, paid_only=False: charged.update(amt=amount, paid_only=paid_only))
     import app.services.orpheus_service as osvc
     monkeypatch.setattr(osvc, "synthesize", lambda text, voice=None: b"WAV")
 
@@ -238,11 +241,36 @@ def test_speak_charges_credit_on_success(client, monkeypatch):
     assert resp.content == b"WAV"
     assert resp.headers["content-type"] == "audio/wav"
     assert charged["amt"] == ttsroute.settings.TTS_PRESS_CREDIT_COST
+    assert charged["paid_only"] is True  # paid users never burn free credits
+
+
+def test_speak_trial_user_bills_free_credits(client, monkeypatch):
+    charged = {}
+    import app.services.user_service as us
+    # Active-trial exception: no paid pools exist, so /speak checks the
+    # total balance and bills with paid_only=False (free pool allowed).
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {
+        "subscription_tier": "free", "trial_ends_at": "2999-01-01T00:00:00+00:00",
+    })
+    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
+    monkeypatch.setattr(us, "consume_transcription_credit",
+                        lambda uid, amount, paid_only=False: charged.update(paid_only=paid_only))
+    import app.services.orpheus_service as osvc
+    monkeypatch.setattr(osvc, "synthesize", lambda text, voice=None: b"WAV")
+
+    resp = client.post("/api/tts-translator/speak", json={"text": "Hello"})
+    assert resp.status_code == 200
+    assert charged["paid_only"] is False
 
 
 def test_speak_insufficient_credits_402(client, monkeypatch):
     import app.services.user_service as us
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 0.0)
+    # Paid-only billing: a paid user with free credits but an empty paid
+    # pool is still 402 for /speak.
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
+    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
     # synth should never be called
     import app.services.orpheus_service as osvc
     monkeypatch.setattr(osvc, "synthesize",
@@ -255,9 +283,10 @@ def test_speak_insufficient_credits_402(client, monkeypatch):
 def test_speak_no_charge_on_synth_failure(client, monkeypatch):
     charged = {"called": False}
     import app.services.user_service as us
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
     monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda uid, amount: charged.update(called=True))
+                        lambda uid, amount, paid_only=False: charged.update(called=True))
     import app.services.orpheus_service as osvc
 
     def boom(text, voice=None):
