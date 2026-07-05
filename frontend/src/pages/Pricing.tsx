@@ -333,7 +333,7 @@ export default function Pricing() {
               ["Live Transcription", "1 paid credit = 30 min — free credits apply only during your trial"],
               ["Live AI mode (Assistant or Live Translator)", "+0.5 credits per session — waived while free daily credits last"],
               ["Text translation", "0.5 credits per translation"],
-              ["TTS Translator voice playback", "0.5 paid credits per playback — recording & text translation free"],
+              ["TTS Translator", "0.5 paid credits per capture · +0.5 per voice playback"],
               ["Voice AI conversation", "1 paid credit per 15 minutes"],
               ["Studio AI custom analysis", "0.5 credits under 30 min · 1 credit above"],
             ].map(([feature, rate]) => (

@@ -5,10 +5,11 @@ appear as they speak (before translating). Reuses the Live Translator's
 chunked-Whisper engine (`LiveTranslatorSTT`) — Groq Whisper, ~99 languages.
 
 Deliberately LIGHTWEIGHT vs /ws/live and /ws/voice-agent:
-  - NO billing / no live session (the transcribe step is FREE by design;
-    translation + the on-demand Speak button are billed via the REST routes)
+  - NO billing here — the capture itself is billed (TTS_CAPTURE_CREDIT_COST)
+    by the REST /translate-text//process step after a successful capture; this
+    WS only GATES entry: paid credits required (trial users ride free credits),
+    so post-trial free users can't stream transcription for free.
   - NO AssemblyAI, NO Ollama, NO TTS here — just PCM16 -> Whisper -> transcript
-  - Any authenticated user (no Pro gate)
 
 Protocol:
   connect  /ws/tts-translator?token=JWT
@@ -57,6 +58,32 @@ async def tts_translator_ws(websocket: WebSocket):
 
     await websocket.accept()
 
+    # ── Credit gate (paid-only billing 2026-07-05) ─────────────────────
+    # The capture bills TTS_CAPTURE_CREDIT_COST via the REST step, but gate
+    # here too so users without a usable balance can't stream transcription.
+    from app.config import settings
+    from app.services.user_service import (
+        get_available_credits,
+        get_paid_credits,
+        get_user_profile,
+        has_active_trial,
+    )
+    cost = settings.TTS_CAPTURE_CREDIT_COST
+    try:
+        trial = has_active_trial(get_user_profile(user_id))
+        available = get_available_credits(user_id) if trial else get_paid_credits(user_id)
+    except Exception as e:
+        logger.error(f"[TtsTransWS] credit check failed for {user_id}: {e}")
+        available = 0.0
+    if available < cost:
+        await _safe_send(websocket, {
+            "type": "error",
+            "message": f"TTS Translator needs {cost} credit(s) per capture. "
+                       "Please add credits or upgrade your plan to use it.",
+        })
+        await websocket.close(code=4003, reason="Insufficient credits")
+        return
+
     stt = None
     try:
         # ── Start message ──────────────────────────────────────────────
@@ -71,7 +98,13 @@ async def tts_translator_ws(websocket: WebSocket):
         source_code = raw_code.strip() if isinstance(raw_code, str) else ""
 
         from app.services.live_translator_stt import LiveTranslatorSTT
-        stt = LiveTranslatorSTT(language_code=source_code)
+        # Short chunks + a small overlap tail: the transcript shows up fast
+        # and words straddling a chunk boundary aren't clipped.
+        stt = LiveTranslatorSTT(
+            language_code=source_code,
+            chunk_seconds=settings.TTS_LIVE_CHUNK_SECONDS,
+            overlap_seconds=settings.TTS_LIVE_OVERLAP_SECONDS,
+        )
         logger.info(f"[TtsTransWS] live transcribe started (lang={source_code or 'auto'}) for {user_id}")
 
         await _safe_send(websocket, {"type": "ready"})

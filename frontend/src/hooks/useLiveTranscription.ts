@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { api } from '../lib/api';
 import { useLocalRecording, UseLocalRecordingReturn } from './useLocalRecording';
 import type { AssistantMode } from '../types/assistant';
+import { micErrorMessage } from '../lib/mic';
 
 // Whether the browser can capture tab/system audio via getDisplayMedia.
 // Feature-detect rather than UA-sniff: real desktops expose getDisplayMedia
@@ -500,14 +501,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       } catch (micErr: any) {
         console.error('[LiveHook] getUserMedia failed:', micErr);
         if (!systemStream) {
-          const name = micErr?.name || '';
-          if (name === 'NotAllowedError' || name === 'SecurityError') {
-            setError('Microphone permission was denied. Allow microphone access for this site and try again.');
-          } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-            setError('No microphone was found. Check that a mic is connected and not in use by another app, then try again.');
-          } else {
-            setError('Could not access the microphone. Please check your browser permissions and try again.');
-          }
+          setError(micErrorMessage(micErr));
           setStatus('error');
           return;
         }
