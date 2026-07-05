@@ -5,9 +5,14 @@ transcribe it with Groq Whisper, translate it with Ollama, and return TEXT.
 Then, on demand, a voice button synthesizes the (English) translation with
 Groq Orpheus for a flat TTS_PRESS_CREDIT_COST charge.
 
+Billing (paid-only model, 2026-07-05): every charge bills PAID credits
+(pro -> basic); active-trial users are the exception and bill free credits.
+Post-trial free users therefore get 402 — that's the free-tier gate.
+
 Endpoints (all require auth):
-    POST /api/tts-translator/process  — audio -> {source_text, translated_text, ...}  (FREE)
-    POST /api/tts-translator/speak    — {text} -> WAV audio                            (0.1 credit)
+    POST /api/tts-translator/process        — audio -> texts   (TTS_CAPTURE_CREDIT_COST on success)
+    POST /api/tts-translator/translate-text — live-WS capture  (TTS_CAPTURE_CREDIT_COST on success)
+    POST /api/tts-translator/speak          — {text} -> WAV    (TTS_PRESS_CREDIT_COST on success)
 """
 import logging
 import os
@@ -52,23 +57,72 @@ class TranslateTextResponse(BaseModel):
     translated_text: str
 
 
+def _billing_pool(user_id: str) -> tuple[bool, float]:
+    """(is_trial, usable_balance) for the pool a charge will bill against.
+
+    Paid-only billing (2026-07-05): free daily credits are reserved for
+    file/URL transcription. Trial users are the exception — they have no
+    paid pools, so the trial rides on free credits.
+    """
+    from app.services.user_service import (
+        get_available_credits,
+        get_paid_credits,
+        get_user_profile,
+        has_active_trial,
+    )
+    trial = has_active_trial(get_user_profile(user_id))
+    available = get_available_credits(user_id) if trial else get_paid_credits(user_id)
+    return trial, available
+
+
+def _require_credits(user_id: str, cost: float, what: str) -> bool:
+    """402 unless the user's usable pool covers `cost`. Returns is_trial."""
+    trial, available = _billing_pool(user_id)
+    if available < cost:
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_credits",
+            "message": f"Not enough credits. {what} needs {cost} credit(s) but you have {round(available, 1)} usable for it.",
+        })
+    return trial
+
+
+def _charge(user_id: str, cost: float, trial: bool) -> None:
+    """Deduct after success. paid_only unless the user is on an active trial."""
+    from app.services.user_service import consume_transcription_credit
+    try:
+        consume_transcription_credit(user_id, amount=cost, paid_only=not trial)
+    except ValueError as e:
+        # Race: balance dropped between the check and here.
+        raise HTTPException(status_code=402, detail={
+            "error": "insufficient_credits",
+            "message": str(e),
+        })
+
+
 @router.post("/translate-text", response_model=TranslateTextResponse)
 async def translate_text(body: TranslateTextRequest, user: dict = Depends(require_auth)):
     """Translate already-transcribed text (from the live WS) to the target language.
 
-    FREE — no credit charge (only the on-demand Speak/Orpheus press is billed).
+    This completes a capture, so it charges TTS_CAPTURE_CREDIT_COST — deducted
+    only AFTER a successful translation, so a failure never bills the user.
     Used by the live-streaming TTS Translator: the WS provides the live transcript,
     then this translates the final text once the user stops speaking.
     """
+    user_id = user["sub"]
+    cost = settings.TTS_CAPTURE_CREDIT_COST
+    trial = _require_credits(user_id, cost, "Audio capture")
+
     try:
         from app.services.ollama_processor import OllamaProcessor
         from app.services.translator_service import _clean_translation
         raw, _, _ = OllamaProcessor().translate(body.text, body.target_language)
         translated = _clean_translation(raw, body.target_language)
-        return TranslateTextResponse(translated_text=translated)
     except Exception as e:
         logger.error(f"[tts-translator] translate-text failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to translate text")
+
+    _charge(user_id, cost, trial)
+    return TranslateTextResponse(translated_text=translated)
 
 
 @router.post("/process", response_model=ProcessResponse)
@@ -77,7 +131,15 @@ async def process(
     target_language: str = Form(...),
     user: dict = Depends(require_auth),
 ):
-    """Transcribe (Groq Whisper) + translate (Ollama). FREE — no credit charge."""
+    """Transcribe (Groq Whisper) + translate (Ollama).
+
+    Charges TTS_CAPTURE_CREDIT_COST — deducted only AFTER a successful
+    transcribe+translate, so a failed capture never bills the user.
+    """
+    user_id = user["sub"]
+    cost = settings.TTS_CAPTURE_CREDIT_COST
+    trial = _require_credits(user_id, cost, "Audio capture")
+
     filename = file.filename or "clip.webm"
     ext = os.path.splitext(filename)[1].lower()
     if ext and ext not in _ALLOWED_EXTS:
@@ -121,6 +183,9 @@ async def process(
         raw, _, _ = OllamaProcessor().translate(source_text, target_language)
         translated = _clean_translation(raw, target_language)
 
+        # Successful capture — bill it.
+        _charge(user_id, cost, trial)
+
         return ProcessResponse(
             source_text=source_text,
             translated_text=translated,
@@ -148,30 +213,11 @@ async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
     Credit is deducted only AFTER a successful synthesis, so a failed synth
     never bills the user.
     """
-    from app.services.user_service import (
-        get_available_credits,
-        get_paid_credits,
-        get_user_profile,
-        has_active_trial,
-        consume_transcription_credit,
-    )
     from app.services.orpheus_service import synthesize, OrpheusError
 
     user_id = user["sub"]
     cost = settings.TTS_PRESS_CREDIT_COST
-
-    # Paid-only billing (2026-07-05): free daily credits are reserved for
-    # file/URL transcription. Trial users are the exception — they have no
-    # paid pools, so the trial rides on free credits.
-    trial = has_active_trial(get_user_profile(user_id))
-
-    # Gate on the pool this request will actually bill against.
-    available = get_available_credits(user_id) if trial else get_paid_credits(user_id)
-    if available < cost:
-        raise HTTPException(status_code=402, detail={
-            "error": "insufficient_credits",
-            "message": f"Not enough credits. Voice playback needs {cost} credit(s) but you have {round(available, 1)} usable for it.",
-        })
+    trial = _require_credits(user_id, cost, "Voice playback")
 
     try:
         audio = synthesize(body.text, voice=body.voice)
@@ -179,14 +225,7 @@ async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
         raise HTTPException(status_code=502, detail=str(e))
 
     # Charge only after success.
-    try:
-        consume_transcription_credit(user_id, amount=cost, paid_only=not trial)
-    except ValueError as e:
-        # Race: balance dropped between the check and here.
-        raise HTTPException(status_code=402, detail={
-            "error": "insufficient_credits",
-            "message": str(e),
-        })
+    _charge(user_id, cost, trial)
 
     return Response(
         content=audio,

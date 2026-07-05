@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { unlockAudio, playBase64, playUrlElement } from '../lib/audioUnlock';
+import { requestMic, MicError } from '../lib/mic';
 
 // Voice Agent (Feature 3) hook: a self-built spoken conversation loop.
 //   mic (PCM16 16kHz) --WS--> /ws/voice-agent
@@ -151,7 +152,9 @@ export function useVoiceAgent(): UseVoiceAgentResult {
     setStatus('connecting');
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Mic FIRST — if it's blocked/missing we bail with an actionable
+      // message and never open the session.
+      const stream = await requestMic();
       streamRef.current = stream;
 
       const token = localStorage.getItem('soundink_token') || '';
@@ -239,9 +242,7 @@ export function useVoiceAgent(): UseVoiceAgentResult {
       setStatus('active');
     } catch (e: any) {
       setStatus('error');
-      setError(e?.name === 'NotAllowedError'
-        ? 'Microphone permission denied.'
-        : 'Could not access the microphone.');
+      setError(e instanceof MicError ? e.message : 'Could not start Voice AI. Please try again.');
       cleanup();
     }
   }, [cleanup, error, playNext, status]);

@@ -123,3 +123,29 @@ def test_auto_detect_when_no_language(monkeypatch):
     b.add_audio(_pcm(1.0))
     b.flush()
     assert captured["language"] is None
+
+
+def test_flush_retains_overlap_tail(monkeypatch):
+    """With overlap_seconds set, flush keeps the chunk tail so the next chunk
+    re-includes it (words at the boundary aren't clipped)."""
+    b = LiveTranslatorSTT(chunk_seconds=1.0, overlap_seconds=0.09)
+    transcribed = {}
+    monkeypatch.setattr(b, "_transcribe", lambda pcm: transcribed.update(n=len(pcm)) or "ok")
+
+    b.add_audio(_pcm(1.0))
+    assert b.flush() == "ok"
+    expected_tail = (int(0.09 * 32000) // 2) * 2  # sample-aligned bytes
+    assert len(b._buf) == expected_tail            # tail retained
+    assert transcribed["n"] == 32000               # full chunk was transcribed
+
+    # The retained tail alone must NOT re-flush (it's below MIN_FLUSH_SECONDS).
+    assert b.has_pending() is False
+    assert b.flush() == ""
+
+
+def test_no_overlap_by_default(monkeypatch):
+    b = LiveTranslatorSTT(chunk_seconds=1.0)
+    monkeypatch.setattr(b, "_transcribe", lambda pcm: "ok")
+    b.add_audio(_pcm(1.0))
+    b.flush()
+    assert len(b._buf) == 0

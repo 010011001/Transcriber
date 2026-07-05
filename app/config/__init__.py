@@ -171,6 +171,12 @@ class Settings:
     MAX_TTS_CHARS: int = int(os.getenv("MAX_TTS_CHARS", "2000"))
     # Credits charged per on-demand voice press (Feature 2). Flat per use.
     TTS_PRESS_CREDIT_COST: float = float(os.getenv("TTS_PRESS_CREDIT_COST", "0.5"))
+    # Credits charged per successful capture (record -> transcribe -> translate).
+    TTS_CAPTURE_CREDIT_COST: float = float(os.getenv("TTS_CAPTURE_CREDIT_COST", "0.5"))
+    # TTS Translator live-transcribe chunking: flush every N seconds, keeping a
+    # small overlap tail so words at chunk boundaries aren't clipped.
+    TTS_LIVE_CHUNK_SECONDS: float = float(os.getenv("TTS_LIVE_CHUNK_SECONDS", "1.5"))
+    TTS_LIVE_OVERLAP_SECONDS: float = float(os.getenv("TTS_LIVE_OVERLAP_SECONDS", "0.09"))
     # Feature 3 Voice Agent: brain model (heavy gpt-oss) + credit metering.
     VOICE_AGENT_MODEL: str = os.getenv("VOICE_AGENT_MODEL", "") or os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
     # Minutes of voice-agent conversation per 1 credit.

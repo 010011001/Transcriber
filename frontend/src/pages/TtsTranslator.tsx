@@ -8,7 +8,8 @@ import { unlockAudio, playBlob, playUrlElement } from '../lib/audioUnlock';
 import { useTtsLiveTranscribe } from '../hooks/useTtsLiveTranscribe';
 
 // Flow: record (live transcript streams in) → stop → translate the final text
-// → show source + translation → optional Speak (English, billed).
+// (0.5 credit per successful capture) → show source + translation → optional
+// Speak (English, 0.5 credit). Paid credits only; trial users ride free credits.
 type Phase = 'idle' | 'recording' | 'processing' | 'done';
 
 export default function TtsTranslator() {
@@ -35,7 +36,7 @@ export default function TtsTranslator() {
     setSourceText('');
     setTranslatedText('');
     setPhase('recording');
-    // Stream live transcript via the free /ws/tts-translator (Whisper chunks).
+    // Stream live transcript via /ws/tts-translator (credit-gated; Whisper chunks).
     await startStt(sourceLang);
   };
 
@@ -49,7 +50,7 @@ export default function TtsTranslator() {
       setPhase('idle');
       return;
     }
-    // Translate the final text (FREE).
+    // Translate the final text — this completes the capture and bills 0.5 credit.
     try {
       const targetName = languageByCode(targetLang)?.name || targetLang;
       const translated = await translateText(cleaned, targetName);
@@ -106,6 +107,7 @@ export default function TtsTranslator() {
             <h1 className="text-[20px] font-bold text-on-surface">TTS Translator</h1>
             <p className="text-[13px] text-on-surface-variant">
               Speak and watch the text appear live, then translate & hear it aloud.
+              Each capture uses 0.5 credit; voice playback is 0.5 more.
             </p>
           </div>
         </header>
@@ -200,7 +202,7 @@ export default function TtsTranslator() {
                     onClick={handleSpeak}
                     disabled={!voiceAvailable || speaking}
                     title={voiceAvailable
-                      ? 'Hear this translation (uses 0.1 credit)'
+                      ? 'Hear this translation (uses 0.5 credit)'
                       : 'Voice is available for English translations only'}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold transition-colors ${
                       voiceAvailable

@@ -1,9 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
 import { PCM_WORKLET_CODE } from '../lib/pcmWorklet';
+import { requestMic, MicError } from '../lib/mic';
 
 // TTS Translator live transcribe (Feature 2 live-text): streams mic PCM16 to
 // /ws/tts-translator and accumulates the live transcript text as the user speaks.
-// Transcription is FREE (no billing); translation + Speak happen after stop.
+// The WS gates entry on usable credits (paid, or free for trial users); the
+// capture itself is billed by the translate step after stop.
 
 export type TranscribeStatus = 'idle' | 'connecting' | 'recording' | 'stopped';
 
@@ -50,7 +52,9 @@ export function useTtsLiveTranscribe(): UseTtsLiveTranscribeResult {
     textRef.current = '';
     setStatus('connecting');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Mic FIRST — if it's blocked/missing we bail with an actionable
+      // message and never open the session.
+      const stream = await requestMic();
       streamRef.current = stream;
 
       const token = localStorage.getItem('soundink_token') || '';
@@ -118,7 +122,7 @@ export function useTtsLiveTranscribe(): UseTtsLiveTranscribeResult {
       setStatus('recording');
     } catch (e: any) {
       setStatus('idle');
-      setError(e?.name === 'NotAllowedError' ? 'Microphone permission denied.' : 'Could not access the microphone.');
+      setError(e instanceof MicError ? e.message : 'Could not start recording. Please try again.');
       cleanup();
     }
   }, [cleanup, error, appendText]);

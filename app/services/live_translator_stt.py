@@ -41,10 +41,18 @@ class LiveTranslatorSTT:
     Not thread-safe by design — driven from a single WebSocket receive loop.
     """
 
-    def __init__(self, language_code: Optional[str] = None, chunk_seconds: float = DEFAULT_CHUNK_SECONDS):
+    def __init__(
+        self,
+        language_code: Optional[str] = None,
+        chunk_seconds: float = DEFAULT_CHUNK_SECONDS,
+        overlap_seconds: float = 0.0,
+    ):
         # ISO-639-1 code for Whisper's `language=` (e.g. "tl", "es"). None = auto-detect.
         self._language = (language_code or "").strip() or None
         self._chunk_bytes = int(chunk_seconds * _BYTES_PER_SEC)
+        # Tail of each flushed chunk re-fed into the next one so a word split
+        # across the boundary isn't clipped. Kept sample-aligned (16-bit).
+        self._overlap_bytes = (int(overlap_seconds * _BYTES_PER_SEC) // SAMPLE_WIDTH) * SAMPLE_WIDTH
         self._buf = bytearray()
         self._last_add = time.time()
         # Lazily created so tests can patch the service.
@@ -80,6 +88,10 @@ class LiveTranslatorSTT:
             return ""
         pcm = bytes(self._buf)
         self._buf.clear()
+        if self._overlap_bytes and len(pcm) > self._overlap_bytes:
+            # Retain the tail; it's shorter than MIN_FLUSH_SECONDS so it never
+            # re-flushes on its own — it only prefixes the next chunk.
+            self._buf.extend(pcm[-self._overlap_bytes:])
         return self._transcribe(pcm)
 
     def _transcribe(self, pcm: bytes) -> str:
