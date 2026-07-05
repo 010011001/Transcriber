@@ -144,16 +144,19 @@ def _get_user_credit_info(user_id: str) -> Dict[str, Any]:
 
 def deduct_single_credit(user_id: str) -> Dict[str, Any]:
     """Deduct exactly 1 credit from the user.
-    
-    Priority: free → basic → pro.
-    
+
+    Priority (2026-07-05 policy): live billing is PAID-ONLY — pro → basic.
+    Free daily credits are reserved for file/URL transcription. The one
+    exception is an active free trial (no paid pools exist): trial users
+    keep the old free → pro → basic order so the trial stays usable.
+
     Returns:
         Dict with credit_type, minutes_per_credit, credits_remaining (total).
-    
+
     Raises:
-        ValueError: If no credits available.
+        ValueError: If no usable credits available.
     """
-    from app.services.user_service import get_user_profile, update_user_profile
+    from app.services.user_service import get_user_profile, update_user_profile, has_active_trial
     
     redis_client = get_redis_client()
     lock_key = f"lock:user_credits:{user_id}"
@@ -177,8 +180,10 @@ def deduct_single_credit(user_id: str) -> Dict[str, Any]:
         
         update_data = {}
         credit_type = None
-        
-        if free >= 1:
+
+        # Free pool only usable while an active trial (paid users never
+        # burn free credits on live — those are for file/URL transcription).
+        if has_active_trial(profile) and free >= 1:
             free -= 1
             update_data["free_credits"] = free
             credit_type = "free"

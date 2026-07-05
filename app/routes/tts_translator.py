@@ -148,18 +148,29 @@ async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
     Credit is deducted only AFTER a successful synthesis, so a failed synth
     never bills the user.
     """
-    from app.services.user_service import get_available_credits, consume_transcription_credit
+    from app.services.user_service import (
+        get_available_credits,
+        get_paid_credits,
+        get_user_profile,
+        has_active_trial,
+        consume_transcription_credit,
+    )
     from app.services.orpheus_service import synthesize, OrpheusError
 
     user_id = user["sub"]
     cost = settings.TTS_PRESS_CREDIT_COST
 
-    # Gate on balance before doing the work.
-    available = get_available_credits(user_id)
+    # Paid-only billing (2026-07-05): free daily credits are reserved for
+    # file/URL transcription. Trial users are the exception — they have no
+    # paid pools, so the trial rides on free credits.
+    trial = has_active_trial(get_user_profile(user_id))
+
+    # Gate on the pool this request will actually bill against.
+    available = get_available_credits(user_id) if trial else get_paid_credits(user_id)
     if available < cost:
         raise HTTPException(status_code=402, detail={
             "error": "insufficient_credits",
-            "message": f"Not enough credits. You need {cost} credit(s) but have {round(available, 1)} remaining.",
+            "message": f"Not enough credits. Voice playback needs {cost} credit(s) but you have {round(available, 1)} usable for it.",
         })
 
     try:
@@ -169,7 +180,7 @@ async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
 
     # Charge only after success.
     try:
-        consume_transcription_credit(user_id, amount=cost)
+        consume_transcription_credit(user_id, amount=cost, paid_only=not trial)
     except ValueError as e:
         # Race: balance dropped between the check and here.
         raise HTTPException(status_code=402, detail={

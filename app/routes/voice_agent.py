@@ -60,7 +60,12 @@ async def voice_agent_ws(websocket: WebSocket):
         return
 
     # ── Premium (Pro) gate + credit precheck ────────────────────────────
-    from app.services.user_service import get_user_profile, get_available_credits
+    from app.services.user_service import (
+        get_user_profile,
+        get_available_credits,
+        get_paid_credits,
+        has_active_trial,
+    )
     try:
         profile = get_user_profile(user_id)
     except Exception:
@@ -68,7 +73,12 @@ async def voice_agent_ws(websocket: WebSocket):
     if not can_access(profile, Service.LIVE_COACH):
         await websocket.close(code=4003, reason="Voice AI is available on the Pro plan or during your free trial")
         return
-    if get_available_credits(user_id) < 1:
+    # Paid-only billing (2026-07-05): Voice AI bills pro→basic, never free
+    # credits — except active-trial users, who have no paid pools and ride
+    # free credits for the trial's duration.
+    on_trial = has_active_trial(profile)
+    balance = get_available_credits(user_id) if on_trial else get_paid_credits(user_id)
+    if balance < 1:
         await websocket.close(code=4003, reason="No credits available")
         return
 
@@ -219,7 +229,9 @@ async def voice_agent_ws(websocket: WebSocket):
                 credits = math.ceil(elapsed_min / per_credit) if elapsed_min > 0 else 0
                 if credits > 0:
                     from app.services.user_service import consume_transcription_credit
-                    consume_transcription_credit(user_id, amount=float(credits))
+                    consume_transcription_credit(
+                        user_id, amount=float(credits), paid_only=not on_trial
+                    )
             except Exception as e:
                 logger.warning(f"[VoiceAgentWS] credit metering failed: {e}")
 

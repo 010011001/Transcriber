@@ -108,6 +108,17 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
 
 
 
+def get_paid_credits(user_id: str) -> float:
+    """Paid pools only (pro + basic) — no free credits, no reset simulation.
+
+    Precheck balance for premium voice/live features that bill paid_only
+    (Live, TTS Translator speak, Voice AI). Trial users are exempt from
+    paid_only billing, so callers should use get_available_credits for them.
+    """
+    profile = get_user_profile(user_id)
+    return float(profile.get("basic_credits", 0.0)) + float(profile.get("pro_credits", 0.0))
+
+
 def get_available_credits(user_id: str) -> float:
     """Returns the total number of credits a user currently has available."""
     from datetime import datetime, timezone
@@ -274,6 +285,7 @@ def consume_transcription_credit(
     user_id: str,
     duration_minutes: float = 0,
     amount: Optional[float] = None,
+    paid_only: bool = False,
 ) -> tuple[Dict[str, Any], float]:
     """
     Consumes credits using split logic:
@@ -289,6 +301,12 @@ def consume_transcription_credit(
         If not enough → raise ValueError
 
     If amount is passed directly (legacy path), use old cascade logic.
+
+    paid_only=True (amount path only) skips the free pool entirely and
+    deducts pro→basic. Used by premium voice/live features (Live, TTS
+    Translator speak, Voice AI) so free daily credits stay reserved for
+    file/URL transcription. Callers must pass paid_only=False for
+    active-trial users — the trial rides on free credits by design.
     Returns updated profile dict.
     """
     import math
@@ -364,7 +382,7 @@ def consume_transcription_credit(
         if amount is not None:
             remaining = float(amount)
             while remaining > 0:
-                if free_credits >= 1.0:
+                if not paid_only and free_credits >= 1.0:
                     deduct = min(free_credits, remaining)
                     free_credits -= deduct
                     remaining -= deduct

@@ -329,11 +329,12 @@ export default function Pricing() {
           </div>
           <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
             {[
-              ["Transcription (file, URL & live)", "1 free credit = 10 min · 1 paid credit = 30 min"],
+              ["Transcription (file & URL)", "1 free credit = 10 min · 1 paid credit = 30 min"],
+              ["Live Transcription", "1 paid credit = 30 min — free credits apply only during your trial"],
               ["Live AI mode (Assistant or Live Translator)", "+0.5 credits per session — waived while free daily credits last"],
               ["Text translation", "0.5 credits per translation"],
-              ["TTS Translator voice playback", "0.5 credits per playback — recording & text translation free"],
-              ["Voice AI conversation", "1 credit per 15 minutes"],
+              ["TTS Translator voice playback", "0.5 paid credits per playback — recording & text translation free"],
+              ["Voice AI conversation", "1 paid credit per 15 minutes"],
               ["Studio AI custom analysis", "0.5 credits under 30 min · 1 credit above"],
             ].map(([feature, rate]) => (
               <div key={feature} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-5 py-3 border-b border-gray-100 last:border-b-0">
