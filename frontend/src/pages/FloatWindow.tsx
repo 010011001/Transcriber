@@ -162,14 +162,15 @@ export default function FloatWindow() {
               style={{ background: '#111114' }}
             >
               {displaySegments.length === 0 ? (
-                <span className="text-[13px] text-[rgba(255,255,255,0.35)] italic mt-auto">
+                <span className="text-[13px] text-[rgba(255,255,255,0.35)] italic">
                   Listening…
                 </span>
               ) : (
-                // mt-auto bottom-anchors the transcript (newest line hugs the
-                // bottom edge, chat-style) while short; once it overflows,
-                // normal scrolling + follow-latest take over.
-                <div className="flex flex-col gap-2 mt-auto">
+                // Top-anchored: lines fill from the top of the pane (any free
+                // space sits below), which holds at every user-chosen window
+                // size; once it overflows, follow-latest keeps the newest
+                // line in view.
+                <div className="flex flex-col gap-2">
                   {displaySegments.map((s, idx) => (
                     <div key={s.id + idx} className="flex items-start gap-3 w-full">
                       <span className="font-mono text-[11px] text-[rgba(255,255,255,0.35)] shrink-0 min-w-fit mt-0.5">

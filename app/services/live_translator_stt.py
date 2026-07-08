@@ -80,23 +80,56 @@ def _norm_word(w: str) -> str:
     return _WORD_NORM_RE.sub("", w).lower()
 
 
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
+
+
+def _norm_sentence(s: str) -> str:
+    return " ".join(_norm_word(w) for w in s.split()).strip()
+
+
+def collapse_repeated_sentences(text: str) -> str:
+    """Collapse CONSECUTIVE duplicate sentences inside one chunk.
+
+    Whisper's classic repetition-loop hallucination emits the same sentence
+    back-to-back ("Patuloy. Patuloy. Patuloy.") within a single transcription.
+    dedup_overlap_text can't see these (it only compares against PREVIOUS
+    output), and once they reach the context tail they also break its
+    word-alignment, letting later cross-chunk repeats through. Collapsing
+    consecutive duplicates keeps one occurrence; non-adjacent repeats
+    (genuine speech) are untouched.
+    """
+    if not text:
+        return text
+    sents = _SENT_SPLIT_RE.split(text.strip())
+    out: list = []
+    for s in sents:
+        if out and _norm_sentence(s) and _norm_sentence(s) == _norm_sentence(out[-1]):
+            continue
+        out.append(s)
+    return " ".join(out)
+
+
 def dedup_overlap_text(prev_text: str, new_text: str, max_words: int = 16) -> str:
     """Strip from new_text the words already emitted at the end of prev_text
-    (the re-transcribed overlap region). Two rules, checked in order:
+    (the re-transcribed overlap region). Three rules, checked in order:
 
     1. Full containment: the ENTIRE new segment already appears contiguously
        in the overlap tail of prev_text — a pure repeat, dropped regardless of
        length. This is what catches a short utterance ("Saan?") the overlap
        window re-hears on every subsequent flush; a word-count threshold
        structurally can't (a 1-word segment can never satisfy a >=2-word match).
-    2. Prefix strip: the new segment's leading words match prev_text's tail.
+    2. Re-heard leading sentences: leading sentences of the new segment that
+       already appear (as whole sentences) among the last few emitted
+       sentences are dropped, tolerant of seam misalignment that rule 3's
+       strict word alignment can't absorb.
+    3. Prefix strip: the new segment's leading words match prev_text's tail.
        Requires a >=2-word match so a genuinely repeated single word followed
        by new content is never eaten.
 
     A segment with any new content beyond the overlap fails rule 1 and at most
-    loses its matched prefix under rule 2 — real new speech can't be silently
-    dropped. Comparison ignores case/punctuation; surviving words keep their
-    original form.
+    loses its re-heard leading sentences/matched prefix under rules 2-3 — real
+    new speech can't be silently dropped. Comparison ignores case/punctuation;
+    surviving words keep their original form.
     """
     if not prev_text or not new_text:
         return new_text
@@ -112,7 +145,27 @@ def dedup_overlap_text(prev_text: str, new_text: str, max_words: int = 16) -> st
             if tail_n[i:i + len(new_n)] == new_n:
                 return ""
 
-    # Rule 2: partial overlap — strip the duplicated leading words (>=2).
+    # Rule 2: re-heard leading SENTENCES. The overlap window re-transcribes
+    # the tail of the previous chunk, but Whisper doesn't always reproduce it
+    # word-for-word at the seam, so the strict suffix<->prefix alignment of
+    # rule 3 can miss whole re-heard sentences (seen live 2026-07-08: a
+    # two-sentence pair re-emitted 6s later). Drop leading sentences of the
+    # new segment whose normalized form appears among the last few sentences
+    # already emitted; stop at the first genuinely new sentence.
+    prev_sents = [_norm_sentence(s) for s in _SENT_SPLIT_RE.split(prev_text.strip())]
+    prev_sents = [s for s in prev_sents if s][-4:]
+    new_sents = _SENT_SPLIT_RE.split(new_text.strip())
+    i = 0
+    while i < len(new_sents) and _norm_sentence(new_sents[i]) and _norm_sentence(new_sents[i]) in prev_sents:
+        i += 1
+    if i:
+        new_text = " ".join(new_sents[i:])
+        if not new_text:
+            return ""
+        new_w = new_text.split()
+        new_n = [_norm_word(w) for w in new_w]
+
+    # Rule 3: partial overlap — strip the duplicated leading words (>=2).
     limit = min(len(prev_w), len(new_w), max_words)
     for k in range(limit, 1, -1):
         if prev_n[-k:] == new_n[:k]:
@@ -266,6 +319,9 @@ class LiveTranslatorSTT:
         raw = self._transcribe(pcm)
         if not raw:
             return ""
+        # Squash Whisper repetition-loops BEFORE cross-chunk dedup so a
+        # hallucinated repeat can't pollute the context tail.
+        raw = collapse_repeated_sentences(raw)
         text = dedup_overlap_text(self._context_text, raw)
         if text:
             self._context_text = f"{self._context_text} {text}".strip()[-_CONTEXT_CHARS:]
