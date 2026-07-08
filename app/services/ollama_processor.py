@@ -145,7 +145,7 @@ class OllamaProcessor:
             # Should not reach here
             raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
 
-    def _generate_impl(self, prompt: str, system: Optional[str], options: dict, result_holder: list):
+    def _generate_impl(self, prompt: str, system: Optional[str], options: dict, result_holder: list, model: Optional[str] = None):
         """Run the actual Ollama generate call inside a thread, store result or exception.
 
         Args:
@@ -153,19 +153,21 @@ class OllamaProcessor:
             system: Optional system prompt.
             options: Ollama generation options.
             result_holder: Single-element list to store result (response tuple) or Exception.
+            model: Model to use; falls back to self.MODEL (the heavy default).
         """
         try:
+            use_model = model or self.MODEL
             client = self._pool.get_client(max_wait=300.0)
             if system:
                 response = client.generate(
-                    model=self.MODEL,
+                    model=use_model,
                     prompt=prompt,
                     system=system,
                     options=options,
                 )
             else:
                 response = client.generate(
-                    model=self.MODEL,
+                    model=use_model,
                     prompt=prompt,
                     options=options,
                 )
@@ -221,7 +223,9 @@ class OllamaProcessor:
                 result_holder = [None]  # [response] or [exception]
                 thread = threading.Thread(
                     target=self._generate_impl,
-                    args=(prompt, system, options, result_holder),
+                    # model MUST be forwarded — omitting it silently routed every
+                    # "light model" call to the heavy self.MODEL default.
+                    args=(prompt, system, options, result_holder, model),
                 )
                 thread.start()
                 thread.join(timeout=self.TIMEOUT_SECONDS)

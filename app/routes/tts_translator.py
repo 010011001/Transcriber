@@ -213,14 +213,23 @@ async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
     Credit is deducted only AFTER a successful synthesis, so a failed synth
     never bills the user.
     """
-    from app.services.orpheus_service import synthesize, OrpheusError
+    from app.services.orpheus_service import synthesize, OrpheusError, ORPHEUS_VOICES
+
+    # Validate the requested voice BEFORE any credit work — reject unknown
+    # values loudly instead of silently substituting the default.
+    voice = (body.voice or "").strip().lower() or None
+    if voice is not None and voice not in ORPHEUS_VOICES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown voice '{body.voice}'. Available: {', '.join(ORPHEUS_VOICES)}",
+        )
 
     user_id = user["sub"]
     cost = settings.TTS_PRESS_CREDIT_COST
     trial = _require_credits(user_id, cost, "Voice playback")
 
     try:
-        audio = synthesize(body.text, voice=body.voice)
+        audio = synthesize(body.text, voice=voice)
     except OrpheusError as e:
         raise HTTPException(status_code=502, detail=str(e))
 

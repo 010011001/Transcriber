@@ -381,3 +381,40 @@ def test_speak_no_charge_on_synth_failure(client, monkeypatch):
     resp = client.post("/api/tts-translator/speak", json={"text": "Hello"})
     assert resp.status_code == 502
     assert charged["called"] is False  # never billed on failure
+
+
+def test_speak_passes_selected_voice_through(client, monkeypatch):
+    """Voice picker (2026-07-08): a valid voice reaches synthesize()."""
+    captured = {}
+    import app.services.user_service as us
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
+    monkeypatch.setattr(us, "consume_transcription_credit", lambda *a, **k: None)
+    import app.services.orpheus_service as osvc
+    monkeypatch.setattr(osvc, "synthesize",
+                        lambda text, voice=None: captured.update(voice=voice) or b"WAV")
+
+    resp = client.post("/api/tts-translator/speak", json={"text": "Hello", "voice": "Autumn"})
+    assert resp.status_code == 200
+    assert captured["voice"] == "autumn"  # normalized lowercase
+
+
+def test_speak_unknown_voice_422_never_bills(client, monkeypatch):
+    charged = {"called": False}
+    import app.services.user_service as us
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
+    monkeypatch.setattr(us, "consume_transcription_credit",
+                        lambda *a, **k: charged.update(called=True))
+    import app.services.orpheus_service as osvc
+    monkeypatch.setattr(osvc, "synthesize",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not synth")))
+
+    resp = client.post("/api/tts-translator/speak", json={"text": "Hello", "voice": "gollum"})
+    assert resp.status_code == 422
+    assert charged["called"] is False
+
+
+def test_orpheus_voice_allowlist_matches_groq_lineup():
+    from app.services.orpheus_service import ORPHEUS_VOICES
+    assert set(ORPHEUS_VOICES) == {"autumn", "diana", "hannah", "austin", "daniel", "troy"}

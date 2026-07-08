@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Volume2, Loader2, Languages } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
-import { LANGUAGES, canSpeak, languageByCode } from '../lib/languages';
+import { canSpeak, languageByCode, ORPHEUS_VOICES, DEFAULT_ORPHEUS_VOICE } from '../lib/languages';
+import LanguageSelect from '../components/common/LanguageSelect';
 import { translateText, speak } from '../lib/ttsTranslator';
 import { apiErrorMessage } from '../lib/api';
 import { unlockAudio, playBlob, playUrlElement } from '../lib/audioUnlock';
@@ -22,6 +23,19 @@ export default function TtsTranslator() {
   const [sourceText, setSourceText] = useState('');    // final transcript
   const [translatedText, setTranslatedText] = useState('');
   const [speaking, setSpeaking] = useState(false);
+  // Voice choice persists client-side (matches the app's other UI prefs,
+  // e.g. si_float_mode). No billing impact — all 6 voices cost the same.
+  const [voice, setVoice] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem('si_tts_voice');
+      if (saved && ORPHEUS_VOICES.some(v => v.id === saved)) return saved;
+    } catch {}
+    return DEFAULT_ORPHEUS_VOICE;
+  });
+  const changeVoice = (v: string) => {
+    setVoice(v);
+    try { window.localStorage.setItem('si_tts_voice', v); } catch {}
+  };
 
   // Orpheus speaks English only — the voice button is enabled only when the
   // target language is English.
@@ -70,7 +84,7 @@ export default function TtsTranslator() {
     unlockAudio();
     setSpeaking(true);
     try {
-      const blob = await speak(translatedText);
+      const blob = await speak(translatedText, voice);
       // PRIMARY: decode + play via Web Audio (reliable on Android Chrome + iOS;
       // MediaElement gave MediaError 4 on Android even for valid WAV).
       try {
@@ -116,28 +130,42 @@ export default function TtsTranslator() {
         <div className="flex items-end gap-3 bg-surface-container rounded-xl p-4 border border-outline/10">
           <label className="flex-1">
             <span className="block text-[11px] text-on-surface-variant mb-1">I'll speak</span>
-            <select
+            <LanguageSelect
               value={sourceLang}
-              onChange={(e) => setSourceLang(e.target.value)}
+              onChange={setSourceLang}
               disabled={phase === 'recording' || phase === 'processing'}
-              className="w-full px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
-            >
-              {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.flag} {l.name}</option>)}
-            </select>
+            />
           </label>
           <span className="pb-2 text-on-surface-variant">→</span>
           <label className="flex-1">
             <span className="block text-[11px] text-on-surface-variant mb-1">Translate to</span>
-            <select
+            <LanguageSelect
               value={targetLang}
-              onChange={(e) => setTargetLang(e.target.value)}
+              onChange={setTargetLang}
               disabled={phase === 'recording' || phase === 'processing'}
-              className="w-full px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
-            >
-              {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.flag} {l.name}</option>)}
-            </select>
+            />
           </label>
         </div>
+
+        {/* Voice picker — English target only (Orpheus is English-only) */}
+        {voiceAvailable && (
+          <div className="flex items-center gap-3 bg-surface-container rounded-xl px-4 py-3 border border-outline/10">
+            <Volume2 size={16} className="text-primary shrink-0" />
+            <label className="flex-1 flex items-center gap-3">
+              <span className="text-[12px] text-on-surface-variant whitespace-nowrap">Speaking voice</span>
+              <select
+                value={voice}
+                onChange={(e) => changeVoice(e.target.value)}
+                disabled={speaking}
+                className="flex-1 px-3 py-1.5 text-[13px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+              >
+                {ORPHEUS_VOICES.map((v) => (
+                  <option key={v.id} value={v.id}>{v.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
 
         {/* Record control */}
         <div className="flex flex-col items-center gap-3 py-4">

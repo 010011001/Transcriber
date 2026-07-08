@@ -1,15 +1,20 @@
 """TTS Translator live-transcribe WebSocket (Feature 2 live-text).
 
 Streams a LIVE transcript of what the user is saying, so they see the text
-appear as they speak (before translating). Reuses the Live Translator's
-chunked-Whisper engine (`LiveTranslatorSTT`) — Groq Whisper, ~99 languages.
+appear as they speak (before translating). Same dual-STT routing as the Live
+Translator (shared decision in `stt_routing`): the 6 AssemblyAI Universal-
+Streaming languages get true streaming; everything else uses the Live
+Translator's VAD-endpointed chunked-Whisper engine (`LiveTranslatorSTT`).
 
 Deliberately LIGHTWEIGHT vs /ws/live and /ws/voice-agent:
   - NO billing here — the capture itself is billed (TTS_CAPTURE_CREDIT_COST)
     by the REST /translate-text//process step after a successful capture; this
     WS only GATES entry: paid credits required (trial users ride free credits),
     so post-trial free users can't stream transcription for free.
-  - NO AssemblyAI, NO Ollama, NO TTS here — just PCM16 -> Whisper -> transcript
+  - NO Ollama, NO TTS here — just PCM16 -> STT -> transcript.
+  ⚠️ AAI-routed sessions DO cost per connection-hour on the AssemblyAI side
+    even though this preview is unbilled — TTS_TRANSLATOR_AAI_ROUTING=false
+    reverts those languages to the free Groq Whisper path.
 
 Protocol:
   connect  /ws/tts-translator?token=JWT
@@ -85,6 +90,9 @@ async def tts_translator_ws(websocket: WebSocket):
         return
 
     stt = None
+    aai_session = None
+    aai_pool = None
+    aai_key_label = None
     try:
         # ── Start message ──────────────────────────────────────────────
         start_msg = await asyncio.wait_for(websocket.receive_text(), timeout=30)
@@ -97,15 +105,62 @@ async def tts_translator_ws(websocket: WebSocket):
         raw_code = start_data.get("source_lang_code")
         source_code = raw_code.strip() if isinstance(raw_code, str) else ""
 
-        from app.services.live_translator_stt import LiveTranslatorSTT
-        # Short chunks + a small overlap tail: the transcript shows up fast
-        # and words straddling a chunk boundary aren't clipped.
-        stt = LiveTranslatorSTT(
-            language_code=source_code,
-            chunk_seconds=settings.TTS_LIVE_CHUNK_SECONDS,
-            overlap_seconds=settings.TTS_LIVE_OVERLAP_SECONDS,
-        )
-        logger.info(f"[TtsTransWS] live transcribe started (lang={source_code or 'auto'}) for {user_id}")
+        # ── STT engine: SAME routing decision as Live Translator ────────
+        # The 6 AssemblyAI Universal-Streaming languages get true streaming;
+        # everything else uses the VAD-endpointed Groq Whisper path. The
+        # decision lives in stt_routing (shared with live.py). ⚠️ AAI routing
+        # adds a real per-connection-hour AssemblyAI cost to this otherwise
+        # free preview — kill switch: TTS_TRANSLATOR_AAI_ROUTING=false.
+        from app.services.stt_routing import use_whisper_for_translator, aai_speech_model_for
+
+        if settings.TTS_TRANSLATOR_AAI_ROUTING and not use_whisper_for_translator(source_code):
+            # ANY failure here falls back to Whisper — the preview must keep
+            # working even with no AAI capacity.
+            try:
+                from app.services.assemblyai_service import AssemblyAIRealtimeSession
+                from app.services.assemblyai_key_pool import get_assemblyai_key_pool
+
+                aai_pool = get_assemblyai_key_pool()
+                aai_key, aai_key_label = aai_pool.acquire_key()
+
+                def _on_final(text: str, _start: float, _end: float = 0.0) -> None:
+                    if text:
+                        asyncio.create_task(_safe_send(websocket, {"type": "transcript", "text": text}))
+
+                aai_session = AssemblyAIRealtimeSession(
+                    on_partial=lambda _t: None,  # preview protocol sends finals only
+                    on_final=_on_final,
+                    on_error=lambda msg: logger.warning(f"[TtsTransWS] AAI error: {msg}"),
+                    api_key=aai_key,
+                    speech_model=aai_speech_model_for(source_code),
+                )
+                if not await aai_session.connect():
+                    aai_pool.report_auth_failure(aai_key_label)
+                    aai_pool.release_key(aai_key_label)
+                    aai_key_label = None
+                    aai_session = None
+            except Exception as e:
+                logger.warning(f"[TtsTransWS] AAI route unavailable, falling back to Whisper: {e}")
+                if aai_pool is not None and aai_key_label:
+                    try:
+                        aai_pool.release_key(aai_key_label)
+                    except Exception:
+                        pass
+                aai_key_label = None
+                aai_session = None
+
+        if aai_session is None:
+            from app.services.live_translator_stt import LiveTranslatorSTT
+            # SHARED configuration with Live Translator (live.py): VAD
+            # endpointing, overlap, dedup and context prompt all come from the
+            # class's env-tunable defaults (TRANSLATOR_VAD_*, TRANSLATOR_
+            # OVERLAP_SECONDS…). Do NOT pass per-feature overrides here — the
+            # old TTS_LIVE_CHUNK/OVERLAP args silently disabled the VAD fix
+            # (a 1.5s forced cut fired before any pause could be detected).
+            stt = LiveTranslatorSTT(language_code=source_code)
+
+        engine = "AssemblyAI" if aai_session is not None else "Groq Whisper"
+        logger.info(f"[TtsTransWS] live transcribe started ({engine}, lang={source_code or 'auto'}) for {user_id}")
 
         await _safe_send(websocket, {"type": "ready"})
 
@@ -124,11 +179,14 @@ async def tts_translator_ws(websocket: WebSocket):
                 pcm = message["bytes"]
                 if len(pcm) < 32:
                     continue
-                stt.add_audio(pcm)
-                if stt.should_flush():
-                    text = await asyncio.to_thread(stt.flush)
-                    if text:
-                        await _safe_send(websocket, {"type": "transcript", "text": text})
+                if aai_session is not None:
+                    await aai_session.send_audio(pcm)
+                else:
+                    stt.add_audio(pcm)
+                    if stt.should_flush():
+                        text = await asyncio.to_thread(stt.flush)
+                        if text:
+                            await _safe_send(websocket, {"type": "transcript", "text": text})
             elif message.get("text") is not None:
                 try:
                     data = json.loads(message["text"])
@@ -142,7 +200,20 @@ async def tts_translator_ws(websocket: WebSocket):
     except Exception as e:
         logger.error(f"[TtsTransWS] session error: {e}")
     finally:
-        # Flush the tail so the user's last words aren't dropped.
+        # AAI path: terminate flushes the last turns as finals; brief wait so
+        # they reach _on_final before we close.
+        if aai_session is not None:
+            try:
+                await aai_session.terminate()
+                await asyncio.sleep(0.5)
+            except Exception:
+                pass
+        if aai_pool is not None and aai_key_label:
+            try:
+                aai_pool.release_key(aai_key_label)
+            except Exception:
+                pass
+        # Whisper path: flush the tail so the user's last words aren't dropped.
         if stt is not None and stt.has_pending():
             try:
                 tail = await asyncio.to_thread(stt.flush)

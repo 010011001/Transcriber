@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import math
+import os
 import re
 import subprocess
 import time
@@ -998,12 +999,13 @@ def clean_live_segments(segments: List[Dict]) -> List[Dict]:
 # ── Stale-session sweep (grace-window finalizer) ──────────────────────
 
 # How long after the last heartbeat we keep a dropped session resumable before
-# the sweep finalizes (saves) it. Matched to the client's 5-min reconnect window
-# so a patient reconnect (tunnel/elevator/outage) can re-attach. MUST stay well
-# below SESSION_HEARTBEAT_TTL (600s) — with the 60s sweep interval, the invariant
-# is GRACE + (2 * 60) < TTL — so the sweep saves the session BEFORE Redis expires
-# it (otherwise the transcript would be lost, as happened on a `compose down`).
-STALE_SESSION_GRACE_SEC = 300  # 5 minutes
+# the sweep finalizes (saves) it. MUST stay well below SESSION_HEARTBEAT_TTL
+# (600s) — with the 60s sweep interval, the invariant is GRACE + (2 * 60) < TTL
+# — so the sweep saves the session BEFORE Redis expires it (otherwise the
+# transcript would be lost, as happened on a `compose down`).
+# Env-tunable; default 240s = the UX contract: <=2 min the UI offers Resume,
+# 2-4 min it offers "save & start new", past ~4 min the sweep auto-saves.
+STALE_SESSION_GRACE_SEC = int(os.getenv("LIVE_STALE_GRACE_SEC", "240"))
 
 
 def sweep_stale_live_sessions() -> int:
@@ -1325,9 +1327,19 @@ def preflight_check(user_id: str) -> Dict[str, Any]:
     # action; if the user instead wants a fresh start they can stop the old one.
     existing_session = get_user_active_session(user_id)
     if existing_session:
+        # How long ago the dropped connection was last heard from — the UI
+        # tiers its offer on this (fresh drop -> Resume; older -> save & new).
+        session = get_session(existing_session) or {}
+        try:
+            last_seen = float(session.get("last_seen") or session.get("started_at") or 0)
+        except (TypeError, ValueError):
+            last_seen = 0
+        seconds_ago = int(time.time() - last_seen) if last_seen else None
         return {
             "can_start": False,
             "resumable_session_id": existing_session,
+            "resumable_seconds_ago": seconds_ago,
+            "resumable_coach_mode": session.get("coach_mode") or "off",
             "reason": "Your previous live session was saved. Stop it to start a new one.",
             "credits_available": credit_info["total_credits"],
             "credit_type": credit_info["credit_type"],
