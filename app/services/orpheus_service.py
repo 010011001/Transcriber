@@ -17,6 +17,13 @@ class OrpheusError(Exception):
     """Raised when TTS synthesis fails."""
 
 
+# The 6 voices canopylabs/orpheus-v1-english ships (3 female-, 3 male-
+# presenting). All are included in the same per-character price, and the
+# per-account model-terms acceptance gate applies at the MODEL level, so any
+# key that can speak one voice can speak all of them (verified 2026-07-08).
+ORPHEUS_VOICES = ("autumn", "diana", "hannah", "austin", "daniel", "troy")
+
+
 _pool = GroqKeyPool()
 
 

@@ -1,7 +1,11 @@
-"""Unit tests for the chunked-Whisper Live Translator STT (Feature 1 lang fix).
+"""Unit tests for the VAD-endpointed chunked-Whisper Live Translator STT.
 
-Covers the buffer/flush logic + WAV wrapping + Whisper call with a forced
-language, and the never-raises guarantee.
+Covers VAD-based flushing (pause endpoint, forced cut, idle), silence gating,
+overlap retention + transcript dedup, the rolling context prompt, WAV wrapping,
+forced language, and the never-raises guarantee.
+
+The VAD is replaced with a deterministic content-based fake (nonzero bytes =
+speech) so tests don't depend on webrtcvad's classification of synthetic audio.
 """
 import time
 import wave
@@ -9,143 +13,308 @@ import wave
 import pytest
 
 import app.services.live_translator_stt as lts
-from app.services.live_translator_stt import LiveTranslatorSTT, _BYTES_PER_SEC
+from app.services.live_translator_stt import (
+    LiveTranslatorSTT,
+    _BYTES_PER_SEC,
+    _VoiceDetector,
+    dedup_overlap_text,
+)
 
 
-def _pcm(seconds: float) -> bytes:
+class ContentVAD:
+    """Deterministic VAD stand-in: any nonzero byte in the frame = speech."""
+
+    def is_speech(self, frame: bytes) -> bool:
+        return any(frame)
+
+
+def _speech(seconds: float) -> bytes:
+    return b"\x10\x01" * int(seconds * lts.SAMPLE_RATE)
+
+
+def _silence(seconds: float) -> bytes:
     return b"\x00\x00" * int(seconds * lts.SAMPLE_RATE)
 
 
+def _stt(**kwargs) -> LiveTranslatorSTT:
+    b = LiveTranslatorSTT(**kwargs)
+    b._vad = ContentVAD()
+    return b
+
+
+class FakeWhisper:
+    def __init__(self, texts=None):
+        self.texts = list(texts or ["hi"])
+        self.calls = []
+
+    def transcribe_audio(self, path, skip_lyrics_retry=False, language=None,
+                         context_prompt=None):
+        self.calls.append({
+            "path": path,
+            "skip": skip_lyrics_retry,
+            "language": language,
+            "prompt": context_prompt,
+        })
+        text = self.texts.pop(0) if self.texts else "hi"
+        return [{"text": text}] if text else []
+
+
+# ── sizing / config ──────────────────────────────────────────────────────
+
 def test_chunk_bytes_sizing():
-    b = LiveTranslatorSTT(chunk_seconds=4.0)
+    b = _stt(chunk_seconds=4.0)
     assert b._chunk_bytes == 4 * _BYTES_PER_SEC  # 128000
 
 
-def test_should_flush_when_full():
-    b = LiveTranslatorSTT(chunk_seconds=2.0)
-    assert not b.should_flush()
-    b.add_audio(_pcm(2.0))
+# ── VAD endpointing ──────────────────────────────────────────────────────
+
+def test_flush_on_pause_endpoint():
+    """Speech followed by ~600ms of silence flushes — no 4s timer needed."""
+    b = _stt()
+    b.add_audio(_speech(2.0))
+    assert not b.should_flush()  # mid-speech, no pause, below cap
+    b.add_audio(_silence(0.6))
     assert b.should_flush()
 
 
-def test_should_flush_on_idle_with_partial_buffer(monkeypatch):
-    b = LiveTranslatorSTT(chunk_seconds=4.0)
-    b.add_audio(_pcm(1.0))  # above MIN, below chunk
-    # Not idle yet.
+def test_no_flush_mid_speech_below_cap():
+    b = _stt(chunk_seconds=8.0)
+    b.add_audio(_speech(5.0))
     assert not b.should_flush()
-    # Simulate the idle gap by backdating last_add.
+
+
+def test_forced_cut_on_continuous_speech():
+    """Pause-free speech is force-cut at the chunk cap (latency bound)."""
+    b = _stt(chunk_seconds=2.0)
+    b.add_audio(_speech(2.0))
+    assert b.should_flush()
+
+
+def test_idle_flush_with_speech():
+    b = _stt(chunk_seconds=8.0)
+    b.add_audio(_speech(1.0))
+    assert not b.should_flush()
     b._last_add = time.time() - (lts.IDLE_FLUSH_SECONDS + 0.1)
     assert b.should_flush()
 
 
-def test_no_flush_below_min():
-    b = LiveTranslatorSTT()
-    b.add_audio(_pcm(0.3))  # below MIN_FLUSH_SECONDS
-    b._last_add = time.time() - 10  # even after idle
+def test_no_flush_on_sub_word_blip():
+    """A tiny speech blip inside silence never triggers a Whisper call."""
+    b = _stt()
+    b.add_audio(_silence(1.0))
+    b.add_audio(_speech(0.09))  # < _MIN_SPEECH_MS
+    b.add_audio(_silence(1.0))
     assert not b.should_flush()
-    assert b.flush() == ""  # too little to transcribe
 
 
-def test_flush_wraps_wav_and_calls_whisper_with_language(monkeypatch):
+# ── silence gating ───────────────────────────────────────────────────────
+
+def test_silence_never_flushes_or_reaches_whisper():
+    b = _stt()
+    b._whisper = FakeWhisper()
+    b.add_audio(_silence(10.0))
+    assert not b.should_flush()
+    assert not b.has_pending()
+    assert b.flush() == ""
+    assert b._whisper.calls == []  # Whisper never saw the dead air
+
+
+def test_long_silence_buffer_trimmed_to_preroll():
+    """Dead air doesn't accumulate: buffer capped at the pre-roll."""
+    b = _stt()
+    for _ in range(20):
+        b.add_audio(_silence(1.0))
+    assert len(b._buf) <= int(lts._PREROLL_SECONDS * _BYTES_PER_SEC)
+
+
+def test_long_silence_after_flush_drops_overlap_tail():
+    b = _stt(chunk_seconds=2.0, overlap_seconds=0.5)
+    b._whisper = FakeWhisper(["hello"])
+    b.add_audio(_speech(2.0))
+    assert b.flush() == "hello"
+    assert len(b._buf) > 0  # overlap tail retained
+    b.add_audio(_silence(2.0))  # pause outlives any boundary word
+    assert b._overlap_len == 0
+    assert len(b._buf) <= int(lts._PREROLL_SECONDS * _BYTES_PER_SEC)
+
+
+# ── flush mechanics / Whisper call ───────────────────────────────────────
+
+def test_flush_wraps_wav_and_calls_whisper_with_language():
     captured = {}
 
-    class FakeWhisper:
-        def transcribe_audio(self, path, skip_lyrics_retry=False, language=None):
-            captured["path"] = path
-            captured["language"] = language
-            captured["skip"] = skip_lyrics_retry
-            # Verify the temp file is a real, readable 16k mono 16-bit WAV.
+    class WavCheckWhisper(FakeWhisper):
+        def transcribe_audio(self, path, **kw):
             with wave.open(path, "rb") as wf:
                 captured["rate"] = wf.getframerate()
                 captured["channels"] = wf.getnchannels()
                 captured["width"] = wf.getsampwidth()
-            return [{"text": "Kumusta"}, {"text": "ka?"}]
+            return super().transcribe_audio(path, **kw)
 
-    monkeypatch.setattr(
-        lts, "GroqWhisperService", lambda: FakeWhisper(), raising=False
-    )
-    # Patch the import site inside _transcribe.
-    import app.services.groq_whisper as gw
-    monkeypatch.setattr(gw, "GroqWhisperService", lambda: FakeWhisper(), raising=False)
-
-    b = LiveTranslatorSTT(language_code="tl", chunk_seconds=1.0)
-    b.add_audio(_pcm(1.0))
+    b = _stt(language_code="tl")
+    b._whisper = WavCheckWhisper(["Kumusta ka?"])
+    b.add_audio(_speech(1.0))
     text = b.flush()
 
     assert text == "Kumusta ka?"
-    assert captured["language"] == "tl"
-    assert captured["skip"] is True
+    call = b._whisper.calls[0]
+    assert call["language"] == "tl"
+    assert call["skip"] is True
+    assert call["prompt"] is None  # first chunk: no context yet
     assert captured["rate"] == 16000
     assert captured["channels"] == 1
     assert captured["width"] == 2
 
 
-def test_flush_clears_buffer(monkeypatch):
-    import app.services.groq_whisper as gw
-
-    class FakeWhisper:
-        def transcribe_audio(self, path, skip_lyrics_retry=False, language=None):
-            return [{"text": "hi"}]
-
-    monkeypatch.setattr(gw, "GroqWhisperService", lambda: FakeWhisper(), raising=False)
-    b = LiveTranslatorSTT(chunk_seconds=1.0)
-    b.add_audio(_pcm(1.0))
+def test_flush_clears_pending():
+    b = _stt()
+    b._whisper = FakeWhisper()
+    b.add_audio(_speech(1.0))
     assert b.has_pending()
     b.flush()
-    assert not b.has_pending()  # buffer emptied
+    assert not b.has_pending()
+    assert b.flush() == ""  # nothing new to transcribe
 
 
-def test_flush_never_raises(monkeypatch):
-    import app.services.groq_whisper as gw
-
+def test_flush_never_raises():
     class BoomWhisper:
         def transcribe_audio(self, *a, **k):
             raise RuntimeError("groq down")
 
-    monkeypatch.setattr(gw, "GroqWhisperService", lambda: BoomWhisper(), raising=False)
-    b = LiveTranslatorSTT(chunk_seconds=1.0)
-    b.add_audio(_pcm(1.0))
+    b = _stt()
+    b._whisper = BoomWhisper()
+    b.add_audio(_speech(1.0))
     # Must swallow and return "" — a transcription failure can't break the session.
     assert b.flush() == ""
 
 
-def test_auto_detect_when_no_language(monkeypatch):
-    captured = {}
-    import app.services.groq_whisper as gw
-
-    class FakeWhisper:
-        def transcribe_audio(self, path, skip_lyrics_retry=False, language=None):
-            captured["language"] = language
-            return [{"text": "x"}]
-
-    monkeypatch.setattr(gw, "GroqWhisperService", lambda: FakeWhisper(), raising=False)
-    b = LiveTranslatorSTT(language_code="", chunk_seconds=1.0)  # empty -> None
-    b.add_audio(_pcm(1.0))
+def test_auto_detect_when_no_language():
+    b = _stt(language_code="")  # empty -> None -> Whisper auto-detect
+    b._whisper = FakeWhisper()
+    b.add_audio(_speech(1.0))
     b.flush()
-    assert captured["language"] is None
+    assert b._whisper.calls[0]["language"] is None
 
 
-def test_flush_retains_overlap_tail(monkeypatch):
-    """With overlap_seconds set, flush keeps the chunk tail so the next chunk
-    re-includes it (words at the boundary aren't clipped)."""
-    b = LiveTranslatorSTT(chunk_seconds=1.0, overlap_seconds=0.09)
-    transcribed = {}
-    monkeypatch.setattr(b, "_transcribe", lambda pcm: transcribed.update(n=len(pcm)) or "ok")
+# ── overlap + boundary word capture ──────────────────────────────────────
 
-    b.add_audio(_pcm(1.0))
-    assert b.flush() == "ok"
-    expected_tail = (int(0.09 * 32000) // 2) * 2  # sample-aligned bytes
-    assert len(b._buf) == expected_tail            # tail retained
-    assert transcribed["n"] == 32000               # full chunk was transcribed
+def test_overlap_tail_retained_and_retranscribed():
+    """The tail of chunk N prefixes chunk N+1, so a boundary word is heard
+    whole in at least one chunk."""
+    b = _stt(chunk_seconds=4.0, overlap_seconds=1.0)
+    sent = []
+    # Distinct text per chunk — identical text would (correctly) be deduped
+    # as a pure repeat, and this test is about byte accounting, not dedup.
+    b._transcribe = lambda pcm: sent.append(len(pcm)) or f"chunk {len(sent)}"
 
-    # The retained tail alone must NOT re-flush (it's below MIN_FLUSH_SECONDS).
-    assert b.has_pending() is False
+    b.add_audio(_speech(4.0))
+    assert b.flush() == "chunk 1"
+    overlap = b._overlap_bytes
+    assert len(b._buf) == overlap          # tail retained
+    assert b._overlap_len == overlap
+    assert sent[0] == 4 * _BYTES_PER_SEC   # full chunk transcribed
+
+    # Retained tail alone must NOT flush again (it's not new audio).
+    assert not b.has_pending()
+    assert not b.should_flush()
     assert b.flush() == ""
 
+    # Next chunk re-includes the overlap prefix plus the new audio.
+    b.add_audio(_speech(4.0))
+    assert b.flush() == "chunk 2"
+    assert sent[1] == overlap + 4 * _BYTES_PER_SEC
 
-def test_no_overlap_by_default(monkeypatch):
-    b = LiveTranslatorSTT(chunk_seconds=1.0)
-    monkeypatch.setattr(b, "_transcribe", lambda pcm: "ok")
-    b.add_audio(_pcm(1.0))
+
+def test_overlap_region_deduped_in_output():
+    """Words re-transcribed from the overlap audio are stripped, not emitted twice."""
+    b = _stt(chunk_seconds=2.0, overlap_seconds=0.5)
+    b._whisper = FakeWhisper([
+        "magandang umaga po",
+        "umaga po kayong lahat",  # first 2 words = overlap re-transcription
+    ])
+    b.add_audio(_speech(2.0))
+    assert b.flush() == "magandang umaga po"
+    b.add_audio(_speech(2.0))
+    assert b.flush() == "kayong lahat"
+
+
+def test_context_prompt_carries_prior_transcript():
+    b = _stt(chunk_seconds=2.0, overlap_seconds=0.0)
+    b._whisper = FakeWhisper(["Kumusta ka?", "Mabuti naman."])
+    b.add_audio(_speech(2.0))
     b.flush()
-    assert len(b._buf) == 0
+    b.add_audio(_speech(2.0))
+    b.flush()
+    assert b._whisper.calls[0]["prompt"] is None
+    assert b._whisper.calls[1]["prompt"] == "Kumusta ka?"
+
+
+# ── dedup helper ─────────────────────────────────────────────────────────
+
+def test_dedup_strips_multiword_overlap():
+    assert dedup_overlap_text("we went to the market", "the market was busy") == "was busy"
+
+
+def test_dedup_ignores_case_and_punctuation():
+    assert dedup_overlap_text("See you tomorrow, John.", "tomorrow John! Bring the car") == "Bring the car"
+
+
+def test_dedup_requires_two_word_match():
+    # A genuinely repeated single word is never eaten.
+    assert dedup_overlap_text("it was very very", "very good indeed") == "very good indeed"
+
+
+def test_dedup_full_containment_returns_empty():
+    assert dedup_overlap_text("salamat po sa inyo", "sa inyo") == ""
+
+
+def test_dedup_no_overlap_unchanged():
+    assert dedup_overlap_text("completely different", "words entirely") == "words entirely"
+
+
+def test_dedup_single_word_pure_repeat_dropped():
+    """A 1-word segment already in the overlap tail is a pure repeat — the
+    >=2-word prefix rule structurally can't catch it; full containment must."""
+    assert dedup_overlap_text("pupunta tayo. Saan?", "Saan?") == ""
+    assert dedup_overlap_text("pupunta tayo. Saan?", "saan") == ""  # case/punct-insensitive
+
+
+def test_dedup_short_phrase_pure_repeat_dropped():
+    # Contained mid-tail, not only as a suffix.
+    assert dedup_overlap_text("we went to the market today", "went to") == ""
+
+
+def test_dedup_new_short_word_not_dropped():
+    """A genuinely new short segment sharing nothing with the overlap passes."""
+    assert dedup_overlap_text("pupunta tayo. Saan?", "Bakit?") == "Bakit?"
+
+
+def test_dedup_shared_word_plus_new_content_not_full_duplicate():
+    """One shared word + new content: not contained (rule 1) and below the
+    2-word prefix bar (rule 2) — emitted unchanged, nothing silently dropped."""
+    assert dedup_overlap_text("pupunta tayo. Saan?", "Saan tayo pupunta bukas") == "Saan tayo pupunta bukas"
+
+
+def test_repeated_short_word_across_overlap_flushes():
+    """Flush-level repro of the observed bug: the overlap window re-hears a
+    short utterance on every subsequent chunk; it must be emitted only once,
+    so the translation trigger (fired per emitted segment) also fires once."""
+    b = _stt(chunk_seconds=2.0, overlap_seconds=0.5)
+    b._whisper = FakeWhisper(["Saan?", "Saan?", "Saan?"])
+    emitted = []
+    for _ in range(3):
+        b.add_audio(_speech(2.0))
+        text = b.flush()
+        if text:
+            emitted.append(text)
+    assert emitted == ["Saan?"]
+    assert b._context_text == "Saan?"  # context/prompt not polluted by repeats
+
+
+# ── VAD fallback ─────────────────────────────────────────────────────────
+
+def test_energy_fallback_detects_speech_vs_silence():
+    v = _VoiceDetector()
+    v._vad = None  # force the energy fallback path
+    assert v.is_speech(_silence(0.03)) is False
+    assert v.is_speech(b"\x10\x08" * 480)  # loud frame

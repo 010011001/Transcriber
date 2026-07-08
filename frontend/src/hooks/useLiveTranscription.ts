@@ -52,6 +52,11 @@ export interface PreflightResult {
   // Present when the user has a live session that dropped and is still within
   // its grace window — the UI offers to resume it or stop it to start fresh.
   resumable_session_id?: string | null;
+  // Seconds since the dropped session was last heard from; the UI tiers its
+  // offer on this (fresh drop -> Resume; older -> save & start new).
+  resumable_seconds_ago?: number | null;
+  // The dropped session's assistant mode (fallback when localStorage is gone).
+  resumable_coach_mode?: string;
   credits_available: number;
   credit_type: string;
   minutes_available: number;
@@ -98,6 +103,9 @@ export interface UseLiveTranscriptionResult {
     sourceLang?: string,
     targetLang?: string,
     sourceLangCode?: string,
+    // Resume a dropped session (from preflight.resumable_session_id) instead
+    // of creating a new one — same credits, same transcript, same clock.
+    resumeSessionId?: string | null,
   ) => Promise<void>;
   stop: () => void;
   // Finalize an orphaned (dropped) session so the user can start fresh. Returns
@@ -421,6 +429,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     sourceLang: string = '',
     targetLang: string = '',
     sourceLangCode: string = '',
+    resumeSessionId: string | null = null,
   ) => {
     setError(null);
     setSegments([]);
@@ -439,6 +448,15 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
       mode: assistantMode, profileId: assistantProfileId,
       sourceLang, targetLang, sourceLangCode,
     };
+    // Persist the session config: the server reads coach/lang config from the
+    // client's start message (not from Redis), so a page-refresh resume must
+    // replay it — localStorage is the only thing that survives the refresh.
+    try {
+      window.localStorage.setItem('si_live_last_cfg', JSON.stringify({
+        mode: assistantMode, profileId: assistantProfileId,
+        sourceLang, targetLang, sourceLangCode,
+      }));
+    } catch {}
 
     let fileStream: any = null;
 
@@ -831,6 +849,9 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
             // and uses them to drive the AI coach fire-and-forget loop.
             ws.send(JSON.stringify({
               type: 'start',
+              // Resume path (page refresh): re-attach to the dropped session —
+              // no new credit, no new slot, same transcript & clock.
+              ...(resumeSessionId ? { resume: true, session_id: resumeSessionId } : {}),
               coach_mode: assistantMode,
               coach_profile_id: assistantProfileId,
               source_lang: sourceLang,
@@ -846,6 +867,13 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               if (data.type === 'ready') {
                 // Remember session_id so an unexpected drop can RESUME it.
                 if (data.session_id) sessionIdRef.current = data.session_id;
+                // Page-refresh resume: the server replays the persisted
+                // transcript so the panel doesn't come back empty.
+                if (data.resumed && Array.isArray(data.segments) && data.segments.length > 0) {
+                  setSegments(data.segments);
+                  const last = data.segments[data.segments.length - 1];
+                  if (last && typeof last.end === 'number') setElapsed(last.end);
+                }
                 setCreditInfo({
                   creditsUsed: data.credits_consumed || 1,
                   creditsRemaining: data.credits_remaining,

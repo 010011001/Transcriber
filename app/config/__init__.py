@@ -173,10 +173,13 @@ class Settings:
     TTS_PRESS_CREDIT_COST: float = float(os.getenv("TTS_PRESS_CREDIT_COST", "0.5"))
     # Credits charged per successful capture (record -> transcribe -> translate).
     TTS_CAPTURE_CREDIT_COST: float = float(os.getenv("TTS_CAPTURE_CREDIT_COST", "0.5"))
-    # TTS Translator live-transcribe chunking: flush every N seconds, keeping a
-    # small overlap tail so words at chunk boundaries aren't clipped.
-    TTS_LIVE_CHUNK_SECONDS: float = float(os.getenv("TTS_LIVE_CHUNK_SECONDS", "1.5"))
-    TTS_LIVE_OVERLAP_SECONDS: float = float(os.getenv("TTS_LIVE_OVERLAP_SECONDS", "0.09"))
+    # Route the 6 AssemblyAI-streaming languages of the TTS Translator live
+    # preview to AssemblyAI (parity with Live Translator). ⚠️ This costs per
+    # connection-hour on an otherwise-free/unbilled path — set false to keep
+    # everything on Groq Whisper. (Replaces TTS_LIVE_CHUNK/OVERLAP_SECONDS:
+    # the Whisper path now uses the shared LiveTranslatorSTT VAD defaults,
+    # tuned via the TRANSLATOR_VAD_* / TRANSLATOR_OVERLAP_SECONDS envs.)
+    TTS_TRANSLATOR_AAI_ROUTING: bool = os.getenv("TTS_TRANSLATOR_AAI_ROUTING", "true").lower() == "true"
     # Feature 3 Voice Agent: brain model (heavy gpt-oss) + credit metering.
     VOICE_AGENT_MODEL: str = os.getenv("VOICE_AGENT_MODEL", "") or os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
     # Minutes of voice-agent conversation per 1 credit.

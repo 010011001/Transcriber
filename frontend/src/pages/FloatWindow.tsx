@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
+import { useFollowLatest } from '../hooks/useFollowLatest';
 
 interface Suggestion {
   id: number;
   category: 'suggested_answer' | 'listen_for' | 'objection' | 'talking_point';
   text: string;
+  timestamp: number;
+}
+
+// Live Translator: one translated segment (mirrors the main page's shape).
+interface Translation {
+  id: number;
+  sourceText: string;
+  translatedText: string;
+  sourceLang: string;
+  targetLang: string;
   timestamp: number;
 }
 
@@ -16,6 +27,7 @@ interface State {
   aiMode?: string;
   aiProfile?: string | null;
   suggestions?: Suggestion[];
+  translations?: Translation[];
 }
 
 export default function FloatWindow() {
@@ -61,20 +73,13 @@ export default function FloatWindow() {
     };
   }, []);
 
-  // Auto-scroll transcript to bottom whenever segments change
-  useEffect(() => {
-    if (transcriptRef.current) {
-      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
-    }
-  }, [state.segments]);
-
-  // Auto-scroll the AI Suggestions pane to the newest answer as it arrives,
-  // so the latest suggested answer is visible without manual scrolling.
-  useEffect(() => {
-    if (suggestionsRef.current) {
-      suggestionsRef.current.scrollTop = suggestionsRef.current.scrollHeight;
-    }
-  }, [state.suggestions]);
+  // Follow-latest: pinned to the newest content, free scroll to read history,
+  // snap back after 10s of no scroll activity (same behavior as the main page).
+  useFollowLatest(transcriptRef, state.segments);
+  useFollowLatest(
+    suggestionsRef,
+    (state.suggestions?.length ?? 0) + (state.translations?.length ?? 0),
+  );
 
   const handleExit = (save: boolean) => {
     const channel = new BroadcastChannel('si_live_session');
@@ -124,10 +129,11 @@ export default function FloatWindow() {
                   className="w-[2px] rounded-full bg-[#a78bfa]"
                   style={{
                     height: state.status === 'recording' ? `${40 + Math.sin(i * 0.8) * 40}%` : '30%',
+                    // Delay inside the shorthand — a separate animationDelay
+                    // triggers React's conflicting-style warning per rerender.
                     animation: state.status === 'recording'
-                      ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out infinite alternate`
+                      ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out ${i * 0.04}s infinite alternate`
                       : 'none',
-                    animationDelay: `${i * 0.04}s`,
                   }}
                 />
               ))}
@@ -152,15 +158,18 @@ export default function FloatWindow() {
             {/* ── TRANSCRIPT AREA: flex-1, scrollable, auto-scrolls to bottom ── */}
             <div
               ref={transcriptRef}
-              className="flex-1 overflow-y-auto px-4 py-3 hide-scrollbar"
+              className="flex-1 overflow-y-auto px-4 py-3 hide-scrollbar flex flex-col"
               style={{ background: '#111114' }}
             >
               {displaySegments.length === 0 ? (
-                <span className="text-[13px] text-[rgba(255,255,255,0.35)] italic">
+                <span className="text-[13px] text-[rgba(255,255,255,0.35)] italic mt-auto">
                   Listening…
                 </span>
               ) : (
-                <div className="flex flex-col gap-2">
+                // mt-auto bottom-anchors the transcript (newest line hugs the
+                // bottom edge, chat-style) while short; once it overflows,
+                // normal scrolling + follow-latest take over.
+                <div className="flex flex-col gap-2 mt-auto">
                   {displaySegments.map((s, idx) => (
                     <div key={s.id + idx} className="flex items-start gap-3 w-full">
                       <span className="font-mono text-[11px] text-[rgba(255,255,255,0.35)] shrink-0 min-w-fit mt-0.5">
@@ -183,11 +192,39 @@ export default function FloatWindow() {
           {/* ── RIGHT PANE: AI Assistant ── */}
           {state.aiMode && state.aiMode !== 'off' && !isCompact && (
             <div className="flex-1 flex flex-col bg-[#0d0d10] overflow-hidden">
-              {/* Right pane header */}
+              {/* Right pane header — translator mode shows translations, all
+                  other coach modes show suggestions */}
               <div className="px-3 py-2 border-b shrink-0" style={{ borderColor: 'rgba(167,139,250,0.12)', background: '#1a1a1e' }}>
-                <p className="text-[10px] font-semibold text-[#a78bfa] uppercase tracking-wider">AI Suggestions</p>
+                <p className="text-[10px] font-semibold text-[#a78bfa] uppercase tracking-wider">
+                  {state.aiMode === 'translator' ? 'Live Translation' : 'AI Suggestions'}
+                </p>
               </div>
-              {/* Suggestions list */}
+              {state.aiMode === 'translator' ? (
+                <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-3 space-y-2 hide-scrollbar">
+                  {(!state.translations || state.translations.length === 0) ? (
+                    <div className="flex items-center justify-center h-full">
+                      <p className="text-[10px] text-[rgba(255,255,255,0.3)] text-center leading-relaxed">
+                        Translating live…<br />
+                        <span className="opacity-60">Translated speech will appear here</span>
+                      </p>
+                    </div>
+                  ) : (
+                    state.translations.map((t) => (
+                      <div
+                        key={t.id}
+                        className="p-2.5 rounded-lg"
+                        style={{
+                          background: 'rgba(167,139,250,0.05)',
+                          border: '1px solid rgba(167,139,250,0.2)',
+                        }}
+                      >
+                        <p className="text-[9px] text-[rgba(255,255,255,0.4)] leading-snug mb-1 italic">{t.sourceText}</p>
+                        <p className="text-[11px] text-[rgba(255,255,255,0.85)] leading-relaxed">{t.translatedText}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
               <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-3 space-y-2 hide-scrollbar">
                 {(!state.suggestions || state.suggestions.length === 0) ? (
                   <div className="flex items-center justify-center h-full">
@@ -218,6 +255,7 @@ export default function FloatWindow() {
                   })
                 )}
               </div>
+              )}
             </div>
           )}
         </div>

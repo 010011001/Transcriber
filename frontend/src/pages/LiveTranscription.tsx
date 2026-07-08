@@ -4,6 +4,7 @@ import { Mic, Save, X, Info, Brain, Lock } from 'lucide-react';
 import { api } from '../lib/api';
 import { assistantApi } from '../lib/assistant';
 import { useLiveTranscription } from '../hooks/useLiveTranscription';
+import { useFollowLatest } from '../hooks/useFollowLatest';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import AppLayout from '../components/common/AppLayout';
@@ -11,6 +12,7 @@ import { StorageFullModal } from '../components/StorageFullModal';
 import { useTranscriptionLock } from '../components/common/ActivityTracker';
 import type { AssistantMode, Profile } from '../types/assistant';
 import { LANGUAGES } from '../lib/languages';
+import LanguageSelect from '../components/common/LanguageSelect';
 
 function formatTimestamp(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -75,20 +77,30 @@ export default function LiveTranscription() {
     }
 
     if (floatMode) {
-      channelRef.current.postMessage({
-        type: 'STATE_UPDATE',
-        state: { 
-          status, 
-          segments, 
-          elapsed, 
-          creditInfo,
-          suggestions,
-          aiMode: activeSessionAiConfigRef.current.mode,
-          aiProfile: activeSessionAiConfigRef.current.profileName
-        }
-      });
+      // A closed channel throws synchronously (InvalidStateError) and would
+      // crash the whole page mid-commit — recreate once and retry instead.
+      const state = {
+        status,
+        segments,
+        elapsed,
+        creditInfo,
+        suggestions,
+        translations,
+        aiMode: activeSessionAiConfigRef.current.mode,
+        aiProfile: activeSessionAiConfigRef.current.profileName
+      };
+      try {
+        channelRef.current.postMessage({ type: 'STATE_UPDATE', state });
+      } catch {
+        try {
+          channelRef.current = new BroadcastChannel('si_live_session');
+          channelRef.current.postMessage({ type: 'STATE_UPDATE', state });
+        } catch {}
+      }
     }
-  }, [floatMode, status, segments, elapsed, creditInfo, stop]);
+    // suggestions/translations MUST be deps — without them the float only
+    // refreshed when the transcript happened to change at the same time.
+  }, [floatMode, status, segments, elapsed, creditInfo, suggestions, translations, stop]);
 
   useEffect(() => {
     try { window.localStorage.setItem('si_float_mode', 'false'); } catch {}
@@ -96,6 +108,10 @@ export default function LiveTranscription() {
     return () => {
       if (channelRef.current) {
         channelRef.current.close();
+        // Null the ref so a remount (React 18 StrictMode double-mounts
+        // effects in dev) recreates the channel instead of posting to the
+        // closed one — that was crashing float mode with InvalidStateError.
+        channelRef.current = null;
       }
       if (pollIntervalRef.current) {
         window.clearInterval(pollIntervalRef.current);
@@ -151,6 +167,44 @@ export default function LiveTranscription() {
       await checkPreflight();   // re-check; block should clear
     }
     setStoppingOrphan(false);
+  };
+
+  // Resume-after-refresh window: a session that dropped within the last
+  // 2 minutes can be picked up where it left off (the server re-attaches to
+  // the same session — no new credit, transcript replayed). Older drops only
+  // offer "save & start new"; past the server grace (~4 min) the sweep
+  // auto-saves and the banner disappears on the next preflight.
+  const RESUME_OFFER_WINDOW_SEC = 120;
+  const [resuming, setResuming] = useState(false);
+  const canResume =
+    !!preflight?.resumable_session_id &&
+    typeof preflight.resumable_seconds_ago === 'number' &&
+    preflight.resumable_seconds_ago <= RESUME_OFFER_WINDOW_SEC;
+
+  const handleResume = async () => {
+    if (!preflight?.resumable_session_id) return;
+    setResuming(true);
+    // Replay the dropped session's config — the server reads coach/lang
+    // config from the start message, and only localStorage survived the
+    // refresh (preflight's coach_mode is the fallback).
+    let cfg: any = {};
+    try { cfg = JSON.parse(window.localStorage.getItem('si_live_last_cfg') || '{}'); } catch {}
+    const mode = (cfg.mode ?? preflight.resumable_coach_mode ?? 'off') as AssistantMode;
+    activeSessionAiConfigRef.current = {
+      mode,
+      profileName: mode === 'translator' && cfg.sourceLang && cfg.targetLang
+        ? `${cfg.sourceLang} → ${cfg.targetLang}`
+        : null,
+    };
+    try {
+      await start(
+        false, mode, cfg.profileId ?? null,
+        cfg.sourceLang ?? '', cfg.targetLang ?? '', cfg.sourceLangCode ?? '',
+        preflight.resumable_session_id,
+      );
+    } finally {
+      setResuming(false);
+    }
   };
 
   // Fetch AI Assistant profiles on mount. Best-effort — if the user has
@@ -210,27 +264,12 @@ export default function LiveTranscription() {
 
   // Bridge session lifecycle to the browser extension — REMOVED.
 
-  // Auto-scroll transcript to bottom only if user is near the bottom
-  useEffect(() => {
-    if (transcriptEndRef.current && scrollContainerRef.current) {
-      const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef.current;
-      const isNearBottom = scrollHeight - scrollTop - clientHeight < 250; // 250px threshold
-      
-      if (isNearBottom) {
-        transcriptEndRef.current.scrollIntoView({ behavior: 'smooth' });
-      }
-    } else if (transcriptEndRef.current && !scrollContainerRef.current) {
-      // Fallback if ref isn't attached yet
-      transcriptEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [segments]);
-
-  // Auto-scroll the AI Suggestions pane to the newest answer as it arrives.
-  useEffect(() => {
-    if (suggestionsRef.current) {
-      suggestionsRef.current.scrollTop = suggestionsRef.current.scrollHeight;
-    }
-  }, [suggestions]);
+  // Follow-latest scrolling: pinned to the newest content; the user can
+  // scroll up freely to read history (free view), and the view jumps back to
+  // the latest after 10s without scroll activity. Applies to the transcript
+  // AND the AI pane (suggestions or translations — they share the ref).
+  useFollowLatest(scrollContainerRef, segments);
+  useFollowLatest(suggestionsRef, suggestions.length + translations.length);
 
   // Redirect to transcript on complete
   useEffect(() => {
@@ -298,8 +337,11 @@ export default function LiveTranscription() {
                 className="w-[2px] rounded-full bg-primary/60"
                 style={{
                   height: status === 'recording' ? `${40 + Math.sin(i * 0.8) * 40}%` : '30%',
-                  animation: status === 'recording' ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out infinite alternate` : 'none',
-                  animationDelay: `${i * 0.04}s`,
+                  // Delay lives INSIDE the shorthand — mixing `animation` with a
+                  // separate animationDelay makes React warn on every rerender.
+                  animation: status === 'recording'
+                    ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out ${i * 0.04}s infinite alternate`
+                    : 'none',
                 }}
               />
             ))}
@@ -485,16 +527,32 @@ export default function LiveTranscription() {
 
               {preflight && !preflight.can_start && (
                 <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 space-y-2">
-                  <p className="text-[13px] text-amber-600 dark:text-amber-400">{preflight.reason}</p>
+                  <p className="text-[13px] text-amber-600 dark:text-amber-400">
+                    {canResume
+                      ? 'Your session was interrupted — you can pick it up where you left off.'
+                      : preflight.reason}
+                  </p>
                   {preflight.resumable_session_id && (
-                    <button
-                      type="button"
-                      onClick={handleStopOrphaned}
-                      disabled={stoppingOrphan}
-                      className="text-[12px] font-medium px-3 py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 disabled:opacity-50 transition-colors"
-                    >
-                      {stoppingOrphan ? 'Saving previous…' : 'Save previous & start new'}
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      {canResume && (
+                        <button
+                          type="button"
+                          onClick={handleResume}
+                          disabled={resuming || stoppingOrphan}
+                          className="text-[12px] font-semibold px-3 py-1.5 rounded-md bg-primary text-on-primary hover:bg-primary/90 disabled:opacity-50 transition-colors"
+                        >
+                          {resuming ? 'Resuming…' : 'Resume session'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleStopOrphaned}
+                        disabled={stoppingOrphan || resuming}
+                        className="text-[12px] font-medium px-3 py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 disabled:opacity-50 transition-colors"
+                      >
+                        {stoppingOrphan ? 'Saving previous…' : 'Save previous & start new'}
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -603,28 +661,12 @@ export default function LiveTranscription() {
                     <div className="flex items-end gap-2">
                       <label className="flex-1 text-left">
                         <span className="block text-[11px] text-on-surface-variant mb-1">They speak</span>
-                        <select
-                          value={sourceLang}
-                          onChange={(e) => setSourceLang(e.target.value)}
-                          className="w-full px-3 py-2 text-[12px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
-                        >
-                          {LANGUAGES.map((l) => (
-                            <option key={l.code} value={l.code}>{l.flag} {l.name}</option>
-                          ))}
-                        </select>
+                        <LanguageSelect value={sourceLang} onChange={setSourceLang} />
                       </label>
                       <span className="pb-2 text-on-surface-variant text-[12px]">→</span>
                       <label className="flex-1 text-left">
                         <span className="block text-[11px] text-on-surface-variant mb-1">Show me in</span>
-                        <select
-                          value={targetLang}
-                          onChange={(e) => setTargetLang(e.target.value)}
-                          className="w-full px-3 py-2 text-[12px] bg-surface-container-highest border border-outline/20 rounded-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
-                        >
-                          {LANGUAGES.map((l) => (
-                            <option key={l.code} value={l.code}>{l.flag} {l.name}</option>
-                          ))}
-                        </select>
+                        <LanguageSelect value={targetLang} onChange={setTargetLang} />
                       </label>
                     </div>
                   )}

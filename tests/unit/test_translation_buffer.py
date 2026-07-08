@@ -1,0 +1,293 @@
+"""Unit tests for the completeness-aware translation buffer (Live Translator).
+
+Covers: multi-fragment accumulation into ONE translation, immediate
+translation of complete short utterances, the FORCED timeout fallback,
+buffer clearing after both outcomes, session-end finalize, and the
+fail-safe on malformed model JSON.
+"""
+import asyncio
+
+import app.services.translator_service as ts
+from app.services.translator_service import (
+    TranslationAccumulator,
+    parse_completeness_response,
+)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class FakeWS:
+    def __init__(self):
+        self.sent = []
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+
+
+class ScriptedJudge:
+    """Replaces _judge_and_translate_sync with scripted (complete, translation)
+    responses; records every (text, mode) call."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+
+    def __call__(self, text, target_language, source_language, mode):
+        self.calls.append({"text": text, "mode": mode})
+        return self.script.pop(0) if self.script else (False, "")
+
+
+def _accum(ws, judge, monkeypatch, timeout=0.05, **kw):
+    monkeypatch.setattr(ts, "_judge_and_translate_sync", judge)
+    return TranslationAccumulator(
+        websocket=ws, session_id="s1",
+        source_lang="Tagalog", target_lang="English",
+        timeout_seconds=timeout, **kw,
+    )
+
+
+# ── accumulation ─────────────────────────────────────────────────────────
+
+def test_fragments_accumulate_into_one_translation(monkeypatch):
+    """Two VAD fragments of one sentence -> ONE translation of the whole
+    thought, not two fragment translations."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, ""), (True, "I am going to the market")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch)
+        b.append("Pupunta ako", 1.0)
+        await b.process()
+        assert ws.sent == []          # incomplete: nothing shown yet
+        b.append("sa palengke", 2.0)
+        await b.process()
+        b._cancel_timer()
+        return b
+
+    b = run(scenario())
+    assert len(ws.sent) == 1
+    assert ws.sent[0]["source_text"] == "Pupunta ako sa palengke"
+    assert ws.sent[0]["translated_text"] == "I am going to the market"
+    assert ws.sent[0]["type"] == "translation"
+    assert judge.calls[0] == {"text": "Pupunta ako", "mode": "NORMAL"}
+    assert judge.calls[1] == {"text": "Pupunta ako sa palengke", "mode": "NORMAL"}
+    assert b._parts == []             # buffer cleared after normal outcome
+
+
+def test_complete_short_utterance_translates_immediately(monkeypatch):
+    """A standalone short utterance must NOT wait for more input."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "Where?")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch)
+        b.append("Saan?", 3.0)
+        await b.process()
+        return b
+
+    b = run(scenario())
+    assert [p["translated_text"] for p in ws.sent] == ["Where?"]
+    assert ws.sent[0]["elapsed_seconds"] == 3.0
+    assert judge.calls == [{"text": "Saan?", "mode": "NORMAL"}]
+    assert b._parts == []
+
+
+# ── timeout fallback ─────────────────────────────────────────────────────
+
+def test_timeout_forces_translation_of_stuck_buffer(monkeypatch):
+    """Model keeps saying 'incomplete' and the speaker goes quiet: the
+    timeout fires a FORCED translation and clears the buffer."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, ""), (True, "We just")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=0.05)
+        b.append("Kami lang", 1.0)
+        await b.process()
+        assert ws.sent == []
+        await asyncio.sleep(0.2)      # let the timeout worker fire
+        return b
+
+    b = run(scenario())
+    assert [c["mode"] for c in judge.calls] == ["NORMAL", "FORCED"]
+    assert [p["translated_text"] for p in ws.sent] == ["We just"]
+    assert b._parts == []             # cleared after forced outcome
+
+
+def test_new_segment_cancels_pending_timeout(monkeypatch):
+    """A new fragment arriving before the timeout must supersede it — no
+    premature forced translation of a thought still in progress."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, ""), (True, "full sentence")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=0.2)
+        b.append("Gusto kong", 1.0)
+        await b.process()
+        await asyncio.sleep(0.05)     # timeout armed but not yet fired
+        b.append("bumili ng isda", 2.0)
+        await b.process()             # cancels the timer, judges complete
+        await asyncio.sleep(0.3)      # old timer must NOT fire afterwards
+        return b
+
+    run(scenario())
+    assert [c["mode"] for c in judge.calls] == ["NORMAL", "NORMAL"]
+    assert len(ws.sent) == 1
+    assert ws.sent[0]["source_text"] == "Gusto kong bumili ng isda"
+
+
+def test_finalize_force_flushes_remaining_buffer(monkeypatch):
+    """Session teardown: whatever is still buffered gets a FORCED translation
+    so the user's final words aren't lost."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, ""), (True, "final words")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0)
+        b.append("huling salita", 9.0)
+        await b.process()
+        await b.finalize()
+        return b
+
+    b = run(scenario())
+    assert [c["mode"] for c in judge.calls] == ["NORMAL", "FORCED"]
+    assert [p["translated_text"] for p in ws.sent] == ["final words"]
+    assert b._parts == []
+    assert run(_noop(b)) is None  # finalize twice is harmless
+
+
+async def _noop(b):
+    await b.finalize()
+
+
+# ── anti-starvation under continuous speech ──────────────────────────────
+# With a playing video there is never 4s of quiet, so the timeout alone can
+# NEVER fire — repeated "incomplete" verdicts or a fat buffer must escalate.
+
+def test_incomplete_streak_forces_translation(monkeypatch):
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, ""), (False, ""), (True, "forced out")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0, max_incomplete=2)
+        for frag in ("isa", "dalawa", "tatlo"):
+            b.append(frag, 1.0)
+            await b.process()
+        b._cancel_timer()
+        return b
+
+    b = run(scenario())
+    assert [c["mode"] for c in judge.calls] == ["NORMAL", "NORMAL", "FORCED"]
+    assert [p["translated_text"] for p in ws.sent] == ["forced out"]
+    assert ws.sent[0]["source_text"] == "isa dalawa tatlo"
+    assert b._parts == []
+    assert b._incomplete_streak == 0
+
+
+def test_word_cap_forces_translation(monkeypatch):
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "long out")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0, max_words=5)
+        b.append("isa dalawa tatlo apat lima anim", 1.0)  # 6 words >= cap
+        await b.process()
+        b._cancel_timer()
+        return b
+
+    run(scenario())
+    assert judge.calls[0]["mode"] == "FORCED"
+    assert [p["translated_text"] for p in ws.sent] == ["long out"]
+
+
+# ── fail-safe on malformed model output ──────────────────────────────────
+
+def test_malformed_response_treated_as_incomplete(monkeypatch):
+    """A judge failure (malformed JSON path returns (False, '')) shows
+    NOTHING to the user — buffer kept for the timeout to resolve."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, "")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0)
+        b.append("kahit ano", 1.0)
+        await b.process()
+        b._cancel_timer()
+        return b
+
+    b = run(scenario())
+    assert ws.sent == []
+    assert b._parts == ["kahit ano"]  # nothing lost, nothing garbled shown
+
+
+def test_parse_valid_complete():
+    assert parse_completeness_response(
+        '{"complete": true, "translation": "Where?"}'
+    ) == (True, "Where?")
+
+
+def test_parse_wrapped_in_fences_and_prose():
+    raw = 'Sure! ```json\n{"complete": true, "translation": "Hello there"}\n```'
+    assert parse_completeness_response(raw) == (True, "Hello there")
+
+
+def test_parse_incomplete_verdict():
+    assert parse_completeness_response('{"complete": false}') == (False, "")
+
+
+def test_parse_malformed_inputs_fail_safe():
+    for raw in ("", None, "garbage", '{"complete": true}',  # missing translation
+                '{"complete": true, "translation": ""}',
+                '{"complete": tru', "[1,2,3]"):
+        assert parse_completeness_response(raw) == (False, "")
+
+
+def test_forced_mode_falls_back_to_plain_translate_on_garbage(monkeypatch):
+    """FORCED must always deliver: unparseable model output falls back to the
+    legacy plain translation instead of withholding the final words."""
+    class FakeOP:
+        def _generate_with_model(self, model, prompt, system, **kw):
+            return "not json at all", 0, 0
+
+    import app.services.ollama_processor as opmod
+    monkeypatch.setattr(opmod, "OllamaProcessor", FakeOP)
+    monkeypatch.setattr(ts, "_translate_sync", lambda t, tgt, src: "fallback text")
+
+    assert ts._judge_and_translate_sync("Kami lang", "English", "Tagalog", "FORCED") \
+        == (True, "fallback text")
+    # NORMAL mode with the same garbage: fail-safe "not complete yet".
+    assert ts._judge_and_translate_sync("Kami lang", "English", "Tagalog", "NORMAL") \
+        == (False, "")
+
+
+def test_generate_with_model_honors_model_argument():
+    """Regression: _generate_with_model used to silently ignore its model arg
+    and always call self.MODEL (the heavy default) — which routed the
+    translator judge to a reasoning model that burned the whole num_predict
+    budget on thinking and returned empty text."""
+    from app.services.ollama_processor import OllamaProcessor
+
+    captured = {}
+
+    class FakeClient:
+        def generate(self, model, prompt, system=None, options=None):
+            captured["model"] = model
+            return {"response": "ok", "prompt_eval_count": 1, "eval_count": 1}
+
+    class FakePool:
+        def get_client(self, max_wait=0):
+            return FakeClient()
+
+    op = object.__new__(OllamaProcessor)  # skip __init__ (needs real keys)
+    op._pool = FakePool()
+
+    holder = [None]
+    op._generate_impl("hi", "sys", {}, holder, model="light-model-x")
+    assert captured["model"] == "light-model-x"
+    assert holder[0][0] == "ok"
+
+    # No model given -> falls back to the class default.
+    op._generate_impl("hi", "sys", {}, holder)
+    assert captured["model"] == OllamaProcessor.MODEL
