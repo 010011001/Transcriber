@@ -490,7 +490,7 @@ async def delete_transcription(task_id: str, user=Depends(require_auth)):
     # Clean up Redis cache
     try:
         r = get_redis_client()
-        r.delete(f"task:{task_id}")
+        r.delete(f"task:{task_id}", f"task:{task_id}:watchers")
     except Exception:
         pass
 

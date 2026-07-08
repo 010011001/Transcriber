@@ -109,9 +109,17 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
             detail=f"Task not found: {task_id}"
         )
 
-    # We intentionally do not check task_user_id == user["sub"] here
-    # because deduplicated tasks (e.g. YouTube URLs) return the same task_id
-    # for different users, and UUIDs are unguessable capability tokens.
+    # IDOR guard: only the owner or an explicitly granted dedup watcher may
+    # read a task. Deny is a 404 (identical to "no such task") so the
+    # endpoint cannot be used to probe which task_ids exist.
+    from app.services.status_auth import authorize_task_read
+    role = authorize_task_read(task, task_id, user.get("sub"))
+    if role is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Task not found: {task_id}"
+        )
+    is_watcher = role == "watcher"
 
     # Parse status enum
     status_str = task.get("status", TaskStatus.PENDING.value)
@@ -127,7 +135,7 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
 
     # Parse updated balance if present
     import json
-    updated_balance_raw = task.get("updated_balance")
+    updated_balance_raw = None if is_watcher else task.get("updated_balance")
     updated_balance = None
     if updated_balance_raw:
         try:
@@ -153,8 +161,8 @@ async def get_task_status(task_id: str, user = Depends(require_auth)):
         step=task.get("step"),
         transcript=task.get("transcript"),
         summary=task.get("summary"),
-        output_folder=task.get("output_folder"),
-        error=task.get("error"),
+        output_folder=None if is_watcher else task.get("output_folder"),
+        error=("Transcription failed" if task.get("error") else None) if is_watcher else task.get("error"),
         source_name=task.get("source_name"),
         source_type=task.get("source_type"),
         coach_mode=task.get("coach_mode"),

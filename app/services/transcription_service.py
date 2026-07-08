@@ -441,6 +441,10 @@ def transcribe_url(
             existing_status = existing_task.get("status", "") if existing_task else ""
             if existing_status in ("pending", "processing"):
                 logger.info(f"REDIS DEDUP HIT: {canonical_id} actively processing as task {existing_task_id}")
+                # The caller is handed another user's task_id; grant them a
+                # watcher entry so the /status IDOR guard lets them poll it.
+                from app.services.status_auth import grant_watcher
+                grant_watcher(existing_task_id, user_id)
                 return {
                     "task_id": existing_task_id,
                     "status": "processing",

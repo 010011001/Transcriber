@@ -225,6 +225,13 @@ async def api_get_status(
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
 
+    # IDOR guard: owner or in-flight dedup watcher only; deny is a 404 so the
+    # endpoint cannot be used to probe which task_ids exist.
+    from app.services.status_auth import authorize_task_read
+    role = authorize_task_read(task, task_id, user.get("sub"))
+    if role is None:
+        raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
+
     status = task.get("status", "pending")
     if status == "completed":
         dur = task.get("duration_seconds")
@@ -239,7 +246,8 @@ async def api_get_status(
         return {
             "task_id": task_id,
             "status": "failed",
-            "error": task.get("error", "Transcription failed"),
+            # Watchers get a generic message — the raw error is owner-only.
+            "error": "Transcription failed" if role == "watcher" else task.get("error", "Transcription failed"),
         }
     return {
         "task_id": task_id,
