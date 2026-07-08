@@ -93,6 +93,44 @@ def _touch(session_id: str) -> None:
     redis_client.expire(key, SESSION_TTL_SEC)
 
 
+# The settle lock: the field HSETNX flips to claim exclusive settlement.
+_SETTLE_LOCK_FIELD = "settle_lock"
+
+
+def _claim_end(session_id: str) -> bool:
+    """Atomically claim the right to settle this session. True only once.
+
+    When N callers hit /end at once (a retry client, or a caller racing the
+    sweep) they may all read status="active", so a plain read-then-HSET is not
+    enough — both would settle and both would bill. HSETNX sets the field only
+    if it does not yet exist and returns 1/0 in a single atomic server-side
+    step, so exactly ONE caller gets 1.
+
+    One subtlety: the winner deletes the whole session hash at the end of
+    settlement. A very-late loser calling HSETNX AFTER that delete would
+    recreate a phantom key and get 1 again. We defend against that by requiring
+    the claimed hash to still carry the real session's `status` field — the
+    phantom key has only our lock field. If it's missing, we lost the race to a
+    winner who already cleaned up: drop the phantom key and return False.
+    """
+    redis_client = get_redis_client()
+    key = _session_key(session_id)
+    try:
+        if not redis_client.hsetnx(key, _SETTLE_LOCK_FIELD, "1"):
+            return False
+        # Won the lock — but confirm we locked a live session, not a phantom
+        # key our own HSETNX just conjured after the winner's cleanup.
+        if not redis_client.hexists(key, "status"):
+            redis_client.delete(key)  # remove the phantom we created
+            return False
+        return True
+    except Exception as e:
+        # Fail closed: if the claim can't be established, do NOT settle. A
+        # missed bill is recoverable (the sweep re-runs); a double bill is not.
+        logger.error(f"[VoiceAPI] claim-end failed for {session_id}: {e}")
+        return False
+
+
 def _get_active_voice_profile_id(user_id: str) -> Optional[str]:
     """The account's configured 'voice' persona — same one the browser uses.
 
@@ -262,9 +300,14 @@ def end_session(
         raise VoiceApiError("Session not found or already ended.", status_code=404)
 
     redis_client = get_redis_client()
-    # Claim the end atomically so a caller /end racing the sweep can't
-    # double-bill: only the first to flip status runs the settlement.
-    redis_client.hset(_session_key(session_id), "status", "ending")
+    # Claim the end atomically. The read above is only a fast-path reject; the
+    # binding decision is this server-side compare-and-set. When two /end calls
+    # race (or a caller races the sweep), both may have read status="active"
+    # above, but only ONE wins _claim_end and runs settlement below. The loser
+    # sees the same 404 a sequential double-end already returns — no bill, no
+    # duplicate transcript.
+    if not _claim_end(session_id):
+        raise VoiceApiError("Session not found or already ended.", status_code=404)
 
     turns = _load_turns(session_id)
     started_at = float(session.get("started_at") or time.time())
