@@ -65,6 +65,36 @@ def _get_canonical_video_id(task_id: str) -> str | None:
     except Exception:
         return None
 
+
+def _authorize_generate_read(task_id: str, user: dict) -> str:
+    """IDOR guard for every /generate/* endpoint that returns task-derived data.
+
+    Mirror of the /status/{task_id} fix: a transcript and everything derived
+    from it (analysis, AI cards, translations, generated content) may only be
+    read by the task's owner or an explicitly granted in-flight dedup watcher.
+    Everyone else — including a stranger who guessed or leaked the task_id —
+    gets a 404 identical to "no such task", so the endpoint is not an
+    existence oracle.
+
+    Loads the task exactly like status.py: Redis hash first (live/recent),
+    Supabase fallback for older completed transcripts past the 7-day TTL.
+    Returns the role ("owner"/"watcher") on allow; raises 404 on deny or when
+    the task cannot be found in either store.
+    """
+    from app.services.status_auth import authorize_task_read
+
+    task = get_task(task_id)
+    if task is None:
+        task = _get_task_from_supabase(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    role = authorize_task_read(task, task_id, user.get("sub"))
+    if role is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return role
+
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/generate", tags=["generation"])
@@ -115,12 +145,13 @@ class CustomGenerationResponse(BaseModel):
 
 # IMPORTANT: Specific routes MUST be defined before /{task_id} to avoid route conflicts
 @router.post("/analyze/{task_id}", response_model=AnalysisResult)
-def analyze_transcript(task_id: str):
+def analyze_transcript(task_id: str, user=Depends(require_auth)):
     """Analyze a transcript to detect content type and suggest relevant actions.
 
     Retrieves the transcript from Redis, sends it to Ollama for analysis,
     stores the result in Redis, and returns structured analysis.
     """
+    _authorize_generate_read(task_id, user)
 
     try:
         result = service_analyze_transcript(task_id)
@@ -132,8 +163,9 @@ def analyze_transcript(task_id: str):
 
 
 @router.get("/analyze/{task_id}", response_model=AnalysisResult)
-def get_analysis(task_id: str):
+def get_analysis(task_id: str, user=Depends(require_auth)):
     """Retrieve previously stored analysis result for a task."""
+    _authorize_generate_read(task_id, user)
 
     try:
         result = service_get_analysis(task_id)
@@ -216,6 +248,7 @@ def _resolve_content_type(task_id: str, transcript: str) -> ContentTypeDetection
 @router.get("/detect-type/{task_id}", response_model=ContentTypeDetectionResponse)
 def get_content_type(task_id: str, user=Depends(require_auth)):
     """Detect content type and return the matching card definitions."""
+    _authorize_generate_read(task_id, user)
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -232,6 +265,7 @@ def generate_synthesis_card(task_id: str, card_id: str, user=Depends(require_pai
     Require auth and get transcript from Redis or Supabase.
     Get card definition from CARD_TEMPLATES and call generate_card().
     """
+    _authorize_generate_read(task_id, user)
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -302,6 +336,7 @@ def get_card_versions_endpoint(task_id: str, card_id: str, user=Depends(require_
     """
     Returns all cached versions for a card + user's last viewed version.
     """
+    _authorize_generate_read(task_id, user)
     try:
         check_ai_card_limit(user.get("sub"))
     except ValueError as e:
@@ -333,6 +368,7 @@ def save_card_preference(
     """
     Saves the user's last viewed version for a card.
     """
+    _authorize_generate_read(task_id, user)
 
     save_user_card_preference(task_id, user.get("sub"), card_id, request.version)
     return {"saved": True}
@@ -346,6 +382,7 @@ def force_generate_new_version(task_id: str, card_id: str, user=Depends(require_
     """
     Forces a new Ollama generation regardless of cache.
     """
+    _authorize_generate_read(task_id, user)
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -417,6 +454,7 @@ def generate_custom_synthesis(task_id: str, request: CustomGenerationRequest, us
 
     Require auth, get transcript from Redis or Supabase, and call generate_custom().
     """
+    _authorize_generate_read(task_id, user)
 
     transcript = _get_task_transcript(task_id)
     if not transcript:
@@ -478,6 +516,7 @@ def detect_language(task_id: str, user=Depends(require_auth)):
     Saves result to transcriptions.source_language if not already set.
     Called on TranscriptView load.
     """
+    _authorize_generate_read(task_id, user)
 
     # Get transcript
     client = get_supabase_client()
@@ -545,6 +584,8 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
     import logging
     import threading
     logger = logging.getLogger(__name__)
+
+    _authorize_generate_read(task_id, user)
 
     # Get transcription
     client = get_supabase_client()
@@ -720,6 +761,7 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
 @router.get("/translate-status/{task_id}")
 def get_translation_status(task_id: str, user=Depends(require_auth)):
     """Poll for translation result."""
+    _authorize_generate_read(task_id, user)
 
     redis = get_redis_client()
     status_key = f"translate:{task_id}"
@@ -769,6 +811,7 @@ def restore_transcript_state(task_id: str, user=Depends(require_auth)):
     Used by the frontend on page load to auto-restore previously generated
     content without re-calling Ollama or charging credits.
     """
+    _authorize_generate_read(task_id, user)
 
     user_id = user["sub"]
 
@@ -821,8 +864,9 @@ def restore_transcript_state(task_id: str, user=Depends(require_auth)):
 # WILDCARD ROUTES — must be LAST to avoid capturing specific routes above
 
 @router.post("/{task_id}/action")
-def generate_action_content(task_id: str, request: dict):
+def generate_action_content(task_id: str, request: dict, user=Depends(require_auth)):
     """Execute a specific content generation action by action ID."""
+    _authorize_generate_read(task_id, user)
     action_id = request.get("action_id")
     if not action_id:
         raise HTTPException(status_code=400, detail="action_id is required")
@@ -843,8 +887,9 @@ def generate_action_content(task_id: str, request: dict):
 
 
 @router.get("/{task_id}/{action_type}", response_model=GenerationResponse)
-def get_generated_content(task_id: str, action_type: str):
+def get_generated_content(task_id: str, action_type: str, user=Depends(require_auth)):
     """Retrieve previously generated content for a task."""
+    _authorize_generate_read(task_id, user)
 
     try:
         # Convert string action_type to GenerationType enum
@@ -863,12 +908,13 @@ def get_generated_content(task_id: str, action_type: str):
 
 
 @router.post("/{task_id}", response_model=GenerationResponse)
-def generate_content(task_id: str, request: GenerationRequest):
+def generate_content(task_id: str, request: GenerationRequest, user=Depends(require_auth)):
     """Generate content from a completed transcription.
 
     Retrieves the transcript from Redis, processes it through Ollama
     with the appropriate prompt, stores the result, and returns it.
     """
+    _authorize_generate_read(task_id, user)
     canonical_video_id = _get_canonical_video_id(task_id)
 
     try:
