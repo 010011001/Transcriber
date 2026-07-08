@@ -504,7 +504,7 @@ These are real, recurring failure modes. Check for them first before proposing f
 
 ## Known Security Gaps (Do Not Fix Without Explicit Instruction)
 
-- `/status/{task_id}` has no ownership check — any authenticated user can poll any task ID
+- ~~`/status/{task_id}` has no ownership check~~ **FIXED 2026-07-08:** `/status/{task_id}` AND `/api/v1/status/{task_id}` now 404 for anyone who is not the task owner or an in-flight-dedup watcher (`app/services/status_auth.py`). Watchers — users handed another user's task_id by the in-flight URL dedup branch (`transcription_service.py` `url_processing` lock) — are granted via `task:{id}:watchers` (7-day TTL, deleted with the task hash in `DELETE /api/transcripts/{task_id}`) and receive the transcript but redacted `updated_balance`/`output_folder`/`error`. Completed-URL cache hits mint per-user task_ids and need no grant. Deny is a 404 (no existence oracle). Guard tests: `tests/unit/test_status_idor.py`.
 - Some `/generate/analyze/*` routes have no auth — capability-token style, intentional
 - **F-001 (DEFERRED 2026-06-29):** the SPA stores the access + refresh JWT in `localStorage` (`soundink_token`/`soundink_refresh_token`), XSS-stealable. Moving to an httpOnly cookie is a high-blast-radius rewrite — it forces the `/ws/live?token=` WebSocket auth to switch to cookie auth (touches the stabilized live-transcription resilience flow) plus backend `Set-Cookie` on login/refresh, the silent-refresh/heartbeat logic, and the admin token flow. Tracked for a dedicated branch; CSP (F-003) + Origin check (F-009) shipped 2026-06-29 reduce its urgency.
 
