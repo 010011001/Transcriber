@@ -194,3 +194,123 @@ def test_sweep_leaves_recently_active_sessions(redis, monkeypatch):
     ended = vapi.sweep_stale_voice_api_sessions()
     assert ended == 0
     assert vapi._get_session(sid)["status"] == "active"
+
+
+# ── Concurrent double-end race (round-2 pentest finding) ─────────────────────
+
+def test_concurrent_end_bills_and_saves_exactly_once(redis, monkeypatch):
+    """N /end calls racing (network-retry client, or a caller racing the sweep)
+    must settle EXACTLY ONCE: one bill, one saved transcript, one non-404
+    response. Before the atomic claim, threads both read status='active' and
+    both settled -> double bill + duplicate transcript.
+
+    The race is between the status read (_get_session sees 'active') and the
+    settlement claim. We gate every thread on a barrier immediately AFTER its
+    read so all N have observed 'active' before any proceeds to the claim —
+    forcing the exact interleaving a non-atomic read-then-write mis-handles,
+    with no reliance on sleep timing.
+    """
+    import threading
+
+    monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: None)
+    sid = _start(redis)["session_id"]
+    redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 5 * 60))
+    vapi._append_turn(sid, {"role": "user", "start": 1, "end": 1, "text": "hi"})
+    vapi._append_turn(sid, {"role": "assistant", "start": 2, "end": 2, "text": "hello"})
+
+    bill_count = {"n": 0}
+    save_count = {"n": 0}
+    count_lock = threading.Lock()
+
+    import app.services.user_service as us
+    import app.services.voice_agent_service as va
+
+    def _bill(uid, amount=None, **k):
+        with count_lock:
+            bill_count["n"] += 1
+
+    def _save(**k):
+        with count_lock:
+            save_count["n"] += 1
+
+    monkeypatch.setattr(us, "consume_transcription_credit", _bill)
+    monkeypatch.setattr(va, "save_voice_ai_transcript", _save)
+
+    N = 8
+    # Barrier with a timeout so a bug (a thread that never reaches the read)
+    # surfaces as a failing test, never a hung suite. Only the concurrent
+    # firing goes through the gated read; the final cleanup assertion uses the
+    # real _get_session (restored below).
+    read_barrier = threading.Barrier(N, timeout=10)
+    real_get_session = vapi._get_session
+
+    def _gated_get_session(session_id):
+        s = real_get_session(session_id)
+        try:
+            read_barrier.wait()
+        except threading.BrokenBarrierError:
+            pass  # timed out — let the call proceed; the assertions will catch it
+        return s
+
+    monkeypatch.setattr(vapi, "_get_session", _gated_get_session)
+
+    results = []
+    results_lock = threading.Lock()
+
+    def _fire():
+        try:
+            r = vapi.end_session(sid, "user-1")
+            with results_lock:
+                results.append(("ok", r))
+        except vapi.VoiceApiError as e:
+            with results_lock:
+                results.append(("err", e.status_code))
+        except Exception as e:  # never let a thread die silently and hang the barrier
+            read_barrier.abort()
+            with results_lock:
+                results.append(("exc", repr(e)))
+
+    threads = [threading.Thread(target=_fire) for _ in range(N)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+
+    # Restore the real reader before any post-run assertion touches Redis.
+    monkeypatch.setattr(vapi, "_get_session", real_get_session)
+
+    oks = [r for kind, r in results if kind == "ok"]
+    errs = [code for kind, code in results if kind == "err"]
+    excs = [e for kind, e in results if kind == "exc"]
+
+    assert not excs, f"unexpected exceptions in settlement: {excs}"
+    # Exactly one settlement, everyone else 404 — no double-bill, no dup save.
+    assert bill_count["n"] == 1, f"billed {bill_count['n']} times (expected 1)"
+    assert save_count["n"] == 1, f"saved {save_count['n']} times (expected 1)"
+    assert len(oks) == 1, f"{len(oks)} settlements returned 200 (expected 1)"
+    assert oks[0]["transcript_saved"] is True
+    assert oks[0]["credits_used"] == 1
+    assert all(code == 404 for code in errs), f"non-404 losers: {errs}"
+    assert len(errs) == N - 1
+
+    # Session is fully cleaned up afterward (no lingering phantom key).
+    assert real_get_session(sid) is None
+
+
+def test_sequential_double_end_still_404s(redis, monkeypatch):
+    """Regression: the pre-existing sequential-safe behavior is unchanged —
+    the second /end returns 404 (the concurrent fix must not break this)."""
+    monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: None)
+    sid = _start(redis)["session_id"]
+    vapi._append_turn(sid, {"role": "user", "start": 1, "end": 1, "text": "hi"})
+
+    import app.services.user_service as us
+    import app.services.voice_agent_service as va
+    monkeypatch.setattr(us, "consume_transcription_credit", lambda uid, amount=None, **k: None)
+    monkeypatch.setattr(va, "save_voice_ai_transcript", lambda **k: None)
+
+    first = vapi.end_session(sid, "user-1")
+    assert first["transcript_saved"] is True
+    with pytest.raises(vapi.VoiceApiError) as ei:
+        vapi.end_session(sid, "user-1")
+    assert ei.value.status_code == 404
