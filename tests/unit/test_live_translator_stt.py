@@ -318,3 +318,52 @@ def test_energy_fallback_detects_speech_vs_silence():
     v._vad = None  # force the energy fallback path
     assert v.is_speech(_silence(0.03)) is False
     assert v.is_speech(b"\x10\x08" * 480)  # loud frame
+
+
+# ── 2026-07-08 prod repeats: intra-chunk loops + misaligned re-hears ──
+
+def test_collapse_repeated_sentences_whisper_loop():
+    # Whisper repetition-loop hallucination inside ONE chunk (seen on prod:
+    # "Patuloy." x4 at the same timestamp).
+    from app.services.live_translator_stt import collapse_repeated_sentences
+    assert collapse_repeated_sentences("Patuloy. Patuloy. Patuloy. Patuloy.") == "Patuloy."
+    assert collapse_repeated_sentences(
+        "Hindi, dito yung pang-usap. Hindi, dito yung pang-usap."
+    ) == "Hindi, dito yung pang-usap."
+
+
+def test_collapse_keeps_non_adjacent_repeats_and_plain_text():
+    from app.services.live_translator_stt import collapse_repeated_sentences
+    # Non-adjacent repeats are genuine speech — untouched.
+    s = "Opo. Talaga? Opo."
+    assert collapse_repeated_sentences(s) == s
+    # No sentence punctuation → single segment, unchanged.
+    assert collapse_repeated_sentences("walang bantas dito") == "walang bantas dito"
+    assert collapse_repeated_sentences("") == ""
+
+
+def test_dedup_drops_misaligned_reheard_sentences():
+    # Prod 2026-07-08: the overlap re-heard a two-sentence pair but the seam
+    # didn't align word-for-word (context tail ended with a duplicated
+    # sentence), so the old word-prefix rule missed it entirely.
+    prev = ("Hindi yan, hindi ang gamit mo na yan. "
+            "Hindi, dito yung pang-usap. Hindi, dito yung pang-usap.")
+    new = ("Hindi yan, hindi ang gamit mo na yan. "
+           "Hindi, dito yung pang-usap. "
+           "Dito yan, yung sa tanggapan ni Idol yan.")
+    assert dedup_overlap_text(prev, new) == "Dito yan, yung sa tanggapan ni Idol yan."
+
+
+def test_dedup_reheard_sentences_all_dropped():
+    prev = "Yung wheelchair? Oo na, hindi na nagamit namin."
+    new = "Yung wheelchair? Oo na, hindi na nagamit namin."
+    assert dedup_overlap_text(prev, new) == ""
+
+
+def test_dedup_sentence_rule_keeps_genuinely_new_leading_sentence():
+    prev = "Kumusta kayo. Salamat po."
+    new = "Magandang umaga. Salamat po."
+    # Leading sentence is new — sentence rule must not fire; and "Salamat po."
+    # later in the segment is beyond the leading run, so it stays (could be a
+    # genuine repeat later in speech).
+    assert dedup_overlap_text(prev, new) == "Magandang umaga. Salamat po."
