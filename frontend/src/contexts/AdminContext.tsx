@@ -110,16 +110,12 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
 
   const adminLogin = async (username: string, password: string) => {
     try {
-      // First, we need to ensure the user is logged in as admin
-      // This will be handled by the backend - user JWT + admin credentials
-      const userToken = localStorage.getItem('soundink_token');
+      // First, we need to ensure the user is logged in as admin.
+      // F-001: the user's session rides in the httpOnly si_access cookie
+      // (withCredentials) — there is no readable JWT to attach anymore.
       const response = await axios.post(`${import.meta.env.VITE_API_URL || ''}/admin/auth/login`,
         { username, password },
-        {
-          headers: {
-            'Authorization': `Bearer ${userToken}`
-          }
-        }
+        { withCredentials: true }
       );
 
       if (response.data.access_token) {

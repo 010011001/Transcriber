@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { fetchWsTicket } from '../lib/api';
 import { PCM_WORKLET_CODE } from '../lib/pcmWorklet';
 import { requestMic, MicError } from '../lib/mic';
 
@@ -57,12 +58,14 @@ export function useTtsLiveTranscribe(): UseTtsLiveTranscribeResult {
       const stream = await requestMic();
       streamRef.current = stream;
 
-      const token = localStorage.getItem('soundink_token') || '';
+      // F-001: single-use 30s ticket instead of a JWT in the URL (the auth
+      // cookie is httpOnly — JS can't read it, and tickets don't leak in logs).
+      const ticket = await fetchWsTicket();
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = import.meta.env.VITE_API_URL
         ? new URL(import.meta.env.VITE_API_URL).host
         : window.location.host;
-      const ws = new WebSocket(`${proto}//${host}/ws/tts-translator?token=${token}`);
+      const ws = new WebSocket(`${proto}//${host}/ws/tts-translator?ticket=${encodeURIComponent(ticket)}`);
       wsRef.current = ws;
 
       const ready = await new Promise<boolean>((resolve) => {
