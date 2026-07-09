@@ -6,18 +6,12 @@ export const api = axios.create({
   withCredentials: true, // Important for cookies/sessions
 });
 
-api.interceptors.request.use(
-  (config: InternalAxiosRequestConfig) => {
-    const token = localStorage.getItem('soundink_token');
-    if (token && config.headers) {
-      config.headers['Authorization'] = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
+// F-001: auth rides in httpOnly cookies (si_access / si_refresh), which the
+// browser attaches automatically thanks to withCredentials above. There is no
+// Authorization header to build and no token JavaScript can read.
+
+/** Refresh outcome reported by AuthContext's silentRefresh. */
+export type RefreshResult = 'ok' | 'dead' | 'transient';
 
 // Interceptor for API errors
 api.interceptors.response.use(
@@ -27,54 +21,59 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401) {
       const url = originalConfig.url || '';
-      const isAuthAction = url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh');
+      const isAuthAction =
+        url.includes('/auth/login') || url.includes('/auth/register') ||
+        url.includes('/auth/refresh') || url.includes('/auth/logout');
       const isNotificationPoll = url.includes('/api/notifications');
+      // /auth/me is the session probe: checkAuth interprets its 401 itself.
+      // A signed-out visitor on a public page must NOT be bounced to /login.
+      const isSessionProbe = url.includes('/auth/me');
 
-      if (!isAuthAction && !isNotificationPoll) {
-        if (!originalConfig._retried) {
-          originalConfig._retried = true;
-          
-          try {
-            const silentRefresh = (api as any).__silentRefresh;
-            if (silentRefresh) {
-              const success = await silentRefresh();
-              if (success) {
-                const newToken = localStorage.getItem('soundink_token');
-                if (newToken && originalConfig.headers) {
-                  originalConfig.headers['Authorization'] = `Bearer ${newToken}`;
-                  return api(originalConfig);
-                }
-              }
-            }
-          } catch (e) {
-            // Fall through — but distinguish transient vs real failure below.
+      if (!isAuthAction && !isNotificationPoll && !originalConfig._retried) {
+        originalConfig._retried = true;
+
+        // The cookies are httpOnly, so we can't inspect them to distinguish
+        // "session expired" from "network blip" — the refresh attempt's own
+        // outcome is the signal: 'ok' (cookie rotated — retry the request),
+        // 'transient' (5xx/offline — keep the user logged in and let them
+        // retry), 'dead' (real 401 — the session is gone).
+        try {
+          const silentRefresh = (api as any).__silentRefresh as
+            | (() => Promise<RefreshResult>)
+            | undefined;
+          if (!silentRefresh) return Promise.reject(error);
+          const result = await silentRefresh();
+          if (result === 'ok') {
+            return api(originalConfig); // fresh cookie rides automatically
           }
+          if (result === 'transient') {
+            return Promise.reject(error);
+          }
+        } catch {
+          return Promise.reject(error); // unexpected refresh error → treat as transient
         }
 
-        // Only force logout on a GENUINE expired session. silentRefresh clears
-        // the refresh token ONLY on a real 401 (session truly dead); a transient
-        // network failure (e.g. WiFi dropped mid-session) leaves it in place and
-        // returns false. If the refresh token still exists, this was transient —
-        // do NOT log the user out; let them retry once the network is back.
-        const refreshTokenStillPresent = !!localStorage.getItem('soundink_refresh_token');
-        if (refreshTokenStillPresent) {
-          return Promise.reject(error);  // transient — keep the user logged in
+        // 'dead' → session genuinely expired.
+        if (!isSessionProbe) {
+          const forceLogout = (api as any).__forceLogout;
+          if (forceLogout) forceLogout();
+          window.location.href = '/login';
         }
-
-        // Refresh token is gone → session is genuinely dead → log out.
-        const forceLogout = (api as any).__forceLogout;
-        if (forceLogout) {
-          forceLogout();
-        } else {
-          localStorage.removeItem('soundink_token');
-          localStorage.removeItem('soundink_refresh_token');
-        }
-        window.location.href = '/login';
       }
     }
     return Promise.reject(error);
   }
 );
+
+/**
+ * F-001: mint a single-use, 30s WebSocket auth ticket. httpOnly cookies can't
+ * be read by JS and therefore can't ride a WS URL — every WS connect calls
+ * this first and passes ?ticket= instead of a JWT.
+ */
+export async function fetchWsTicket(): Promise<string> {
+  const res = await api.post('/auth/ws-ticket');
+  return res.data.ticket as string;
+}
 
 export interface BugReportPayload {
   category: string;

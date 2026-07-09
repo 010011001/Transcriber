@@ -100,9 +100,9 @@ export default function Privacy() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">6. Cookies and Local Storage</h2>
-              <p>We use browser localStorage to store your authentication token so you stay logged in. This is not a traditional cookie and does not track you across websites.</p>
+              <p>We use secure, httpOnly session cookies to keep you logged in. These cookies are essential (not used for tracking), are only sent to SoundInked, and cannot be read by scripts running in the page.</p>
               <p className="mt-2">Cloudflare, our security provider, may set cookies on your browser for security purposes.</p>
-              <p className="mt-2">You can clear localStorage and cookies at any time through your browser settings. Clearing them will log you out of SoundInked.</p>
+              <p className="mt-2">You can clear cookies at any time through your browser settings. Clearing them will log you out of SoundInked. Cookies must be enabled to stay signed in.</p>
             </section>
 
             <section>

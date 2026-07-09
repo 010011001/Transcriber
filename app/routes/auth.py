@@ -504,7 +504,7 @@ async def change_password(body: ChangePasswordRequest, payload: dict = Depends(r
 
 
 @router.delete("/me", response_model=MessageResponse)
-async def delete_account(payload: dict = Depends(require_auth)):
+async def delete_account(response: Response, payload: dict = Depends(require_auth)):
     """Permanently delete account and all associated data."""
     user_id = payload.get("sub")
     if not user_id:
@@ -516,4 +516,7 @@ async def delete_account(payload: dict = Depends(require_auth)):
         print(f"[auth] Delete account error: {e}")
         raise HTTPException(status_code=500, detail="Failed to delete account")
 
+    # The deleted user's access JWT would otherwise stay valid in the cookie
+    # until natural expiry (up to 1h) — expire both cookies with the account.
+    _clear_auth_cookies(response)
     return MessageResponse(message="Account deleted successfully")

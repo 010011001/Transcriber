@@ -24,13 +24,13 @@ export default function Cookies() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">2. What Are Cookies</h2>
-              <p>Cookies are small text files stored on your device by your browser when you visit a website. SoundInked primarily uses browser localStorage rather than traditional cookies for core functionality. However, some third-party services we use may set cookies on your device.</p>
+              <p>Cookies are small text files stored on your device by your browser when you visit a website. SoundInked uses essential first-party cookies to keep you signed in, and some third-party services we use may set their own cookies on your device.</p>
             </section>
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">3. What We Use</h2>
 
-              <p className="font-semibold text-on-surface mb-3">localStorage (not a cookie):</p>
+              <p className="font-semibold text-on-surface mb-3">SoundInked session cookies (essential, httpOnly — not readable by page scripts):</p>
               <div className="overflow-x-auto mb-6">
                 <table className="w-full text-sm border border-outline/20 rounded-lg overflow-hidden">
                   <thead className="bg-surface-container">
@@ -40,11 +40,16 @@ export default function Cookies() {
                       <th className="text-left p-3 font-semibold text-on-surface">Expires</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="divide-y divide-outline/10">
                     <tr className="border-t border-outline/10">
-                      <td className="p-3 font-mono text-xs text-on-surface">soundink_token</td>
+                      <td className="p-3 font-mono text-xs text-on-surface">si_access</td>
                       <td className="p-3">Keeps you logged in</td>
-                      <td className="p-3">Until you log out or clear browser data</td>
+                      <td className="p-3">1 hour (renewed automatically while you use the site)</td>
+                    </tr>
+                    <tr>
+                      <td className="p-3 font-mono text-xs text-on-surface">si_refresh</td>
+                      <td className="p-3">Renews your session so you stay logged in</td>
+                      <td className="p-3">30 days, or when you log out</td>
                     </tr>
                   </tbody>
                 </table>
@@ -86,7 +91,7 @@ export default function Cookies() {
                 <li><strong className="text-on-surface">Safari:</strong> Preferences → Privacy → Manage Website Data</li>
                 <li><strong className="text-on-surface">Edge:</strong> Settings → Cookies and Site Permissions</li>
               </ul>
-              <p className="mt-3">Note: Clearing your auth token from localStorage will log you out of SoundInked.</p>
+              <p className="mt-3">Note: Clearing or blocking SoundInked's cookies will log you out. Cookies must be enabled to sign in.</p>
             </section>
 
             <section>
