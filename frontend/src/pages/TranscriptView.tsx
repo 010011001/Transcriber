@@ -12,6 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError } from '../utils/errorMessages';
 import { useTaskPolling } from '../hooks';
+import { Hint } from '../components';
 import { useNotificationContext } from '../contexts/NotificationContext';
 
 const MarkdownContent = ({ content }: { content: string }) => {
@@ -80,6 +81,8 @@ export default function TranscriptView() {
   const [customResult, setCustomResult] = useState('');
   const [generatingCustom, setGeneratingCustom] = useState(false);
   const [forceLocked, setForceLocked] = useState(false);
+  // First-time hint on the Studio AI rail — auto-dismissed once any card is opened.
+  const [cardOpened, setCardOpened] = useState(false);
 
   // Interview Q&A card — pre-populated from the live session, expanded by default.
   const [interviewQAExpanded, setInterviewQAExpanded] = useState(true);
@@ -359,6 +362,7 @@ export default function TranscriptView() {
   const handleExpandCard = (cardId: string) => {
     const current = cardStates[cardId];
     const willExpand = !current?.expanded;
+    if (willExpand) setCardOpened(true);
 
     setCardStates(prev => ({
       ...prev,
@@ -1068,6 +1072,10 @@ export default function TranscriptView() {
           <>
         {/* Card list */}
         <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-4">
+
+          <Hint id="ai_cards" autoDismiss={cardOpened} className="shrink-0">
+            These are AI-generated summaries and insights from your transcript. Click any card to expand and read the full version.
+          </Hint>
 
           {/* Skeleton while detecting */}
           {detecting && (
