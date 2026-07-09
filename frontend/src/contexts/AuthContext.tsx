@@ -1,11 +1,18 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { api } from '../lib/api';
+import { api, RefreshResult } from '../lib/api';
 import { User, AuthContextType } from '../types';
 
-const TOKEN_KEY = 'soundink_token';
-const REFRESH_TOKEN_KEY = 'soundink_refresh_token';
+// F-001: the session lives in httpOnly cookies (si_access / si_refresh) set by
+// the backend. JavaScript can neither read nor write them — that is the point:
+// an XSS payload can no longer exfiltrate the token. These legacy localStorage
+// keys are only ever REMOVED here (migration hygiene for returning users).
+const LEGACY_TOKEN_KEY = 'soundink_token';
+const LEGACY_REFRESH_TOKEN_KEY = 'soundink_refresh_token';
+
+const COOKIES_REQUIRED_MSG =
+  'SoundInked requires cookies to keep you signed in — please enable cookies for this site.';
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
@@ -22,25 +29,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const lastRefreshTs = useRef<number>(0);
   const REFRESH_COOLDOWN_MS = 5000;
 
-  const saveTokens = (accessToken: string, refreshToken?: string) => {
-    localStorage.setItem(TOKEN_KEY, accessToken);
-    if (refreshToken) {
-      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-    }
-  };
-
-  const clearTokens = () => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  // One-time migration hygiene: purge any JWT a previous version of the app
+  // left in localStorage. Never write tokens back — cookies carry them now.
+  const clearLegacyTokens = () => {
+    try {
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
+      localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+    } catch {}
   };
 
   const checkAuth = async () => {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
     try {
       const response = await api.get('/auth/me');
       const userData = response.data;
@@ -69,18 +67,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const status = error?.response?.status;
       // A NETWORK error (no response — WiFi down, server unreachable) is NOT an
       // auth failure. Logging the user out here is what caused the "logged out
-      // after a long WiFi outage" bug. Only clear the user on a genuine auth
-      // failure (real 401, and only if the refresh token is truly gone — the
-      // 401 interceptor already tried to refresh). Otherwise keep them logged in
-      // and let them retry when the network returns.
+      // after a long WiFi outage" bug. Only clear the user on a genuine 401 —
+      // by the time we see one here, the interceptor has already attempted a
+      // cookie refresh and retried once, so it is a real end-of-session.
       const isNetworkError = !error?.response;
-      const refreshTokenGone = !localStorage.getItem(REFRESH_TOKEN_KEY);
       if (isNetworkError) {
         console.warn('[auth] checkAuth network error — keeping session (transient).');
         // leave `user` as-is; do NOT log out
-      } else if (status === 401 && refreshTokenGone) {
-        setUser(null);  // session genuinely dead
-      } else if (status !== 401) {
+      } else if (status === 401) {
+        setUser(null);  // no live session (signed out, expired, or cookies blocked)
+      } else {
         console.error('checkAuth failed:', error);
         // non-auth server error — don't force logout either
       }
@@ -97,69 +93,78 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     const params = new URLSearchParams(hash.replace('#', ''));
     const accessToken = params.get('access_token');
-    // const refreshToken = params.get('refresh_token');
+    const refreshToken = params.get('refresh_token');
     const type = params.get('type');
 
     if (!accessToken || !type) return;
 
     hashHandled.current = true;
 
-    // Clear hash from URL
+    // Clear hash from URL (the tokens must not linger in the address bar)
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
 
-    if (type === 'recovery') {
-      // Store token so reset-password page can use it
-      saveTokens(accessToken);
-      navigate('/reset-password', { replace: true });
-    } else if (type === 'signup') {
-      saveTokens(accessToken);
-      checkAuth().then(() => navigate('/transcripts', { replace: true }));
-    }
-  }, [navigate]);
-
-  useEffect(() => {
-    checkAuth();
-  }, []);
-
-  const silentRefresh = useCallback(async (): Promise<boolean> => {
-    if (refreshPromise.current) {
-      return refreshPromise.current;
-    }
-
-    // Rotation cooldown: if we just refreshed successfully, the token in
-    // localStorage is already fresh — skip a redundant POST (which would reuse
-    // a possibly-rotated token and 401). Covers all callers.
-    if (Date.now() - lastRefreshTs.current < REFRESH_COOLDOWN_MS) {
-      return true;
-    }
-
-    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-    if (!refreshToken) return false;
-
-    const promise = (async () => {
+    // F-001: exchange the Supabase hash token for httpOnly cookies server-side
+    // (POST /auth/refresh sets si_access/si_refresh). NEVER write it to
+    // localStorage — that is the exact hole this migration closes.
+    (async () => {
       try {
-        const response = await axios.post(
+        await axios.post(
           `${api.defaults.baseURL || ''}/auth/refresh`,
           { refresh_token: refreshToken },
           { withCredentials: true }
         );
-        if (response.data.access_token && response.data.refresh_token) {
-          saveTokens(response.data.access_token, response.data.refresh_token);
+      } catch (e) {
+        console.error('[auth] hash-token cookie exchange failed:', e);
+      }
+      if (type === 'recovery') {
+        navigate('/reset-password', { replace: true });
+      } else if (type === 'signup') {
+        await checkAuth();
+        navigate('/transcripts', { replace: true });
+      }
+    })();
+  }, [navigate]);
+
+  useEffect(() => {
+    clearLegacyTokens();
+    checkAuth();
+  }, []);
+
+  const silentRefresh = useCallback(async (): Promise<RefreshResult> => {
+    if (refreshPromise.current) {
+      return refreshPromise.current;
+    }
+
+    // Rotation cooldown: if we just refreshed successfully, the cookie is
+    // already fresh — skip a redundant POST (which would reuse a rotated
+    // refresh token and 401). Covers all callers.
+    if (Date.now() - lastRefreshTs.current < REFRESH_COOLDOWN_MS) {
+      return 'ok';
+    }
+
+    const promise = (async (): Promise<RefreshResult> => {
+      try {
+        // Bare POST — the si_refresh cookie rides automatically (Path=/auth).
+        const response = await axios.post(
+          `${api.defaults.baseURL || ''}/auth/refresh`,
+          undefined,
+          { withCredentials: true }
+        );
+        if (response.data.access_token) {
           lastRefreshTs.current = Date.now();   // start cooldown
-          return true;
+          return 'ok';
         }
-        return false;
+        return 'transient';
       } catch (error: any) {
         const status = error?.response?.status;
         if (status === 401) {
-          // Refresh token is dead — session truly expired
-          clearTokens();
+          // Refresh cookie is dead/absent — session truly expired
           setUser(null);
-          return false;
+          return 'dead';
         }
         // 5xx, network error, timeout — DON'T log out, the heartbeat will retry
         console.warn('[auth] Transient refresh error, will retry on next heartbeat:', error?.message);
-        return false;
+        return 'transient';
       } finally {
         refreshPromise.current = null;
       }
@@ -171,24 +176,38 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     (api as any).__silentRefresh = silentRefresh;
-    (api as any).__forceLogout = () => { clearTokens(); setUser(null); };
+    (api as any).__forceLogout = () => { setUser(null); };
   }, [silentRefresh]);
 
   useEffect(() => {
     if (!user) return;
     const heartbeat = setInterval(() => {
-      if (localStorage.getItem(REFRESH_TOKEN_KEY)) {
-        silentRefresh();
-      }
+      silentRefresh();
     }, 20 * 60 * 1000);
     return () => clearInterval(heartbeat);
   }, [user, silentRefresh]);
 
+  // F-001: prove the cookie actually round-trips. A user with cookies disabled
+  // gets a 200 login (the Set-Cookie is silently dropped) and then 401s on
+  // everything — surface that as an explicit, actionable error instead. There
+  // is deliberately NO localStorage fallback: falling back would re-open the
+  // exact XSS-token-theft hole this migration closes.
+  const verifySessionCookie = async () => {
+    try {
+      await api.get('/auth/me');
+    } catch (error: any) {
+      if (error?.response?.status === 401) {
+        throw new Error(COOKIES_REQUIRED_MSG);
+      }
+      throw error;
+    }
+  };
+
   const login = async (email: string, password: string) => {
     const response = await api.post('/auth/login', { email, password });
-    
+
     if (response.data.access_token) {
-      saveTokens(response.data.access_token, response.data.refresh_token);
+      await verifySessionCookie();
       await checkAuth();
     }
     return response.data;
@@ -196,9 +215,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const register = async (payload: any) => {
     const response = await api.post('/auth/register', payload);
-    // If confirmation required, do NOT store token or call checkAuth
+    // If confirmation required, no session cookie was set — skip checkAuth
     if (response.data.access_token && !response.data.email_confirmation_required) {
-      saveTokens(response.data.access_token, response.data.refresh_token);
+      await verifySessionCookie();
       await checkAuth();
     }
     return response.data;
@@ -206,13 +225,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = async () => {
     try {
-      if (localStorage.getItem(TOKEN_KEY)) {
-        await api.post('/auth/logout');
+      if (user) {
+        await api.post('/auth/logout');  // server expires both cookies
       }
     } catch (error) {
       console.error(error);
     } finally {
-      clearTokens();
+      clearLegacyTokens();
       setUser(null);
     }
   };
@@ -234,8 +253,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const deleteAccount = async () => {
-    await api.delete('/auth/me');
-    clearTokens();
+    await api.delete('/auth/me');  // server also expires the auth cookies
+    clearLegacyTokens();
     setUser(null);
   };
 

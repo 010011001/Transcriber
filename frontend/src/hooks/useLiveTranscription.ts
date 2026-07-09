@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { api } from '../lib/api';
+import { api, fetchWsTicket } from '../lib/api';
 import { useLocalRecording, UseLocalRecordingReturn } from './useLocalRecording';
 import type { AssistantMode } from '../types/assistant';
 import { micErrorMessage } from '../lib/mic';
@@ -297,20 +297,19 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         // Bail out if the session ended or audio died while we waited.
         if (statusRef.current !== 'recording' || audioLostRef.current) break;
 
-        // Reuse the current token — do NOT refresh here. Supabase refresh
-        // tokens are single-use/rotating, so calling silentRefresh on every
-        // retry (~40×) burns rotated tokens and eventually triggers a real 401
-        // that logs the user out. The WS only needs a valid token AT CONNECT,
-        // and a session access token is good for ~1h. If it IS expired, the WS
-        // connect fails and the centralized 401 interceptor refreshes ONCE.
-        const token = localStorage.getItem('soundink_token') || '';
-        if (!token) break;
+        // F-001: mint a fresh single-use ticket for THIS attempt. Tickets are
+        // cheap (one XHR) and 30s-lived, so every retry needs its own; the
+        // ticket XHR itself rides the auth cookie, and if the access cookie
+        // expired mid-outage the centralized 401 interceptor refreshes ONCE.
+        let ticket = '';
+        try { ticket = await fetchWsTicket(); } catch {}
+        if (!ticket) break;
 
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsHost = import.meta.env.VITE_API_URL
           ? new URL(import.meta.env.VITE_API_URL).host
           : window.location.host;
-        const wsUrl = `${wsProtocol}//${wsHost}/ws/live?token=${token}`;
+        const wsUrl = `${wsProtocol}//${wsHost}/ws/live?ticket=${encodeURIComponent(ticket)}`;
 
         const ok = await new Promise<boolean>((resolve) => {
           let settled = false;
@@ -642,30 +641,19 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     setStatus('connecting');
 
     try {
-      // ── Ensure a FRESH auth token before connecting ──────────────────
-      // The WS captures the token once at connect and the server only
-      // validates it then — but a long session (or a Part-C reconnect) needs
-      // a token that won't be stale. The HTTP layer refreshes on a 20-min
-      // heartbeat, but a session could start late in a token's life. Proactively
-      // refresh so the connect (and any reconnect) uses a token good for the
-      // next ~hour. Best-effort: a transient refresh failure must not block the
-      // session — the existing token may still be valid.
+      // F-001: mint a single-use WS ticket. The XHR rides the httpOnly auth
+      // cookie (and the 401 interceptor refreshes it once if stale), so this
+      // also guarantees the session starts with fresh auth — replacing the
+      // old pre-connect silentRefresh + localStorage token read.
+      let wsTicket = '';
       try {
-        const silentRefresh = (api as any).__silentRefresh as
-          | (() => Promise<boolean>)
-          | undefined;
-        if (silentRefresh) {
-          await silentRefresh();
-        }
-      } catch (refreshErr) {
-        console.warn('[LiveHook] Pre-connect token refresh failed (continuing with existing token):', refreshErr);
+        wsTicket = await fetchWsTicket();
+      } catch (ticketErr) {
+        console.warn('[LiveHook] WS ticket mint failed:', ticketErr);
       }
 
-      // Get auth token (now refreshed if a refresh token was available)
-      const token = localStorage.getItem('soundink_token') || '';
-
-      if (!token) {
-        setError('Authentication token not found. Please log in again.');
+      if (!wsTicket) {
+        setError('Could not authenticate the live session. Please log in again.');
         setStatus('error');
         cleanup();
         return;
@@ -832,7 +820,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         const wsHost = import.meta.env.VITE_API_URL
           ? new URL(import.meta.env.VITE_API_URL).host
           : window.location.host;
-        const wsUrl = `${wsProtocol}//${wsHost}/ws/live?token=${token}`;
+        const wsUrl = `${wsProtocol}//${wsHost}/ws/live?ticket=${encodeURIComponent(wsTicket)}`;
 
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
