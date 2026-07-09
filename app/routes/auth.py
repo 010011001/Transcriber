@@ -100,10 +100,12 @@ class ChangePasswordRequest(BaseModel):
 
 
 class AuthResponse(BaseModel):
+    # F-001 Phase 3: tokens live ONLY in the httpOnly cookies — they are never
+    # included in the JSON body (a body copy would hand XSS the token back).
+    # `authenticated` tells the SPA a session cookie was just set.
     user: dict
-    session: dict | None = None
-    access_token: str | None = None
-    refresh_token: str | None = None
+    session: dict | None = None  # sanitized: token fields stripped
+    authenticated: bool = False
     email_confirmation_required: bool = False
 
 
@@ -151,13 +153,23 @@ def _session_to_dict(session):
     return vars(session)
 
 
+# Token-bearing keys stripped from the session dict before it leaves the API.
+_SESSION_TOKEN_KEYS = ("access_token", "refresh_token", "provider_token", "provider_refresh_token")
+
+
+def _sanitize_session(session_dict: dict | None) -> dict | None:
+    """Return the session metadata (expiry etc.) with every token removed."""
+    if not session_dict:
+        return session_dict
+    return {k: v for k, v in session_dict.items() if k not in _SESSION_TOKEN_KEYS}
+
+
 def _set_auth_cookies(response: Response, session_dict: dict | None) -> None:
     """F-001: mirror the Supabase session into httpOnly cookies.
 
-    The tokens are ALSO still returned in the JSON body — that is the
-    Phase-1 backward-compat seam for the localStorage frontend. The body
-    copies go away in Phase 3, after the cookie frontend has been stable
-    in prod for a week.
+    Phase 3: the cookies are the ONLY place the tokens travel — response
+    bodies carry a sanitized session (see _sanitize_session) and an
+    `authenticated` flag instead.
     """
     if not session_dict:
         return
@@ -267,7 +279,7 @@ async def register(request: Request, body: RegisterRequest, response: Response):
         return AuthResponse(
             user=_user_to_dict(result.user),
             session=None,
-            access_token=None,
+            authenticated=False,
             email_confirmation_required=True,
         )
 
@@ -275,9 +287,8 @@ async def register(request: Request, body: RegisterRequest, response: Response):
     _set_auth_cookies(response, session_dict)
     return AuthResponse(
         user=_user_to_dict(result.user),
-        session=session_dict,
-        access_token=session_dict.get("access_token") if session_dict else None,
-        refresh_token=session_dict.get("refresh_token") if session_dict else None,
+        session=_sanitize_session(session_dict),
+        authenticated=bool(session_dict),
         email_confirmation_required=False,
     )
 
@@ -322,9 +333,8 @@ async def login(request: Request, body: LoginRequest, response: Response):
     _set_auth_cookies(response, session_dict)
     return AuthResponse(
         user=_user_to_dict(result.user),
-        session=session_dict,
-        access_token=session_dict.get("access_token") if session_dict else None,
-        refresh_token=session_dict.get("refresh_token") if session_dict else None,
+        session=_sanitize_session(session_dict),
+        authenticated=bool(session_dict),
     )
 
 
@@ -358,9 +368,8 @@ async def refresh_token(request: Request, response: Response, body: RefreshReque
     _set_auth_cookies(response, session_dict)
     return AuthResponse(
         user=_user_to_dict(result.user),
-        session=session_dict,
-        access_token=session_dict.get("access_token") if session_dict else None,
-        refresh_token=session_dict.get("refresh_token") if session_dict else None,
+        session=_sanitize_session(session_dict),
+        authenticated=bool(session_dict),
     )
 
 
