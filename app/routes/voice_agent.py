@@ -31,6 +31,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.config import settings
 from app.middleware.auth import decode_token
+from app.services.ws_ticket_service import redeem_ws_ticket
 from app.services import voice_agent_service as va
 from app.services.access_control import can_access, Service
 
@@ -173,16 +174,25 @@ def _make_stt_callbacks(controller: VoiceTurnController, websocket: WebSocket, l
 @router.websocket("/ws/voice-agent")
 async def voice_agent_ws(websocket: WebSocket):
     # ── Auth (decode BEFORE accept, like /ws/live) ──────────────────────
-    token = websocket.query_params.get("token")
-    if not token:
-        await websocket.close(code=4001, reason="Missing auth token")
-        return
-    try:
-        payload = decode_token(token)
-    except Exception as e:
-        logger.warning(f"[VoiceAgentWS] invalid token: {e}")
-        await websocket.close(code=4001, reason="Invalid auth token")
-        return
+    # F-001: single-use ?ticket= first; legacy ?token= JWT until Phase 3.
+    ticket = websocket.query_params.get("ticket")
+    if ticket:
+        ticket_user = redeem_ws_ticket(ticket)
+        if not ticket_user:
+            await websocket.close(code=4001, reason="Invalid or expired ticket")
+            return
+        payload = {"sub": ticket_user, "via_ws_ticket": True}
+    else:
+        token = websocket.query_params.get("token")
+        if not token:
+            await websocket.close(code=4001, reason="Missing auth token")
+            return
+        try:
+            payload = decode_token(token)
+        except Exception as e:
+            logger.warning(f"[VoiceAgentWS] invalid token: {e}")
+            await websocket.close(code=4001, reason="Invalid auth token")
+            return
     user_id = payload.get("sub")
     if not user_id:
         await websocket.close(code=4001, reason="Invalid token payload")
