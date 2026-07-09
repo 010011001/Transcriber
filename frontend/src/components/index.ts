@@ -5,3 +5,4 @@ export { default as Footer } from './common/Footer';
 export { default as ProcessingFeature } from './common/ProcessingFeature';
 export { default as AppLayout } from './common/AppLayout';
 export { Logo, LogoIcon } from './common/Logo';
+export { default as Hint } from './common/Hint';

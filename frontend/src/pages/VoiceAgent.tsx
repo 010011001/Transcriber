@@ -4,6 +4,7 @@ import { AudioLines, Mic, Square, Loader2, Lock, Volume2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { assistantApi } from '../lib/assistant';
 import { useVoiceAgent } from '../hooks/useVoiceAgent';
+import { Hint } from '../components';
 import type { Profile } from '../types/assistant';
 
 export default function VoiceAgent() {
@@ -75,6 +76,14 @@ export default function VoiceAgent() {
           </span>
         )}
       </header>
+
+      <Hint
+        id="voice_ai"
+        autoDismiss={turns.some((t) => t.role !== 'user')}
+        className="mb-4"
+      >
+        Voice AI is a back-and-forth conversation. Press Start and speak naturally — the assistant replies with voice and text. It's your turn again when it finishes speaking.
+      </Hint>
 
       {/* Profile selector (only when idle) */}
       {!active && (
