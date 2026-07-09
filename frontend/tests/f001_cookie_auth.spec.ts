@@ -3,6 +3,8 @@
  *
  * Run against the local api-served SPA (real backend, real Supabase):
  *   cd frontend && BASE_URL=http://localhost:8002 npx playwright test tests/f001_cookie_auth.spec.ts
+ * Or against prod, where the SPA host and API host differ:
+ *   BASE_URL=https://soundinked.com F001_API_BASE=https://api.soundinked.com npx playwright test tests/f001_cookie_auth.spec.ts
  *
  * Proves, in a real browser:
  *   1. after login, NO JWT in any localStorage key
@@ -15,6 +17,9 @@ import { test, expect, Page } from '@playwright/test';
 
 const EMAIL = process.env.F001_EMAIL || 'idor_test_owner@example.com';
 const PASSWORD = process.env.F001_PASSWORD || 'REDACTED_PRIVATE_CREDENTIAL';
+// Where the API lives relative to the page. '' = same origin (local stack);
+// in prod the SPA is baked with VITE_API_URL=https://api.soundinked.com.
+const API_BASE = process.env.F001_API_BASE || '';
 
 async function login(page: Page) {
   await page.goto('/login');
@@ -52,10 +57,10 @@ test.describe('F-001: httpOnly cookie auth', () => {
     expect(siAccess.sameSite).toBe('Strict');
 
     // 3. Authenticated API call succeeds purely on the cookie.
-    const meStatus = await page.evaluate(async () => {
-      const r = await fetch('/auth/me', { credentials: 'include' });
+    const meStatus = await page.evaluate(async (apiBase) => {
+      const r = await fetch(`${apiBase}/auth/me`, { credentials: 'include' });
       return r.status;
-    });
+    }, API_BASE);
     expect(meStatus).toBe(200);
   });
 
@@ -63,13 +68,16 @@ test.describe('F-001: httpOnly cookie auth', () => {
     await login(page);
 
     // 4. Mint a ticket (cookie-authed XHR), open /ws/live with it.
-    const result = await page.evaluate(async () => {
-      const tr = await fetch('/auth/ws-ticket', { method: 'POST', credentials: 'include' });
+    const result = await page.evaluate(async (apiBase) => {
+      const tr = await fetch(`${apiBase}/auth/ws-ticket`, { method: 'POST', credentials: 'include' });
       if (tr.status !== 200) return { minted: false as const, status: tr.status };
       const { ticket } = await tr.json();
 
+      // Same host derivation as the app's WS hooks: the API host if set,
+      // else the page's own host.
+      const wsHost = apiBase ? new URL(apiBase).host : location.host;
       const wsUrl = (u: string) =>
-        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + u;
+        (location.protocol === 'https:' ? 'wss://' : 'ws://') + wsHost + u;
 
       const tryOpen = (t: string) =>
         new Promise<boolean>((resolve) => {
@@ -82,7 +90,7 @@ test.describe('F-001: httpOnly cookie auth', () => {
       const first = await tryOpen(ticket);   // fresh ticket → handshake succeeds
       const replay = await tryOpen(ticket);  // same ticket → must be rejected
       return { minted: true as const, first, replay };
-    });
+    }, API_BASE);
 
     expect(result.minted).toBe(true);
     if (result.minted) {
@@ -94,17 +102,17 @@ test.describe('F-001: httpOnly cookie auth', () => {
   test('logout expires the session cookies', async ({ page }) => {
     await login(page);
     // Trigger logout via the API the app uses (UI menus vary by viewport).
-    await page.evaluate(async () => {
-      await fetch('/auth/logout', { method: 'POST', credentials: 'include' });
-    });
+    await page.evaluate(async (apiBase) => {
+      await fetch(`${apiBase}/auth/logout`, { method: 'POST', credentials: 'include' });
+    }, API_BASE);
     const names = (await page.context().cookies()).map((c) => c.name);
     expect(names).not.toContain('si_access');
     expect(names).not.toContain('si_refresh');
 
-    const meStatus = await page.evaluate(async () => {
-      const r = await fetch('/auth/me', { credentials: 'include' });
+    const meStatus = await page.evaluate(async (apiBase) => {
+      const r = await fetch(`${apiBase}/auth/me`, { credentials: 'include' });
       return r.status;
-    });
+    }, API_BASE);
     expect(meStatus).toBe(401);
   });
 });
