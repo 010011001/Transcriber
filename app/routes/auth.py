@@ -1,9 +1,14 @@
 """Auth routes: register, login, logout, me, forgot/reset/change password, delete account."""
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, BackgroundTasks
 from pydantic import BaseModel, EmailStr, field_validator
 
-from app.middleware.auth import require_auth
+from app.middleware.auth import (
+    ACCESS_TOKEN_COOKIE,
+    REFRESH_TOKEN_COOKIE,
+    enforce_browser_origin,
+    require_auth,
+)
 from app.services.supabase_client import get_supabase_client, get_auth_client
 from app.services.redis_service import get_redis_client
 from app.config import settings
@@ -146,10 +151,56 @@ def _session_to_dict(session):
     return vars(session)
 
 
+def _set_auth_cookies(response: Response, session_dict: dict | None) -> None:
+    """F-001: mirror the Supabase session into httpOnly cookies.
+
+    The tokens are ALSO still returned in the JSON body — that is the
+    Phase-1 backward-compat seam for the localStorage frontend. The body
+    copies go away in Phase 3, after the cookie frontend has been stable
+    in prod for a week.
+    """
+    if not session_dict:
+        return
+    access = session_dict.get("access_token")
+    refresh = session_dict.get("refresh_token")
+    if access:
+        response.set_cookie(
+            ACCESS_TOKEN_COOKIE,
+            access,
+            max_age=int(session_dict.get("expires_in") or 3600),
+            httponly=True,
+            secure=settings.AUTH_COOKIE_SECURE,
+            samesite="strict",
+            path="/",
+        )
+    if refresh:
+        response.set_cookie(
+            REFRESH_TOKEN_COOKIE,
+            refresh,
+            max_age=settings.AUTH_REFRESH_COOKIE_MAX_AGE,
+            httponly=True,
+            secure=settings.AUTH_COOKIE_SECURE,
+            samesite="strict",
+            path="/auth",  # refresh token only ever travels to /auth/*
+        )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    """Expire both auth cookies (Max-Age=0). Paths must match the set."""
+    response.delete_cookie(
+        ACCESS_TOKEN_COOKIE, path="/",
+        httponly=True, secure=settings.AUTH_COOKIE_SECURE, samesite="strict",
+    )
+    response.delete_cookie(
+        REFRESH_TOKEN_COOKIE, path="/auth",
+        httponly=True, secure=settings.AUTH_COOKIE_SECURE, samesite="strict",
+    )
+
+
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
 @router.post("/register", response_model=AuthResponse)
-async def register(request: Request, body: RegisterRequest):
+async def register(request: Request, body: RegisterRequest, response: Response):
     """Register a new user. Returns email_confirmation_required=True when confirm-on-signup is enabled."""
     _check_rate_limit("register_attempts", _get_client_ip(request), max_attempts=5, window_seconds=3600)
 
@@ -221,6 +272,7 @@ async def register(request: Request, body: RegisterRequest):
         )
 
     session_dict = _session_to_dict(result.session)
+    _set_auth_cookies(response, session_dict)
     return AuthResponse(
         user=_user_to_dict(result.user),
         session=session_dict,
@@ -231,7 +283,7 @@ async def register(request: Request, body: RegisterRequest):
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(request: Request, body: LoginRequest):
+async def login(request: Request, body: LoginRequest, response: Response):
     """Login with email and password."""
     client_ip = _get_client_ip(request)
     _check_rate_limit("login_attempts", client_ip, max_attempts=10, window_seconds=900)
@@ -267,6 +319,7 @@ async def login(request: Request, body: LoginRequest):
     except Exception as e:
         print(f"[auth] Failed to update last_login_at: {e}")
 
+    _set_auth_cookies(response, session_dict)
     return AuthResponse(
         user=_user_to_dict(result.user),
         session=session_dict,
@@ -276,31 +329,68 @@ async def login(request: Request, body: LoginRequest):
 
 
 @router.post("/logout", response_model=MessageResponse)
-async def logout(payload: dict = Depends(require_auth)):
+async def logout(response: Response, payload: dict = Depends(require_auth)):
     try:
         get_auth_client().auth.sign_out()
     except Exception as e:
         print(f"[auth] Logout error: {e}")
+    _clear_auth_cookies(response)
     return MessageResponse(message="Logged out successfully")
 
 
 @router.post("/refresh", response_model=AuthResponse)
-async def refresh_token(body: RefreshRequest):
+async def refresh_token(request: Request, response: Response, body: RefreshRequest | None = None):
+    # F-001 seam: token from the JSON body (legacy localStorage frontend) or,
+    # failing that, from the httpOnly si_refresh cookie (cookie frontend sends
+    # a bare POST — the cookie rides automatically, Path=/auth).
+    raw_refresh = (body.refresh_token if body else None) or request.cookies.get(REFRESH_TOKEN_COOKIE)
+    if not raw_refresh:
+        raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
     try:
-        result = get_auth_client().auth.refresh_session(body.refresh_token)
+        result = get_auth_client().auth.refresh_session(raw_refresh)
     except Exception as e:
         raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
-    
+
     if result.session is None or result.user is None:
         raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
-    
+
     session_dict = _session_to_dict(result.session)
+    _set_auth_cookies(response, session_dict)
     return AuthResponse(
         user=_user_to_dict(result.user),
         session=session_dict,
         access_token=session_dict.get("access_token") if session_dict else None,
         refresh_token=session_dict.get("refresh_token") if session_dict else None,
     )
+
+
+class WsTicketResponse(BaseModel):
+    ticket: str
+    expires_in: int
+
+
+@router.post(
+    "/ws-ticket",
+    response_model=WsTicketResponse,
+    dependencies=[Depends(enforce_browser_origin)],
+)
+async def ws_ticket(payload: dict = Depends(require_auth)):
+    """F-001: mint a single-use, 30s WebSocket auth ticket for the caller.
+
+    The SPA calls this (cookie-authenticated) right before opening a WS and
+    passes the ticket as ?ticket= — httpOnly cookies can't ride a WS URL and
+    JWTs in query strings end up in access logs; tickets solve both.
+    """
+    from app.services.ws_ticket_service import WS_TICKET_TTL_SECONDS, mint_ws_ticket
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+    try:
+        ticket = mint_ws_ticket(user_id)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Ticket service unavailable. Please retry.")
+    return WsTicketResponse(ticket=ticket, expires_in=WS_TICKET_TTL_SECONDS)
 
 
 @router.get("/me", response_model=ProfileResponse)
