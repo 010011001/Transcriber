@@ -40,14 +40,17 @@ def _is_at_least_13(birthdate_str: str) -> bool:
 
 def _check_rate_limit(key_prefix: str, client_ip: str, max_attempts: int, window_seconds: int):
     """Raise 429 if max_attempts already recorded for this IP within window_seconds."""
+    attempts_key = f"{key_prefix}:{client_ip}"
     try:
         redis_client = get_redis_client()
+        attempts = redis_client.incr(attempts_key)
+        if attempts == 1:
+            redis_client.expire(attempts_key, window_seconds)
     except Exception:
-        return  # fail open if Redis is unavailable — auth still enforced by Supabase
-    attempts_key = f"{key_prefix}:{client_ip}"
-    attempts = redis_client.incr(attempts_key)
-    if attempts == 1:
-        redis_client.expire(attempts_key, window_seconds)
+        # Fail open if Redis is unavailable — auth is still enforced by
+        # Supabase. Client creation is lazy, so connection errors surface on
+        # the first command (incr), not on get_redis_client().
+        return
     if attempts > max_attempts:
         ttl = redis_client.ttl(attempts_key)
         minutes_remaining = max(1, ttl // 60) if ttl > 0 else window_seconds // 60

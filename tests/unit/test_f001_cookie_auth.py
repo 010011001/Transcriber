@@ -79,6 +79,9 @@ def auth_client(monkeypatch, fake_redis):
     fake_auth = _FakeAuthClient()
     monkeypatch.setattr(auth_routes, "get_auth_client", lambda: fake_auth)
     monkeypatch.setattr(auth_routes, "get_supabase_client", lambda: _FakeSupabase())
+    # auth_routes imported get_redis_client by name — patch ITS reference too,
+    # or _check_rate_limit hits real Redis (absent in CI → ConnectionError).
+    monkeypatch.setattr(auth_routes, "get_redis_client", lambda: fake_redis)
     monkeypatch.setattr(mw, "decode_token", lambda tok: {"sub": "user-1"})
 
     app = FastAPI()
