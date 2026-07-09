@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError, sanitizeErrorMessage } from '../utils/errorMessages';
 import { AudioLines, Upload, RefreshCw, FileText, Save, CheckCircle, ShieldCheck, Cpu, XCircle } from 'lucide-react';
-import { SaaSCard } from '../components';
+import { SaaSCard, Hint } from '../components';
 import { useTaskPolling } from '../hooks';
 import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
@@ -263,6 +263,14 @@ export default function Processing() {
                    : 'This may take a few moments. We are processing your audio through our high-fidelity architectural engine.'}
               </p>
             </div>
+
+            <Hint
+              id="processing"
+              autoDismiss={task?.status === 'completed' || task?.status === 'failed'}
+              className="w-full max-w-md mx-auto mb-6 text-left"
+            >
+              Transcription usually takes 1–3 minutes for short videos. You can leave this page and come back — we'll save your spot. Progress shows below as it runs.
+            </Hint>
 
             {/* Progress Bar Container */}
             <div className="w-full max-w-md mx-auto mb-10">

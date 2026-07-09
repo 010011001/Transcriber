@@ -7,6 +7,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError } from '../utils/errorMessages';
 import { setPendingUpload } from '../lib/pendingUpload';
+import { Hint } from '../components';
+import { markHintSeen } from '../lib/hints';
 import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Transcripts() {
@@ -109,6 +111,7 @@ export default function Transcripts() {
     }
 
     setError(null);
+    markHintSeen('url_upload'); // they've made their choice — hint's job is done
     setPendingUpload(file);
     navigate('/processing/uploading');
   };
@@ -120,6 +123,7 @@ export default function Transcripts() {
     setError(null);
     try {
       const response = await api.post('/transcribe/url', { video_url: youtubeUrl });
+      markHintSeen('url_upload'); // they've made their choice — hint's job is done
       navigate(`/processing/${response.data.task_id}`);
     } catch (err: any) {
       console.error("Upload error", err);
@@ -259,6 +263,10 @@ export default function Transcripts() {
       </div>
 
 
+
+      <Hint id="url_upload">
+        New here? Paste a YouTube link below — it's the easiest way to start. Or upload an audio or video file if you have one.
+      </Hint>
 
       {/* Upload Box */}
       <div className="bg-gradient-to-br from-white to-[#f8f9fc] border border-outline/30 rounded-2xl p-8 flex flex-col lg:flex-row items-center gap-8 justify-center shadow-[0_2px_10px_rgba(0,0,0,0.02)]">
@@ -404,7 +412,7 @@ export default function Transcripts() {
             <p className="text-[13px] text-on-surface-variant max-w-xs">
               {searchQuery || statusFilter !== 'all'
                 ? 'Try a different search or filter.'
-                : 'Drop a recording or paste a link above to create your first transcript.'}
+                : 'Paste a YouTube link above to get started, or upload an audio file you have on hand. Your finished transcripts will appear here.'}
             </p>
           </div>
         ) : (
