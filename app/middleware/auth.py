@@ -12,6 +12,12 @@ from app.config import settings
 
 security = HTTPBearer(auto_error=False)
 
+# F-001: name of the httpOnly cookie carrying the access JWT. The refresh
+# token lives in REFRESH_TOKEN_COOKIE, scoped to Path=/auth so it only ever
+# travels to the auth endpoints.
+ACCESS_TOKEN_COOKIE = "si_access"
+REFRESH_TOKEN_COOKIE = "si_refresh"
+
 # In-memory JWKS cache
 _jwks_cache: dict | None = None
 _jwks_cache_ts: float = 0
@@ -90,14 +96,21 @@ def decode_token(token: str) -> dict:
 
 
 async def require_auth(request: Request) -> dict:
-    """Dependency that verifies the Bearer token and returns the user payload."""
-    credentials: HTTPAuthorizationCredentials | None = await security(request)
+    """Dependency that verifies the access JWT and returns the user payload.
 
-    if credentials is None:
+    Reads `Authorization: Bearer` first (public-API and legacy-frontend
+    clients), then falls back to the httpOnly `si_access` cookie (F-001).
+    The dual-read is the migration seam — do not remove the Bearer path
+    before F-001 Phase 3.
+    """
+    credentials: HTTPAuthorizationCredentials | None = await security(request)
+    token = credentials.credentials if credentials else request.cookies.get(ACCESS_TOKEN_COOKIE)
+
+    if not token:
         raise HTTPException(status_code=401, detail="Missing authorization token")
 
     try:
-        payload = decode_token(credentials.credentials)
+        payload = decode_token(token)
     except Exception as e:
         # Log the detail server-side; return a generic message so we don't leak
         # internal error specifics (JWKS fetch failures, parse errors) to clients.
