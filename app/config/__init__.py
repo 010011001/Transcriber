@@ -113,6 +113,13 @@ class Settings:
     ADMIN_JWT_SECRET: str = os.getenv("ADMIN_JWT_SECRET", "")
     WEBHOOK_SIGNING_SECRET: str = os.getenv("WEBHOOK_SIGNING_SECRET") or os.getenv("ADMIN_JWT_SECRET", "")
 
+    # Auth cookies (F-001: JWT moved from localStorage to httpOnly cookies).
+    # AUTH_COOKIE_SECURE=false is for plain-http LAN dev only — prod stays true.
+    AUTH_COOKIE_SECURE: bool = os.getenv("AUTH_COOKIE_SECURE", "true").strip().lower() not in ("false", "0", "no", "off")
+    # Lifetime of the si_refresh cookie. Supabase refresh tokens are rotating and
+    # long-lived; 30 days matches the practical "stay signed in" window.
+    AUTH_REFRESH_COOKIE_MAX_AGE: int = int(os.getenv("AUTH_REFRESH_COOKIE_MAX_AGE", str(30 * 24 * 3600)))
+
     # Logging
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
 
