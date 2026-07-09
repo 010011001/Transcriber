@@ -8,8 +8,12 @@ Voice Agent product:
       --> Ollama gpt-oss reply, shaped by a 'voice' profile persona  (the brain)
       --> Groq Orpheus TTS, English  (the voice)  --> back to browser as base64 WAV
 
-Turn-taking: AssemblyAI end-of-turn (on_final) triggers one reply per user
-turn. No barge-in/interruption in v1 (accepted tradeoff).
+Turn-taking is STRICT (hard lock, 2026-07-09): AssemblyAI end-of-turn
+(on_final) triggers one reply per user turn, and while the agent is
+replying the mic is muted server-side — browser audio is discarded and
+STT partials/finals are dropped. No barge-in/interruption (accepted
+tradeoff). The browser is told whose turn it is via `turn_state` events
+({"state": "user_turn"|"agent_turn"}).
 
 Billing: Pro-only gate (Service.LIVE_COACH policy). Credits are metered by
 elapsed voice minutes at session end (VOICE_AGENT_MIN_PER_CREDIT).
@@ -20,6 +24,7 @@ import json
 import logging
 import math
 import time
+from enum import Enum
 from typing import Optional, List, Dict
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -39,6 +44,130 @@ async def _safe_send(websocket: WebSocket, payload: dict) -> None:
         await websocket.send_json(payload)
     except Exception as e:
         logger.warning(f"[VoiceAgentWS] send '{payload.get('type', '?')}' failed: {e}")
+
+
+# Soft cap on one agent reply (Ollama text + Orpheus TTS). On expiry the
+# turn is truncated, the browser gets an error, and the mic reopens — the
+# session itself survives.
+VOICE_REPLY_TIMEOUT_SEC = 30.0
+
+REPLY_TIMEOUT_MESSAGE = "The reply took too long. Please try again."
+
+
+class TurnState(Enum):
+    # Values are the wire strings sent in `turn_state` events.
+    LISTENING = "user_turn"    # mic open — partials/finals processed
+    REPLYING = "agent_turn"    # mic hard-locked — user audio discarded
+
+
+class VoiceTurnController:
+    """Strict turn-based state machine for one voice-agent session.
+
+    The controller owns the reply lock (serializes agent replies) AND the
+    turn state (decides whether user speech is heard at all). The lock is
+    the safety net for races; the state is the source of truth the route
+    consults before forwarding audio or scheduling turns.
+    """
+
+    def __init__(
+        self,
+        websocket: WebSocket,
+        *,
+        history: List[Dict[str, str]],
+        turns: List[Dict],
+        session_start: float,
+        persona: str,
+        user_name: str,
+        reply_timeout: float = VOICE_REPLY_TIMEOUT_SEC,
+    ):
+        self.websocket = websocket
+        self.history = history
+        self.turns = turns
+        self.session_start = session_start
+        self.persona = persona
+        self.user_name = user_name
+        self.reply_timeout = reply_timeout
+        self.state = TurnState.LISTENING
+        self.reply_lock = asyncio.Lock()
+
+    @property
+    def listening(self) -> bool:
+        return self.state is TurnState.LISTENING
+
+    async def announce_state(self) -> None:
+        await _safe_send(self.websocket, {"type": "turn_state", "state": self.state.value})
+
+    async def handle_turn(self, user_text: str) -> None:
+        """Run one full agent turn for a completed user utterance."""
+        if not self.listening:
+            return  # straggler final that slipped past the callback gate
+        async with self.reply_lock:
+            if not self.listening:
+                return
+            # Promote the finished user utterance to the final user turn.
+            elapsed = round(time.time() - self.session_start, 2)
+            self.history.append({"role": "user", "text": user_text})
+            self.turns.append({"role": "user", "start": elapsed, "end": elapsed, "text": user_text})
+            await _safe_send(self.websocket, {"type": "transcript_user", "text": user_text})
+
+            self.state = TurnState.REPLYING
+            await self.announce_state()
+            try:
+                await asyncio.wait_for(self._reply(user_text), timeout=self.reply_timeout)
+            except asyncio.TimeoutError:
+                logger.warning(
+                    f"[VoiceAgentWS] agent reply exceeded {self.reply_timeout:.0f}s — truncating turn"
+                )
+                await _safe_send(self.websocket, {"type": "error", "message": REPLY_TIMEOUT_MESSAGE})
+            finally:
+                self.state = TurnState.LISTENING
+                await self.announce_state()
+
+    async def _reply(self, user_text: str) -> None:
+        reply = await va.generate_reply(user_text, self.history, self.persona, self.user_name)
+        if not reply:
+            return
+        self.history.append({"role": "agent", "text": reply})
+        reply_elapsed = round(time.time() - self.session_start, 2)
+        self.turns.append({"role": "assistant", "start": reply_elapsed, "end": reply_elapsed, "text": reply})
+        await _safe_send(self.websocket, {"type": "agent_reply", "text": reply})
+
+        # Synthesize English speech (Orpheus). Best-effort — a TTS failure
+        # still leaves the text reply on screen. A TTS *hang* is cancelled
+        # by the turn timeout above (CancelledError is not caught here).
+        try:
+            from app.services.orpheus_service import synthesize
+            audio = await asyncio.to_thread(synthesize, reply)
+            b64 = base64.b64encode(audio).decode("ascii")
+            await _safe_send(self.websocket, {"type": "agent_audio", "audio_b64": b64, "format": "wav"})
+        except Exception as e:
+            logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
+
+
+def _make_stt_callbacks(controller: VoiceTurnController, websocket: WebSocket, loop):
+    """Build the AssemblyAI callbacks, gated on the turn state.
+
+    Called from AAI's reader thread, so results are marshalled onto the
+    event loop. While the agent is replying, both callbacks drop their
+    input — the user cannot be heard mid-reply.
+    """
+
+    def on_partial(text: str):
+        if not controller.listening:
+            return
+        asyncio.run_coroutine_threadsafe(
+            _safe_send(websocket, {"type": "partial_user", "text": text}), loop
+        )
+
+    def on_final(text: str, audio_start: float, audio_end: float = 0.0):
+        cleaned = (text or "").strip()
+        if len(cleaned) < 2:
+            return  # ignore noise / empty turns
+        if not controller.listening:
+            return
+        asyncio.run_coroutine_threadsafe(controller.handle_turn(cleaned), loop)
+
+    return on_partial, on_final
 
 
 @router.websocket("/ws/voice-agent")
@@ -96,8 +225,6 @@ async def voice_agent_ws(websocket: WebSocket):
     user_name = va.get_user_display_name(profile)
     import uuid as _uuid
     voice_session_id = str(_uuid.uuid4())
-    # Serialize reply generation so overlapping turns don't interleave audio.
-    reply_lock = asyncio.Lock()
 
     try:
         # ── Start message: {type:"start", profile_id?} ─────────────────
@@ -124,42 +251,15 @@ async def voice_agent_ws(websocket: WebSocket):
 
         loop = asyncio.get_event_loop()
 
-        async def _handle_turn(user_text: str):
-            """Generate + speak one agent reply for a completed user turn."""
-            async with reply_lock:
-                elapsed = round(time.time() - session_start, 2)
-                history.append({"role": "user", "text": user_text})
-                turns.append({"role": "user", "start": elapsed, "end": elapsed, "text": user_text})
-                await _safe_send(websocket, {"type": "transcript_user", "text": user_text})
-
-                reply = await va.generate_reply(user_text, history, persona, user_name)
-                if not reply:
-                    return
-                history.append({"role": "agent", "text": reply})
-                reply_elapsed = round(time.time() - session_start, 2)
-                turns.append({"role": "assistant", "start": reply_elapsed, "end": reply_elapsed, "text": reply})
-                await _safe_send(websocket, {"type": "agent_reply", "text": reply})
-
-                # Synthesize English speech (Orpheus). Best-effort — a TTS
-                # failure still leaves the text reply on screen.
-                try:
-                    from app.services.orpheus_service import synthesize
-                    audio = await asyncio.to_thread(synthesize, reply)
-                    b64 = base64.b64encode(audio).decode("ascii")
-                    await _safe_send(websocket, {"type": "agent_audio", "audio_b64": b64, "format": "wav"})
-                except Exception as e:
-                    logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
-
-        def on_partial(text: str):
-            asyncio.run_coroutine_threadsafe(
-                _safe_send(websocket, {"type": "partial_user", "text": text}), loop
-            )
-
-        def on_final(text: str, audio_start: float, audio_end: float = 0.0):
-            cleaned = (text or "").strip()
-            if len(cleaned) < 2:
-                return  # ignore noise / empty turns
-            asyncio.run_coroutine_threadsafe(_handle_turn(cleaned), loop)
+        controller = VoiceTurnController(
+            websocket,
+            history=history,
+            turns=turns,
+            session_start=session_start,
+            persona=persona,
+            user_name=user_name,
+        )
+        on_partial, on_final = _make_stt_callbacks(controller, websocket, loop)
 
         def on_aai_error(msg: str):
             lowered = (msg or "").lower()
@@ -182,6 +282,7 @@ async def voice_agent_ws(websocket: WebSocket):
             return
 
         await _safe_send(websocket, {"type": "ready"})
+        await controller.announce_state()  # turn_state: user_turn — mic open
 
         # ── Relay browser PCM -> AssemblyAI ────────────────────────────
         while True:
@@ -189,7 +290,10 @@ async def voice_agent_ws(websocket: WebSocket):
             if message.get("type") == "websocket.disconnect":
                 break
             if "bytes" in message and message["bytes"] is not None:
-                await aai_session.send_audio(message["bytes"])
+                # Hard lock: audio sent while the agent is replying is
+                # discarded — it never reaches the STT service.
+                if controller.listening:
+                    await aai_session.send_audio(message["bytes"])
             elif "text" in message and message["text"] is not None:
                 try:
                     data = json.loads(message["text"])

@@ -160,3 +160,358 @@ def test_invalid_mode_rejected():
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
         ProfileCreate(mode="translator", name="x")  # translator is live-only, not a profile mode
+
+
+# ═════════════════════════════════════════════════════════════════════
+# Strict turn-based state machine (2026-07-09)
+# ═════════════════════════════════════════════════════════════════════
+import json
+import time
+
+import app.routes.voice_agent as wsmod
+from app.routes.voice_agent import TurnState, VoiceTurnController, _make_stt_callbacks
+
+
+class FakeWS:
+    def __init__(self):
+        self.sent = []
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+
+    def types(self):
+        return [p["type"] for p in self.sent]
+
+
+def _make_controller(ws, **kw):
+    return VoiceTurnController(
+        ws, history=[], turns=[], session_start=time.time(),
+        persona="", user_name="", **kw,
+    )
+
+
+def _patch_reply(monkeypatch, fn):
+    monkeypatch.setattr(va, "generate_reply", fn)
+
+
+def _patch_tts(monkeypatch, audio=b"WAVBYTES"):
+    import app.services.orpheus_service as orpheus
+    monkeypatch.setattr(orpheus, "synthesize", lambda text, voice=None: audio)
+
+
+# ── 1+6. state transitions + per-turn protocol sequence ─────────────
+
+def test_turn_transitions_and_event_sequence(monkeypatch):
+    ws = FakeWS()
+    ctrl = _make_controller(ws)
+    seen_states = []
+
+    async def fake_reply(user_text, history, persona, user_name=""):
+        seen_states.append(ctrl.state)
+        return "Happy to help!"
+
+    _patch_reply(monkeypatch, fake_reply)
+    _patch_tts(monkeypatch)
+
+    assert ctrl.state is TurnState.LISTENING
+    _run(ctrl.handle_turn("hello there"))
+
+    # Reply generation ran while REPLYING; back to LISTENING afterwards.
+    assert seen_states == [TurnState.REPLYING]
+    assert ctrl.state is TurnState.LISTENING
+    # Exact wire sequence for one turn.
+    assert ws.types() == [
+        "transcript_user", "turn_state", "agent_reply", "agent_audio", "turn_state",
+    ]
+    assert ws.sent[0]["text"] == "hello there"
+    assert ws.sent[1] == {"type": "turn_state", "state": "agent_turn"}
+    assert ws.sent[2]["text"] == "Happy to help!"
+    assert ws.sent[3]["format"] == "wav" and ws.sent[3]["audio_b64"]
+    assert ws.sent[4] == {"type": "turn_state", "state": "user_turn"}
+    # Both sides recorded for persistence.
+    assert [t["role"] for t in ctrl.turns] == ["user", "assistant"]
+
+
+# ── 2. partials/finals dropped while REPLYING ────────────────────────
+
+def test_speech_during_reply_is_dropped(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        ws = FakeWS()
+        ctrl = _make_controller(ws)
+        on_partial, on_final = _make_stt_callbacks(ctrl, ws, loop)
+
+        release = {"go": False}
+
+        async def slow_reply(user_text, history, persona, user_name=""):
+            while not release["go"]:
+                await asyncio.sleep(0.005)
+            return "first reply"
+
+        _patch_reply(monkeypatch, slow_reply)
+        _patch_tts(monkeypatch)
+
+        task = asyncio.create_task(ctrl.handle_turn("first question"))
+        await asyncio.sleep(0.05)
+        assert ctrl.state is TurnState.REPLYING
+
+        # User speaks over the agent — both callbacks must drop.
+        on_partial("mid-reply interruption")
+        on_final("mid-reply interruption final", 0.0)
+        await asyncio.sleep(0.05)
+
+        release["go"] = True
+        await task
+        await asyncio.sleep(0.05)  # drain anything wrongly scheduled
+        return ws, ctrl
+
+    ws, ctrl = asyncio.run(scenario())
+    texts = [p.get("text", "") for p in ws.sent]
+    assert not any("interruption" in t for t in texts)
+    # Exactly ONE turn ran: one transcript_user, one agent_reply.
+    assert ws.types().count("transcript_user") == 1
+    assert ws.types().count("agent_reply") == 1
+    assert [t["role"] for t in ctrl.turns] == ["user", "assistant"]
+
+
+def test_partials_forward_only_while_listening(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        ws = FakeWS()
+        ctrl = _make_controller(ws)
+        on_partial, _ = _make_stt_callbacks(ctrl, ws, loop)
+        on_partial("live words")
+        await asyncio.sleep(0.02)
+        ctrl.state = TurnState.REPLYING
+        on_partial("muted words")
+        await asyncio.sleep(0.02)
+        return ws
+
+    ws = asyncio.run(scenario())
+    assert ws.sent == [{"type": "partial_user", "text": "live words"}]
+
+
+# ── 3. 30-second soft timeout ────────────────────────────────────────
+
+def test_reply_timeout_truncates_and_reopens_mic(monkeypatch):
+    ws = FakeWS()
+    ctrl = _make_controller(ws, reply_timeout=0.05)
+
+    calls = {"n": 0}
+
+    async def reply(user_text, history, persona, user_name=""):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            await asyncio.sleep(5)  # hang (simulates Ollama stall)
+        return "recovered!"
+
+    _patch_reply(monkeypatch, reply)
+    _patch_tts(monkeypatch)
+
+    async def scenario():
+        await ctrl.handle_turn("are you there?")
+        # Session survives: next turn works normally.
+        ctrl.reply_timeout = 5.0
+        await ctrl.handle_turn("second try")
+
+    asyncio.run(scenario())
+
+    types = ws.types()
+    # Turn 1: transcript, agent_turn, timeout error, user_turn (no reply).
+    assert types[:4] == ["transcript_user", "turn_state", "error", "turn_state"]
+    assert ws.sent[2]["message"] == wsmod.REPLY_TIMEOUT_MESSAGE
+    assert ws.sent[3] == {"type": "turn_state", "state": "user_turn"}
+    # No partial/truncated agent turn persisted for the timed-out reply.
+    roles = [t["role"] for t in ctrl.turns]
+    assert roles == ["user", "user", "assistant"]  # only turn 2 got a reply
+    # Turn 2 completed normally.
+    assert types[4:] == ["transcript_user", "turn_state", "agent_reply", "agent_audio", "turn_state"]
+    assert ctrl.state is TurnState.LISTENING
+
+
+def test_tts_hang_still_sends_text_then_times_out(monkeypatch):
+    ws = FakeWS()
+    ctrl = _make_controller(ws, reply_timeout=0.1)
+
+    async def reply(user_text, history, persona, user_name=""):
+        return "text before tts hang"
+
+    _patch_reply(monkeypatch, reply)
+    import app.services.orpheus_service as orpheus
+    monkeypatch.setattr(orpheus, "synthesize", lambda text, voice=None: time.sleep(5) or b"")
+
+    _run(ctrl.handle_turn("speak to me"))
+    types = ws.types()
+    # Text reply went out even though TTS hung; then timeout + mic reopen.
+    assert types == ["transcript_user", "turn_state", "agent_reply", "error", "turn_state"]
+    assert ws.sent[-1]["state"] == "user_turn"
+    assert ctrl.state is TurnState.LISTENING
+
+
+# ── 5. reply lock: concurrent turns never overlap ────────────────────
+
+def test_concurrent_turns_serialized(monkeypatch):
+    ws = FakeWS()
+    ctrl = _make_controller(ws)
+    active = {"now": 0, "max": 0}
+
+    async def reply(user_text, history, persona, user_name=""):
+        active["now"] += 1
+        active["max"] = max(active["max"], active["now"])
+        await asyncio.sleep(0.02)
+        active["now"] -= 1
+        return f"reply to {user_text}"
+
+    _patch_reply(monkeypatch, reply)
+    _patch_tts(monkeypatch)
+
+    async def scenario():
+        await asyncio.gather(ctrl.handle_turn("turn one!"), ctrl.handle_turn("turn two!"))
+
+    asyncio.run(scenario())
+    assert active["max"] == 1  # never two replies in flight
+    # Event stream is well-formed: no interleaving between turns.
+    types = ws.types()
+    per_turn = ["transcript_user", "turn_state", "agent_reply", "agent_audio", "turn_state"]
+    assert types in (per_turn, per_turn * 2)  # 2nd turn may be dropped or serialized
+
+
+# ── 4 + end-to-end route protocol (WebSocket, mocked services) ───────
+
+class FakeAAISession:
+    last = None
+
+    def __init__(self, on_partial=None, on_final=None, on_error=None, api_key=None):
+        self.on_partial = on_partial
+        self.on_final = on_final
+        self.on_error = on_error
+        self.audio = []
+        FakeAAISession.last = self
+
+    async def connect(self):
+        return True
+
+    async def send_audio(self, pcm):
+        self.audio.append(pcm)
+
+    async def terminate(self):
+        pass
+
+
+class FakeKeyPool:
+    def acquire_key(self):
+        return ("aai-key", "label-1")
+
+    def release_key(self, label):
+        pass
+
+    def report_auth_failure(self, label):
+        pass
+
+
+@pytest.fixture
+def ws_client(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(wsmod, "decode_token", lambda tok: {"sub": "user-1"})
+
+    import app.services.user_service as us
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "pro"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 10.0)
+    monkeypatch.setattr(us, "get_available_credits", lambda uid: 10.0)
+    billed = []
+    monkeypatch.setattr(
+        us, "consume_transcription_credit",
+        lambda uid, amount=1.0, paid_only=False: billed.append((uid, amount, paid_only)),
+    )
+
+    import app.services.assemblyai_service as aai
+    monkeypatch.setattr(aai, "AssemblyAIRealtimeSession", FakeAAISession)
+    import app.services.assemblyai_key_pool as pool
+    monkeypatch.setattr(pool, "get_assemblyai_key_pool", lambda: FakeKeyPool())
+
+    saved = []
+    monkeypatch.setattr(va, "save_voice_ai_transcript", lambda **kw: saved.append(kw))
+
+    async def fake_reply(user_text, history, persona, user_name=""):
+        return "Agent says hi."
+
+    monkeypatch.setattr(va, "generate_reply", fake_reply)
+    import app.services.orpheus_service as orpheus
+    monkeypatch.setattr(orpheus, "synthesize", lambda text, voice=None: b"WAV")
+
+    app = FastAPI()
+    app.include_router(wsmod.router)
+    return TestClient(app), billed, saved
+
+
+def test_route_full_turn_protocol_and_billing(ws_client):
+    client, billed, saved = ws_client
+    with client.websocket_connect("/ws/voice-agent?token=t") as ws:
+        ws.send_text(json.dumps({"type": "start"}))
+        assert ws.receive_json() == {"type": "ready"}
+        assert ws.receive_json() == {"type": "turn_state", "state": "user_turn"}
+
+        sess = FakeAAISession.last
+        sess.on_partial("hell")
+        assert ws.receive_json() == {"type": "partial_user", "text": "hell"}
+        sess.on_final("hello agent", 0.0)
+        assert ws.receive_json() == {"type": "transcript_user", "text": "hello agent"}
+        assert ws.receive_json() == {"type": "turn_state", "state": "agent_turn"}
+        assert ws.receive_json()["type"] == "agent_reply"
+        assert ws.receive_json()["type"] == "agent_audio"
+        assert ws.receive_json() == {"type": "turn_state", "state": "user_turn"}
+
+        ws.send_text(json.dumps({"type": "stop"}))
+
+    # Non-empty session: billed (paid-only, >=1 credit) and saved.
+    assert billed and billed[0][1] >= 1.0 and billed[0][2] is True
+    assert saved and [t["role"] for t in saved[0]["turns"]] == ["user", "assistant"]
+
+
+def test_route_empty_session_bills_and_saves_nothing(ws_client):
+    client, billed, saved = ws_client
+    with client.websocket_connect("/ws/voice-agent?token=t") as ws:
+        ws.send_text(json.dumps({"type": "start"}))
+        assert ws.receive_json() == {"type": "ready"}
+        assert ws.receive_json() == {"type": "turn_state", "state": "user_turn"}
+        ws.send_text(json.dumps({"type": "stop"}))
+    assert billed == []
+    assert saved == []
+
+
+def test_route_audio_discarded_while_agent_replying(ws_client, monkeypatch):
+    client, billed, saved = ws_client
+    release = {"go": False}
+
+    async def slow_reply(user_text, history, persona, user_name=""):
+        while not release["go"]:
+            await asyncio.sleep(0.01)
+        return "done thinking"
+
+    monkeypatch.setattr(va, "generate_reply", slow_reply)
+
+    with client.websocket_connect("/ws/voice-agent?token=t") as ws:
+        ws.send_text(json.dumps({"type": "start"}))
+        ws.receive_json()  # ready
+        ws.receive_json()  # turn_state user_turn
+        sess = FakeAAISession.last
+
+        ws.send_bytes(b"\x01\x02")  # mic open — forwarded
+        time.sleep(0.1)
+        assert sess.audio == [b"\x01\x02"]
+
+        sess.on_final("question", 0.0)
+        assert ws.receive_json()["type"] == "transcript_user"
+        assert ws.receive_json() == {"type": "turn_state", "state": "agent_turn"}
+
+        ws.send_bytes(b"\x03\x04")  # agent replying — must be discarded
+        time.sleep(0.15)
+        assert sess.audio == [b"\x01\x02"]
+
+        release["go"] = True
+        assert ws.receive_json()["type"] == "agent_reply"
+        assert ws.receive_json()["type"] == "agent_audio"
+        assert ws.receive_json() == {"type": "turn_state", "state": "user_turn"}
+        ws.send_text(json.dumps({"type": "stop"}))
