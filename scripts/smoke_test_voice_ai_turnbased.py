@@ -72,11 +72,33 @@ def jwt_sub(token: str) -> str:
     return json.loads(base64.urlsafe_b64decode(payload))["sub"]
 
 
-def login() -> str:
-    r = requests.post(f"{BASE_URL}/auth/login", json={"email": TEST_EMAIL, "password": TEST_PASS}, timeout=15)
+def login() -> requests.Session:
+    """F-001: auth rides in httpOnly cookies — return the cookie session."""
+    sess = requests.Session()
+    r = sess.post(f"{BASE_URL}/auth/login", json={"email": TEST_EMAIL, "password": TEST_PASS}, timeout=15)
     if r.status_code != 200:
         raise SystemExit(f"login failed: {r.status_code} {r.text[:200]}")
-    return r.json()["access_token"]
+    if BASE_URL.startswith("http://"):
+        # requests won't SEND Secure cookies over plain http (local dev server).
+        # Strip the flag client-side; prod is https and keeps it.
+        for c in sess.cookies:
+            c.secure = False
+    return sess
+
+
+def me_id(sess: requests.Session) -> str:
+    r = sess.get(f"{BASE_URL}/auth/me", timeout=15)
+    if r.status_code != 200:
+        raise SystemExit(f"/auth/me failed: {r.status_code} {r.text[:200]}")
+    return r.json()["id"]
+
+
+def mint_ws_ticket(sess: requests.Session) -> str:
+    """F-001: WS connects authenticate with a single-use 30s ticket."""
+    r = sess.post(f"{BASE_URL}/auth/ws-ticket", timeout=15)
+    if r.status_code != 200:
+        raise SystemExit(f"ws-ticket failed: {r.status_code} {r.text[:200]}")
+    return r.json()["ticket"]
 
 
 def make_pro(user_id: str):
@@ -170,7 +192,7 @@ def count_after(log: EventLog, marker_pred, types: set) -> int:
     return n
 
 
-async def drive_session(token: str) -> EventLog:
+async def drive_session(ticket: str) -> EventLog:
     import websockets
 
     hello = gen_speech_pcm("Hello there. Can you hear me?")
@@ -178,7 +200,7 @@ async def drive_session(token: str) -> EventLog:
     second = gen_speech_pcm("Great. Tell me one short fun fact.")
 
     log = EventLog()
-    async with websockets.connect(f"{WS_URL}?token={token}", max_size=32 * 1024 * 1024) as ws:
+    async with websockets.connect(f"{WS_URL}?ticket={ticket}", max_size=32 * 1024 * 1024) as ws:
 
         async def reader():
             try:
@@ -327,13 +349,13 @@ def validate(log: EventLog):
 
 def main():
     print(f"=== Voice AI strict turn-based smoke test against {BASE_URL} ===\n")
-    token = login()
-    make_pro(jwt_sub(token))
-    token = login()  # re-login after tier change (fresh claims not needed, but cheap)
+    sess = login()
+    make_pro(me_id(sess))
+    sess = login()  # re-login after tier change (fresh claims not needed, but cheap)
 
     log = None
     try:
-        log = asyncio.run(drive_session(token))
+        log = asyncio.run(drive_session(mint_ws_ticket(sess)))
     except Exception as e:
         check("session drive completed", False, f"{type(e).__name__}: {e}")
     if log is not None:

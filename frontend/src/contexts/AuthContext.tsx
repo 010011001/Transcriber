@@ -150,7 +150,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           undefined,
           { withCredentials: true }
         );
-        if (response.data.access_token) {
+        if (response.data.authenticated) {
           lastRefreshTs.current = Date.now();   // start cooldown
           return 'ok';
         }
@@ -206,7 +206,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const login = async (email: string, password: string) => {
     const response = await api.post('/auth/login', { email, password });
 
-    if (response.data.access_token) {
+    if (response.data.authenticated) {
       await verifySessionCookie();
       await checkAuth();
     }
@@ -216,7 +216,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const register = async (payload: any) => {
     const response = await api.post('/auth/register', payload);
     // If confirmation required, no session cookie was set — skip checkAuth
-    if (response.data.access_token && !response.data.email_confirmation_required) {
+    if (response.data.authenticated && !response.data.email_confirmation_required) {
       await verifySessionCookie();
       await checkAuth();
     }
