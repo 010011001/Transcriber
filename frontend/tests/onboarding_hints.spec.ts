@@ -19,6 +19,12 @@ import { test, expect, Page } from '@playwright/test';
 
 const EMAIL = process.env.F001_EMAIL || 'idor_test_owner@example.com';
 const PASSWORD = process.env.F001_PASSWORD || 'REDACTED_PRIVATE_CREDENTIAL';
+// Where the API lives relative to the page. '' = same origin (local stack);
+// in prod the SPA is at soundinked.com and the API at api.soundinked.com,
+// so pass F001_API_BASE=https://api.soundinked.com (auth cookies are
+// cross-subdomain in prod, so a login against the API host authenticates
+// the SPA host too).
+const API_BASE = process.env.F001_API_BASE || '';
 
 const SEEN_KEY = 'soundink_hints_seen';
 const ALL_HINTS = ['url_upload', 'processing', 'ai_cards', 'voice_ai'];
@@ -27,7 +33,7 @@ const ALL_HINTS = ['url_upload', 'processing', 'ai_cards', 'voice_ai'];
  *  with the page, and the app's checkAuth() (/auth/me) rides the cookie.
  *  This works against both the phase-2 and phase-3 auth response shapes. */
 async function login(page: Page) {
-  const res = await page.request.post('/auth/login', {
+  const res = await page.request.post(`${API_BASE}/auth/login`, {
     data: { email: EMAIL, password: PASSWORD },
   });
   if (res.status() !== 200) throw new Error(`login failed: ${res.status()}`);
