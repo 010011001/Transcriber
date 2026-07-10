@@ -409,9 +409,14 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
 
     profile = result.data[0]
 
-    # Grant the signup free-credit trial only once the user's email is confirmed.
-    # Prevents disposable-email signups from farming credits without ever confirming.
-    if not profile.get("signup_credits_granted", True) and payload.get("email_confirmed_at"):
+    # Grant the signup free-credit trial once, on the first authenticated /me.
+    # Confirmation gating already happened at register time (credits withheld
+    # unless Supabase returned a session), and reaching /me at all requires a
+    # real session — i.e. a confirmed email. Do NOT also gate on the JWT's
+    # email_confirmed_at claim: the token minted during the confirmation
+    # redirect exchange doesn't reliably carry it, which silently skipped the
+    # grant (welcome_email_sent=True but 0 credits — 2026-07-10 prod bug).
+    if not profile.get("signup_credits_granted", True):
         try:
             get_supabase_client().from_("profiles").update({
                 "free_credits": 5.0,
