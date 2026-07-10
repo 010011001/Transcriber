@@ -23,6 +23,8 @@ interface UseTranscriptsResult {
   refreshNow: () => void;
   totalTranscripts: number;
   totalMinutes: number;
+  /** True once the first page + stats fetch has completed (success or not). */
+  initialLoaded: boolean;
 }
 
 export function useTranscripts(
@@ -32,6 +34,7 @@ export function useTranscripts(
   const [activeTasks, setActiveTasks] = useState<Task[]>([]);
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [totalTranscripts, setTotalTranscripts] = useState(0);
   const [totalMinutes, setTotalMinutes] = useState(0);
@@ -87,6 +90,7 @@ export function useTranscripts(
       console.error('Transcripts poll failed', e);
     } finally {
       if (isLoadMore) setLoadingMore(false);
+      else setInitialLoaded(true);
     }
   }, [limit]);
 
@@ -120,5 +124,5 @@ export function useTranscripts(
     fetchData(false, 0);
   }, [fetchData]);
 
-  return { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, renameTask, refreshNow, totalTranscripts, totalMinutes };
+  return { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, renameTask, refreshNow, totalTranscripts, totalMinutes, initialLoaded };
 }
