@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, HTTPException
 from starlette.websockets import WebSocketState
 
-from app.middleware.auth import require_auth, decode_token, enforce_browser_origin
+from app.middleware.auth import require_auth, enforce_browser_origin
 from app.services.ws_ticket_service import redeem_ws_ticket
 from app.services import live_transcription_service as live_svc
 from app.services import coach_service
@@ -93,32 +93,15 @@ async def live_transcription_ws(websocket: WebSocket):
     a list of timestamped sentence segments only.
     """
     # ── Auth ──────────────────────────────────────────────────────────────────
-    # F-001: single-use ?ticket= is the cookie-frontend path; ?token= (raw JWT)
-    # is the legacy seam and goes away in Phase 3.
+    # F-001 Phase 3: single-use ?ticket= (minted by POST /auth/ws-ticket) is
+    # the ONLY WS auth path — raw JWTs no longer ride WS URLs (they ended up
+    # in access logs and were XSS-stealable in the localStorage era).
     ticket = websocket.query_params.get("ticket")
-    if ticket:
-        ticket_user = redeem_ws_ticket(ticket)
-        if not ticket_user:
-            await websocket.close(code=4001, reason="Invalid or expired ticket")
-            return
-        payload = {"sub": ticket_user, "via_ws_ticket": True}
-    else:
-        token = websocket.query_params.get("token")
-        if not token:
-            await websocket.close(code=4001, reason="Missing auth token")
-            return
-
-        try:
-            payload = decode_token(token)
-        except Exception as e:
-            logger.warning(f"[LiveWS] Invalid token: {e}")
-            await websocket.close(code=4001, reason="Invalid auth token")
-            return
-
-    user_id = payload.get("sub")
+    user_id = redeem_ws_ticket(ticket) if ticket else None
     if not user_id:
-        await websocket.close(code=4001, reason="Invalid token payload")
+        await websocket.close(code=4001, reason="Invalid or expired ticket")
         return
+    payload = {"sub": user_id, "via_ws_ticket": True}
 
     await websocket.accept()
 

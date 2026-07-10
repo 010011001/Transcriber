@@ -414,7 +414,8 @@ def ws_client(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    monkeypatch.setattr(wsmod, "decode_token", lambda tok: {"sub": "user-1"})
+    # F-001 Phase 3: WS auth is ticket-only — stub the redeemer.
+    monkeypatch.setattr(wsmod, "redeem_ws_ticket", lambda t: "user-1")
 
     import app.services.user_service as us
     monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "pro"})
@@ -448,7 +449,7 @@ def ws_client(monkeypatch):
 
 def test_route_full_turn_protocol_and_billing(ws_client):
     client, billed, saved = ws_client
-    with client.websocket_connect("/ws/voice-agent?token=t") as ws:
+    with client.websocket_connect("/ws/voice-agent?ticket=t") as ws:
         ws.send_text(json.dumps({"type": "start"}))
         assert ws.receive_json() == {"type": "ready"}
         assert ws.receive_json() == {"type": "turn_state", "state": "user_turn"}
@@ -472,7 +473,7 @@ def test_route_full_turn_protocol_and_billing(ws_client):
 
 def test_route_empty_session_bills_and_saves_nothing(ws_client):
     client, billed, saved = ws_client
-    with client.websocket_connect("/ws/voice-agent?token=t") as ws:
+    with client.websocket_connect("/ws/voice-agent?ticket=t") as ws:
         ws.send_text(json.dumps({"type": "start"}))
         assert ws.receive_json() == {"type": "ready"}
         assert ws.receive_json() == {"type": "turn_state", "state": "user_turn"}
@@ -492,7 +493,7 @@ def test_route_audio_discarded_while_agent_replying(ws_client, monkeypatch):
 
     monkeypatch.setattr(va, "generate_reply", slow_reply)
 
-    with client.websocket_connect("/ws/voice-agent?token=t") as ws:
+    with client.websocket_connect("/ws/voice-agent?ticket=t") as ws:
         ws.send_text(json.dumps({"type": "start"}))
         ws.receive_json()  # ready
         ws.receive_json()  # turn_state user_turn

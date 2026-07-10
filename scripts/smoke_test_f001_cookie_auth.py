@@ -1,4 +1,4 @@
-"""F-001 Phase 1 live smoke against the local dev server (real Supabase/Redis)."""
+"""F-001 live smoke (Phase 3 final state) against a real server (real Supabase/Redis)."""
 import asyncio
 import json
 
@@ -29,8 +29,8 @@ check("si_access cookie set", "si_access=" in low)
 check("si_refresh cookie set (Path=/auth)", "si_refresh=" in low and "path=/auth" in low)
 check("cookies are HttpOnly+Secure+Strict",
       low.count("httponly") >= 2 and low.count("secure") >= 2 and low.count("samesite=strict") >= 2)
-check("tokens still in JSON body (seam)", bool(r.json().get("access_token")))
-bearer = r.json()["access_token"]
+check("NO tokens in JSON body (Phase 3)",
+      not r.json().get("access_token") and "eyJ" not in json.dumps(r.json().get("session") or {}))
 
 # 2. /auth/me with ONLY the cookie (no Authorization header)
 cookie_only = requests.Session()
@@ -38,9 +38,9 @@ cookie_only.cookies.set("si_access", s.cookies.get("si_access"))
 r2 = cookie_only.get(f"{BASE}/auth/me", timeout=15)
 check("/auth/me via cookie only", r2.status_code == 200, str(r2.status_code))
 
-# 3. Bearer path still works (legacy frontend / API clients)
-r3 = requests.get(f"{BASE}/auth/me", headers={"Authorization": f"Bearer {bearer}"}, timeout=15)
-check("/auth/me via Bearer still works", r3.status_code == 200, str(r3.status_code))
+# 3. Bearer path is CLOSED (Phase 3) — cookie of the same session, header only
+r3 = requests.get(f"{BASE}/auth/me", headers={"Authorization": "Bearer whatever"}, timeout=15)
+check("/auth/me via Bearer rejected (401)", r3.status_code == 401, str(r3.status_code))
 
 # 4. refresh via cookie only (bare POST, si_refresh rides on Path=/auth)
 ref = requests.Session()
@@ -104,11 +104,10 @@ ok3, code3, _ = asyncio.get_event_loop().run_until_complete(
     ws_probe(f"{WS_BASE}/ws/live?ticket=bogus123"))
 check("bogus ticket rejected", rejected(ok3, code3), f"code={code3}")
 
-# 10. legacy ?token= still works (gets past auth)
-ok4, code4, frame4 = asyncio.get_event_loop().run_until_complete(
-    ws_probe(f"{WS_BASE}/ws/live?token={bearer}"))
-check("legacy ?token= still passes auth", ok4 and code4 != 4001,
-      f"close_code={code4} frame={str(frame4)[:60]}")
+# 10. legacy ?token= is CLOSED (Phase 3)
+ok4, code4, _ = asyncio.get_event_loop().run_until_complete(
+    ws_probe(f"{WS_BASE}/ws/live?token=any-jwt"))
+check("legacy ?token= rejected", rejected(ok4, code4), f"code={code4}")
 
 # 11. logout clears cookies
 r7 = cookie_only.post(f"{BASE}/auth/logout", timeout=15)

@@ -29,7 +29,6 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.middleware.auth import decode_token
 from app.services.ws_ticket_service import redeem_ws_ticket
 
 logger = logging.getLogger(__name__)
@@ -46,30 +45,14 @@ async def _safe_send(websocket: WebSocket, payload: dict) -> None:
 
 @router.websocket("/ws/tts-translator")
 async def tts_translator_ws(websocket: WebSocket):
-    # ── Auth (decode BEFORE accept) ────────────────────────────────────
-    # F-001: single-use ?ticket= first; legacy ?token= JWT until Phase 3.
+    # ── Auth (verify BEFORE accept) ────────────────────────────────────
+    # F-001 Phase 3: single-use ?ticket= is the only WS auth path.
     ticket = websocket.query_params.get("ticket")
-    if ticket:
-        ticket_user = redeem_ws_ticket(ticket)
-        if not ticket_user:
-            await websocket.close(code=4001, reason="Invalid or expired ticket")
-            return
-        payload = {"sub": ticket_user, "via_ws_ticket": True}
-    else:
-        token = websocket.query_params.get("token")
-        if not token:
-            await websocket.close(code=4001, reason="Missing auth token")
-            return
-        try:
-            payload = decode_token(token)
-        except Exception as e:
-            logger.warning(f"[TtsTransWS] invalid token: {e}")
-            await websocket.close(code=4001, reason="Invalid auth token")
-            return
-    user_id = payload.get("sub")
+    user_id = redeem_ws_ticket(ticket) if ticket else None
     if not user_id:
-        await websocket.close(code=4001, reason="Invalid token payload")
+        await websocket.close(code=4001, reason="Invalid or expired ticket")
         return
+    payload = {"sub": user_id, "via_ws_ticket": True}
 
     await websocket.accept()
 
