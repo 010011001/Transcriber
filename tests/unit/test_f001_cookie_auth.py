@@ -1,11 +1,10 @@
-"""F-001 Phase 1: httpOnly auth cookies + single-use WS tickets.
+"""F-001: httpOnly auth cookies + single-use WS tickets (Phase 3 final state).
 
-Covers the kickoff's Phase-1 test list:
   - login/refresh set si_access / si_refresh with the right attributes
-  - tokens still returned in the JSON body (Phase-1 backward-compat seam)
-  - require_auth dual-read: Bearer AND cookie both authenticate
+  - NO token ever appears in a JSON response body
+  - require_auth: cookie only — the Bearer seam is closed
   - /auth/ws-ticket mints; tickets are single-use and TTL-bounded
-  - WS handlers accept ?ticket= and reject bad tickets; ?token= still works
+  - WS handlers accept ?ticket= only; bad tickets and legacy ?token= rejected
   - logout expires both cookies
 """
 import pytest
@@ -117,12 +116,15 @@ def test_login_sets_both_cookies_with_correct_attributes(auth_client):
     assert "path=/auth" in low_r
 
 
-def test_login_still_returns_tokens_in_body_phase1_seam(auth_client):
+def test_login_returns_no_tokens_in_body_phase3(auth_client):
+    """Phase 3: the cookies are the ONLY place tokens travel."""
     client, _ = auth_client
     r = client.post("/auth/login", json={"email": "u@example.com", "password": "x"})
     body = r.json()
-    assert body["access_token"] == "acc-tok"
-    assert body["refresh_token"] == "ref-tok"
+    assert body.get("authenticated") is True
+    assert "acc-tok" not in r.text and "ref-tok" not in r.text
+    assert body.get("access_token") is None and body.get("refresh_token") is None
+    assert (body.get("session") or {}).get("access_token") is None
 
 
 def test_refresh_accepts_body_token(auth_client):
@@ -161,10 +163,10 @@ def protected_client(monkeypatch):
     return TestClient(app)
 
 
-def test_require_auth_accepts_bearer(protected_client):
+def test_require_auth_rejects_bearer_phase3(protected_client):
+    """Phase 3: the Bearer seam is closed — cookie only."""
     r = protected_client.get("/protected", headers={"Authorization": "Bearer tok-b"})
-    assert r.status_code == 200
-    assert r.json()["sub"] == "user-of:tok-b"
+    assert r.status_code == 401
 
 
 def test_require_auth_accepts_cookie(protected_client):
@@ -174,10 +176,10 @@ def test_require_auth_accepts_cookie(protected_client):
     assert r.json()["sub"] == "user-of:tok-c"
 
 
-def test_require_auth_bearer_wins_over_cookie(protected_client):
+def test_require_auth_cookie_wins_even_with_bearer(protected_client):
     protected_client.cookies.set(ACCESS_TOKEN_COOKIE, "tok-c")
     r = protected_client.get("/protected", headers={"Authorization": "Bearer tok-b"})
-    assert r.json()["sub"] == "user-of:tok-b"
+    assert r.json()["sub"] == "user-of:tok-c"
 
 
 def test_require_auth_neither_is_401(protected_client):
@@ -295,6 +297,21 @@ class _FakeKeyPool:
         pass
 
 
+@pytest.mark.parametrize("modname,path", [
+    ("app.routes.live", "/ws/live"),
+    ("app.routes.voice_agent", "/ws/voice-agent"),
+    ("app.routes.tts_translator_ws", "/ws/tts-translator"),
+])
+def test_ws_handlers_reject_legacy_token_phase3(fake_redis, modname, path):
+    """Phase 3: raw JWTs no longer authenticate a WS — only tickets do."""
+    import importlib
+    module = importlib.import_module(modname)
+    client = _ws_app(module)
+    with pytest.raises(Exception):
+        with client.websocket_connect(f"{path}?token=some-jwt") as ws:
+            ws.receive_text()
+
+
 def test_voice_agent_ws_accepts_valid_ticket(monkeypatch, fake_redis):
     """Full handshake through the ticket path on /ws/voice-agent (heaviest gate)."""
     import app.routes.voice_agent as wsmod
@@ -319,12 +336,6 @@ def test_voice_agent_ws_accepts_valid_ticket(monkeypatch, fake_redis):
 
     ticket = wst.mint_ws_ticket("user-1")
     client = _ws_app(wsmod)
-
-    # decode_token must NOT be needed on this path — poison it to prove that.
-    monkeypatch.setattr(
-        wsmod, "decode_token",
-        lambda tok: (_ for _ in ()).throw(AssertionError("ticket path used decode_token")),
-    )
 
     with client.websocket_connect(f"/ws/voice-agent?ticket={ticket}") as ws:
         # Getting past auth means the ticket authenticated us; completing

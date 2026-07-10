@@ -4,13 +4,10 @@ import time
 
 import jwt
 from fastapi import HTTPException, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import jwt as jose_jwt
 from jose.exceptions import JWTError
 
 from app.config import settings
-
-security = HTTPBearer(auto_error=False)
 
 # F-001: name of the httpOnly cookie carrying the access JWT. The refresh
 # token lives in REFRESH_TOKEN_COOKIE, scoped to Path=/auth so it only ever
@@ -98,13 +95,12 @@ def decode_token(token: str) -> dict:
 async def require_auth(request: Request) -> dict:
     """Dependency that verifies the access JWT and returns the user payload.
 
-    Reads `Authorization: Bearer` first (public-API and legacy-frontend
-    clients), then falls back to the httpOnly `si_access` cookie (F-001).
-    The dual-read is the migration seam — do not remove the Bearer path
-    before F-001 Phase 3.
+    F-001 Phase 3: the JWT is read EXCLUSIVELY from the httpOnly `si_access`
+    cookie. The `Authorization: Bearer` seam is gone — browser JS can no
+    longer see a token to attach, and the public API surface (/api/v1/*)
+    authenticates with X-API-Key via require_api_key, not this dependency.
     """
-    credentials: HTTPAuthorizationCredentials | None = await security(request)
-    token = credentials.credentials if credentials else request.cookies.get(ACCESS_TOKEN_COOKIE)
+    token = request.cookies.get(ACCESS_TOKEN_COOKIE)
 
     if not token:
         raise HTTPException(status_code=401, detail="Missing authorization token")
