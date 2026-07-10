@@ -4,11 +4,13 @@ import { LogOut, FileText, User, Zap, Bug } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Logo } from './Logo';
 import ReportProblemModal from '../ReportProblemModal';
+import { useHasTranscripts } from '../../lib/firstRun';
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [showReport, setShowReport] = useState(false);
+  const hasTranscripts = useHasTranscripts();
 
   const handleLogout = async () => {
     await logout();
@@ -54,7 +56,7 @@ export default function Navbar() {
               
               <div className="flex items-center gap-2 sm:gap-3 ml-2">
                 <div className="hidden md:block">
-                  <div className="text-sm font-semibold text-on-surface leading-tight">Welcome back</div>
+                  <div data-testid="header-greeting" className="text-sm font-semibold text-on-surface leading-tight">{hasTranscripts ? 'Welcome back' : 'Welcome'}</div>
                   <div className="text-xs text-on-surface-variant max-w-[150px] truncate">{user.full_name || user.email}</div>
                 </div>
                 <button 
