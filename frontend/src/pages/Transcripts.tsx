@@ -9,10 +9,12 @@ import { parseApiError } from '../utils/errorMessages';
 import { setPendingUpload } from '../lib/pendingUpload';
 import { Hint } from '../components';
 import { markHintSeen } from '../lib/hints';
+import FirstRunBanner from '../components/common/FirstRunBanner';
+import { setHasTranscriptsMarker } from '../lib/firstRun';
 import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Transcripts() {
-  const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, renameTask, totalTranscripts, totalMinutes } = useTranscripts();
+  const { activeTasks, recentTasks, loadingMore, hasMore, loadMore, removeTask, renameTask, totalTranscripts, totalMinutes, initialLoaded } = useTranscripts();
   const { user } = useAuth();
   const { showToast } = useToast();
   const { pushLocalNotification } = useNotificationContext();
@@ -36,6 +38,14 @@ export default function Transcripts() {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Zero-vs-some transcripts, known only after the first fetch. Drives the
+  // first-run banner here and the "Welcome" vs "Welcome back" greeting in
+  // the headers (via the device-local marker).
+  const hasAnyTranscripts = totalTranscripts > 0 || activeTasks.length > 0 || recentTasks.length > 0;
+  useEffect(() => {
+    if (initialLoaded && hasAnyTranscripts) setHasTranscriptsMarker();
+  }, [initialLoaded, hasAnyTranscripts]);
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -263,6 +273,8 @@ export default function Transcripts() {
       </div>
 
 
+
+      {initialLoaded && !hasAnyTranscripts && <FirstRunBanner />}
 
       <Hint id="url_upload">
         New here? Paste a YouTube link below — it's the easiest way to start. Or upload an audio or video file if you have one.

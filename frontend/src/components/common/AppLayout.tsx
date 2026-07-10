@@ -5,11 +5,13 @@ import { useAuth } from '../../contexts/AuthContext';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
 import PwaInstallBadge from './PwaInstallBadge';
+import { useHasTranscripts } from '../../lib/firstRun';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const hasTranscripts = useHasTranscripts();
 
   // Mobile "More" overflow popover — surfaces nav destinations that don't fit
   // in the 3-slot bottom bar. Closes automatically on route change.
@@ -183,7 +185,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             
             <div className="flex items-center gap-2 md:gap-3 ml-1 md:ml-2 border-l border-outline/30 pl-3 md:pl-4">
               <div className="hidden md:flex flex-col">
-                <span className="text-[13px] font-bold text-on-surface leading-tight">Welcome back</span>
+                <span data-testid="header-greeting" className="text-[13px] font-bold text-on-surface leading-tight">{hasTranscripts ? 'Welcome back' : 'Welcome'}</span>
                 <span className="text-[13px] text-on-surface-variant leading-tight truncate max-w-[150px]">
                   {user?.full_name || user?.email?.split('@')[0] || 'User'}
                 </span>
