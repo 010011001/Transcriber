@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { api } from '../../lib/api';
 
-/** Flip to true once the operator finishes the Google Cloud + Supabase OAuth
- * config (auth-redesign Phase 4). Until then the button renders disabled with
- * a "temporarily unavailable" note — same launch-flag pattern as GUIDE_READY
- * in FirstRunBanner.tsx. */
-export const GOOGLE_AUTH_READY = false;
+/** Launch flag (same pattern as GUIDE_READY in FirstRunBanner.tsx). Flipped
+ * true on 2026-07-11 after the operator's Google Cloud + Supabase config was
+ * verified live (authorize URL 302s to accounts.google.com). Flip back to
+ * false to instantly disable Google sign-in if the provider misbehaves. */
+export const GOOGLE_AUTH_READY = true;
 
 /** sessionStorage key carrying the terms state token across the OAuth redirect. */
 export const OAUTH_STATE_KEY = 'si_oauth_state_token';
