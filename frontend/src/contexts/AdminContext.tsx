@@ -11,26 +11,22 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   const lastActivityRef = useRef<number>(Date.now());
   const lastActivityUpdateRef = useRef<number>(Date.now());
 
-  // Check admin authentication status
+  // Check admin authentication status.
+  // F-1: the admin session lives in the httpOnly si_admin_session cookie, which
+  // JS can't read. So /admin/auth/verify (cookie-authed) is the sole source of
+  // truth — exactly how AuthContext uses /auth/me for the user session. A 401
+  // (no/expired cookie) or allowed=false means "not an admin here".
   const checkAdminAuth = async () => {
-    const token = localStorage.getItem('soundink_admin_token');
-    if (!token) {
-      setAdminUser(null);
-      setAdminLoading(false);
-      return;
-    }
-
     try {
       const data = await adminApi.verifyAdminToken();
 
-      if (data.valid) {
+      if (data.valid && data.allowed) {
         setAdminUser({ email: data.email });
       } else {
-        localStorage.removeItem('soundink_admin_token');
         setAdminUser(null);
       }
     } catch (error) {
-      localStorage.removeItem('soundink_admin_token');
+      // 401 = no valid admin cookie. Not an error worth surfacing.
       setAdminUser(null);
     } finally {
       setAdminLoading(false);
@@ -42,8 +38,20 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
     checkAdminAuth();
   }, []);
 
-  // Activity tracking for auto-logout
+  // Activity tracking for client-side idle auto-logout.
+  //
+  // F-1: the admin JWT is now an httpOnly cookie, so JS can no longer read its
+  // `iat` to enforce the 24h max-age client-side. The server owns that: the JWT
+  // `exp` is 24h and any admin call past it returns 401, which checkAdminAuth
+  // turns into a logout. This effect keeps ONLY the 1h idle timer.
+  //
+  // It runs solely while an admin is authenticated (keyed on adminUser). That
+  // preserves the earlier fix: for non-admin users the interval never starts,
+  // so it can't fire adminLogout() → POST /admin/auth/logout → a 401 every
+  // minute on long user sessions like /live.
   useEffect(() => {
+    if (!adminUser) return;
+
     const trackActivity = () => {
       const now = Date.now();
       if (now - lastActivityUpdateRef.current > 10000) {
@@ -52,51 +60,19 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       }
     };
 
-    // Add event listeners for user activity
+    // Reset the idle clock when the session (re)starts.
+    lastActivityRef.current = Date.now();
+    lastActivityUpdateRef.current = Date.now();
+
     window.addEventListener('mousemove', trackActivity, { passive: true });
     window.addEventListener('keypress', trackActivity, { passive: true });
     window.addEventListener('click', trackActivity, { passive: true });
 
-    // Inactivity + token-age checks. Both are admin-only concerns:
-    //  - For non-admin users, soundink_admin_token is null and the
-    //    24h token-age branch is a no-op, but the 1h-inactivity
-    //    branch was still firing adminLogout() (which then POSTed
-    //    /admin/auth/logout without an admin token, producing a 401
-    //    every minute for users on long sessions like /live).
-    //  - Skip the entire interval when no admin token is present.
-    const token = localStorage.getItem('soundink_admin_token');
-    if (!token) {
-      return () => {
-        window.removeEventListener('mousemove', trackActivity);
-        window.removeEventListener('keypress', trackActivity);
-        window.removeEventListener('click', trackActivity);
-      };
-    }
-
-    // Check for inactivity every minute
+    // Auto-logout after 1 hour of inactivity.
     const inactivityInterval = setInterval(() => {
-      const now = Date.now();
-      const inactiveTime = now - lastActivityRef.current;
-
-      // Auto logout after 1 hour of inactivity
+      const inactiveTime = Date.now() - lastActivityRef.current;
       if (inactiveTime > 60 * 60 * 1000) {
         adminLogout();
-        return;
-      }
-
-      // Check token age (24 hours max)
-      const currentToken = localStorage.getItem('soundink_admin_token');
-      if (currentToken) {
-        try {
-          const payload = JSON.parse(atob(currentToken.split('.')[1]));
-          const tokenAge = now - payload.iat * 1000;
-          if (tokenAge > 24 * 60 * 60 * 1000) {
-            adminLogout();
-          }
-        } catch (e) {
-          // Invalid token, logout
-          adminLogout();
-        }
       }
     }, 60000); // Check every minute
 
@@ -106,20 +82,22 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       window.removeEventListener('click', trackActivity);
       clearInterval(inactivityInterval);
     };
-  }, []);
+  }, [adminUser]);
 
   const adminLogin = async (username: string, password: string) => {
     try {
-      // First, we need to ensure the user is logged in as admin.
-      // F-001: the user's session rides in the httpOnly si_access cookie
-      // (withCredentials) — there is no readable JWT to attach anymore.
+      // Both auth factors ride in httpOnly cookies with withCredentials:
+      //  - F-001: the user session in si_access (first factor, verified by
+      //    require_auth on the backend).
+      //  - F-1: on success the backend sets the admin JWT in si_admin_session
+      //    and returns only an `authenticated` flag — no token in the body.
       const response = await axios.post(`${import.meta.env.VITE_API_URL || ''}/admin/auth/login`,
         { username, password },
         { withCredentials: true }
       );
 
-      if (response.data.access_token) {
-        localStorage.setItem('soundink_admin_token', response.data.access_token);
+      if (response.data.authenticated) {
+        // The admin cookie is set; verify (cookie-authed) to hydrate adminUser.
         await checkAdminAuth();
         return { success: true };
       }
@@ -151,14 +129,17 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const adminLogout = () => {
-    localStorage.removeItem('soundink_admin_token');
     setAdminUser(null);
 
-    // Also logout from main auth if needed
+    // F-1: the session is the httpOnly cookie — only the server can clear it.
+    // withCredentials so the admin cookie rides along and require_admin_auth
+    // passes; the backend responds with Set-Cookie ...Max-Age=0.
     try {
-      axios.post(`${import.meta.env.VITE_API_URL || ''}/admin/auth/logout`);
+      axios.post(`${import.meta.env.VITE_API_URL || ''}/admin/auth/logout`, null, {
+        withCredentials: true,
+      });
     } catch (error) {
-      // Ignore logout errors
+      // Ignore logout errors — the local state is already cleared.
     }
   };
 

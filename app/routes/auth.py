@@ -854,15 +854,25 @@ async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_
 
 @router.post("/forgot-password", response_model=MessageResponse)
 async def forgot_password(body: ForgotPasswordRequest):
-    """Send a password reset email via Supabase Auth."""
+    """Trigger a password-reset email via Supabase Auth.
+
+    F-5: the actual send runs in a Celery task, NOT inline. Doing the Supabase
+    call here made the response time depend on whether the account existed
+    (~680ms difference — a timing oracle for enumeration). We enqueue
+    unconditionally with only the (already format-validated) email — no lookup
+    on the request path — and return the generic message immediately, so both
+    the existing- and nonexistent-email paths respond identically and fast.
+    """
+    redirect_to = f"{settings.FRONTEND_URL}/reset-password"
     try:
-        get_auth_client().auth.reset_password_for_email(
-            body.email,
-            {"redirect_to": f"{settings.FRONTEND_URL}/reset-password"},
-        )
+        from app.worker.tasks import send_password_reset_email
+        send_password_reset_email.apply_async(args=[body.email, redirect_to], queue="hermes")
     except Exception as e:
-        print(f"[auth] Forgot password error: {e}")
-    # Always return success to avoid email enumeration
+        # Broker hiccup: never surface it (that itself could become a signal),
+        # and never fall back to an inline send (that would reintroduce the
+        # timing leak). The user still gets the generic reply below.
+        print(f"[auth] Failed to enqueue password-reset email: {e}")
+    # Always return the same message to avoid email enumeration (content + timing).
     return MessageResponse(message="If an account exists with that email, a reset link has been sent.")
 
 

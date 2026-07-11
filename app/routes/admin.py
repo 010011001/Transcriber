@@ -6,11 +6,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Query
 from pydantic import BaseModel, EmailStr
 
 from app.middleware.auth import require_auth  # User authentication
-from app.middleware.admin_auth import require_admin_auth, verify_admin_password  # Admin authentication
+from app.middleware.admin_auth import (  # Admin authentication
+    require_admin_auth,
+    verify_admin_password,
+    ADMIN_SESSION_COOKIE,
+)
 from app.services.supabase_client import get_supabase_client
 from app.services.redis_service import get_redis_client
 from app.services.groq_key_pool import GroqKeyPool
@@ -27,11 +31,15 @@ class AdminLoginRequest(BaseModel):
     password: str
 
 class AdminAuthResponse(BaseModel):
-    access_token: str
+    # F-1: the admin JWT rides in the httpOnly si_admin_session cookie, never in
+    # the body. Mirrors F-001's sanitized login response (an `authenticated`
+    # flag, not a token).
+    authenticated: bool
 
 class AdminVerifyResponse(BaseModel):
     valid: bool
     allowed: bool
+    email: str = ""
 
 class CreditAdjustmentRequest(BaseModel):
     free_credits: float
@@ -42,6 +50,11 @@ class UserSuspensionRequest(BaseModel):
     suspended: bool
 
 # Helper functions
+# Admin JWT / cookie lifetime. Kept in sync: the JWT `exp` and the cookie
+# Max-Age must agree so the browser drops the cookie exactly when the token
+# stops verifying server-side.
+ADMIN_TOKEN_TTL_HOURS = 24
+
 def create_admin_token(email: str) -> str:
     """Create admin JWT token."""
     import jwt
@@ -49,9 +62,36 @@ def create_admin_token(email: str) -> str:
         "sub": "admin",
         "email": email,
         "iat": datetime.now(timezone.utc),
-        "exp": datetime.now(timezone.utc) + timedelta(hours=24)
+        "exp": datetime.now(timezone.utc) + timedelta(hours=ADMIN_TOKEN_TTL_HOURS)
     }
     return jwt.encode(payload, settings.ADMIN_JWT_SECRET, algorithm="HS256")
+
+
+def _set_admin_cookie(response: Response, token: str) -> None:
+    """F-1: mirror the admin JWT into an httpOnly cookie (the only place it lives).
+
+    Same attributes as the F-001 user cookies (see app/routes/auth._set_auth_cookies):
+    httpOnly + Secure + SameSite=Strict, host-only (no Domain) so it is scoped to
+    the API host and travels same-site from the SPA. Path=/ so every /admin/* call
+    carries it.
+    """
+    response.set_cookie(
+        ADMIN_SESSION_COOKIE,
+        token,
+        max_age=ADMIN_TOKEN_TTL_HOURS * 3600,
+        httponly=True,
+        secure=settings.AUTH_COOKIE_SECURE,
+        samesite="strict",
+        path="/",
+    )
+
+
+def _clear_admin_cookie(response: Response) -> None:
+    """Expire the admin cookie (Max-Age=0). Attributes must match the set."""
+    response.delete_cookie(
+        ADMIN_SESSION_COOKIE, path="/",
+        httponly=True, secure=settings.AUTH_COOKIE_SECURE, samesite="strict",
+    )
 
 def get_client_ip(request: Request) -> str:
     """Extract client IP from request."""
@@ -70,6 +110,7 @@ def get_client_ip(request: Request) -> str:
 @router.post("/auth/login", response_model=AdminAuthResponse)
 async def admin_login(
     request: Request,
+    response: Response,
     body: AdminLoginRequest,
     user_payload: dict = Depends(require_auth),  # First layer: user auth
 ):
@@ -132,14 +173,15 @@ async def admin_login(
     attempts_key = f"admin_attempts:{client_ip}"
     redis_client.delete(attempts_key)
 
-    # Create admin token
+    # F-1: mint the admin JWT and hand it back ONLY as an httpOnly cookie.
     token = create_admin_token(settings.ADMIN_EMAIL)
-    return AdminAuthResponse(access_token=token)
+    _set_admin_cookie(response, token)
+    return AdminAuthResponse(authenticated=True)
 
 @router.post("/auth/logout")
-async def admin_logout(admin_payload: dict = Depends(require_admin_auth)):
-    """Admin logout."""
-    # Currently no server-side state to clear
+async def admin_logout(response: Response, admin_payload: dict = Depends(require_admin_auth)):
+    """Admin logout. Expires the httpOnly admin cookie (the only session state)."""
+    _clear_admin_cookie(response)
     return {"message": "Logged out successfully"}
 
 @router.get("/auth/verify", response_model=AdminVerifyResponse)
@@ -160,7 +202,8 @@ async def admin_verify(admin_payload: dict = Depends(require_admin_auth)):
 
     return AdminVerifyResponse(
         valid=True,
-        allowed=allowed
+        allowed=allowed,
+        email=email,
     )
 
 # Stats endpoints
