@@ -16,6 +16,7 @@ get_auth_client()
 """
 import threading
 from supabase import create_client
+from supabase.lib.client_options import SyncClientOptions
 from app.config import settings
 
 _local = threading.local()
@@ -37,10 +38,17 @@ def get_auth_client():
     Intentionally not cached. supabase-py stores session JWT in instance
     memory — a cached instance mutated by sign_in_with_password() leaks
     one user's JWT to all subsequent requests on the same thread.
+
+    flow_type="implicit" (supabase-py defaults to "pkce"): PKCE keeps the
+    code_verifier inside the client instance that built the authorize URL,
+    which a fresh-per-call client throws away — the OAuth code exchange at
+    /auth/callback could then never succeed. Implicit returns tokens in the
+    redirect hash, which the SPA exchanges for httpOnly cookies server-side.
     """
     return create_client(
         settings.SUPABASE_URL,
         settings.SUPABASE_ANON_KEY,
+        options=SyncClientOptions(flow_type="implicit"),
     )
 
 
