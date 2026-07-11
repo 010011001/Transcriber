@@ -39,7 +39,7 @@ export default function ForgotPassword() {
               If <span className="font-semibold text-on-surface">{email}</span> is registered,
               you'll receive a reset link shortly. Check your spam folder too.
             </p>
-            <Link to="/login" className="inline-flex items-center gap-2 text-sm text-primary font-semibold hover:underline">
+            <Link to="/signin" className="inline-flex items-center gap-2 text-sm text-primary font-semibold hover:underline">
               <ArrowLeft size={16} /> Back to sign in
             </Link>
           </div>
@@ -70,7 +70,7 @@ export default function ForgotPassword() {
             </form>
 
             <div className="text-center mt-6 text-sm text-on-surface-variant">
-              <Link to="/login" className="inline-flex items-center gap-1.5 text-primary font-semibold hover:underline">
+              <Link to="/signin" className="inline-flex items-center gap-1.5 text-primary font-semibold hover:underline">
                 <ArrowLeft size={14} /> Back to sign in
               </Link>
             </div>

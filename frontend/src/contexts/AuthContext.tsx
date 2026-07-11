@@ -51,7 +51,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           : userData.email.charAt(0).toUpperCase(),
         avatar_url: userData.avatar_url,
         birthdate: userData.birthdate,
-        gender: userData.gender,
         subscription_tier: userData.subscription_tier || 'free',
         free_credits: userData.free_credits ?? 5,
         basic_credits: userData.basic_credits ?? 0,
@@ -62,6 +61,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         // Per-service access flags from /auth/me. Empty when missing so callers
         // can use `user.access_summary?.live_coach ?? false` safely.
         access_summary: userData.access_summary || {},
+        // Auth redesign: drives the RequireOnboarding route guard and the
+        // Linked-accounts section. `?? true` so older cached responses never
+        // trap an existing user in onboarding.
+        profile_completed: userData.profile_completed ?? true,
+        terms_accepted: userData.terms_accepted ?? true,
+        provider: userData.provider || 'email',
       });
     } catch (error: any) {
       const status = error?.response?.status;
@@ -85,9 +90,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  // Handle Supabase email confirmation and password reset redirects
+  // Handle Supabase email confirmation and password reset redirects.
+  // /auth/callback is excluded: AuthCallback.tsx is the single owner of hash
+  // redirects on that route — running both consumers races on who scrubs the
+  // hash first, and the loser flashes a bogus "Sign-in didn't complete".
   useEffect(() => {
     if (hashHandled.current) return;
+    if (window.location.pathname === '/auth/callback') return;
     const hash = window.location.hash;
     if (!hash) return;
 
@@ -119,8 +128,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (type === 'recovery') {
         navigate('/reset-password', { replace: true });
       } else if (type === 'signup') {
+        // Auth redesign: fresh email signups land on onboarding (name +
+        // password + birthdate); completed profiles go straight in.
+        let completed = true;
+        try {
+          const me = await api.get('/auth/me');
+          completed = me.data?.profile_completed !== false;
+        } catch {}
         await checkAuth();
-        navigate('/transcripts', { replace: true });
+        navigate(completed ? '/transcripts' : '/signup/onboarding', { replace: true });
       }
     })();
   }, [navigate]);
@@ -203,8 +219,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  // Auth redesign 2-step signin: `signinStart` checks the email and returns
+  // {status: ok|needs_signup|use_google|needs_verification}; `login` is the
+  // password step and mints the httpOnly cookies.
+  const signinStart = async (email: string) => {
+    const response = await api.post('/auth/signin/email/start', { email });
+    return response.data;
+  };
+
   const login = async (email: string, password: string) => {
-    const response = await api.post('/auth/login', { email, password });
+    const response = await api.post('/auth/signin/email/complete', { email, password });
 
     if (response.data.authenticated) {
       await verifySessionCookie();
@@ -213,13 +237,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return response.data;
   };
 
-  const register = async (payload: any) => {
-    const response = await api.post('/auth/register', payload);
-    // If confirmation required, no session cookie was set — skip checkAuth
-    if (response.data.authenticated && !response.data.email_confirmation_required) {
-      await verifySessionCookie();
-      await checkAuth();
-    }
+  // Auth redesign 2-step signup: email + terms only; the verification email
+  // link brings the user back for onboarding (no session is set here).
+  const register = async (payload: { email: string; terms_accepted: boolean }) => {
+    const response = await api.post('/auth/signup/email/start', payload);
+    return response.data;
+  };
+
+  const resendVerification = async (email: string) => {
+    await api.post('/auth/resend-verification', { email });
+  };
+
+  const completeOnboarding = async (data: {
+    birthdate: string;
+    full_name?: string;
+    password?: string;
+  }) => {
+    const response = await api.post('/auth/signup/onboarding', data);
+    await checkAuth();
     return response.data;
   };
 
@@ -270,7 +305,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         user,
         loading,
         login,
+        signinStart,
         register,
+        resendVerification,
+        completeOnboarding,
         logout,
         checkAuth,
         refreshUser: checkAuth,

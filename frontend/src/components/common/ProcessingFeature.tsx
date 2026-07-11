@@ -50,7 +50,7 @@ export default function ProcessingFeature() {
 
         <div className="flex flex-wrap gap-4 items-center mb-4">
           <button 
-            onClick={() => navigate(user ? '/' : '/register')}
+            onClick={() => navigate(user ? '/' : '/signup')}
             className="px-6 py-3 bg-primary text-on-primary rounded-xl font-bold shadow-glow hover:brightness-105 transition-all"
           >
             Start for free
