@@ -19,20 +19,14 @@ import {
 /**
  * Admin API client — separate from the user api instance in lib/api.ts.
  *
- * Automatically attaches the soundinked_admin_token from localStorage
- * to every request. No 401 redirect interceptor; admin auth errors
- * are handled by AdminContext.
+ * F-1: the admin JWT rides in the httpOnly `si_admin_session` cookie, which the
+ * browser attaches automatically thanks to withCredentials. There is no token
+ * in localStorage and no Authorization header to build — nothing for XSS to read.
+ * No 401 redirect interceptor; admin auth errors are handled by AdminContext.
  */
 const adminAxios = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '',
-});
-
-adminAxios.interceptors.request.use((config) => {
-  const token = localStorage.getItem('soundink_admin_token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
+  withCredentials: true,
 });
 
 // ─── Overview ────────────────────────────────────────────
@@ -208,7 +202,7 @@ export async function getSystemHealth(): Promise<SystemStats> {
 interface AdminVerifyResponse {
   valid: boolean;
   email: string;
-  allowed?: boolean;
+  allowed: boolean;
 }
 
 export async function verifyAdminToken(): Promise<AdminVerifyResponse> {
