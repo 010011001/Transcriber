@@ -138,7 +138,7 @@ export default function Transcripts() {
     } catch (err: any) {
       console.error("Upload error", err);
       if (err.response?.status === 401) {
-        navigate('/login');
+        navigate('/signin');
       } else {
         const toastData = parseApiError(err);
         setError(toastData.message);

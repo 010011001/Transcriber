@@ -9,6 +9,7 @@ import AvatarCropModal from '../components/AvatarCropModal';
 import ReportProblemModal from '../components/ReportProblemModal';
 import { usePwa } from '../contexts/PwaContext';
 import DeviceSplitIcon from '../components/common/DeviceSplitIcon';
+import LinkGoogleAccountButton from '../components/auth/LinkGoogleAccountButton';
 
 export default function Profile() {
   const { user, updateProfile, refreshUser, changePassword, deleteAccount } = useAuth();
@@ -20,7 +21,6 @@ export default function Profile() {
   const [formData, setFormData] = useState({
     full_name: '',
     birthdate: '',
-    gender: '',
     phone: ''
   });
   const [isSaving, setIsSaving] = useState(false);
@@ -59,7 +59,6 @@ export default function Profile() {
       setFormData({
         full_name: user.full_name || '',
         birthdate: user.birthdate || '',
-        gender: user.gender || '',
         phone: user.phone || ''
       });
     }
@@ -345,15 +344,6 @@ export default function Profile() {
                     <input name="birthdate" type="date" value={formData.birthdate} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Gender</label>
-                    <select name="gender" value={formData.gender} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors capitalize appearance-none">
-                      <option value="male">Male</option>
-                      <option value="female">Female</option>
-                      <option value="other">Other</option>
-                      <option value="">Not specified</option>
-                    </select>
-                  </div>
-                  <div className="col-span-2">
                     <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Phone (Optional)</label>
                     <input name="phone" type="text" value={formData.phone} onChange={handleInputChange} placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
                   </div>
@@ -367,6 +357,12 @@ export default function Profile() {
                 <button onClick={handleProfileUpdate} disabled={isSaving} className="px-5 py-2 bg-surface-container border border-outline/50 hover:bg-surface-container-high text-on-surface text-[13px] font-semibold rounded-lg transition-all disabled:opacity-50">
                   {isSaving ? 'Saving...' : 'Save changes'}
                 </button>
+
+                {/* Auth redesign: Linked accounts */}
+                <div className="mt-8 pt-6 border-t border-outline/30">
+                  <h3 className="text-[10px] font-bold text-on-surface-variant mb-3 uppercase tracking-wider">Linked accounts</h3>
+                  <LinkGoogleAccountButton />
+                </div>
               </div>
             )}
 
