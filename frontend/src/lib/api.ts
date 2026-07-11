@@ -57,7 +57,7 @@ api.interceptors.response.use(
         if (!isSessionProbe) {
           const forceLogout = (api as any).__forceLogout;
           if (forceLogout) forceLogout();
-          window.location.href = '/login';
+          window.location.href = '/signin';
         }
       }
     }
