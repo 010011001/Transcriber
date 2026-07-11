@@ -26,9 +26,12 @@ async function login(page: Page, email: string, password: string, label: string)
   if (!email || !password) {
     throw new Error(`${label}: credentials not set. Provide USER1_EMAIL, USER1_PASSWORD, USER2_EMAIL, USER2_PASSWORD env vars.`);
   }
-  await page.goto(`${BASE_URL}/login`);
+  // Auth redesign: 2-step signin (email → password screen)
+  await page.goto(`${BASE_URL}/signin`);
   await page.waitForSelector('input[type="email"]', { timeout: 10000 });
   await page.fill('input[type="email"]', email);
+  await page.click('button[type="submit"]');
+  await page.waitForSelector('input[type="password"]', { timeout: 10000 });
   await page.fill('input[type="password"]', password);
   await page.click('button[type="submit"]');
 

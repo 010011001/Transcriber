@@ -33,7 +33,7 @@ export default function ResetPassword() {
 
   const handleContinue = async () => {
     await logout();
-    navigate('/login', { replace: true });
+    navigate('/signin', { replace: true });
   };
 
   return (
