@@ -5,8 +5,11 @@ import { NotificationProvider } from './contexts/NotificationContext';
 import { Navbar, Footer, AdminRoute, AppLayout } from './components';
 import { ActivityTracker } from './components/common/ActivityTracker';
 import Home from './pages/Home';
-import Login from './pages/Login';
-import Register from './pages/Register';
+import Signin from './pages/Signin';
+import Signup from './pages/Signup';
+import Onboarding from './pages/Onboarding';
+import AuthCallback from './pages/AuthCallback';
+import RequireOnboarding from './components/auth/RequireOnboarding';
 import Transcripts from './pages/Transcripts';
 import LiveTranscription from './pages/LiveTranscription';
 import FloatWindow from './pages/FloatWindow';
@@ -40,7 +43,9 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
   if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
   if (!user) return <Navigate to="/" replace />;
-  return <>{children}</>;
+  // Auth redesign: every authenticated route funnels incomplete signups to
+  // /signup/onboarding (URL-bar entry included — see RequireOnboarding).
+  return <RequireOnboarding>{children}</RequireOnboarding>;
 };
 
 const PublicRoute = ({ children }: { children: React.ReactNode }) => {
@@ -63,8 +68,15 @@ const Layout = ({ children }: { children: React.ReactNode }) => (
 const PricingRoute = () => {
   const { user, loading } = useAuth();
   if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
-  if (user) return <AppLayout><Pricing /></AppLayout>;
+  if (user) return <RequireOnboarding><AppLayout><Pricing /></AppLayout></RequireOnboarding>;
   return <Layout><Pricing /></Layout>;
+};
+
+const OnboardingRoute = () => {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
+  if (!user) return <Navigate to="/signin" replace />;
+  return <Layout><Onboarding /></Layout>;
 };
 
 const ActivityTrackerWrapper = ({ children }: { children: React.ReactNode }) => {
@@ -97,8 +109,16 @@ const router = createBrowserRouter([
     element: <Providers><Outlet /></Providers>,
     children: [
       { index: true, element: <PublicRoute><Layout><Home /></Layout></PublicRoute> },
-      { path: 'login', element: <PublicRoute><Layout><Login /></Layout></PublicRoute> },
-      { path: 'register', element: <PublicRoute><Layout><Register /></Layout></PublicRoute> },
+      { path: 'signin', element: <PublicRoute><Layout><Signin /></Layout></PublicRoute> },
+      { path: 'signup', element: <PublicRoute><Layout><Signup /></Layout></PublicRoute> },
+      // 1-release redirects for bookmarks/old links — deleted in Phase 8.
+      { path: 'login', element: <Navigate to="/signin" replace /> },
+      { path: 'register', element: <Navigate to="/signup" replace /> },
+      // Onboarding is protected but must NOT be wrapped by RequireOnboarding
+      // (redirect loop) — hence a bare auth check instead of ProtectedRoute.
+      { path: 'signup/onboarding', element: <OnboardingRoute /> },
+      // OAuth redirect landing — public, minimal chrome (no Navbar/Footer).
+      { path: 'auth/callback', element: <AuthCallback /> },
       { path: 'forgot-password', element: <PublicRoute><Layout><ForgotPassword /></Layout></PublicRoute> },
       { path: 'reset-password', element: <Layout><ResetPassword /></Layout> },
       { path: 'pricing', element: <PricingRoute /> },

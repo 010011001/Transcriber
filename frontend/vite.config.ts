@@ -25,6 +25,22 @@ export default defineConfig({
       '/auth': {
         target: API_TARGET,
         changeOrigin: true,
+        // `/auth/callback` is BOTH an API endpoint (POST, called by the SPA)
+        // and a client route (GET navigation, the OAuth/email-confirm landing
+        // page). In prod these live on different hosts (SPA on soundinked.com,
+        // API on api.soundinked.com) so they never collide; in dev the proxy
+        // catches the whole `/auth` prefix. Let browser GET navigations to
+        // `/auth/callback` fall through to the SPA; everything else proxies.
+        bypass: (req) => {
+          if (
+            req.method === 'GET' &&
+            req.url?.split('?')[0] === '/auth/callback' &&
+            (req.headers.accept || '').includes('text/html')
+          ) {
+            return '/index.html'
+          }
+          return undefined
+        },
       },
       '/api': {
         target: API_TARGET,

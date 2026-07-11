@@ -54,11 +54,13 @@ test.describe('Session and Refresh Token Tests', () => {
         console.log(`[Browser Console]: ${msg.text()}`);
       });
 
-      // Go to login page
-      await page.goto('/login');
+      // Go to login page (auth redesign: 2-step signin)
+      await page.goto('/signin');
 
       // 2. Perform Login
       await page.fill('input[type="email"]', account.email);
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('input[type="password"]', { timeout: 10000 });
       await page.fill('input[type="password"]', account.password);
       await page.click('button[type="submit"]');
 

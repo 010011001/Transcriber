@@ -93,7 +93,7 @@ export default function Processing() {
         }
 
         if (err.response?.status === 401 || err.name === 'AbortError') {
-          navigate('/login');
+          navigate('/signin');
         } else if (err.response?.status === 402) {
           const toastData = parseApiError(err);
           showToast(toastData);
