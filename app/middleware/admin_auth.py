@@ -5,15 +5,17 @@ import time
 import bcrypt
 import jwt
 from fastapi import HTTPException, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from datetime import datetime, timedelta, timezone
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Admin security scheme
-admin_security = HTTPBearer(auto_error=False)
+# F-1: name of the httpOnly cookie carrying the admin access JWT. Mirrors the
+# F-001 user-auth design (see app/middleware/auth.ACCESS_TOKEN_COOKIE): the
+# admin token lives ONLY in this cookie — never in a readable response body or
+# localStorage — so browser JS can't exfiltrate it via XSS.
+ADMIN_SESSION_COOKIE = "si_admin_session"
 
 
 def verify_admin_password(supplied: str) -> bool:
@@ -58,14 +60,20 @@ def decode_admin_token(token: str) -> dict:
         raise jwt.InvalidTokenError("Invalid token")
 
 async def require_admin_auth(request: Request) -> dict:
-    """Dependency that verifies the admin Bearer token and returns the admin payload."""
-    credentials: HTTPAuthorizationCredentials | None = await admin_security(request)
+    """Dependency that verifies the admin JWT and returns the admin payload.
 
-    if credentials is None:
+    F-1: the JWT is read EXCLUSIVELY from the httpOnly ``si_admin_session``
+    cookie. The ``Authorization: Bearer`` seam is gone — matching F-001's
+    cookie-only user auth — so browser JS can no longer see a token to attach.
+    No service-to-service caller uses the admin API, so nothing needs the header.
+    """
+    token = request.cookies.get(ADMIN_SESSION_COOKIE)
+
+    if not token:
         raise HTTPException(status_code=401, detail="Missing admin authorization token")
 
     try:
-        payload = decode_admin_token(credentials.credentials)
+        payload = decode_admin_token(token)
     except jwt.InvalidTokenError as e:
         raise HTTPException(status_code=401, detail=str(e))
 
