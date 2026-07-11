@@ -19,7 +19,6 @@ router = APIRouter(tags=["profile"])
 class ProfileUpdateRequest(BaseModel):
     full_name: str | None = None
     birthdate: str | None = None
-    gender: str | None = None
 
 
 class PasswordChangeRequest(BaseModel):
@@ -67,7 +66,6 @@ class ProfileResponse(BaseModel):
     email: str | None = None
     full_name: str | None = None
     birthdate: str | None = None
-    gender: str | None = None
     avatar_url: str | None = None
     subscription_tier: str | None = None
     free_credits: float | None = None
@@ -145,8 +143,6 @@ async def update_profile(
         update_data["full_name"] = body.full_name.strip()
     if body.birthdate is not None:
         update_data["birthdate"] = body.birthdate
-    if body.gender is not None:
-        update_data["gender"] = body.gender
 
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
