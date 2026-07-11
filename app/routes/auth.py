@@ -1,6 +1,8 @@
-"""Auth routes: register, login, logout, me, forgot/reset/change password, delete account."""
+"""Auth routes: 2-step signin/signup, Google OAuth, onboarding, me, passwords, delete."""
+import secrets
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, BackgroundTasks
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, field_validator
 
 from app.middleware.auth import (
@@ -60,26 +62,84 @@ def _check_rate_limit(key_prefix: str, client_ip: str, max_attempts: int, window
         )
 
 
+# Terms acceptance travels through the Google OAuth redirect as an opaque
+# Redis key (terms_pending:{state_token}) minted at /signup step 1 and
+# consumed exactly once at /auth/callback.
+TERMS_PENDING_TTL_SECONDS = 600
+
+
 # ── Request / Response models ──────────────────────────────────────────────────
 
-class RegisterRequest(BaseModel):
+class SignupEmailStartRequest(BaseModel):
     email: EmailStr
-    password: str
-    full_name: str
-    birthdate: str
-    gender: str
+    terms_accepted: bool
 
-    @field_validator("password")
+    @field_validator("terms_accepted")
     @classmethod
-    def password_min_length(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters")
+    def terms_must_be_accepted(cls, v: bool) -> bool:
+        if v is not True:
+            raise ValueError("You must accept the Terms of Service to sign up")
         return v
 
 
-class LoginRequest(BaseModel):
+class SignupStartResponse(BaseModel):
+    status: str  # "verification_sent"
+    email: str
+    state_token: str | None = None
+
+
+class SigninEmailStartRequest(BaseModel):
+    email: EmailStr
+
+
+class SigninStartResponse(BaseModel):
+    status: str  # "ok" | "needs_signup" | "use_google" | "needs_verification"
+    email: str
+    next: str | None = None
+
+
+class SigninEmailCompleteRequest(BaseModel):
     email: EmailStr
     password: str
+
+
+class OnboardingRequest(BaseModel):
+    birthdate: str
+    full_name: str | None = None
+    password: str | None = None
+    terms_accepted: bool = True
+
+    @field_validator("terms_accepted")
+    @classmethod
+    def terms_must_be_accepted(cls, v: bool) -> bool:
+        if v is not True:
+            raise ValueError("You must accept the Terms of Service")
+        return v
+
+
+class CallbackRequest(BaseModel):
+    code: str | None = None
+    refresh_token: str | None = None
+    state_token: str | None = None
+
+
+class GoogleOAuthResponse(BaseModel):
+    url: str
+    state_token: str | None = None
+
+
+class LinkGoogleRequest(BaseModel):
+    code: str | None = None
+
+
+class LinkGoogleResponse(BaseModel):
+    url: str | None = None
+    linked: bool | None = None
+    providers: list[str] | None = None
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
 
 
 class RefreshRequest(BaseModel):
@@ -90,7 +150,6 @@ class RefreshRequest(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     full_name: str | None = None
     birthdate: str | None = None
-    gender: str | None = None
     phone: str | None = None
 
 
@@ -122,7 +181,6 @@ class ProfileResponse(BaseModel):
     full_name: str | None = None
     avatar_url: str | None = None
     birthdate: str | None = None
-    gender: str | None = None
     subscription_tier: str | None = None
     free_credits: float | None = None
     basic_credits: float | None = None
@@ -132,6 +190,9 @@ class ProfileResponse(BaseModel):
     ai_cards_used_today: int | None = None
     ai_cards_reset_date: str | None = None
     terms_accepted_at: str | None = None
+    terms_accepted: bool | None = None
+    profile_completed: bool | None = None
+    provider: str | None = None  # "email" | "google" — from the JWT app_metadata
     # {service_name: bool} for every gated service — populated by /auth/me
     # and /profile/me so the frontend can render upgrade prompts without
     # making one request per service. See app.services.access_control.
@@ -212,93 +273,209 @@ def _clear_auth_cookies(response: Response) -> None:
     )
 
 
+def _mint_terms_state() -> str:
+    """Mint the single-use state token that proves terms were accepted at /signup."""
+    token = secrets.token_urlsafe(32)
+    try:
+        get_redis_client().set(
+            f"terms_pending:{token}", "true", ex=TERMS_PENDING_TTL_SECONDS
+        )
+    except Exception as e:
+        # Fail open for the email flow (which doesn't consume the token);
+        # the Google callback fails CLOSED (missing key → 422), so a Redis
+        # outage can never become a terms bypass.
+        print(f"[auth] Failed to store terms state token: {e}")
+    return token
+
+
+def _consume_terms_state(token: str | None) -> bool:
+    """Atomically redeem the terms state token (single use)."""
+    if not token:
+        return False
+    try:
+        value = get_redis_client().getdel(f"terms_pending:{token}")
+    except Exception as e:
+        print(f"[auth] Failed to consume terms state token: {e}")
+        return False
+    return value in (b"true", "true")
+
+
+def _profile_by(field: str, value: str) -> dict | None:
+    result = get_supabase_client().from_("profiles").select("*").eq(field, value).execute()
+    if result and result.data:
+        return result.data[0]
+    return None
+
+
+def _jwt_provider(payload: dict) -> str:
+    return (payload.get("app_metadata") or {}).get("provider", "email")
+
+
+def _admin_user_status(user_id: str) -> tuple[list[str], bool]:
+    """(identity providers, email confirmed?) for a user, via the GoTrue admin
+    API — the same established pattern as change_password/delete_account.
+    Fails open to the password step so an admin-API blip can't lock out logins."""
+    try:
+        res = get_supabase_client().auth.admin.get_user_by_id(user_id)
+        user = getattr(res, "user", None)
+    except Exception as e:
+        print(f"[auth] admin user lookup failed: {e}")
+        user = None
+    if user is None:
+        return ["email"], True
+    app_meta = getattr(user, "app_metadata", None) or {}
+    providers = list(app_meta.get("providers") or [])
+    if not providers:
+        providers = [i.provider for i in (getattr(user, "identities", None) or [])]
+    if not providers:
+        providers = [app_meta.get("provider", "email")]
+    confirmed = bool(getattr(user, "email_confirmed_at", None))
+    return providers, confirmed
+
+
+def _enrich_user_dict(user, profile: dict | None) -> dict:
+    """The redesign's AuthResponse user shape: + provider, profile_completed,
+    terms_accepted so the SPA can route to /signup/onboarding without a
+    second round-trip."""
+    user_dict = _user_to_dict(user) or {}
+    app_meta = getattr(user, "app_metadata", None) or {}
+    user_dict["provider"] = app_meta.get("provider", "email")
+    if profile is not None:
+        user_dict["profile_completed"] = bool(profile.get("profile_completed"))
+        user_dict["terms_accepted"] = bool(profile.get("terms_accepted"))
+    return user_dict
+
+
+def _patch_profile(user_id: str, patch: dict, email: str | None = None) -> dict | None:
+    """UPDATE the (trigger-created) profiles row; INSERT only if it's missing."""
+    svc = get_supabase_client()
+    result = svc.from_("profiles").update(patch).eq("id", user_id).execute()
+    if result and result.data:
+        return result.data[0]
+    try:
+        insert_payload = {"id": user_id, "email": email, **patch}
+        inserted = svc.from_("profiles").insert(insert_payload).execute()
+        if inserted and inserted.data:
+            return inserted.data[0]
+    except Exception as e:
+        print(f"[auth] Profile insert fallback failed: {e}")
+    return None
+
+
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
-@router.post("/register", response_model=AuthResponse)
-async def register(request: Request, body: RegisterRequest, response: Response):
-    """Register a new user. Returns email_confirmation_required=True when confirm-on-signup is enabled."""
+# Legacy shims (auth redesign): kept for 1 release, deleted in Phase 8.
+# 307 preserves method + body, so pre-redesign clients keep working where the
+# request shapes still line up.
+
+@router.post("/register")
+async def register_legacy():
+    """Legacy /auth/register → the 2-step signup flow."""
+    return RedirectResponse(url="/auth/signup/email/start", status_code=307)
+
+
+@router.post("/login")
+async def login_legacy():
+    """Legacy /auth/login → the password step of the 2-step signin flow.
+
+    Targets /complete (not /start): /auth/login carried {email, password},
+    and its semantic replacement is the password check — a 307 there keeps
+    every legacy client logging in unchanged during the transition release.
+    """
+    return RedirectResponse(url="/auth/signin/email/complete", status_code=307)
+
+
+# ── Auth redesign: 2-step email signup ─────────────────────────────────────────
+
+@router.post("/signup/email/start", response_model=SignupStartResponse)
+async def signup_email_start(request: Request, body: SignupEmailStartRequest):
+    """Step 1 of signup: email + terms. Sends the verification email.
+
+    Credits are withheld (signup_credits_granted=False) until the first
+    authenticated /auth/me after confirmation — the same race-fixed grant
+    path the old /register used. Do not grant here.
+    """
     _check_rate_limit("register_attempts", _get_client_ip(request), max_attempts=5, window_seconds=3600)
 
-    if not _is_at_least_13(body.birthdate):
-        raise HTTPException(status_code=400, detail="You must be at least 13 years old to register")
+    if _profile_by("email", body.email):
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Try signing in instead.")
 
+    # Supabase requires a password at sign_up; the user picks their real one
+    # at /auth/signup/onboarding. Until then the account holds an unguessable
+    # placeholder and can only be entered through the verification link.
+    placeholder_password = secrets.token_urlsafe(24)
     try:
         result = get_auth_client().auth.sign_up(
-            {
-                "email": body.email,
-                "password": body.password,
-                "options": {
-                    "data": {
-                        "full_name": body.full_name,
-                        "birthdate": body.birthdate,
-                        "gender": body.gender,
-                    }
-                },
-            }
+            {"email": body.email, "password": placeholder_password}
         )
     except Exception as e:
         error_msg = str(e)
-        print(f"[auth] Registration error: {error_msg}")
+        print(f"[auth] Signup start error: {error_msg}")
         err_lower = error_msg.lower()
         if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower:
             raise HTTPException(status_code=503, detail="Registration service temporarily unavailable")
         elif any(c in error_msg for c in ["400", "401", "403", "422"]) or "invalid" in err_lower or "already" in err_lower:
-            raise HTTPException(status_code=400, detail="Email already exists or invalid registration data")
+            raise HTTPException(status_code=409, detail="An account with this email already exists. Try signing in instead.")
         else:
             raise HTTPException(status_code=502, detail="An unexpected error occurred. Please try again.")
 
     if result.user is None:
-        raise HTTPException(status_code=400, detail="Email already exists or invalid registration data")
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Try signing in instead.")
 
-    # Patch profile regardless of confirmation state.
-    # Free credits are only granted immediately if Supabase returned a session
-    # (i.e. email confirmation is disabled). Otherwise they're withheld until the
-    # user's email is confirmed (granted on first /auth/me call after that).
-    user_id = result.user.id
-    email_confirmed_now = result.session is not None
-    try:
-        svc = get_supabase_client()
-        trial_value = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-        patch_result = svc.from_("profiles").update({
-            "full_name": body.full_name,
-            "birthdate": body.birthdate,
-            "gender": body.gender,
-            "subscription_tier": "free",
-            "free_credits": 5.0 if email_confirmed_now else 0.0,
-            "basic_credits": 0.0,
-            "pro_credits": 0.0,
-            "trial_ends_at": trial_value,
-            "terms_accepted_at": datetime.now(timezone.utc).isoformat(),
-            "signup_credits_granted": email_confirmed_now,
-        }).eq("id", str(user_id)).execute()
-        import sys
-        sys.stderr.write(f"[auth] Profile patch OK for {user_id}, rows={len(patch_result.data or [])}\n")
-    except Exception as e:
-        import sys
-        sys.stderr.write(f"[auth] Profile patch error: {e}\n")
+    now = datetime.now(timezone.utc)
+    _patch_profile(str(result.user.id), {
+        "terms_accepted": True,
+        "terms_accepted_at": now.isoformat(),
+        "subscription_tier": "free",
+        "free_credits": 0.0,
+        "basic_credits": 0.0,
+        "pro_credits": 0.0,
+        "trial_ends_at": (now + timedelta(days=7)).isoformat(),
+        "signup_credits_granted": False,
+        "profile_completed": False,
+    }, email=body.email)
 
-    # If session is None, Supabase requires email confirmation before login
-    if result.session is None:
-        return AuthResponse(
-            user=_user_to_dict(result.user),
-            session=None,
-            authenticated=False,
-            email_confirmation_required=True,
-        )
-
-    session_dict = _session_to_dict(result.session)
-    _set_auth_cookies(response, session_dict)
-    return AuthResponse(
-        user=_user_to_dict(result.user),
-        session=_sanitize_session(session_dict),
-        authenticated=bool(session_dict),
-        email_confirmation_required=False,
+    return SignupStartResponse(
+        status="verification_sent",
+        email=body.email,
+        state_token=_mint_terms_state(),
     )
 
 
-@router.post("/login", response_model=AuthResponse)
-async def login(request: Request, body: LoginRequest, response: Response):
-    """Login with email and password."""
+@router.post("/resend-verification", response_model=MessageResponse)
+async def resend_verification(request: Request, body: ResendVerificationRequest):
+    """Resend the signup confirmation email (30s frontend cooldown on top)."""
+    _check_rate_limit("resend_verification_attempts", _get_client_ip(request), max_attempts=5, window_seconds=3600)
+    try:
+        get_auth_client().auth.resend({"type": "signup", "email": body.email})
+    except Exception as e:
+        print(f"[auth] Resend verification error: {e}")
+    # Uniform response — no email enumeration
+    return MessageResponse(message="If the address needs verification, a new email has been sent.")
+
+
+# ── Auth redesign: 2-step email signin ─────────────────────────────────────────
+
+@router.post("/signin/email/start", response_model=SigninStartResponse)
+async def signin_email_start(request: Request, body: SigninEmailStartRequest):
+    """Step 1 of signin: email only. Tells the SPA which screen comes next."""
+    _check_rate_limit("signin_start_attempts", _get_client_ip(request), max_attempts=10, window_seconds=900)
+
+    profile = _profile_by("email", body.email)
+    if not profile:
+        return SigninStartResponse(status="needs_signup", email=body.email)
+
+    providers, confirmed = _admin_user_status(str(profile["id"]))
+    if "email" not in providers and "google" in providers:
+        return SigninStartResponse(status="use_google", email=body.email)
+    if not confirmed:
+        return SigninStartResponse(status="needs_verification", email=body.email)
+    return SigninStartResponse(status="ok", email=body.email, next="/auth/signin/email/complete")
+
+
+@router.post("/signin/email/complete", response_model=AuthResponse)
+async def signin_email_complete(request: Request, body: SigninEmailCompleteRequest, response: Response):
+    """Step 2 of signin: email + password. Mints the F-001 cookies."""
     client_ip = _get_client_ip(request)
     _check_rate_limit("login_attempts", client_ip, max_attempts=10, window_seconds=900)
     try:
@@ -333,12 +510,198 @@ async def login(request: Request, body: LoginRequest, response: Response):
     except Exception as e:
         print(f"[auth] Failed to update last_login_at: {e}")
 
+    # Enrich defensively: a profile-read hiccup must never fail a valid login.
+    user_dict = _user_to_dict(result.user)
+    try:
+        user_dict = _enrich_user_dict(result.user, _profile_by("id", str(result.user.id)))
+    except Exception as e:
+        print(f"[auth] Login enrichment skipped: {e}")
+
     _set_auth_cookies(response, session_dict)
     return AuthResponse(
-        user=_user_to_dict(result.user),
+        user=user_dict,
         session=_sanitize_session(session_dict),
         authenticated=bool(session_dict),
     )
+
+
+# ── Auth redesign: Google OAuth ────────────────────────────────────────────────
+
+@router.get("/google", response_model=GoogleOAuthResponse)
+async def google_oauth_url(flow: str = "signin", terms_accepted: bool = False):
+    """Return the Supabase OAuth URL for Google. Signup requires terms first."""
+    if flow == "signup" and not terms_accepted:
+        raise HTTPException(status_code=422, detail="You must accept the Terms of Service to sign up")
+    try:
+        result = get_auth_client().auth.sign_in_with_oauth({
+            "provider": "google",
+            "options": {"redirect_to": f"{settings.FRONTEND_URL}/auth/callback"},
+        })
+    except Exception as e:
+        print(f"[auth] Google OAuth URL error: {e}")
+        raise HTTPException(status_code=503, detail="Google sign-in is temporarily unavailable")
+    return GoogleOAuthResponse(
+        url=result.url,
+        state_token=_mint_terms_state() if terms_accepted else None,
+    )
+
+
+@router.post("/callback")
+async def auth_callback(body: CallbackRequest, response: Response):
+    """Complete an OAuth (or email-verification) redirect: exchange the code
+    or hash refresh_token for a session, gate NEW Google users on the terms
+    state token, patch the trigger-created profile, and mint the F-001 cookies.
+    """
+    if not body.code and not body.refresh_token:
+        raise HTTPException(status_code=422, detail="code or refresh_token is required")
+
+    try:
+        client = get_auth_client()
+        if body.code:
+            result = client.auth.exchange_code_for_session({"auth_code": body.code})
+        else:
+            result = client.auth.refresh_session(body.refresh_token)
+    except Exception as e:
+        print(f"[auth] Callback exchange error: {e}")
+        raise HTTPException(status_code=401, detail="Could not complete sign-in. Please try again.")
+
+    if result.user is None or result.session is None:
+        raise HTTPException(status_code=401, detail="Could not complete sign-in. Please try again.")
+
+    user = result.user
+    user_id = str(user.id)
+    email = getattr(user, "email", None)
+    provider = (getattr(user, "app_metadata", None) or {}).get("provider", "email")
+
+    # A different account already owns this email → prompt to link instead of
+    # silently creating a parallel identity. No cookies are minted here.
+    if email:
+        dup = get_supabase_client().from_("profiles").select("id").eq("email", email).execute()
+        if dup and dup.data and any(str(r.get("id")) != user_id for r in dup.data):
+            return {"action": "link_required", "email": email}
+
+    profile = _profile_by("id", user_id)
+    is_new = not (profile and profile.get("terms_accepted") is True)
+
+    if is_new:
+        # Google signups must present the terms state minted at /signup step 1.
+        # (Email signups recorded terms directly at /signup/email/start.)
+        if provider != "email" and not _consume_terms_state(body.state_token):
+            raise HTTPException(
+                status_code=422,
+                detail="Terms acceptance required. Please restart sign-up from the signup page.",
+            )
+        now = datetime.now(timezone.utc)
+        # OAuth emails arrive verified, so the signup credits are granted here —
+        # the same amount and trial the old /register granted on a confirmed
+        # email. The /auth/me grant (race fix) stays untouched as the email path.
+        email_verified = provider != "email" or bool(getattr(user, "email_confirmed_at", None))
+        user_meta = getattr(user, "user_metadata", None) or {}
+        patch = {
+            "terms_accepted": True,
+            "terms_accepted_at": now.isoformat(),
+            "subscription_tier": "free",
+            "free_credits": 5.0 if email_verified else 0.0,
+            "basic_credits": 0.0,
+            "pro_credits": 0.0,
+            "trial_ends_at": (now + timedelta(days=7)).isoformat(),
+            "signup_credits_granted": email_verified,
+            "profile_completed": False,
+        }
+        full_name = user_meta.get("full_name") or user_meta.get("name")
+        if full_name and not (profile or {}).get("full_name"):
+            patch["full_name"] = full_name
+        profile = _patch_profile(user_id, patch, email=email) or {**(profile or {}), **patch}
+    else:
+        try:
+            get_supabase_client().from_("profiles").update(
+                {"last_login_at": datetime.now(timezone.utc).isoformat()}
+            ).eq("id", user_id).execute()
+        except Exception as e:
+            print(f"[auth] Failed to update last_login_at: {e}")
+
+    session_dict = _session_to_dict(result.session)
+    _set_auth_cookies(response, session_dict)
+    return AuthResponse(
+        user=_enrich_user_dict(user, profile),
+        session=_sanitize_session(session_dict),
+        authenticated=bool(session_dict),
+    )
+
+
+# ── Auth redesign: onboarding + account linking ────────────────────────────────
+
+@router.post("/signup/onboarding", response_model=ProfileResponse)
+async def signup_onboarding(body: OnboardingRequest, payload: dict = Depends(require_auth)):
+    """Post-signup collection: birthdate for everyone; name + real password for
+    email users. Flips profile_completed — the SPA route guard keys off it."""
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    if not _is_at_least_13(body.birthdate):
+        raise HTTPException(status_code=422, detail="You must be at least 13 years old to use SoundInked")
+
+    provider = _jwt_provider(payload)
+    if provider == "email":
+        if not body.full_name or not body.password:
+            raise HTTPException(status_code=422, detail="Full name and password are required")
+        if len(body.password) < 8:
+            raise HTTPException(status_code=422, detail="Password must be at least 8 characters")
+        try:
+            get_supabase_client().auth.admin.update_user_by_id(
+                user_id, {"password": body.password}
+            )
+        except Exception as e:
+            print(f"[auth] Onboarding password set error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to set password")
+
+    patch = {
+        "birthdate": body.birthdate,
+        "terms_accepted": True,
+        "profile_completed": True,
+    }
+    if body.full_name:
+        patch["full_name"] = body.full_name.strip()
+
+    result = get_supabase_client().from_("profiles").update(patch).eq("id", user_id).execute()
+    if not result or not result.data:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    profile = result.data[0]
+    profile["provider"] = provider
+    return ProfileResponse(**profile)
+
+
+@router.post("/link/google", response_model=LinkGoogleResponse)
+async def link_google(request: Request, body: LinkGoogleRequest, payload: dict = Depends(require_auth)):
+    """Link a Google identity to the signed-in account (Settings → Linked
+    accounts). Without a code: returns the consent URL to start the link.
+    With a code (post-consent): reports the resulting provider list."""
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    if body.code is None:
+        try:
+            client = get_auth_client()
+            access = request.cookies.get(ACCESS_TOKEN_COOKIE)
+            refresh = request.cookies.get(REFRESH_TOKEN_COOKIE)
+            if access and refresh:
+                try:
+                    client.auth.set_session(access, refresh)
+                except Exception as e:
+                    print(f"[auth] link set_session failed: {e}")
+            result = client.auth.link_identity({
+                "provider": "google",
+                "options": {"redirect_to": f"{settings.FRONTEND_URL}/auth/callback?link=1"},
+            })
+        except Exception as e:
+            print(f"[auth] link_identity error: {e}")
+            raise HTTPException(status_code=503, detail="Account linking is temporarily unavailable")
+        return LinkGoogleResponse(url=result.url)
+
+    providers, _ = _admin_user_status(user_id)
+    return LinkGoogleResponse(linked="google" in providers, providers=providers)
 
 
 @router.post("/logout", response_model=MessageResponse)
@@ -461,6 +824,10 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
         # Non-fatal — omit the field rather than failing /auth/me.
         print(f"[auth] access_summary failed: {e}")
         profile["access_summary"] = None
+
+    # Auth redesign: provider comes from the JWT app_metadata (no extra I/O);
+    # terms_accepted / profile_completed ride along from the profiles row.
+    profile["provider"] = _jwt_provider(payload)
 
     return ProfileResponse(**profile)
 
