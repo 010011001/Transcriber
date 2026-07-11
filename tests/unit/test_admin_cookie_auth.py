@@ -86,7 +86,10 @@ def test_require_admin_auth_rejects_invalid_cookie(monkeypatch):
 
 @pytest.fixture
 def admin_auth_client(monkeypatch, fake_redis):
-    # Deterministic admin credentials for the test.
+    # Deterministic admin credentials for the test. ADMIN_JWT_SECRET must be
+    # non-empty or create_admin_token's jwt.encode raises InvalidKeyError — CI
+    # has no admin/Supabase env, so set it here rather than rely on a local .env.
+    monkeypatch.setattr(settings, "ADMIN_JWT_SECRET", "test-admin-secret-key-at-least-32-bytes-long", raising=False)
     monkeypatch.setattr(settings, "ADMIN_EMAIL", "admin@example.com", raising=False)
     monkeypatch.setattr(settings, "ADMIN_USERNAME", "root", raising=False)
     monkeypatch.setattr(admin_routes, "verify_admin_password", lambda pw: pw == "correct-horse")
