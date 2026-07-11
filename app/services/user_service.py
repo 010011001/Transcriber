@@ -68,7 +68,6 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
         # Fallback values
         email = f"user_{user_id}@soundinked-test.com"
         full_name = "QA User"
-        gender = "Other"
         birthdate = "2000-01-01"
         tier = "free"
         
@@ -79,7 +78,6 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
                 meta = getattr(auth_res.user, "user_metadata", {}) or {}
                 if meta:
                     full_name = meta.get("full_name", full_name)
-                    gender = meta.get("gender", gender)
                     birthdate = meta.get("birthdate", birthdate)
         except Exception as auth_err:
             import sys; sys.stderr.write(f"supabase auth fetch error: {auth_err}\n"); sys.stderr.flush()
@@ -90,7 +88,6 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
             "email": email,
             "full_name": full_name,
             "birthdate": birthdate,
-            "gender": gender,
             "subscription_tier": "free",
             "free_credits": 5.0,
             "basic_credits": 0.0,
