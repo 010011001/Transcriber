@@ -90,9 +90,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  // Handle Supabase email confirmation and password reset redirects
+  // Handle Supabase email confirmation and password reset redirects.
+  // /auth/callback is excluded: AuthCallback.tsx is the single owner of hash
+  // redirects on that route — running both consumers races on who scrubs the
+  // hash first, and the loser flashes a bogus "Sign-in didn't complete".
   useEffect(() => {
     if (hashHandled.current) return;
+    if (window.location.pathname === '/auth/callback') return;
     const hash = window.location.hash;
     if (!hash) return;
 
