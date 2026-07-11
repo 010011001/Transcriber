@@ -774,7 +774,7 @@ export default function Home() {
               </div>
             </div>
             <button
-              onClick={() => navigate('/register')}
+              onClick={() => navigate('/signup')}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-transparent border border-[#c7d2fe] rounded-lg hover:bg-[#e0e7ff] transition-colors"
             >
               Get started free
@@ -811,7 +811,7 @@ export default function Home() {
               </div>
             </div>
             <button
-              onClick={() => navigate('/register')}
+              onClick={() => navigate('/signup')}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm"
             >
               Get it now
@@ -839,7 +839,7 @@ export default function Home() {
               </div>
             </div>
             <button
-              onClick={() => navigate('/register')}
+              onClick={() => navigate('/signup')}
               className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors"
             >
               Get it now
@@ -862,7 +862,7 @@ export default function Home() {
           <span>4.9 rating - No credit card required - Results in under 60 seconds</span>
         </div>
         <button
-          onClick={() => navigate(user ? '/' : '/register')}
+          onClick={() => navigate(user ? '/' : '/signup')}
           className="px-8 py-3 text-sm font-semibold text-white bg-transparent border border-white/40 rounded-lg hover:bg-white/10 transition-all mb-4"
         >
           Upload your first recording — it's free &rarr;

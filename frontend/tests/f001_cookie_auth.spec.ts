@@ -22,12 +22,14 @@ const PASSWORD = process.env.F001_PASSWORD || 'REDACTED_PRIVATE_CREDENTIAL';
 const API_BASE = process.env.F001_API_BASE || '';
 
 async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByPlaceholder(/email/i).or(page.locator('input[type="email"]')).first().fill(EMAIL);
+  // Auth redesign: 2-step signin (email → password screen)
+  await page.goto('/signin');
+  await page.locator('input[type="email"]').first().fill(EMAIL);
+  await page.locator('button[type="submit"]').first().click();
   await page.locator('input[type="password"]').first().fill(PASSWORD);
   await page.locator('button[type="submit"]').first().click();
-  // Login success = we navigate away from /login
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30000 });
+  // Login success = we navigate away from /signin
+  await page.waitForURL((url) => !url.pathname.includes('/signin'), { timeout: 30000 });
 }
 
 test.describe('F-001: httpOnly cookie auth', () => {

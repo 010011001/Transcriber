@@ -29,7 +29,7 @@ export default function Pricing() {
 
   const handlePurchase = async (packId: string) => {
     if (!user) {
-      navigate('/login');
+      navigate('/signin');
       return;
     }
 
@@ -52,7 +52,7 @@ export default function Pricing() {
 
   const handleBundlePurchase = async (bundleId: string) => {
     if (!user) {
-      navigate('/login');
+      navigate('/signin');
       return;
     }
 
@@ -95,7 +95,7 @@ export default function Pricing() {
 
     if (!user) {
       // Logged out — invite them to register
-      return { label: targetTier === 'free' ? 'Get started free' : `Get started`, onClick: () => navigate('/register') };
+      return { label: targetTier === 'free' ? 'Get started free' : `Get started`, onClick: () => navigate('/signup') };
     }
     if (currentTier === targetTier) {
       // They're already on this plan — show as such, send them to dashboard
