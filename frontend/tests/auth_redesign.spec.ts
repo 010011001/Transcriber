@@ -198,6 +198,41 @@ test('old /login and /register routes redirect to the new pages', async ({ page 
   await expect(page.getByTestId('signup-action-box')).toBeVisible();
 });
 
+test('email-confirmation hash on /auth/callback exchanges via the callback endpoint and lands on onboarding', async ({ page, context }) => {
+  // The Supabase email-confirmation link lands on /auth/callback with the
+  // session in the URL hash (#access_token=…&refresh_token=…&type=signup) —
+  // the same shape as the OAuth implicit redirect. This asserts the whole
+  // landing works: AuthCallback exchanges the hash via POST /auth/callback,
+  // no "Sign-in didn't complete" error shows, and an incomplete profile is
+  // routed to onboarding.
+  //
+  // Scope note: AuthContext's own hash consumer is guarded off on this route
+  // (window.location.pathname === '/auth/callback') so AuthCallback is the
+  // sole owner — belt-and-braces against a mount-order race between the two
+  // consumers. That guard is defensive: in this harness AuthCallback already
+  // reads the hash before AuthContext could scrub it, so this test asserts the
+  // correct OUTCOME rather than trying to force the (timing-dependent) race.
+  const res = await page.request.post('/auth/signin/email/complete', {
+    data: { email: INCOMPLETE_EMAIL, password: INCOMPLETE_PASS },
+  });
+  expect(res.ok()).toBeTruthy();
+  const refresh = (await context.cookies()).find((c) => c.name === 'si_refresh')?.value;
+  expect(refresh).toBeTruthy();
+  await context.clearCookies(); // arrive unauthenticated, like a fresh email click
+
+  let calledCallback = false;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/auth/callback') calledCallback = true;
+  });
+
+  await page.goto(`/auth/callback#access_token=stub&refresh_token=${refresh}&type=signup`);
+  // incomplete profile → cookies minted server-side → straight to onboarding
+  await page.waitForURL('**/signup/onboarding', { timeout: 30000 });
+  await expect(page.getByTestId('onboarding-form')).toBeVisible();
+  await expect(page.getByTestId('callback-error')).toHaveCount(0);
+  expect(calledCallback, 'AuthCallback did not POST /auth/callback').toBe(true);
+});
+
 test('route guard funnels incomplete profiles to onboarding on direct URL entry', async ({ page }) => {
   await signinViaUi(page, INCOMPLETE_EMAIL, INCOMPLETE_PASS);
   // login itself routes incomplete signups to onboarding…

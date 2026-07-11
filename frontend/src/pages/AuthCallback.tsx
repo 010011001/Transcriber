@@ -28,10 +28,23 @@ export default function AuthCallback() {
     const hashParams = new URLSearchParams(window.location.hash.replace('#', ''));
     const searchParams = new URLSearchParams(window.location.search);
     const refreshToken = hashParams.get('refresh_token');
+    const hashType = hashParams.get('type');
     const code = searchParams.get('code');
     const oauthError = hashParams.get('error_description') || searchParams.get('error_description');
 
+    // This page owns EVERY hash redirect on /auth/callback (AuthContext's
+    // hash consumer skips this route). Password-recovery links belong to
+    // /reset-password — forward them with the hash intact (full reload so
+    // the AuthContext consumer picks them up there).
+    if (hashType === 'recovery') {
+      window.location.replace('/reset-password' + window.location.hash);
+      return;
+    }
+
     // Scrub tokens/codes from the address bar before anything else.
+    // (type=signup email confirmations carry a refresh_token in the hash and
+    // flow through POST /auth/callback exactly like the OAuth path: cookies
+    // minted server-side, then routed by profile_completed.)
     window.history.replaceState(null, '', '/auth/callback');
 
     let stateToken: string | null = null;
