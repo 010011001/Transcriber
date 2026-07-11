@@ -1191,3 +1191,24 @@ def sweep_stale_voice_api_sessions():
     idle grace window — billed and saved exactly as if /end had been called."""
     from app.services.voice_api_service import sweep_stale_voice_api_sessions as _sweep
     return _sweep()
+
+
+@celery_app.task(name="app.worker.tasks.send_password_reset_email")
+def send_password_reset_email(email: str, redirect_to: str):
+    """F-5: send a Supabase password-reset email, off the request path.
+
+    /auth/forgot-password enqueues this and returns immediately, so the HTTP
+    response time is identical whether or not the account exists (the previous
+    inline Supabase call leaked existence via a ~680ms timing difference).
+
+    Supabase already no-ops for a nonexistent address; any error here is
+    swallowed (logged) because the user has already been given the generic
+    "if an account exists…" reply and must never learn the outcome.
+    """
+    try:
+        from app.services.supabase_client import get_auth_client
+        get_auth_client().auth.reset_password_for_email(
+            email, {"redirect_to": redirect_to}
+        )
+    except Exception as e:
+        logger.error(f"[auth] Async password-reset send failed: {e}")
