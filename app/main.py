@@ -626,6 +626,20 @@ async def serve_wasm(file_path: str):
 # React Router Catch-All (must be after all API and asset routes)
 @app.get("/{full_path:path}", include_in_schema=False)
 async def serve_spa(full_path: str):
-    """Serve the React SPA for any unhandled path."""
+    """Serve the React SPA for any unhandled path.
+
+    F-2: never serve the SPA shell for an unmatched /api/* GET. `/api` is
+    backend-only — the React router has NO route under it (all SPA routes are
+    bare paths like /signin, /admin/overview, /live) — so a GET that reaches
+    this catch-all under /api/ is a nonexistent API endpoint and must return a
+    JSON 404, not a 200 HTML page. Returning the shell let a browser-UA GET to
+    e.g. /api/transcripts/abc read back 200 HTML instead of a proper 404.
+
+    Other backend prefixes (/auth, /admin, /profile, /live, ...) deliberately
+    fall through to the shell: each also names a real client-side route, so a
+    hard refresh / deep link on them must boot the SPA.
+    """
+    if full_path == "api" or full_path.startswith("api/"):
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
     return FileResponse("/app/static/index.html")
 
