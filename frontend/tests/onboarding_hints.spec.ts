@@ -33,7 +33,7 @@ const ALL_HINTS = ['url_upload', 'processing', 'ai_cards', 'voice_ai'];
  *  with the page, and the app's checkAuth() (/auth/me) rides the cookie.
  *  This works against both the phase-2 and phase-3 auth response shapes. */
 async function login(page: Page) {
-  const res = await page.request.post(`${API_BASE}/auth/login`, {
+  const res = await page.request.post(`${API_BASE}/auth/signin/email/complete`, {
     data: { email: EMAIL, password: PASSWORD },
   });
   if (res.status() !== 200) throw new Error(`login failed: ${res.status()}`);

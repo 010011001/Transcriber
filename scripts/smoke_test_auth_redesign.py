@@ -3,7 +3,7 @@
 Covers the Phase 3 contract:
   - 2-step signin (start statuses + complete mints F-001 cookies)
   - 2-step signup (terms gate, 409 on existing email, state token minted)
-  - legacy /auth/login 307 shim still logs in end-to-end
+  - legacy /auth/login shim removed (Phase 8)
   - /auth/google returns the Supabase authorize URL (+ state token)
   - /auth/callback input validation
   - /auth/me carries profile_completed / terms_accepted / provider, no gender
@@ -83,11 +83,12 @@ check("no tokens in body (F-001 preserved)",
 check("user dict enriched with provider + profile_completed",
       "provider" in (r.json().get("user") or {}) and "profile_completed" in (r.json().get("user") or {}))
 
-# 5. legacy /auth/login shim still logs in end-to-end (307 → complete)
+# 5. legacy /auth/login shim removed (Phase 8) — route must be gone
 s2 = requests.Session()
-r = s2.post(f"{BASE}/auth/login", json={"email": EMAIL, "password": PASS}, timeout=15)
-check("legacy /auth/login still returns 200 + cookie",
-      r.status_code == 200 and bool(s2.cookies.get("si_access")), str(r.status_code))
+r = s2.post(f"{BASE}/auth/login", json={"email": EMAIL, "password": PASS},
+            timeout=15, allow_redirects=False)
+check("legacy /auth/login is gone (404/405)",
+      r.status_code in (404, 405), str(r.status_code))
 
 # 6. /auth/me carries the new fields, no gender; via cookie.
 #    (Secure cookies won't ride plain-http localhost in python-requests —
