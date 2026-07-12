@@ -6,8 +6,9 @@
 // Covers ALL 99 Groq-Whisper-supported languages. Flag convention: one
 // representative national flag per language where a natural association
 // exists (the convention major locale pickers use — e.g. Swahili 🇰🇪,
-// Arabic 🇸🇦); 🌐 for languages with no single-country association
-// (Latin, Sanskrit, Yiddish, regional languages like Basque or Occitan).
+// Arabic 🇸🇦). Regional/historical languages use the flag of their main
+// present-day region (Basque 🇪🇸, Breton 🇫🇷, Latin 🇻🇦, Sanskrit 🇮🇳, …)
+// so every entry shows a flag.
 //
 // `orpheusVoice: true` marks languages Groq Orpheus TTS can SPEAK (currently
 // English only) — used to enable/disable the voice button in Feature 2.
@@ -35,12 +36,12 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'hy', name: 'Armenian', flag: '🇦🇲' },
   { code: 'as', name: 'Assamese', flag: '🇮🇳' },
   { code: 'az', name: 'Azerbaijani', flag: '🇦🇿' },
-  { code: 'ba', name: 'Bashkir', flag: '🌐' },
-  { code: 'eu', name: 'Basque', flag: '🌐' },
+  { code: 'ba', name: 'Bashkir', flag: '🇷🇺' },
+  { code: 'eu', name: 'Basque', flag: '🇪🇸' },
   { code: 'be', name: 'Belarusian', flag: '🇧🇾' },
   { code: 'bn', name: 'Bengali', flag: '🇧🇩' },
   { code: 'bs', name: 'Bosnian', flag: '🇧🇦' },
-  { code: 'br', name: 'Breton', flag: '🌐' },
+  { code: 'br', name: 'Breton', flag: '🇫🇷' },
   { code: 'bg', name: 'Bulgarian', flag: '🇧🇬' },
   { code: 'my', name: 'Burmese', flag: '🇲🇲' },
   { code: 'ca', name: 'Catalan', flag: '🇦🇩' },
@@ -55,14 +56,14 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'tl', name: 'Filipino', flag: '🇵🇭' },
   { code: 'fi', name: 'Finnish', flag: '🇫🇮' },
   { code: 'fr', name: 'French', flag: '🇫🇷' },
-  { code: 'gl', name: 'Galician', flag: '🌐' },
+  { code: 'gl', name: 'Galician', flag: '🇪🇸' },
   { code: 'ka', name: 'Georgian', flag: '🇬🇪' },
   { code: 'de', name: 'German', flag: '🇩🇪' },
   { code: 'el', name: 'Greek', flag: '🇬🇷' },
   { code: 'gu', name: 'Gujarati', flag: '🇮🇳' },
   { code: 'ht', name: 'Haitian Creole', flag: '🇭🇹' },
   { code: 'ha', name: 'Hausa', flag: '🇳🇬' },
-  { code: 'haw', name: 'Hawaiian', flag: '🌐' },
+  { code: 'haw', name: 'Hawaiian', flag: '🇺🇸' },
   { code: 'he', name: 'Hebrew', flag: '🇮🇱' },
   { code: 'hi', name: 'Hindi', flag: '🇮🇳' },
   { code: 'hu', name: 'Hungarian', flag: '🇭🇺' },
@@ -76,7 +77,7 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'km', name: 'Khmer', flag: '🇰🇭' },
   { code: 'ko', name: 'Korean', flag: '🇰🇷' },
   { code: 'lo', name: 'Lao', flag: '🇱🇦' },
-  { code: 'la', name: 'Latin', flag: '🌐' },
+  { code: 'la', name: 'Latin', flag: '🇻🇦' },
   { code: 'lv', name: 'Latvian', flag: '🇱🇻' },
   { code: 'ln', name: 'Lingala', flag: '🇨🇩' },
   { code: 'lt', name: 'Lithuanian', flag: '🇱🇹' },
@@ -92,7 +93,7 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'ne', name: 'Nepali', flag: '🇳🇵' },
   { code: 'no', name: 'Norwegian', flag: '🇳🇴' },
   { code: 'nn', name: 'Norwegian Nynorsk', flag: '🇳🇴' },
-  { code: 'oc', name: 'Occitan', flag: '🌐' },
+  { code: 'oc', name: 'Occitan', flag: '🇫🇷' },
   { code: 'ps', name: 'Pashto', flag: '🇦🇫' },
   { code: 'fa', name: 'Persian', flag: '🇮🇷' },
   { code: 'pl', name: 'Polish', flag: '🇵🇱' },
@@ -100,7 +101,7 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'pa', name: 'Punjabi', flag: '🇮🇳' },
   { code: 'ro', name: 'Romanian', flag: '🇷🇴' },
   { code: 'ru', name: 'Russian', flag: '🇷🇺' },
-  { code: 'sa', name: 'Sanskrit', flag: '🌐' },
+  { code: 'sa', name: 'Sanskrit', flag: '🇮🇳' },
   { code: 'sr', name: 'Serbian', flag: '🇷🇸' },
   { code: 'sn', name: 'Shona', flag: '🇿🇼' },
   { code: 'sd', name: 'Sindhi', flag: '🇵🇰' },
@@ -114,10 +115,10 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'sv', name: 'Swedish', flag: '🇸🇪' },
   { code: 'tg', name: 'Tajik', flag: '🇹🇯' },
   { code: 'ta', name: 'Tamil', flag: '🇮🇳' },
-  { code: 'tt', name: 'Tatar', flag: '🌐' },
+  { code: 'tt', name: 'Tatar', flag: '🇷🇺' },
   { code: 'te', name: 'Telugu', flag: '🇮🇳' },
   { code: 'th', name: 'Thai', flag: '🇹🇭' },
-  { code: 'bo', name: 'Tibetan', flag: '🌐' },
+  { code: 'bo', name: 'Tibetan', flag: '🇨🇳' },
   { code: 'tr', name: 'Turkish', flag: '🇹🇷' },
   { code: 'tk', name: 'Turkmen', flag: '🇹🇲' },
   { code: 'uk', name: 'Ukrainian', flag: '🇺🇦' },
@@ -125,7 +126,7 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'uz', name: 'Uzbek', flag: '🇺🇿' },
   { code: 'vi', name: 'Vietnamese', flag: '🇻🇳' },
   { code: 'cy', name: 'Welsh', flag: '🏴󠁧󠁢󠁷󠁬󠁳󠁿' },
-  { code: 'yi', name: 'Yiddish', flag: '🌐' },
+  { code: 'yi', name: 'Yiddish', flag: '🇮🇱' },
   { code: 'yo', name: 'Yoruba', flag: '🇳🇬' },
 ];
 
@@ -142,6 +143,18 @@ export function popularLanguages(): LanguageOption[] {
 
 export function otherLanguages(): LanguageOption[] {
   return LANGUAGES.filter(l => !POPULAR_CODES.includes(l.code));
+}
+
+// Languages AssemblyAI Universal-Streaming (multilingual) can stream for the
+// plain Live Transcript mode. Keep in sync with TRANSLATOR_AAI_LANGS in
+// app/services/stt_routing.py — the backend silently falls back to English
+// for anything outside this set.
+export const AAI_LIVE_CODES = ['en', 'es', 'fr', 'de', 'it', 'pt'];
+
+export function aaiLiveLanguages(): LanguageOption[] {
+  return AAI_LIVE_CODES
+    .map(languageByCode)
+    .filter((l): l is LanguageOption => !!l);
 }
 
 // Orpheus TTS currently speaks English only. Helper for the voice-button gate.

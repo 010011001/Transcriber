@@ -106,6 +106,9 @@ export interface UseLiveTranscriptionResult {
     // Resume a dropped session (from preflight.resumable_session_id) instead
     // of creating a new one — same credits, same transcript, same clock.
     resumeSessionId?: string | null,
+    // Spoken language for plain transcript / coach modes (AAI-6 only; the
+    // server falls back to English for anything else). '' = English default.
+    transcriptLangCode?: string,
   ) => Promise<void>;
   stop: () => void;
   // Finalize an orphaned (dropped) session so the user can start fresh. Returns
@@ -167,8 +170,10 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
   const coachCfgRef = useRef<{
     mode: AssistantMode; profileId: string | null;
     sourceLang: string; targetLang: string; sourceLangCode: string;
+    transcriptLangCode: string;
   }>({
     mode: 'off', profileId: null, sourceLang: '', targetLang: '', sourceLangCode: '',
+    transcriptLangCode: '',
   });
   const translationIdRef = useRef(0);
   const reconnectAttemptsRef = useRef<number>(0);
@@ -325,6 +330,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               source_lang: coachCfgRef.current.sourceLang,
               target_lang: coachCfgRef.current.targetLang,
               source_lang_code: coachCfgRef.current.sourceLangCode,
+              transcript_lang_code: coachCfgRef.current.transcriptLangCode,
             }));
           };
           ws.onmessage = (event) => {
@@ -429,6 +435,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     targetLang: string = '',
     sourceLangCode: string = '',
     resumeSessionId: string | null = null,
+    transcriptLangCode: string = '',
   ) => {
     setError(null);
     setSegments([]);
@@ -445,7 +452,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     reconnectDeadlineRef.current = 0;
     coachCfgRef.current = {
       mode: assistantMode, profileId: assistantProfileId,
-      sourceLang, targetLang, sourceLangCode,
+      sourceLang, targetLang, sourceLangCode, transcriptLangCode,
     };
     // Persist the session config: the server reads coach/lang config from the
     // client's start message (not from Redis), so a page-refresh resume must
@@ -453,7 +460,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     try {
       window.localStorage.setItem('si_live_last_cfg', JSON.stringify({
         mode: assistantMode, profileId: assistantProfileId,
-        sourceLang, targetLang, sourceLangCode,
+        sourceLang, targetLang, sourceLangCode, transcriptLangCode,
       }));
     } catch {}
 
@@ -845,6 +852,7 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
               source_lang: sourceLang,
               target_lang: targetLang,
               source_lang_code: sourceLangCode,
+              transcript_lang_code: transcriptLangCode,
             }));
           };
 

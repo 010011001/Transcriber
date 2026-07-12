@@ -173,6 +173,16 @@ async def live_transcription_ws(websocket: WebSocket):
                 logger.warning("[LiveWS] translator mode without target_lang — disabling")
                 coach_mode = "off"
 
+        # Plain transcript / coach modes: optional spoken-language selection.
+        # Only the AssemblyAI Universal-Streaming languages are offered (no
+        # Whisper fallback here — that path is translator-only by design).
+        # Absent/invalid codes fall back to the configured English default,
+        # so old clients and the extension are unaffected.
+        transcript_lang_code = ""
+        if coach_mode != "translator":
+            raw_tlc = start_data.get("transcript_lang_code")
+            transcript_lang_code = raw_tlc.strip() if isinstance(raw_tlc, str) else ""
+
         # ── Create OR resume the billing session ──────────────────────────────
         # A reconnecting client passes resume=true + the existing session_id so
         # we re-attach to the SAME session (no new credit, no new slot, same
@@ -210,10 +220,13 @@ async def live_transcription_ws(websocket: WebSocket):
         use_whisper_translator = (
             coach_mode == "translator" and use_whisper_for_translator(translator_source_code)
         )
-        # Non-English AAI translator sessions need the multilingual model —
-        # the configured default (.env) is universal-streaming-english.
-        translator_aai_model = (
-            aai_speech_model_for(translator_source_code) if coach_mode == "translator" else None
+        # Non-English AAI sessions need the multilingual model — the configured
+        # default (.env) is universal-streaming-english. Applies to translator
+        # sessions (source language) AND plain/coach sessions (the new
+        # transcript_lang_code picker); aai_speech_model_for returns None for
+        # English or anything outside the AAI-6, keeping the English default.
+        aai_model_override = aai_speech_model_for(
+            translator_source_code if coach_mode == "translator" else transcript_lang_code
         )
 
         aai_pool = None
@@ -370,8 +383,13 @@ async def live_transcription_ws(websocket: WebSocket):
                 on_final=on_final,
                 on_error=on_aai_error,
                 api_key=aai_key,
-                speech_model=translator_aai_model,
+                speech_model=aai_model_override,
             )
+            if aai_model_override:
+                logger.info(
+                    f"[LiveWS] Session {session_id} using AAI model "
+                    f"{aai_model_override} (lang={transcript_lang_code or translator_source_code})"
+                )
 
             connected = await aai_session.connect()
             if not connected:

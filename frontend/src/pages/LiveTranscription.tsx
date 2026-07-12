@@ -11,7 +11,7 @@ import AppLayout from '../components/common/AppLayout';
 import { StorageFullModal } from '../components/StorageFullModal';
 import { useTranscriptionLock } from '../components/common/ActivityTracker';
 import type { AssistantMode, Profile } from '../types/assistant';
-import { LANGUAGES } from '../lib/languages';
+import { LANGUAGES, AAI_LIVE_CODES } from '../lib/languages';
 import LanguageSelect from '../components/common/LanguageSelect';
 
 function formatTimestamp(sec: number): string {
@@ -138,6 +138,10 @@ export default function LiveTranscription() {
   // show Spanish — user changes both before starting.
   const [sourceLang, setSourceLang] = useState<string>('en');
   const [targetLang, setTargetLang] = useState<string>('es');
+  // Plain transcript spoken language (AI mode 'off' only). Limited to the
+  // AssemblyAI streaming languages — the server switches to the multilingual
+  // model for non-English picks and ignores anything outside the set.
+  const [transcriptLang, setTranscriptLang] = useState<string>('en');
   // Mobile-only view toggle when an AI mode is active: the transcript and the
   // AI/translation panel can't both fit side-by-side on a phone, so on mobile
   // we show one at a time via these tabs (desktop shows both columns).
@@ -201,6 +205,7 @@ export default function LiveTranscription() {
         false, mode, cfg.profileId ?? null,
         cfg.sourceLang ?? '', cfg.targetLang ?? '', cfg.sourceLangCode ?? '',
         preflight.resumable_session_id,
+        cfg.transcriptLangCode ?? '',
       );
     } finally {
       setResuming(false);
@@ -670,6 +675,20 @@ export default function LiveTranscription() {
                       </label>
                     </div>
                   )}
+
+                  {/* Plain transcript: spoken-language picker. Only the
+                      AssemblyAI streaming languages — coach modes stay
+                      English (the coach reasons over English text). */}
+                  {assistantMode === 'off' && (
+                    <label className="block text-left">
+                      <span className="block text-[11px] text-on-surface-variant mb-1">Spoken language</span>
+                      <LanguageSelect
+                        value={transcriptLang}
+                        onChange={setTranscriptLang}
+                        codes={AAI_LIVE_CODES}
+                      />
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -741,7 +760,11 @@ export default function LiveTranscription() {
                         mode: assistantMode,
                         profileName: activeProfile?.name || null,
                       };
-                      start(saveLocally, assistantMode, selectedProfileId);
+                      start(
+                        saveLocally, assistantMode, selectedProfileId,
+                        '', '', '', null,
+                        assistantMode === 'off' ? transcriptLang : '',
+                      );
                     }
                   }}
                   disabled={!consentChecked || status === 'preflight' || (preflight !== null && !preflight.can_start)}
