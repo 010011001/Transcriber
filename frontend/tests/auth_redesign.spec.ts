@@ -247,3 +247,29 @@ test('route guard funnels incomplete profiles to onboarding on direct URL entry'
   await expect(page.getByTestId('onboarding-password')).toBeVisible();
   await expect(page.getByTestId('onboarding-birthdate')).toBeVisible();
 });
+
+// ── 401 interceptor allowlist (regression) ───────────────────────────────────
+// A wrong password 401 on /auth/signin/email/complete is an auth *action*, not
+// a session-expiry. The axios interceptor must let Signin render it inline —
+// NOT silent-refresh → forceLogout → window.location.href = '/signin', which
+// hard-reloads the page, destroys the in-progress form, and eats the error.
+test('wrong password on /signin step 2 shows inline error, no hard reload', async ({ page }) => {
+  await page.goto('/signin');
+  await page.getByTestId('signin-email').fill(OWNER_EMAIL);
+  await page.getByTestId('signin-continue').click();
+  await expect(page.getByTestId('signin-password')).toBeVisible();
+
+  // Marker survives an inline React re-render but is wiped by a full page reload.
+  await page.evaluate(() => { (window as any).__noReload = true; });
+
+  await page.getByTestId('signin-password').fill('definitely-wrong-password');
+  await page.getByTestId('signin-submit').click();
+
+  // Inline error appears (backend 401 detail "Invalid email or password").
+  await expect(page.getByText(/invalid email or password/i)).toBeVisible({ timeout: 5000 });
+  // The password field is still on screen — the form was not torn down.
+  await expect(page.getByTestId('signin-password')).toBeVisible();
+  // No hard navigation happened.
+  expect(page.url()).toContain('/signin');
+  expect(await page.evaluate(() => (window as any).__noReload === true)).toBe(true);
+});
