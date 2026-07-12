@@ -21,9 +21,21 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401) {
       const url = originalConfig.url || '';
-      const isAuthAction =
-        url.includes('/auth/login') || url.includes('/auth/register') ||
-        url.includes('/auth/refresh') || url.includes('/auth/logout');
+      // An auth *action* owns its own 401 (wrong password, taken email, expired
+      // reset link, …) and renders it inline — it must NOT trigger the silent
+      // refresh + hard redirect that a session-expiry 401 does. Keep this list
+      // covering every current auth endpoint so future renames don't regress
+      // into a full-page reload that eats the user's form and error message.
+      const AUTH_PATHS = [
+        '/auth/login', '/auth/register',
+        '/auth/signin',  // /auth/signin/email/start, /auth/signin/email/complete
+        '/auth/signup',  // /auth/signup/email/start, /auth/signup/onboarding
+        '/auth/refresh', '/auth/logout',
+        '/auth/google', '/auth/callback',
+        '/auth/forgot-password', '/auth/change-password',
+        '/auth/resend-verification', '/auth/link/google',
+      ];
+      const isAuthAction = AUTH_PATHS.some((p) => url.includes(p));
       const isNotificationPoll = url.includes('/api/notifications');
       // /auth/me is the session probe: checkAuth interprets its 401 itself.
       // A signed-out visitor on a public page must NOT be bounced to /login.
