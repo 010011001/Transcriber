@@ -564,34 +564,19 @@ def test_auth_me_includes_profile_completed_and_provider(ctx):
     assert "gender" not in body
 
 
-# ── Legacy route redirects (1 release) ─────────────────────────────────────────
+# ── Legacy routes removed (Phase 8) ────────────────────────────────────────────
 
-def test_register_redirects_to_signup_email_start(ctx):
+def test_legacy_register_route_gone(ctx):
     r = ctx.client.post("/auth/register", json={"email": "x@example.com"},
                         follow_redirects=False)
-    assert r.status_code == 307
-    assert r.headers["location"].endswith("/auth/signup/email/start")
+    assert r.status_code in (404, 405)
 
 
-def test_login_redirects_to_signin_email_complete(ctx):
-    """Deviation from the plan's /start target, documented in the EOD:
-    /auth/login carries {email, password} — its semantic replacement is
-    /complete. A 307 preserves method+body, so every legacy client (old SPA
-    bundle, the 6 prod verification scripts) keeps logging in."""
+def test_legacy_login_route_gone(ctx):
     r = ctx.client.post("/auth/login",
                         json={"email": "u@example.com", "password": "x"},
                         follow_redirects=False)
-    assert r.status_code == 307
-    assert r.headers["location"].endswith("/auth/signin/email/complete")
-
-
-def test_login_redirect_preserves_end_to_end_login(ctx):
-    """A legacy POST /auth/login must still end in a cookie session."""
-    _seed_profile(ctx)
-    r = ctx.client.post("/auth/login", json={"email": "u@example.com", "password": "x"})
-    assert r.status_code == 200
-    assert _cookie_headers(r, ACCESS_TOKEN_COOKIE)
-    assert r.json()["authenticated"] is True
+    assert r.status_code in (404, 405)
 
 
 # ── gender is gone ─────────────────────────────────────────────────────────────

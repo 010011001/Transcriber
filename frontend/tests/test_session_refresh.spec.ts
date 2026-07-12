@@ -58,11 +58,11 @@ test.describe('Session and Refresh Token Tests', () => {
       await page.goto('/signin');
 
       // 2. Perform Login
-      await page.fill('input[type="email"]', account.email);
-      await page.click('button[type="submit"]');
-      await page.waitForSelector('input[type="password"]', { timeout: 10000 });
-      await page.fill('input[type="password"]', account.password);
-      await page.click('button[type="submit"]');
+      await page.getByTestId('signin-email').fill(account.email);
+      await page.getByTestId('signin-continue').click();
+      await page.getByTestId('signin-password').waitFor({ timeout: 10000 });
+      await page.getByTestId('signin-password').fill(account.password);
+      await page.getByTestId('signin-submit').click();
 
       // Wait for navigation after login (e.g., to /transcripts)
       await page.waitForURL('**/transcripts');

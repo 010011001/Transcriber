@@ -35,6 +35,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     try {
       localStorage.removeItem(LEGACY_TOKEN_KEY);
       localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+      // Defense-in-depth: sweep anything that still looks like a JWT, whatever
+      // key an older build stored it under.
+      for (const key of Object.keys(localStorage)) {
+        const v = localStorage.getItem(key);
+        if (v && /^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\./.test(v)) {
+          localStorage.removeItem(key);
+        }
+      }
     } catch {}
   };
 
