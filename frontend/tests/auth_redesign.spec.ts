@@ -189,13 +189,11 @@ test('go back returns from the password step to the email step', async ({ page }
 
 // ── legacy routes + route guard ────────────────────────────────────────────────
 
-test('old /login and /register routes redirect to the new pages', async ({ page }) => {
+test('old /login and /register routes fall through to the catch-all (Phase 8)', async ({ page }) => {
   await page.goto('/login');
-  await page.waitForURL('**/signin');
-  await expect(page.getByTestId('signin-action-box')).toBeVisible();
+  await page.waitForURL((url) => url.pathname === '/');
   await page.goto('/register');
-  await page.waitForURL('**/signup');
-  await expect(page.getByTestId('signup-action-box')).toBeVisible();
+  await page.waitForURL((url) => url.pathname === '/');
 });
 
 test('email-confirmation hash on /auth/callback exchanges via the callback endpoint and lands on onboarding', async ({ page, context }) => {

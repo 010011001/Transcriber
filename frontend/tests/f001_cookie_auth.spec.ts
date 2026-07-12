@@ -24,10 +24,10 @@ const API_BASE = process.env.F001_API_BASE || '';
 async function login(page: Page) {
   // Auth redesign: 2-step signin (email → password screen)
   await page.goto('/signin');
-  await page.locator('input[type="email"]').first().fill(EMAIL);
-  await page.locator('button[type="submit"]').first().click();
-  await page.locator('input[type="password"]').first().fill(PASSWORD);
-  await page.locator('button[type="submit"]').first().click();
+  await page.getByTestId('signin-email').fill(EMAIL);
+  await page.getByTestId('signin-continue').click();
+  await page.getByTestId('signin-password').fill(PASSWORD);
+  await page.getByTestId('signin-submit').click();
   // Login success = we navigate away from /signin
   await page.waitForURL((url) => !url.pathname.includes('/signin'), { timeout: 30000 });
 }

@@ -2,7 +2,6 @@
 import secrets
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, BackgroundTasks
-from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, field_validator
 
 from app.middleware.auth import (
@@ -363,27 +362,6 @@ def _patch_profile(user_id: str, patch: dict, email: str | None = None) -> dict 
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
-
-# Legacy shims (auth redesign): kept for 1 release, deleted in Phase 8.
-# 307 preserves method + body, so pre-redesign clients keep working where the
-# request shapes still line up.
-
-@router.post("/register")
-async def register_legacy():
-    """Legacy /auth/register → the 2-step signup flow."""
-    return RedirectResponse(url="/auth/signup/email/start", status_code=307)
-
-
-@router.post("/login")
-async def login_legacy():
-    """Legacy /auth/login → the password step of the 2-step signin flow.
-
-    Targets /complete (not /start): /auth/login carried {email, password},
-    and its semantic replacement is the password check — a 307 there keeps
-    every legacy client logging in unchanged during the transition release.
-    """
-    return RedirectResponse(url="/auth/signin/email/complete", status_code=307)
-
 
 # ── Auth redesign: 2-step email signup ─────────────────────────────────────────
 

@@ -38,6 +38,19 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
     checkAdminAuth();
   }, []);
 
+  // F-1 migration hygiene: sweep any JWT an older build left in localStorage,
+  // whatever key it was stored under. Cookies carry the session now.
+  useEffect(() => {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        const v = localStorage.getItem(key);
+        if (v && /^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\./.test(v)) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {}
+  }, []);
+
   // Activity tracking for client-side idle auto-logout.
   //
   // F-1: the admin JWT is now an httpOnly cookie, so JS can no longer read its
