@@ -99,7 +99,7 @@ def _cookie_headers(response, name):
 
 def test_login_sets_both_cookies_with_correct_attributes(auth_client):
     client, _ = auth_client
-    r = client.post("/auth/login", json={"email": "u@example.com", "password": "x"})
+    r = client.post("/auth/signin/email/complete", json={"email": "u@example.com", "password": "x"})
     assert r.status_code == 200
 
     access = _cookie_headers(r, ACCESS_TOKEN_COOKIE)
@@ -119,7 +119,7 @@ def test_login_sets_both_cookies_with_correct_attributes(auth_client):
 def test_login_returns_no_tokens_in_body_phase3(auth_client):
     """Phase 3: the cookies are the ONLY place tokens travel."""
     client, _ = auth_client
-    r = client.post("/auth/login", json={"email": "u@example.com", "password": "x"})
+    r = client.post("/auth/signin/email/complete", json={"email": "u@example.com", "password": "x"})
     body = r.json()
     assert body.get("authenticated") is True
     assert "acc-tok" not in r.text and "ref-tok" not in r.text

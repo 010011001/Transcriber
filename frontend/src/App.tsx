@@ -111,9 +111,6 @@ const router = createBrowserRouter([
       { index: true, element: <PublicRoute><Layout><Home /></Layout></PublicRoute> },
       { path: 'signin', element: <PublicRoute><Layout><Signin /></Layout></PublicRoute> },
       { path: 'signup', element: <PublicRoute><Layout><Signup /></Layout></PublicRoute> },
-      // 1-release redirects for bookmarks/old links — deleted in Phase 8.
-      { path: 'login', element: <Navigate to="/signin" replace /> },
-      { path: 'register', element: <Navigate to="/signup" replace /> },
       // Onboarding is protected but must NOT be wrapped by RequireOnboarding
       // (redirect loop) — hence a bare auth check instead of ProtectedRoute.
       { path: 'signup/onboarding', element: <OnboardingRoute /> },

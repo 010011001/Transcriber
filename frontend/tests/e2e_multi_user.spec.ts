@@ -28,12 +28,12 @@ async function login(page: Page, email: string, password: string, label: string)
   }
   // Auth redesign: 2-step signin (email → password screen)
   await page.goto(`${BASE_URL}/signin`);
-  await page.waitForSelector('input[type="email"]', { timeout: 10000 });
-  await page.fill('input[type="email"]', email);
-  await page.click('button[type="submit"]');
-  await page.waitForSelector('input[type="password"]', { timeout: 10000 });
-  await page.fill('input[type="password"]', password);
-  await page.click('button[type="submit"]');
+  await page.getByTestId('signin-email').waitFor({ timeout: 10000 });
+  await page.getByTestId('signin-email').fill(email);
+  await page.getByTestId('signin-continue').click();
+  await page.getByTestId('signin-password').waitFor({ timeout: 10000 });
+  await page.getByTestId('signin-password').fill(password);
+  await page.getByTestId('signin-submit').click();
 
   // Wait for navigation OR error message
   const result = await Promise.race([
