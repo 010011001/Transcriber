@@ -82,9 +82,72 @@ def _norm_word(w: str) -> str:
 
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
 
+# Unspaced-script handling: Chinese/Japanese/Thai/Burmese/Khmer/Lao/Tibetan
+# text has no word spaces, so the word-level dedup rules see a whole chunk as
+# "one word" and never strip the re-transcribed overlap — users saw duplicated
+# fragments in zh/my while spaced Tagalog was fine. For these scripts the same
+# three dedup rules run at CHARACTER level, and sentences split on the
+# scripts' own terminators (。！？ ။ ។ ། ...), which the Latin regex above
+# can't see. Mode is decided from the text itself (not the language hint) so
+# auto-detected sessions behave correctly too.
+_UNSPACED_CHAR_RE = re.compile(
+    "["
+    "\u3040-\u30ff"   # Hiragana + Katakana
+    "\u3400-\u4dbf"   # CJK extension A
+    "\u4e00-\u9fff"   # CJK unified
+    "\uf900-\ufaff"   # CJK compatibility
+    "\uff66-\uff9f"   # halfwidth Katakana
+    "\u0e00-\u0e7f"   # Thai
+    "\u0e80-\u0eff"   # Lao
+    "\u1000-\u109f"   # Myanmar (Burmese)
+    "\u1780-\u17ff"   # Khmer
+    "\u0f00-\u0fff"   # Tibetan
+    "]"
+)
+# CJK/Burmese/Khmer/Tibetan sentence terminators need no trailing space; the
+# Latin alternative still requires one (so "3.14" never splits).
+_SENT_SPLIT_CJK_RE = re.compile(
+    r"(?<=[。．！？；…၊။។៕།༎])\s*|(?<=[.!?…])\s+"
+)
+
+
+def _is_unspaced(text: str) -> bool:
+    norm = _WORD_NORM_RE.sub("", text)
+    if not norm:
+        return False
+    return len(_UNSPACED_CHAR_RE.findall(norm)) / len(norm) >= 0.3
+
+
+def _norm_chars(text: str) -> str:
+    """Punctuation/whitespace-free lowercase character string (char mode)."""
+    return _WORD_NORM_RE.sub("", text).lower()
+
+
+def _split_sentences(text: str, char_mode: bool) -> list:
+    rx = _SENT_SPLIT_CJK_RE if char_mode else _SENT_SPLIT_RE
+    return [s for s in rx.split(text.strip()) if s]
+
+
+def _sent_key(s: str, char_mode: bool) -> str:
+    if char_mode:
+        return _norm_chars(s)
+    return " ".join(_norm_word(w) for w in s.split()).strip()
+
 
 def _norm_sentence(s: str) -> str:
-    return " ".join(_norm_word(w) for w in s.split()).strip()
+    return _sent_key(s, False)
+
+
+def _cut_after_norm_chars(text: str, k: int) -> str:
+    """Drop the prefix of `text` covering the first k normalized characters
+    (char-mode rule 3 cut), plus any punctuation/space left dangling."""
+    seen = 0
+    for i, ch in enumerate(text):
+        if _WORD_NORM_RE.sub("", ch):
+            seen += 1
+            if seen == k:
+                return text[i + 1:].lstrip(" \t　。．！？；…、，,.!?၊။។៕།༎")
+    return ""
 
 
 def collapse_repeated_sentences(text: str) -> str:
@@ -100,13 +163,52 @@ def collapse_repeated_sentences(text: str) -> str:
     """
     if not text:
         return text
-    sents = _SENT_SPLIT_RE.split(text.strip())
+    char_mode = _is_unspaced(text)
+    sents = _split_sentences(text, char_mode)
     out: list = []
     for s in sents:
-        if out and _norm_sentence(s) and _norm_sentence(s) == _norm_sentence(out[-1]):
+        if out and _sent_key(s, char_mode) and _sent_key(s, char_mode) == _sent_key(out[-1], char_mode):
             continue
         out.append(s)
-    return " ".join(out)
+    return ("" if char_mode else " ").join(out)
+
+
+def _dedup_overlap_chars(prev_text: str, new_text: str, max_chars: int = 48) -> str:
+    """Char-mode counterpart of dedup_overlap_text's three rules.
+
+    Comparisons run on punctuation/whitespace-free character strings; the
+    surviving text keeps its original form. Rule 3 requires a >=4-char match
+    (~2 CJK words) so a genuinely repeated short word followed by new content
+    is never eaten — the same guarantee as the >=2-word rule in word mode.
+    """
+    prev_n = _norm_chars(prev_text)
+    new_n = _norm_chars(new_text)
+    if not prev_n or not new_n:
+        return new_text
+
+    # Rule 1: pure repeat — new segment fully contained in the overlap tail.
+    if new_n in prev_n[-max_chars:]:
+        return ""
+
+    # Rule 2: re-heard leading sentences (split on the script's own
+    # terminators — 。！？ ။ etc.).
+    prev_sents = [k for k in (_sent_key(s, True) for s in _split_sentences(prev_text, True)) if k][-4:]
+    new_sents = _split_sentences(new_text, True)
+    i = 0
+    while i < len(new_sents) and _sent_key(new_sents[i], True) and _sent_key(new_sents[i], True) in prev_sents:
+        i += 1
+    if i:
+        new_text = "".join(new_sents[i:]).strip()
+        if not new_text:
+            return ""
+        new_n = _norm_chars(new_text)
+
+    # Rule 3: partial overlap — strip the duplicated leading characters (>=4).
+    limit = min(len(prev_n), len(new_n), max_chars)
+    for k in range(limit, 3, -1):
+        if prev_n[-k:] == new_n[:k]:
+            return _cut_after_norm_chars(new_text, k)
+    return new_text
 
 
 def dedup_overlap_text(prev_text: str, new_text: str, max_words: int = 16) -> str:
@@ -133,6 +235,11 @@ def dedup_overlap_text(prev_text: str, new_text: str, max_words: int = 16) -> st
     """
     if not prev_text or not new_text:
         return new_text
+    # Unspaced scripts: same three rules, character-level (word splitting is
+    # meaningless without spaces — a whole zh/my chunk is "one word" and the
+    # word rules below structurally never strip the re-heard overlap).
+    if _is_unspaced(new_text):
+        return _dedup_overlap_chars(prev_text, new_text)
     prev_w = prev_text.split()
     new_w = new_text.split()
     prev_n = [_norm_word(w) for w in prev_w]

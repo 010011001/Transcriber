@@ -367,3 +367,61 @@ def test_dedup_sentence_rule_keeps_genuinely_new_leading_sentence():
     # later in the segment is beyond the leading run, so it stays (could be a
     # genuine repeat later in speech).
     assert dedup_overlap_text(prev, new) == "Magandang umaga. Salamat po."
+
+
+# ── Unspaced scripts (Chinese, Burmese, Japanese, Thai…) ────────────────
+# These languages have no word spaces, so the word-level dedup rules see a
+# whole chunk as "one word" and never strip the re-transcribed overlap tail —
+# the exact duplication users reported for zh/my (Tagalog, spaced, was fine).
+# The char-mode pipeline must dedup at character level and split sentences on
+# CJK/Burmese punctuation.
+
+def test_dedup_zh_full_containment_dropped():
+    prev = "今天天气很好。我们去公园吧。"
+    new = "我们去公园吧。"
+    assert dedup_overlap_text(prev, new) == ""
+
+
+def test_dedup_zh_overlap_prefix_stripped():
+    prev = "今天天气很好。我们去公园吧"
+    new = "我们去公园吧然后一起吃饭"
+    assert dedup_overlap_text(prev, new) == "然后一起吃饭"
+
+
+def test_dedup_zh_genuinely_new_untouched():
+    prev = "今天天气很好。"
+    new = "明天可能下雨"
+    assert dedup_overlap_text(prev, new) == "明天可能下雨"
+
+
+def test_dedup_zh_reheard_leading_sentence_dropped():
+    # Whisper re-hears the previous sentence slightly offset at the seam, as a
+    # whole sentence followed by new content.
+    prev = "你叫什么名字？我叫小明。"
+    new = "我叫小明。很高兴认识你。"
+    assert dedup_overlap_text(prev, new) == "很高兴认识你。"
+
+
+def test_collapse_zh_repeated_sentences():
+    from app.services.live_translator_stt import collapse_repeated_sentences
+    assert collapse_repeated_sentences("好的。好的。好的。") == "好的。"
+    # Non-adjacent repeats stay.
+    s = "好的。真的吗？好的。"
+    assert collapse_repeated_sentences(s) == s
+
+
+def test_dedup_my_burmese_containment_and_collapse():
+    from app.services.live_translator_stt import collapse_repeated_sentences
+    # Burmese sentence-final ။ must act as a sentence boundary.
+    prev = "မင်္ဂလာပါ။ နေကောင်းလား။"
+    new = "နေကောင်းလား။"
+    assert dedup_overlap_text(prev, new) == ""
+    assert collapse_repeated_sentences("ဟုတ်ကဲ့။ ဟုတ်ကဲ့။") == "ဟုတ်ကဲ့။"
+
+
+def test_dedup_spaced_scripts_unaffected_by_char_mode():
+    # Latin text with no CJK chars must keep the word-level rules: a single
+    # shared word plus new content is never treated as a char-level overlap.
+    prev = "sige na po salamat"
+    new = "salamat ulit sa inyo"
+    assert dedup_overlap_text(prev, new) == "salamat ulit sa inyo"
