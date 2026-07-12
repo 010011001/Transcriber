@@ -24,7 +24,7 @@ async def main():
 
         # Login via direct cookie (page.request shares cookie jar with page)
         login = await page.request.post(
-            "https://api.soundinked.com/auth/login",
+            "https://api.soundinked.com/auth/signin/email/complete",
             data={"email": EMAIL, "password": PASSWORD},
             headers={"Origin": "https://soundinked.com"},
         )
@@ -115,7 +115,7 @@ async def main():
         mp = await mobile_context.new_page()
         # Login on mobile
         await mp.request.post(
-            "https://api.soundinked.com/auth/login",
+            "https://api.soundinked.com/auth/signin/email/complete",
             data={"email": EMAIL, "password": PASSWORD},
             headers={"Origin": "https://soundinked.com"},
         )

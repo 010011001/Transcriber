@@ -24,7 +24,7 @@ const FIRST_RUN_KEY = 'soundink_first_run_seen';
 const HAS_TRANSCRIPTS_KEY = 'soundink_has_transcripts';
 
 async function login(page: Page) {
-  const res = await page.request.post(`${API_BASE}/auth/login`, {
+  const res = await page.request.post(`${API_BASE}/auth/signin/email/complete`, {
     data: { email: EMAIL, password: PASSWORD },
   });
   if (res.status() !== 200) throw new Error(`login failed: ${res.status()}`);

@@ -74,7 +74,7 @@ def log_result(name: str, passed, details: str = "") -> None:
 
 def login(email: str, password: str) -> dict:
     r = requests.post(
-        f"{BASE_URL}/auth/login",
+        f"{BASE_URL}/auth/signin/email/complete",
         json={"email": email, "password": password},
         timeout=15,
     )
@@ -170,33 +170,26 @@ def get_audit_log_for_task(task_id: str, since_seconds: float = 600) -> str:
 def main() -> int:
     print(f"=== IDOR fix smoke test against {BASE_URL} ===\n")
 
-    # 0. Log in all three accounts (register + confirm the stranger if
-    #    missing — Supabase requires email confirmation before login).
+    # 0. Log in all three accounts. The legacy /auth/register shim is gone
+    #    (Phase 8), so the stranger is created + confirmed via the service
+    #    role directly.
     print("0. Logging in test accounts…")
-    try:
-        requests.post(
-            f"{BASE_URL}/auth/register",
-            json={
-                "email": STRANGER_EMAIL,
-                "password": STRANGER_PASS,
-                "full_name": "Stranger Test",
-                "birthdate": "2000-01-01",
-                "gender": "Other",
-            },
-            timeout=15,
-        )
-    except Exception:
-        pass
-    # Force-confirm the stranger via the service role so login works.
     try:
         from supabase import create_client  # available in the project venv
         from dotenv import dotenv_values
         env = dotenv_values(os.path.join(os.path.dirname(__file__), "..", ".env"))
         svc = create_client(env["SUPABASE_URL"], env["SUPABASE_SERVICE_ROLE_KEY"])
-        for u in svc.auth.admin.list_users():
-            if u.email == STRANGER_EMAIL:
-                svc.auth.admin.update_user_by_id(u.id, {"email_confirm": True})
-                break
+        existing = next((u for u in svc.auth.admin.list_users()
+                         if u.email == STRANGER_EMAIL), None)
+        if existing:
+            svc.auth.admin.update_user_by_id(existing.id, {"email_confirm": True})
+        else:
+            svc.auth.admin.create_user({
+                "email": STRANGER_EMAIL,
+                "password": STRANGER_PASS,
+                "email_confirm": True,
+                "user_metadata": {"full_name": "Stranger Test"},
+            })
     except Exception as exc:
         print(f"   (could not service-role-confirm stranger: {exc})")
     owner = login(OWNER_EMAIL, OWNER_PASS)

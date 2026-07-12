@@ -75,7 +75,7 @@ def jwt_sub(token: str) -> str:
 def login() -> requests.Session:
     """F-001: auth rides in httpOnly cookies — return the cookie session."""
     sess = requests.Session()
-    r = sess.post(f"{BASE_URL}/auth/login", json={"email": TEST_EMAIL, "password": TEST_PASS}, timeout=15)
+    r = sess.post(f"{BASE_URL}/auth/signin/email/complete", json={"email": TEST_EMAIL, "password": TEST_PASS}, timeout=15)
     if r.status_code != 200:
         raise SystemExit(f"login failed: {r.status_code} {r.text[:200]}")
     if BASE_URL.startswith("http://"):
