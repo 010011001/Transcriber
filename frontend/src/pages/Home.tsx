@@ -743,71 +743,68 @@ export default function Home() {
       {!user && <section className="w-full max-w-4xl py-24">
         <p className="text-[10px] font-bold text-primary uppercase tracking-widest text-center mb-4">Pricing</p>
         <h2 className="text-3xl sm:text-4xl font-extrabold text-on-surface font-display text-center mb-3 tracking-tight">
-          Simple, credit-based pricing
+          Simple monthly plans, honest credits
         </h2>
         <p className="text-sm text-on-surface-variant text-center mb-4 max-w-sm mx-auto">
-          Simple credit-based pricing. No subscriptions trapping you. No hidden fees.
+          1 credit = 5 minutes, on every plan. Cancel anytime — add-on credits never expire.
         </p>
         <p className="text-xs font-semibold text-primary text-center mb-12">
           ✦ Every new account starts with a 7-day free trial — all features unlocked
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
-          {/* Free */}
+          {/* Starter */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Free Plan</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$0</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">5 credits/day — resets daily</p>
-            <p className="text-xs text-[#818cf8] font-medium mb-8">Perfect for trying it out</p>
+            <h4 className="text-sm font-bold text-on-surface mb-2">Starter</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">600 credits/month (~50 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">Live transcription in 100+ languages</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Transcription (any length)
+                <span className="text-primary text-xs">✓</span> File, URL & Live Transcription
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> 1 credit = 10 min of audio
+                <span className="text-primary text-xs">✓</span> Live Translator — real-time speech translation
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> 5 free credits every day
+                <span className="text-primary text-xs">✓</span> 5 AI-assistant previews per week
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> TXT export
+                <span className="text-primary text-xs">✓</span> 20 free Studio AI cards per day
               </div>
             </div>
             <button
               onClick={() => navigate('/signup')}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-transparent border border-[#c7d2fe] rounded-lg hover:bg-[#e0e7ff] transition-colors"
             >
-              Get started free
+              Get started
             </button>
           </div>
 
-          {/* Basic */}
+          {/* Creator */}
           <div className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
             <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
               Most popular
             </div>
-            <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic Plan</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$9.99</div>
-            <p className="text-xs text-white/70 font-medium mb-1">100 credits + 5 free/day + 10 daily Studio AI cards</p>
-            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & creators</p>
+            <h4 className="text-sm font-bold text-white mb-2 mt-8">Creator</h4>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$19.99<span className="text-base font-semibold text-white/60">/mo</span></div>
+            <p className="text-xs text-white/70 font-medium mb-1">1,300 credits/month (~108 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Everything in Free
+                <span className="text-white text-xs">✓</span> Everything in Starter
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> 1 credit = 30 min of audio
+                <span className="text-white text-xs">✓</span> AI assistant — unlimited & free in live sessions
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Live Transcription
+                <span className="text-white text-xs">✓</span> TTS Translator — record, translate & speak
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Live Translator & TTS Translator
+                <span className="text-white text-xs">✓</span> Public API + webhooks (n8n, Zapier)
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Studio AI cards — summaries, action items, Q&A
-              </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> API access & all export formats
+                <span className="text-white text-xs">✓</span> 50 free Studio AI cards per day
               </div>
             </div>
             <button
@@ -820,22 +817,22 @@ export default function Home() {
 
           {/* Pro */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Pro Plan</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">300 credits + 5 free/day + 20 daily Studio AI cards</p>
-            <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
+            <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">2,000 credits/month (~166 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic
+                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Voice AI — your own talking agent
+                <span className="text-[#5a55d1] text-xs">✓</span> Voice AI — voice agent via the API
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> AI coaching — Interview, Sales & Discovery
+                <span className="text-[#5a55d1] text-xs">✓</span> 100 free Studio AI cards per day
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Priority processing & higher API limits
+                <span className="text-[#5a55d1] text-xs">✓</span> Top priority & up to 7 concurrent services
               </div>
             </div>
             <button
@@ -846,6 +843,9 @@ export default function Home() {
             </button>
           </div>
         </div>
+        <p className="text-center text-xs text-gray-400 mt-6">
+          Free tier included: 6 credits (30 min) of file &amp; URL transcription daily + 3 Studio AI cards, forever.
+        </p>
       </section>}
       </div>
 

@@ -19,8 +19,10 @@ export interface TaskStatus {
   coach_qa?: { question: string; answer: string; timestamp?: number }[];
   updated_balance?: {
     free_credits: number;
-    basic_credits: number;
-    pro_credits: number;
+    trial_credits: number;
+    sub_credits: number;
+    addon_credits: number;
+    total_credits: number;
   };
 }
 

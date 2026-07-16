@@ -20,8 +20,10 @@ export default function PaymentSuccess() {
 
     // Dodo appends ?payment_id=...&status=... to the checkout return_url.
     const paymentId = searchParams.get('payment_id');
-    const pack = searchParams.get('pack');
-    const bundle = searchParams.get('bundle');
+    // 2026-07-16: ?sub= for subscription plans, ?addon= for credit packs
+    // (?pack= / ?bundle= kept for checkouts started before the redeploy).
+    const pack = searchParams.get('sub') || searchParams.get('pack');
+    const bundle = searchParams.get('addon') || searchParams.get('bundle');
 
     if (!paymentId) {
       navigate('/pricing');
@@ -36,29 +38,35 @@ export default function PaymentSuccess() {
           setStatus('success');
 
           if (pack) {
-            const label = pack === 'basic' ? 'Basic Plan' : 'Pro Plan';
-            const credits = pack === 'basic' ? 100 : 300;
-            setMessage(`Welcome to ${label.split(' ')[0]}! ${credits} credits have been added to your account.`);
+            const planInfo: Record<string, { credits: number; label: string }> = {
+              starter: { credits: 600, label: 'Starter Plan' },
+              creator: { credits: 1300, label: 'Creator Plan' },
+              pro: { credits: 2000, label: 'Pro Plan' },
+            };
+            const info = planInfo[pack] || { credits: 0, label: 'Subscription' };
+            setMessage(
+              `Welcome to ${info.label.split(' ')[0]}! ${info.credits.toLocaleString()} monthly credits are now active — they reset in full every renewal.`
+            );
             pushLocalNotification({
               type: 'subscription',
-              title: `${label} activated`,
-              message: `Your ${label} is now active with ${credits} credits.`,
+              title: `${info.label} activated`,
+              message: `Your ${info.label} is active with ${info.credits.toLocaleString()} monthly credits. Auto-renews monthly — cancel anytime.`,
               link: '/profile',
               dedup_key: paymentId,
             });
           } else if (bundle) {
-            const bundleInfo: Record<string, { credits: number; label: string; price: string }> = {
-              starter: { credits: 25, label: 'Starter Bundle', price: '$3' },
-              standard: { credits: 60, label: 'Standard Bundle', price: '$6' },
-              plus: { credits: 100, label: 'Plus Bundle', price: '$10' },
-              bulk: { credits: 500, label: 'Bulk Bundle', price: '$45' },
+            const addonInfo: Record<string, { credits: number; label: string; price: string }> = {
+              boost: { credits: 150, label: 'Boost Pack', price: '$3' },
+              standard: { credits: 360, label: 'Standard Pack', price: '$6' },
+              plus: { credits: 600, label: 'Plus Pack', price: '$10' },
+              mega: { credits: 3000, label: 'Mega Pack', price: '$45' },
             };
-            const info = bundleInfo[bundle] || { credits: 0, label: 'Credit Bundle', price: '' };
-            setMessage(`${info.credits} credits have been added to your account.`);
+            const info = addonInfo[bundle] || { credits: 0, label: 'Add-on Pack', price: '' };
+            setMessage(`${info.credits.toLocaleString()} add-on credits have been added — they never expire.`);
             pushLocalNotification({
               type: 'credits',
               title: `${info.label} purchased`,
-              message: `${info.credits} credits (${info.price}) have been added to your account.`,
+              message: `${info.credits.toLocaleString()} never-expiring credits (${info.price}) have been added to your account.`,
               link: '/profile',
               dedup_key: paymentId,
             });

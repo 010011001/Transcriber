@@ -466,8 +466,9 @@ def test_route_full_turn_protocol_and_billing(ws_client):
 
         ws.send_text(json.dumps({"type": "stop"}))
 
-    # Non-empty session: billed (paid-only, >=1 credit) and saved.
-    assert billed and billed[0][1] >= 1.0 and billed[0][2] is True
+    # Non-empty session: billed (2026-07-16: 2 credits per started 5-min
+    # block, drained trial→sub→addon by the central engine) and saved.
+    assert billed and billed[0][1] >= 2.0
     assert saved and [t["role"] for t in saved[0]["turns"]] == ["user", "assistant"]
 
 

@@ -67,8 +67,9 @@ def me_client(monkeypatch):
             "full_name": "Race User",
             "subscription_tier": "free",
             "free_credits": 0.0,
-            "basic_credits": 0.0,
-            "pro_credits": 0.0,
+            "sub_credits": 0.0,
+            "addon_credits": 0.0,
+            "trial_credits": 0.0,
             "signup_credits_granted": False,
             "welcome_email_sent": True,  # email path already ran (the bug's signature)
         },
@@ -89,9 +90,14 @@ def me_client(monkeypatch):
 
 def _assert_granted(response, store):
     assert response.status_code == 200
-    assert response.json()["free_credits"] == 5.0
+    assert response.json()["free_credits"] == 6.0
     grant_updates = [u for u in store["updates"] if "signup_credits_granted" in u]
-    assert grant_updates == [{"free_credits": 5.0, "signup_credits_granted": True}]
+    # 2026-07-16: the grant now also seeds the 30-credit trial welcome pass.
+    assert grant_updates == [{
+        "free_credits": 6.0,
+        "trial_credits": 30.0,
+        "signup_credits_granted": True,
+    }]
     assert store["profile"]["signup_credits_granted"] is True
 
 

@@ -57,40 +57,47 @@ class TranslateTextResponse(BaseModel):
     translated_text: str
 
 
-def _billing_pool(user_id: str) -> tuple[bool, float]:
-    """(is_trial, usable_balance) for the pool a charge will bill against.
+def _require_tts_tier(user_id: str) -> None:
+    """403 unless the user's tier includes the TTS Translator (Creator/Pro or
+    active trial). Centralized in access_control (2026-07-16 tier matrix)."""
+    from app.services.user_service import get_user_profile
+    from app.services.access_control import can_access, Service
+    try:
+        profile = get_user_profile(user_id)
+    except Exception:
+        profile = {"subscription_tier": "free"}
+    if not can_access(profile, Service.TTS_TRANSLATOR):
+        raise HTTPException(status_code=403, detail={
+            "error": "tts_translator_locked",
+            "message": "TTS Translator is available on Creator, Pro, or during your free trial. Upgrade to unlock.",
+            "upgrade_url": "/pricing",
+        })
 
-    Paid-only billing (2026-07-05): free daily credits are reserved for
-    file/URL transcription. Trial users are the exception — they have no
-    paid pools, so the trial rides on free credits.
+
+def _require_credits(user_id: str, cost: float, what: str) -> None:
+    """402 unless the user's usable pools cover `cost`.
+
+    2026-07-16 billing: TTS charges drain trial → sub → addon (never the
+    daily file/URL pool) — get_paid_credits covers all three.
     """
-    from app.services.user_service import (
-        get_available_credits,
-        get_paid_credits,
-        get_user_profile,
-        has_active_trial,
-    )
-    trial = has_active_trial(get_user_profile(user_id))
-    available = get_available_credits(user_id) if trial else get_paid_credits(user_id)
-    return trial, available
-
-
-def _require_credits(user_id: str, cost: float, what: str) -> bool:
-    """402 unless the user's usable pool covers `cost`. Returns is_trial."""
-    trial, available = _billing_pool(user_id)
+    if cost <= 0:
+        return
+    from app.services.user_service import get_paid_credits
+    available = get_paid_credits(user_id)
     if available < cost:
         raise HTTPException(status_code=402, detail={
             "error": "insufficient_credits",
-            "message": f"Not enough credits. {what} needs {cost} credit(s) but you have {round(available, 1)} usable for it.",
+            "message": f"Not enough credits. {what} needs {cost:g} credit(s) but you have {round(available, 1)} usable for it.",
         })
-    return trial
 
 
-def _charge(user_id: str, cost: float, trial: bool) -> None:
-    """Deduct after success. paid_only unless the user is on an active trial."""
+def _charge(user_id: str, cost: float) -> None:
+    """Deduct after success (trial → sub → addon via the central engine)."""
+    if cost <= 0:
+        return
     from app.services.user_service import consume_transcription_credit
     try:
-        consume_transcription_credit(user_id, amount=cost, paid_only=not trial)
+        consume_transcription_credit(user_id, amount=cost)
     except ValueError as e:
         # Race: balance dropped between the check and here.
         raise HTTPException(status_code=402, detail={
@@ -109,8 +116,9 @@ async def translate_text(body: TranslateTextRequest, user: dict = Depends(requir
     then this translates the final text once the user stops speaking.
     """
     user_id = user["sub"]
+    _require_tts_tier(user_id)
     cost = settings.TTS_CAPTURE_CREDIT_COST
-    trial = _require_credits(user_id, cost, "Audio capture")
+    _require_credits(user_id, cost, "Audio capture")
 
     try:
         from app.services.ollama_processor import OllamaProcessor
@@ -121,7 +129,7 @@ async def translate_text(body: TranslateTextRequest, user: dict = Depends(requir
         logger.error(f"[tts-translator] translate-text failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to translate text")
 
-    _charge(user_id, cost, trial)
+    _charge(user_id, cost)
     return TranslateTextResponse(translated_text=translated)
 
 
@@ -137,8 +145,9 @@ async def process(
     transcribe+translate, so a failed capture never bills the user.
     """
     user_id = user["sub"]
+    _require_tts_tier(user_id)
     cost = settings.TTS_CAPTURE_CREDIT_COST
-    trial = _require_credits(user_id, cost, "Audio capture")
+    _require_credits(user_id, cost, "Audio capture")
 
     filename = file.filename or "clip.webm"
     ext = os.path.splitext(filename)[1].lower()
@@ -184,7 +193,7 @@ async def process(
         translated = _clean_translation(raw, target_language)
 
         # Successful capture — bill it.
-        _charge(user_id, cost, trial)
+        _charge(user_id, cost)
 
         return ProcessResponse(
             source_text=source_text,
@@ -208,10 +217,11 @@ async def process(
 
 @router.post("/speak")
 async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
-    """Synthesize the (English) translation via Groq Orpheus. Charges TTS_PRESS_CREDIT_COST.
+    """Synthesize the (English) translation via Groq Orpheus.
 
-    Credit is deducted only AFTER a successful synthesis, so a failed synth
-    never bills the user.
+    2026-07-16 billing: Speak is INCLUDED in the capture credit —
+    TTS_PRESS_CREDIT_COST defaults to 0, so playback is free (the env can
+    re-enable a per-press charge).
     """
     from app.services.orpheus_service import synthesize, OrpheusError, ORPHEUS_VOICES
 
@@ -225,16 +235,17 @@ async def speak(body: SpeakRequest, user: dict = Depends(require_auth)):
         )
 
     user_id = user["sub"]
+    _require_tts_tier(user_id)
     cost = settings.TTS_PRESS_CREDIT_COST
-    trial = _require_credits(user_id, cost, "Voice playback")
+    _require_credits(user_id, cost, "Voice playback")
 
     try:
         audio = synthesize(body.text, voice=voice)
     except OrpheusError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-    # Charge only after success.
-    _charge(user_id, cost, trial)
+    # Charge only after success (no-op while TTS_PRESS_CREDIT_COST is 0).
+    _charge(user_id, cost)
 
     return Response(
         content=audio,

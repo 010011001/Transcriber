@@ -16,17 +16,17 @@ No more duplicated `_has_tools_access` shims. No more inline
 `tier not in ("basic","pro")` checks that disagree with the canonical
 helper. One file, grep-able, testable.
 
-Tier model (unchanged from prior behavior — credit-based, NOT subscription):
-    pro   : user has pro_credits > 0  (bought Pro pack)
-    basic : user has basic_credits > 0 (bought Basic pack), no pro
-    free  : no paid credits
-        - If trial_ends_at > now → trial is active → some services unlocked
-        - Else → fully locked
+Tier model (2026-07-16 billing redesign — STORED subscription state):
+    pro     : active Pro subscription ($29.99/mo)
+    creator : active Creator subscription ($19.99/mo)
+    starter : active Starter subscription ($9.99/mo)
+    free    : no subscription
+        - If trial_ends_at > now → 7-day trial is active → ALL services unlocked
+        - Else → free features only (file/URL via daily credits, 3 cards/day)
 
-Note on `payment.succeeded` webhook being the only credit-grant path:
-    Tier is derived from credit balances on every get_user_profile(), so
-    we don't store tier transitions explicitly. This module reads the
-    already-recomputed tier and does not touch credits.
+Tier is written by the Dodo subscription webhooks (payments.py) and lazily
+expired by get_user_profile() (sub_renews_at + grace). This module reads the
+already-validated tier and does not touch credits.
 """
 from enum import Enum
 from typing import Iterable, Optional
@@ -36,6 +36,9 @@ from fastapi import Depends, HTTPException
 from app.middleware.auth import require_auth
 from app.services.user_service import get_user_profile
 
+# All paid subscription tiers, low → high.
+PAID_TIERS = ("starter", "creator", "pro")
+
 
 class Service(str, Enum):
     """Catalog of gated services. Add a value here whenever you add a new
@@ -44,8 +47,10 @@ class Service(str, Enum):
     STUDIO_AI_CARDS = "studio_ai_cards"        # /generate/card/* + custom + versions
     LIVE_TRANSCRIPTION = "live_transcription"  # /ws/live + /api/live/preflight (admission)
     API_ACCESS = "api_access"                  # /api/v1/* + API key generation
-    CREDIT_BUNDLES = "credit_bundles"          # /api/payments/checkout/bundle
-    LIVE_COACH = "live_coach"                  # /api/assistant/* (Pro tier per Pricing)
+    CREDIT_BUNDLES = "credit_bundles"          # /api/payments/checkout/bundle (add-on packs)
+    LIVE_COACH = "live_coach"                  # /api/assistant/* CRUD (profiles/knowledge)
+    TTS_TRANSLATOR = "tts_translator"          # /api/tts-translator/* + its WS
+    VOICE_AGENT = "voice_agent"                # Voice AI — API-only product, Pro tier
 
 
 # ── Core predicate ────────────────────────────────────────────────────────
@@ -95,46 +100,86 @@ def _has_access(profile: dict, allowed_tiers: Iterable[str], allow_trial: bool) 
 
 SERVICE_POLICY: dict = {
     Service.STUDIO_AI_CARDS: {
-        "allowed_tiers": ("basic", "pro"),
-        "allow_trial": True,  # 7-day trial users get Studio AI cards (matches existing require_paid_tier)
+        # 2026-07-16: EVERY tier has a daily card allowance (free 3 / starter
+        # 20 / creator 50 / pro 100) — the route gate passes everyone and the
+        # allowance+overflow logic in user_service.consume_ai_card enforces.
+        "allowed_tiers": ("free",) + PAID_TIERS,
+        "allow_trial": True,
         "upgrade_url": "/pricing",
-        "message": "Studio AI cards are available on Basic, Pro, or during your free trial. Upgrade to unlock.",
+        "message": "Studio AI cards are available on every plan (daily allowance by tier).",
         "error_code": "free_tier_locked",
     },
     Service.LIVE_TRANSCRIPTION: {
-        "allowed_tiers": ("basic", "pro"),
+        "allowed_tiers": PAID_TIERS,
         "allow_trial": True,  # matches live_transcription_service can_use_live
         "upgrade_url": "/pricing",
-        "message": "Live Transcription is available on Basic, Pro, or during your free trial. Upgrade to unlock.",
+        "message": "Live Transcription is available on Starter, Creator, Pro, or during your free trial. Upgrade to unlock.",
         "error_code": "live_locked",
     },
     Service.API_ACCESS: {
-        "allowed_tiers": ("basic", "pro"),
-        "allow_trial": True,  # matches require_api_key's existing behavior
+        # Developer feature — Creator and up (Creator excludes the Voice AI
+        # API, see Service.VOICE_AGENT).
+        "allowed_tiers": ("creator", "pro"),
+        "allow_trial": True,  # the 7-day trial unlocks everything
         "upgrade_url": "/pricing",
-        "message": "API access requires Basic, Pro, or an active free trial. Upgrade to unlock.",
+        "message": "API access requires Creator, Pro, or an active free trial. Upgrade to unlock.",
         "error_code": "api_access_denied",
     },
     Service.CREDIT_BUNDLES: {
-        # Bundles are intentionally paid-only (operator decision 2026-06-30).
-        # Trial users CANNOT buy bundles even though they're otherwise premium.
-        "allowed_tiers": ("basic", "pro"),
+        # Add-on packs are paid-subscriber-only (operator decision 2026-07-16,
+        # continuing the 2026-06-30 policy). Trial users CANNOT buy add-ons —
+        # never-expiring credits from throwaway trial accounts would be farmed.
+        "allowed_tiers": PAID_TIERS,
         "allow_trial": False,
         "upgrade_url": "/pricing",
-        "message": "Credit bundles are available for Basic and Pro members only. Upgrade to unlock.",
+        "message": "Add-on credit packs are available for subscribers only. Subscribe to unlock.",
         "error_code": "bundle_access_denied",
     },
     Service.LIVE_COACH: {
-        # Pro-only per Pricing.tsx (AI assistance — Interview, Sales, Discovery,
-        # Voice AI). Trial INCLUDED as of 2026-07-04 (operator decision: the
-        # 7-day trial unlocks everything) — supersedes the 2026-06-30 exclusion.
+        # /api/assistant/* CRUD (profiles + knowledge). All paid tiers may
+        # PREPARE assistant profiles; Starter may only USE the assistant in
+        # 5 preview sessions/week — that session admission is enforced in the
+        # live WS via assistant_session_access(), not here.
+        "allowed_tiers": PAID_TIERS,
+        "allow_trial": True,
+        "upgrade_url": "/pricing",
+        "message": "The AI assistant is available on Creator and Pro (5 preview sessions/week on Starter), or during your free trial.",
+        "error_code": "coach_locked",
+    },
+    Service.TTS_TRANSLATOR: {
+        "allowed_tiers": ("creator", "pro"),
+        "allow_trial": True,
+        "upgrade_url": "/pricing",
+        "message": "TTS Translator is available on Creator, Pro, or during your free trial. Upgrade to unlock.",
+        "error_code": "tts_translator_locked",
+    },
+    Service.VOICE_AGENT: {
+        # Voice AI is an API-only product on the Pro plan (2026-07-16). The
+        # trial unlocks it so new users can feel the conversion feature.
         "allowed_tiers": ("pro",),
         "allow_trial": True,
         "upgrade_url": "/pricing",
-        "message": "Live Coach is available on the Pro plan or during your free trial. Upgrade to unlock.",
-        "error_code": "coach_locked",
+        "message": "Voice AI is available on the Pro plan (via the public API) or during your free trial. Upgrade to unlock.",
+        "error_code": "voice_agent_locked",
     },
 }
+
+
+# ── AI-assistant SESSION admission (live WS) ──────────────────────────────
+# Distinct from Service.LIVE_COACH (CRUD): Creator/Pro/trial get unlimited
+# assistant sessions; Starter gets STARTER_COACH_PREVIEWS_PER_WEEK previews
+# (counter consumed by the caller via user_service.use_coach_preview).
+
+def assistant_session_access(profile: dict) -> str:
+    """Returns 'full' | 'preview' | 'none' for AI-assisted live modes."""
+    tier = profile.get("subscription_tier", "free")
+    if tier in ("creator", "pro"):
+        return "full"
+    if _trial_is_active(profile):
+        return "full"
+    if tier == "starter":
+        return "preview"
+    return "none"
 
 
 # ── FastAPI dependency factory ────────────────────────────────────────────

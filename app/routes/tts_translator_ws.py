@@ -56,27 +56,35 @@ async def tts_translator_ws(websocket: WebSocket):
 
     await websocket.accept()
 
-    # ── Credit gate (paid-only billing 2026-07-05) ─────────────────────
+    # ── Tier + credit gate (2026-07-16 matrix: Creator/Pro or trial) ───
     # The capture bills TTS_CAPTURE_CREDIT_COST via the REST step, but gate
-    # here too so users without a usable balance can't stream transcription.
+    # here too so users without access/balance can't stream transcription.
     from app.config import settings
-    from app.services.user_service import (
-        get_available_credits,
-        get_paid_credits,
-        get_user_profile,
-        has_active_trial,
-    )
+    from app.services.user_service import get_paid_credits, get_user_profile
+    from app.services.access_control import can_access, Service
     cost = settings.TTS_CAPTURE_CREDIT_COST
     try:
-        trial = has_active_trial(get_user_profile(user_id))
-        available = get_available_credits(user_id) if trial else get_paid_credits(user_id)
+        profile = get_user_profile(user_id)
+    except Exception:
+        profile = {"subscription_tier": "free"}
+    if not can_access(profile, Service.TTS_TRANSLATOR):
+        await _safe_send(websocket, {
+            "type": "error",
+            "message": "TTS Translator is available on Creator, Pro, or during "
+                       "your free trial. Upgrade to unlock.",
+        })
+        await websocket.close(code=4003, reason="Tier locked")
+        return
+    try:
+        # Drains trial → sub → addon; the daily pool never pays for TTS.
+        available = get_paid_credits(user_id)
     except Exception as e:
         logger.error(f"[TtsTransWS] credit check failed for {user_id}: {e}")
         available = 0.0
     if available < cost:
         await _safe_send(websocket, {
             "type": "error",
-            "message": f"TTS Translator needs {cost} credit(s) per capture. "
+            "message": f"TTS Translator needs {cost:g} credit(s) per capture. "
                        "Please add credits or upgrade your plan to use it.",
         })
         await websocket.close(code=4003, reason="Insufficient credits")

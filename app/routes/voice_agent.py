@@ -15,8 +15,9 @@ STT partials/finals are dropped. No barge-in/interruption (accepted
 tradeoff). The browser is told whose turn it is via `turn_state` events
 ({"state": "user_turn"|"agent_turn"}).
 
-Billing: Pro-only gate (Service.LIVE_COACH policy). Credits are metered by
-elapsed voice minutes at session end (VOICE_AGENT_MIN_PER_CREDIT).
+Billing: Pro-only gate (Service.VOICE_AGENT policy — Voice AI is an API-first
+product as of 2026-07-16). Credits are metered at session end:
+VOICE_AGENT_CREDITS_PER_BLOCK per started VOICE_AGENT_BLOCK_MINUTES block.
 """
 import asyncio
 import base64
@@ -192,15 +193,14 @@ async def voice_agent_ws(websocket: WebSocket):
         profile = get_user_profile(user_id)
     except Exception:
         profile = {"subscription_tier": "free"}
-    if not can_access(profile, Service.LIVE_COACH):
+    if not can_access(profile, Service.VOICE_AGENT):
         await websocket.close(code=4003, reason="Voice AI is available on the Pro plan or during your free trial")
         return
-    # Paid-only billing (2026-07-05): Voice AI bills pro→basic, never free
-    # credits — except active-trial users, who have no paid pools and ride
-    # free credits for the trial's duration.
+    # 2026-07-16 billing: Voice AI draws trial → sub → addon (never the daily
+    # file/URL pool) — get_paid_credits covers all three, trial included.
     on_trial = has_active_trial(profile)
-    balance = get_available_credits(user_id) if on_trial else get_paid_credits(user_id)
-    if balance < 1:
+    balance = get_paid_credits(user_id)
+    if balance < settings.VOICE_AGENT_CREDITS_PER_BLOCK:
         await websocket.close(code=4003, reason="No credits available")
         return
 
@@ -318,17 +318,16 @@ async def voice_agent_ws(websocket: WebSocket):
         if not user_turns:
             logger.info("[VoiceAgentWS] session ended EMPTY — no transcript, no charge")
         else:
-            # ── Credit metering: charge for elapsed voice minutes ──────
+            # ── Credit metering: 2 credits per started 5-min block ─────
             credits = 0
             try:
                 elapsed_min = (time.time() - session_start) / 60.0
-                per_credit = max(1, settings.VOICE_AGENT_MIN_PER_CREDIT)
-                credits = math.ceil(elapsed_min / per_credit) if elapsed_min > 0 else 0
+                block_min = max(1, settings.VOICE_AGENT_BLOCK_MINUTES)
+                blocks = math.ceil(elapsed_min / block_min) if elapsed_min > 0 else 0
+                credits = blocks * settings.VOICE_AGENT_CREDITS_PER_BLOCK
                 if credits > 0:
                     from app.services.user_service import consume_transcription_credit
-                    consume_transcription_credit(
-                        user_id, amount=float(credits), paid_only=not on_trial
-                    )
+                    consume_transcription_credit(user_id, amount=float(credits))
             except Exception as e:
                 logger.warning(f"[VoiceAgentWS] credit metering failed: {e}")
 

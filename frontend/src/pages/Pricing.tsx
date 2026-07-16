@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Sparkles, Check, Zap, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotificationContext } from '../contexts/NotificationContext';
 import { api } from '../lib/api';
 
+type Tier = 'free' | 'starter' | 'creator' | 'pro';
+
 export default function Pricing() {
-  const { user, refreshUser } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const { pushLocalNotification } = useNotificationContext();
   const [isProcessing, setIsProcessing] = useState<string | null>(null);
@@ -27,17 +29,17 @@ export default function Pricing() {
     }
   }, [cancelled, user]);
 
-  const handlePurchase = async (packId: string) => {
+  const handleSubscribe = async (planId: string) => {
     if (!user) {
       navigate('/signin');
       return;
     }
 
-    setIsProcessing(packId);
+    setIsProcessing(planId);
 
     try {
       const res = await api.post('/api/payments/checkout/session', {
-        pack: packId
+        pack: planId
       });
 
       // Redirect to Dodo checkout page
@@ -50,27 +52,26 @@ export default function Pricing() {
     }
   };
 
-  const handleBundlePurchase = async (bundleId: string) => {
+  const handleAddonPurchase = async (addonId: string) => {
     if (!user) {
       navigate('/signin');
       return;
     }
 
-    // Gate: bundles are paid-only by product design (Pricing.tsx says
-    // "Available for Basic and Pro subscribers"; backend access_control
-    // marks credit_bundles.allow_trial=false). Mirror the policy here so
-    // we don't surface a click that would 403 for free or trial users.
-    const canBuyBundles = user.access_summary?.credit_bundles ?? false;
-    if (!canBuyBundles) {
-      alert('Credit bundles are available for Basic and Pro members only. Upgrade to unlock.');
+    // Gate: add-on packs are subscriber-only by product design (backend
+    // access_control marks credit_bundles.allow_trial=false). Mirror the
+    // policy here so we don't surface a click that would 403.
+    const canBuyAddons = user.access_summary?.credit_bundles ?? false;
+    if (!canBuyAddons) {
+      alert('Add-on credit packs are available for subscribers only. Subscribe to a plan to unlock.');
       return;
     }
 
-    setIsProcessing(bundleId);
+    setIsProcessing(addonId);
 
     try {
       const res = await api.post('/api/payments/checkout/bundle', {
-        bundle: bundleId
+        bundle: addonId
       });
       window.location.href = res.data.checkout_url;
     } catch (e: any) {
@@ -80,33 +81,38 @@ export default function Pricing() {
     }
   };
 
-  // Helper for plan-card CTA: returns the right label / onClick for a
-  // given target tier (the tier this card sells). The rule is purely
-  // ordinal (free < basic < pro):
+  // Helper for plan-card CTA. Purely ordinal (free < starter < creator < pro):
   //   - logged out → "Get started free" / "Get started"
   //   - same tier  → "Current plan"
-  //   - lower tier than yours → "Included" (a paid plan already covers it)
-  //   - higher tier than yours → "Upgrade to X — $price"
-  // There is no downgrade flow — tier is derived from credit balances, not
-  // a switchable subscription.
-  const ctaFor = (targetTier: 'free' | 'basic' | 'pro') => {
-    const order: Record<'free' | 'basic' | 'pro', number> = { free: 0, basic: 1, pro: 2 };
-    const currentTier = (user?.subscription_tier as 'free' | 'basic' | 'pro') || 'free';
+  //   - lower tier than yours → "Included"
+  //   - different paid tier → "Switch to X" / "Upgrade to X" (subscription
+  //     change is instant: full new pool, new renewal date)
+  const PLAN_PRICES: Record<Exclude<Tier, 'free'>, string> = {
+    starter: '$9.99', creator: '$19.99', pro: '$29.99',
+  };
+  const PLAN_NAMES: Record<Exclude<Tier, 'free'>, string> = {
+    starter: 'Starter', creator: 'Creator', pro: 'Pro',
+  };
+  const ctaFor = (targetTier: Tier) => {
+    const order: Record<Tier, number> = { free: 0, starter: 1, creator: 2, pro: 3 };
+    const currentTier = (user?.subscription_tier as Tier) || 'free';
 
     if (!user) {
-      // Logged out — invite them to register
-      return { label: targetTier === 'free' ? 'Get started free' : `Get started`, onClick: () => navigate('/signup') };
+      return { label: targetTier === 'free' ? 'Get started free' : 'Get started', onClick: () => navigate('/signup') };
     }
     if (currentTier === targetTier) {
-      // They're already on this plan — show as such, send them to dashboard
       return { label: 'Current plan', onClick: () => navigate('/transcripts') };
     }
-    if (order[targetTier] < order[currentTier]) {
-      // Lower tier than the user's current plan → already covered by it.
+    if (targetTier === 'free') {
       return { label: 'Included', onClick: () => {} };
     }
-    // Higher tier → upgrade path.
-    return { label: `Upgrade to ${targetTier === 'basic' ? 'Basic' : 'Pro'} — ${targetTier === 'basic' ? '$9.99' : '$29.99'}`, onClick: () => handlePurchase(targetTier) };
+    if (order[targetTier] < order[currentTier]) {
+      return { label: 'Included', onClick: () => {} };
+    }
+    return {
+      label: `Upgrade to ${PLAN_NAMES[targetTier]} — ${PLAN_PRICES[targetTier]}/mo`,
+      onClick: () => handleSubscribe(targetTier),
+    };
   };
 
   return (
@@ -115,10 +121,10 @@ export default function Pricing() {
         <header className="text-center mb-8 mt-8">
           <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
           <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
-            Simple, credit-based pricing
+            Simple monthly plans, honest credits
           </h1>
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
-            Simple credit-based pricing. No subscriptions trapping you. No hidden fees.
+            Subscriptions auto-renew monthly — cancel anytime. Add-on credits never expire.
           </p>
         </header>
 
@@ -131,36 +137,36 @@ export default function Pricing() {
         )}
 
         <div className="flex gap-6 justify-center mt-4 mb-8 text-sm text-gray-500">
-          <span>🆓 Free credits: <strong>1 credit = 10 min</strong></span>
-          <span>⭐ Paid credits: <strong>1 credit = 30 min</strong></span>
+          <span>⏱ <strong>1 credit = 5 minutes</strong> — one rate, every pool</span>
+          <span>🆓 <strong>6 free credits/day</strong> for file &amp; URL transcription, on every plan</span>
         </div>
 
         <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 text-center mb-10 max-w-2xl mx-auto w-full">
           <p className="text-sm font-semibold text-primary">
-            ✦ All new accounts get a 7-day free trial — every feature unlocked, including Studio AI, Live Transcription, translators, Voice AI, and API access
+            ✦ New accounts get a 7-day free trial: 30 credits with every feature unlocked — Studio AI, Live Transcription, translators, Voice AI, and API access
           </p>
         </div>
 
-        <div className="w-full max-w-5xl grid md:grid-cols-3 gap-6 items-stretch cursor-default">
-          
+        <div className="w-full max-w-7xl grid md:grid-cols-2 lg:grid-cols-4 gap-6 items-stretch cursor-default">
+
           {/* Free Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Free Plan</h4>
+            <h4 className="text-sm font-bold text-on-surface mb-2">Free</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$0</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">5 credits/day — resets daily at noon UTC</p>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">6 credits/day (30 min) — resets daily at noon UTC</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Perfect for trying it out</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Transcription (videos up to any length)
+                <span className="text-primary text-xs">✓</span> File &amp; URL transcription — 30 min every day
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> 1 credit = 10 min of audio
-              </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> 5 free credits every day
+                <span className="text-primary text-xs">✓</span> 3 free Studio AI cards per day
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> TXT export
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> 1 concurrent service
               </div>
             </div>
             <button
@@ -171,130 +177,162 @@ export default function Pricing() {
             </button>
           </div>
 
-          {/* Basic Plan */}
+          {/* Starter Plan */}
+          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+            <h4 className="text-sm font-bold text-on-surface mb-2">Starter</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">600 credits/month (~50 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">Real-time transcription in 100+ languages</p>
+            <div className="space-y-3 mb-8 flex-1">
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> Everything in Free
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> Live Transcription — real time, 100+ languages
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> Live Translator — real-time speech translation
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> 5 AI-assistant preview sessions per week
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> 20 free Studio AI cards per day
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> Add-on credit packs (never expire)
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-primary text-xs">✓</span> All export formats · 2 concurrent services
+              </div>
+            </div>
+            <button
+              onClick={ctaFor('starter').onClick}
+              disabled={isProcessing === 'starter'}
+              className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-transparent border border-[#c7d2fe] rounded-lg hover:bg-[#e0e7ff] transition-colors"
+            >
+              {ctaFor('starter').label}
+            </button>
+          </div>
+
+          {/* Creator Plan */}
           <div className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
             <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
               MOST POPULAR
             </div>
-            <h4 className="text-sm font-bold text-white mb-2 mt-8">Basic Plan</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$9.99</div>
-            <p className="text-xs text-white/70 font-medium mb-1">100 credits + 5 free credits/day + 10 free daily Studio AI cards</p>
-            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Best for individuals & creators</p>
+            <h4 className="text-sm font-bold text-white mb-2 mt-8">Creator</h4>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$19.99<span className="text-base font-semibold text-white/60">/mo</span></div>
+            <p className="text-xs text-white/70 font-medium mb-1">1,300 credits/month (~108 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Everything in Free Plan
+                <span className="text-white text-xs">✓</span> Everything in Starter
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> 1 credit = 30 min of audio (paid credits)
+                <span className="text-white text-xs">✓</span> AI assistant — Interview, Sales &amp; Discovery, unlimited &amp; free in every live session
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> 100 credits included (30 days)
+                <span className="text-white text-xs">✓</span> TTS Translator — record, translate &amp; speak (1 credit per capture, playback included)
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> 10 free Studio AI cards every day
+                <span className="text-white text-xs">✓</span> Public API + webhooks (n8n, Zapier)
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Studio AI cards — summaries, action items, Q&A
+                <span className="text-white text-xs">✓</span> 50 free Studio AI cards per day
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Live Transcription
+                <span className="text-white text-xs">✓</span> Early access to new features
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Live Translator — real-time speech translation
-              </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> TTS Translator — record, translate & speak
-              </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> Credit top-up bundles
-              </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> API access for automation (n8n, Zapier)
-              </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> All export formats
+                <span className="text-white text-xs">✓</span> 3 concurrent services · higher queue priority
               </div>
             </div>
             <button
-              onClick={ctaFor('basic').onClick}
+              onClick={ctaFor('creator').onClick}
+              disabled={isProcessing === 'creator'}
               className="w-full py-3 text-sm font-semibold text-[#5a55d1] bg-white rounded-lg hover:bg-gray-50 transition-all shadow-sm"
             >
-              {ctaFor('basic').label}
+              {ctaFor('creator').label}
             </button>
           </div>
 
           {/* Pro Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Pro Plan</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">300 credits + 5 free credits/day + 20 free daily Studio AI cards</p>
-            <p className="text-xs text-[#818cf8] font-medium mb-8">For teams and power users</p>
+            <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">2,000 credits/month (~166 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Basic Plan
+                <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> 300 credits included (30 days)
+                <span className="text-[#5a55d1] text-xs">✓</span> Voice AI — configurable voice agent via the API (2 credits / 5 min)
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> 20 free Studio AI cards every day
+                <span className="text-[#5a55d1] text-xs">✓</span> Full API incl. Voice AI endpoints
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Priority processing
+                <span className="text-[#5a55d1] text-xs">✓</span> 100 free Studio AI cards per day
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Higher rate limits on API
+                <span className="text-[#5a55d1] text-xs">✓</span> Top queue priority — front of the line
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> AI assistance — Interview, Sales & Discovery Call
+                <span className="text-[#5a55d1] text-xs">✓</span> Up to 7 concurrent services
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Voice AI — your own configurable AI voice agent
+                <span className="text-[#5a55d1] text-xs">✓</span> Highest API rate limits
               </div>
             </div>
             <button
               onClick={ctaFor('pro').onClick}
+              disabled={isProcessing === 'pro'}
               className="w-full py-3 text-sm font-semibold text-white bg-[#5a55d1] rounded-lg hover:brightness-110 transition-colors"
             >
               {ctaFor('pro').label}
             </button>
           </div>
-          
+
         </div>
 
-        {/* Credit Top-up Bundles */}
+        <p className="text-center text-xs text-gray-400 mt-6 max-w-2xl">
+          Plans renew automatically each month and your monthly credits reset in full at renewal (unused monthly credits don't roll over).
+          Cancel anytime — your plan stays active until the end of the paid period, and add-on credits are yours forever.
+        </p>
+
+        {/* Add-on credit packs */}
         <div className="mt-16 w-full">
           <div className="text-center mb-8">
             <span className="text-sm font-semibold text-primary uppercase tracking-wide">
-              Need more credits?
+              Ran out mid-month?
             </span>
-            <h3 className="text-2xl font-bold mt-2 text-on-surface">Credit top-up bundles</h3>
+            <h3 className="text-2xl font-bold mt-2 text-on-surface">Add-on credit packs</h3>
             <p className="text-gray-500 mt-2">
               {user?.access_summary?.credit_bundles
-                ? 'Available for Basic and Pro subscribers. Credits never expire.'
-                : 'Upgrade to Basic or Pro to unlock bundles. Credits never expire.'}
+                ? 'For subscribers. Add-on credits never expire — they’re used only after your monthly credits run out.'
+                : 'Subscribe to a plan to unlock add-on packs. Add-on credits never expire.'}
             </p>
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-3xl mx-auto">
             {(() => {
-              // Bundles are paid-only (matches Pricing copy + backend access_control).
-              // Reflect this in the button so free / trial users see a clear gate.
-              const canBuyBundles = user?.access_summary?.credit_bundles ?? false;
+              // Add-ons are subscriber-only (matches backend access_control).
+              const canBuyAddons = user?.access_summary?.credit_bundles ?? false;
               return [
-                { name: "Starter", credits: 25, price: "$3", id: "starter" },
-                { name: "Standard", credits: 60, price: "$6", id: "standard" },
-                { name: "Plus", credits: 100, price: "$10", id: "plus" },
-                { name: "Bulk", credits: 500, price: "$45", id: "bulk" },
-              ].map((bundle) => (
-                <div key={bundle.name} className="border border-gray-200 rounded-xl p-4 text-center hover:border-primary transition-colors bg-white">
-                  <p className="font-bold text-gray-900">{bundle.name}</p>
-                  <p className="text-2xl font-bold text-primary mt-1">{bundle.price}</p>
-                  <p className="text-sm text-gray-500 mt-1">{bundle.credits} credits</p>
-                  {canBuyBundles ? (
+                { name: "Boost", credits: 150, price: "$3", id: "boost" },
+                { name: "Standard", credits: 360, price: "$6", id: "standard" },
+                { name: "Plus", credits: 600, price: "$10", id: "plus" },
+                { name: "Mega", credits: 3000, price: "$45", id: "mega" },
+              ].map((addon) => (
+                <div key={addon.name} className="border border-gray-200 rounded-xl p-4 text-center hover:border-primary transition-colors bg-white">
+                  <p className="font-bold text-gray-900">{addon.name}</p>
+                  <p className="text-2xl font-bold text-primary mt-1">{addon.price}</p>
+                  <p className="text-sm text-gray-500 mt-1">{addon.credits.toLocaleString()} credits</p>
+                  {canBuyAddons ? (
                     <button
                       className="mt-3 w-full py-1.5 border border-primary text-primary rounded-lg text-sm font-semibold hover:bg-primary hover:text-white transition-all"
-                      onClick={() => handleBundlePurchase(bundle.id)}
+                      onClick={() => handleAddonPurchase(addon.id)}
                     >
                       Buy
                     </button>
@@ -302,11 +340,11 @@ export default function Pricing() {
                     <button
                       type="button"
                       onClick={() => navigate('/pricing')}
-                      title="Upgrade to Basic or Pro to buy bundles"
+                      title="Subscribe to a plan to buy add-on packs"
                       className="mt-3 w-full py-1.5 border border-outline text-on-surface-variant/70 rounded-lg text-sm font-semibold hover:border-primary hover:text-primary transition-all inline-flex items-center justify-center gap-1"
                     >
                       <Lock size={12} />
-                      Upgrade
+                      Subscribe
                     </button>
                   )}
                 </div>
@@ -314,7 +352,7 @@ export default function Pricing() {
             })()}
           </div>
           <p className="text-center text-xs text-gray-400 mt-4">
-            Basic and Pro subscribers only. Credits stack with your plan.
+            Subscribers only. Your monthly credits are always spent first — add-ons kick in when they run out, and never expire.
           </p>
         </div>
 
@@ -325,17 +363,18 @@ export default function Pricing() {
               Transparent rates
             </span>
             <h3 className="text-2xl font-bold mt-2 text-on-surface">What credits buy</h3>
-            <p className="text-gray-500 mt-2">Every feature has a clear credit rate — no surprises.</p>
+            <p className="text-gray-500 mt-2">One unit — 1 credit = 5 minutes — and whole numbers everywhere. No surprises.</p>
           </div>
           <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
             {[
-              ["Transcription (file & URL)", "1 free credit = 10 min · 1 paid credit = 30 min"],
-              ["Live Transcription", "1 paid credit = 30 min — free credits apply only during your trial"],
-              ["Live AI mode (Assistant or Live Translator)", "+0.5 credits per session — waived while free daily credits last"],
-              ["Text translation", "0.5 credits per translation"],
-              ["TTS Translator", "0.5 paid credits per capture · +0.5 per voice playback"],
-              ["Voice AI conversation", "1 paid credit per 15 minutes"],
-              ["Studio AI custom analysis", "0.5 credits under 30 min · 1 credit above"],
+              ["Transcription (file & URL)", "1 credit per 5 minutes — daily free credits apply here"],
+              ["Live Transcription", "1 credit per 5 minutes"],
+              ["AI assistant (Interview, Sales, Discovery)", "FREE — included in every live session (Creator+; 5 previews/week on Starter)"],
+              ["Live Translator", "regular live rate — no surcharge"],
+              ["TTS Translator", "1 credit per capture — voice playback included"],
+              ["Voice AI (API, Pro)", "2 credits per 5 minutes"],
+              ["Studio AI cards", "free daily allowance (3 / 20 / 50 / 100 by plan), then 2 credits per card"],
+              ["Transcript translation", "3 credits under 30 min · 6 credits above"],
             ].map(([feature, rate]) => (
               <div key={feature} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-5 py-3 border-b border-gray-100 last:border-b-0">
                 <span className="text-sm font-medium text-gray-900">{feature}</span>

@@ -26,7 +26,9 @@ export interface CreditInfo {
   creditsUsed: number;
   creditsRemaining: number;
   minutesPerCredit: number;
-  creditType: 'free' | 'basic' | 'pro';
+  /** Pool paying for the current block (2026-07-16 model); legacy values
+   * kept for sessions started before the redeploy. */
+  creditType: 'trial' | 'sub' | 'addon' | 'free' | 'basic' | 'pro';
 }
 
 export type LiveStatus =

@@ -247,16 +247,16 @@ export default function Transcripts() {
     }))
     .filter(g => g.tasks.length > 0);
 
-  const totalCredits = (user?.free_credits ?? 0) + (user?.basic_credits ?? 0) + (user?.pro_credits ?? 0);
+  const totalCredits = (user?.free_credits ?? 0) + (user?.sub_credits ?? 0) + (user?.addon_credits ?? 0) + (user?.trial_credits ?? 0);
   const firstName = user?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'User';
 
   const getCreditSubtitle = () => {
     if (!user) return '';
     const tier = user.subscription_tier;
-    if (tier === 'basic' || tier === 'pro') {
-      return `You have ${totalCredits} credits — free credits: 1 per 10 min · paid credits: 1 per 30 min`;
+    if (tier === 'starter' || tier === 'creator' || tier === 'pro') {
+      return `You have ${totalCredits} credits — 1 credit = 5 min · plan credits reset at renewal`;
     }
-    return `You have ${user.free_credits || 0} free credits today — resets at 12:00 PM UTC · 1 credit = 10 min`;
+    return `You have ${totalCredits} credits — daily free credits reset at 12:00 PM UTC · 1 credit = 5 min`;
   };
 
   return (

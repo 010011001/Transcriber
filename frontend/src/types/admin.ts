@@ -19,9 +19,12 @@ export interface AdminUserRecord {
   email: string;
   full_name: string;
   subscription_tier: string;
+  sub_status?: string;
+  sub_renews_at?: string | null;
   free_credits: number;
-  basic_credits: number;
-  pro_credits: number;
+  sub_credits: number;
+  addon_credits: number;
+  trial_credits: number;
   total_credits: number;
   suspended?: boolean;
   online?: boolean;

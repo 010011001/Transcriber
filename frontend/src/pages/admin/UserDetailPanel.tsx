@@ -11,8 +11,9 @@ interface Props {
 const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
   const [tier, setTier] = useState(user.subscription_tier || 'free');
   const [free, setFree] = useState(user.free_credits);
-  const [basic, setBasic] = useState(user.basic_credits);
-  const [pro, setPro] = useState(user.pro_credits);
+  const [sub, setSub] = useState(user.sub_credits ?? 0);
+  const [addon, setAddon] = useState(user.addon_credits ?? 0);
+  const [trial, setTrial] = useState(user.trial_credits ?? 0);
   const [suspended, setSuspended] = useState(!!user.suspended);
   const [payments, setPayments] = useState<UserPayment[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
@@ -27,7 +28,8 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
 
   const saveAccount = async () => {
     await adminApi.updateUserAccount(user.id, {
-      subscription_tier: tier, free_credits: free, basic_credits: basic, pro_credits: pro,
+      subscription_tier: tier, free_credits: free,
+      sub_credits: sub, addon_credits: addon, trial_credits: trial,
     });
     flash('Account saved'); onChanged();
   };
@@ -71,10 +73,10 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
             <label className="block text-sm mb-2">Tier
               <select value={tier} onChange={(e) => setTier(e.target.value)}
                 className="mt-1 w-full px-2 py-1 rounded bg-surface border border-outline">
-                <option value="free">free</option><option value="basic">basic</option><option value="pro">pro</option>
+                <option value="free">free</option><option value="starter">starter</option><option value="creator">creator</option><option value="pro">pro</option>
               </select>
             </label>
-            {([['Free', free, setFree], ['Basic', basic, setBasic], ['Pro', pro, setPro]] as const).map(([l, v, set]) => (
+            {([['Daily free', free, setFree], ['Plan (monthly)', sub, setSub], ['Add-on', addon, setAddon], ['Trial', trial, setTrial]] as const).map(([l, v, set]) => (
               <label key={l} className="block text-sm mb-1">{l} credits
                 <input type="number" value={v} onChange={(e) => set(parseFloat(e.target.value) || 0)}
                   className="mt-1 w-full px-2 py-1 rounded bg-surface border border-outline" />

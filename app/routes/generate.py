@@ -608,18 +608,23 @@ def translate_transcript(task_id: str, request: Request, user=Depends(require_au
     duration_minutes = duration_seconds / 60
 
     shared_db_id = get_transcription_db_id(task_id)
-    credits_cost = 0.5 if duration_minutes < 30 else 1.0
+    # 2026-07-16 credit unit (1 cr = 5 min): value-equivalent to the old
+    # 0.5/1.0 paid-credit prices, now whole numbers.
+    credits_cost = 3.0 if duration_minutes < 30 else 6.0
 
     # ── Check if user already paid for this translation ────────────────
     user_already_paid = has_user_paid_translation(user["sub"], shared_db_id)
 
     # ── Credit check (skip if user already paid) ─────────────────────
+    # Translation drains trial → sub → addon (never the daily file/URL pool),
+    # so precheck against those pools only.
     if not user_already_paid:
-        available = get_available_credits(user["sub"])
+        from app.services.user_service import get_paid_credits
+        available = get_paid_credits(user["sub"])
         if available < credits_cost:
             raise HTTPException(status_code=402, detail={
                 "error": "insufficient_credits",
-                "message": f"Not enough credits. You need {credits_cost} credit(s) but have {round(available, 1)} remaining.",
+                "message": f"Not enough credits. You need {credits_cost:g} credit(s) but have {round(available, 1)} usable for translation.",
             })
 
     # ── Check cache — return immediately if found ─────────────────────

@@ -26,6 +26,7 @@ from app.services.user_service import (
     get_available_credits,
     get_user_profile,
     estimate_transcription_credits,
+    trial_credits_available,
 )
 from app.services.exceptions import NotFoundError, ServiceUnavailableError
 from app.middleware.auth import require_auth
@@ -34,6 +35,16 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/transcribe", tags=["transcription"])
+
+
+def _paid_pools_available(profile: dict) -> float:
+    """Non-daily pools (trial + subscription + add-on) — shown in the 402
+    payloads as 'paid credits' (2026-07-16 pool model)."""
+    return (
+        float(profile.get("sub_credits", 0.0))
+        + float(profile.get("addon_credits", 0.0))
+        + trial_credits_available(profile)
+    )
 
 # Allowed audio/video file extensions
 ALLOWED_EXTENSIONS = {
@@ -159,16 +170,12 @@ def transcribe_file(
 
         balance_profile = get_user_profile(user_id)
         free_credits = float(balance_profile.get("free_credits", 0.0))
-        basic_credits = float(balance_profile.get("basic_credits", 0.0))
-        pro_credits = float(balance_profile.get("pro_credits", 0.0))
+        paid_available = _paid_pools_available(balance_profile)
 
         # Estimate duration from file size (1MB ≈ 1 min)
         estimated_minutes = max(1.0, file_size_mb)
 
-        total_cost = estimate_transcription_credits(
-            estimated_minutes, free_credits, basic_credits, pro_credits
-        )
-        paid_available = basic_credits + pro_credits
+        total_cost = estimate_transcription_credits(estimated_minutes)
 
         if get_available_credits(user_id) < total_cost:
             # Send notification for insufficient credits
@@ -297,13 +304,9 @@ def transcribe_url(
         # Get current credits
         balance_profile = get_user_profile(user_id)
         free_credits = float(balance_profile.get("free_credits", 0.0))
-        basic_credits = float(balance_profile.get("basic_credits", 0.0))
-        pro_credits = float(balance_profile.get("pro_credits", 0.0))
+        paid_available = _paid_pools_available(balance_profile)
 
-        total_cost = estimate_transcription_credits(
-            duration_minutes, free_credits, basic_credits, pro_credits
-        )
-        paid_available = basic_credits + pro_credits
+        total_cost = estimate_transcription_credits(duration_minutes)
 
         if get_available_credits(user_id) < total_cost:
             try:
@@ -451,16 +454,12 @@ def init_r2_upload(
     try:
         balance_profile = get_user_profile(user_id)
         free_credits   = float(balance_profile.get("free_credits",  0.0))
-        basic_credits  = float(balance_profile.get("basic_credits", 0.0))
-        pro_credits    = float(balance_profile.get("pro_credits",   0.0))
-        paid_available = basic_credits + pro_credits
+        paid_available = _paid_pools_available(balance_profile)
 
         total_size_mb = request_data.content_length / (1024 * 1024)
         estimated_minutes = max(1.0, total_size_mb)
 
-        total_cost = estimate_transcription_credits(
-            estimated_minutes, free_credits, basic_credits, pro_credits
-        )
+        total_cost = estimate_transcription_credits(estimated_minutes)
 
         if get_available_credits(user_id) < total_cost:
             return JSONResponse(status_code=402, content={
@@ -608,16 +607,12 @@ def init_chunked_upload(
     try:
         balance_profile = get_user_profile(user_id)
         free_credits   = float(balance_profile.get("free_credits",  0.0))
-        basic_credits  = float(balance_profile.get("basic_credits", 0.0))
-        pro_credits    = float(balance_profile.get("pro_credits",   0.0))
-        paid_available = basic_credits + pro_credits
+        paid_available = _paid_pools_available(balance_profile)
 
         total_size_mb       = total_size / (1024 * 1024)
         estimated_minutes   = max(1.0, total_size_mb)   # 1MB ≈ 1 min (same as /file)
 
-        total_cost = estimate_transcription_credits(
-            estimated_minutes, free_credits, basic_credits, pro_credits
-        )
+        total_cost = estimate_transcription_credits(estimated_minutes)
 
         if get_available_credits(user_id) < total_cost:
             try:

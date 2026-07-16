@@ -10,11 +10,15 @@ from app.services.redis_service import get_redis_client
 
 logger = logging.getLogger(__name__)
 
-# Rate limits per tier
+# Rate limits per tier (2026-07-16: API access is Creator+; free covers
+# active-trial users, who may hold a key during the 7-day trial)
 RATE_LIMITS = {
-    "free":  {"rpm": 5, "rpd": 50},   # includes active trial users
-    "basic": {"rpm": 5, "rpd": 50},
-    "pro":   {"rpm": 20, "rpd": 200},
+    "free":    {"rpm": 5, "rpd": 50},
+    "starter": {"rpm": 5, "rpd": 50},    # no API access — defensive only
+    "creator": {"rpm": 10, "rpd": 100},
+    "pro":     {"rpm": 20, "rpd": 200},
+    # Legacy tier value (pre-migration rows):
+    "basic":   {"rpm": 5, "rpd": 50},
 }
 
 
@@ -109,7 +113,8 @@ def validate_api_key(raw_key: str) -> Optional[Dict[str, Any]]:
     # Get user profile
     try:
         profile_result = client.table("profiles").select(
-            "id, subscription_tier, trial_ends_at, free_credits, basic_credits, pro_credits"
+            "id, subscription_tier, sub_status, sub_renews_at, trial_ends_at, "
+            "free_credits, sub_credits, addon_credits, trial_credits"
         ).eq("id", user_id).limit(1).execute()
 
         if not profile_result.data:

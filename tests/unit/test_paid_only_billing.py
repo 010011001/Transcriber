@@ -1,10 +1,12 @@
-"""Paid-only billing for premium voice/live features (2026-07-05 policy).
+"""Pool-based billing (2026-07-16 redesign).
 
-Live transcription, TTS Translator speak, and Voice AI deduct pro→basic and
-NEVER touch free daily credits — those are reserved for file/URL
-transcription. The one exception is an active free trial: trial users have
-no paid pools, so they keep the old free-first order for the trial's
-duration.
+One unit — 1 credit = 5 minutes — across four pools with a strict drain order:
+
+    file/URL:            daily free -> trial -> sub -> addon
+    live/TTS/Voice AI:   trial -> sub -> addon   (daily pool NEVER)
+
+The daily pool is reserved for file/URL transcription; trial credits work on
+every service while the 7-day trial is active.
 """
 from datetime import datetime, timezone
 
@@ -19,13 +21,15 @@ TRIAL_EXPIRED = "2000-01-01T00:00:00+00:00"
 TODAY = datetime.now(timezone.utc).isoformat()
 
 
-def _profile(tier="basic", free=5.0, basic=0.0, pro=0.0, trial_ends_at=None):
+def _profile(tier="starter", free=6.0, sub=0.0, addon=0.0, trial=0.0, trial_ends_at=None):
     return {
         "subscription_tier": tier,
         "free_credits": free,
-        "basic_credits": basic,
-        "pro_credits": pro,
+        "sub_credits": sub,
+        "addon_credits": addon,
+        "trial_credits": trial,
         "trial_ends_at": trial_ends_at,
+        "max_free_credits": 6.0,
         "last_reset_date": TODAY,  # suppress the daily free-credit reset
     }
 
@@ -43,64 +47,113 @@ def _patch_billing(monkeypatch, profile):
         return dict(state["profile"])
 
     monkeypatch.setattr(user_svc, "update_user_profile", _update)
-    monkeypatch.setattr(user_svc, "recalculate_subscription_tier", lambda *a, **k: None)
     return state
 
 
 # ── deduct_single_credit (live sessions) ───────────────────────────────
 
-def test_live_paid_user_never_burns_free_credits(monkeypatch):
-    state = _patch_billing(monkeypatch, _profile(tier="basic", free=5, basic=3))
+def test_live_paid_user_never_burns_daily_credits(monkeypatch):
+    state = _patch_billing(monkeypatch, _profile(tier="starter", free=6, sub=3))
     result = live_svc.deduct_single_credit("u1")
-    assert result["credit_type"] == "basic"
-    assert state["profile"]["free_credits"] == 5
-    assert state["profile"]["basic_credits"] == 2
+    assert result["credit_type"] == "sub"
+    assert result["minutes_per_credit"] == 5
+    assert state["profile"]["free_credits"] == 6
+    assert state["profile"]["sub_credits"] == 2
 
 
-def test_live_pro_pool_deducted_before_basic(monkeypatch):
-    state = _patch_billing(monkeypatch, _profile(tier="pro", free=5, basic=2, pro=2))
+def test_live_sub_pool_deducted_before_addon(monkeypatch):
+    state = _patch_billing(monkeypatch, _profile(tier="pro", free=6, sub=2, addon=2))
     result = live_svc.deduct_single_credit("u1")
-    assert result["credit_type"] == "pro"
-    assert state["profile"]["free_credits"] == 5
-    assert state["profile"]["pro_credits"] == 1
+    assert result["credit_type"] == "sub"
+    assert state["profile"]["free_credits"] == 6
+    assert state["profile"]["sub_credits"] == 1
+    assert state["profile"]["addon_credits"] == 2
 
 
-def test_live_trial_user_still_rides_free_credits(monkeypatch):
+def test_live_addon_pool_used_after_sub_exhausted(monkeypatch):
+    state = _patch_billing(monkeypatch, _profile(tier="creator", free=6, sub=0, addon=2))
+    result = live_svc.deduct_single_credit("u1")
+    assert result["credit_type"] == "addon"
+    assert state["profile"]["addon_credits"] == 1
+    assert state["profile"]["free_credits"] == 6
+
+
+def test_live_trial_user_rides_trial_credits(monkeypatch):
     state = _patch_billing(
-        monkeypatch, _profile(tier="free", free=5, trial_ends_at=TRIAL_ACTIVE)
+        monkeypatch, _profile(tier="free", free=6, trial=30, trial_ends_at=TRIAL_ACTIVE)
     )
     result = live_svc.deduct_single_credit("u1")
-    assert result["credit_type"] == "free"
-    assert state["profile"]["free_credits"] == 4
+    assert result["credit_type"] == "trial"
+    assert state["profile"]["trial_credits"] == 29
+    assert state["profile"]["free_credits"] == 6
 
 
-def test_live_expired_trial_cannot_use_free_credits(monkeypatch):
+def test_live_expired_trial_cannot_use_trial_or_daily_credits(monkeypatch):
     _patch_billing(
-        monkeypatch, _profile(tier="free", free=5, trial_ends_at=TRIAL_EXPIRED)
+        monkeypatch, _profile(tier="free", free=6, trial=30, trial_ends_at=TRIAL_EXPIRED)
     )
     with pytest.raises(ValueError):
         live_svc.deduct_single_credit("u1")
 
 
-# ── consume_transcription_credit(paid_only=...) (TTS speak / Voice AI) ─
+# ── consume_transcription_credit(amount=...) (TTS capture / Voice AI) ──
 
-def test_paid_only_amount_skips_free_pool(monkeypatch):
-    state = _patch_billing(monkeypatch, _profile(tier="pro", free=5, basic=1, pro=2))
-    user_svc.consume_transcription_credit("u1", amount=0.5, paid_only=True)
-    assert state["profile"]["free_credits"] == 5
-    assert state["profile"]["pro_credits"] == 1.5
-    assert state["profile"]["basic_credits"] == 1
+def test_amount_path_skips_daily_pool(monkeypatch):
+    state = _patch_billing(monkeypatch, _profile(tier="pro", free=6, sub=1, addon=2))
+    user_svc.consume_transcription_credit("u1", amount=2.0)
+    assert state["profile"]["free_credits"] == 6
+    assert state["profile"]["sub_credits"] == 0
+    assert state["profile"]["addon_credits"] == 1
 
 
-def test_paid_only_raises_when_only_free_credits_exist(monkeypatch):
-    _patch_billing(monkeypatch, _profile(tier="free", free=5))
+def test_amount_path_raises_when_only_daily_credits_exist(monkeypatch):
+    _patch_billing(monkeypatch, _profile(tier="free", free=6))
     with pytest.raises(ValueError):
-        user_svc.consume_transcription_credit("u1", amount=0.5, paid_only=True)
+        user_svc.consume_transcription_credit("u1", amount=1.0)
 
 
-def test_default_amount_path_still_uses_free_first(monkeypatch):
-    # file/URL + trial-user paths are unchanged: free pool goes first
-    state = _patch_billing(monkeypatch, _profile(tier="basic", free=5, basic=3))
-    user_svc.consume_transcription_credit("u1", amount=1.0)
-    assert state["profile"]["free_credits"] == 4
-    assert state["profile"]["basic_credits"] == 3
+def test_amount_path_trial_credits_cover_premium_features(monkeypatch):
+    state = _patch_billing(
+        monkeypatch, _profile(tier="free", free=6, trial=30, trial_ends_at=TRIAL_ACTIVE)
+    )
+    user_svc.consume_transcription_credit("u1", amount=2.0)
+    assert state["profile"]["trial_credits"] == 28
+    assert state["profile"]["free_credits"] == 6
+
+
+# ── consume_transcription_credit(duration_minutes=...) (file/URL) ──────
+
+def test_duration_path_uses_daily_pool_first(monkeypatch):
+    # 12 minutes -> ceil(12/5) = 3 credits, daily pool covers it
+    state = _patch_billing(monkeypatch, _profile(tier="starter", free=6, sub=10))
+    _, cost = user_svc.consume_transcription_credit("u1", duration_minutes=12)
+    assert cost == 3.0
+    assert state["profile"]["free_credits"] == 3
+    assert state["profile"]["sub_credits"] == 10
+
+
+def test_duration_path_overflows_daily_into_sub(monkeypatch):
+    # 45 minutes -> 9 credits: 6 daily + 3 sub
+    state = _patch_billing(monkeypatch, _profile(tier="starter", free=6, sub=10))
+    _, cost = user_svc.consume_transcription_credit("u1", duration_minutes=45)
+    assert cost == 9.0
+    assert state["profile"]["free_credits"] == 0
+    assert state["profile"]["sub_credits"] == 7
+
+
+def test_insufficient_funds_never_persists_a_partial_drain(monkeypatch):
+    # 60 minutes -> 12 credits, but only 6 daily + 2 sub exist -> ValueError
+    state = _patch_billing(monkeypatch, _profile(tier="starter", free=6, sub=2))
+    with pytest.raises(ValueError):
+        user_svc.consume_transcription_credit("u1", duration_minutes=60)
+    # nothing was deducted
+    assert state["profile"]["free_credits"] == 6
+    assert state["profile"]["sub_credits"] == 2
+
+
+def test_estimate_is_uniform_ceil_per_5_minutes():
+    assert user_svc.estimate_transcription_credits(1) == 1
+    assert user_svc.estimate_transcription_credits(5) == 1
+    assert user_svc.estimate_transcription_credits(5.1) == 2
+    assert user_svc.estimate_transcription_credits(30) == 6
+    assert user_svc.estimate_transcription_credits(0) == 1  # min charge

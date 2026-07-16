@@ -398,11 +398,13 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
             )
             updated_balance = {
                 "free_credits": float(updated_profile.get("free_credits", 0)),
-                "basic_credits": float(updated_profile.get("basic_credits", 0)),
-                "pro_credits": float(updated_profile.get("pro_credits", 0)),
-                "total_credits": float(updated_profile.get("free_credits", 0)) + 
-                                 float(updated_profile.get("basic_credits", 0)) + 
-                                 float(updated_profile.get("pro_credits", 0))
+                "trial_credits": float(updated_profile.get("trial_credits", 0)),
+                "sub_credits": float(updated_profile.get("sub_credits", 0)),
+                "addon_credits": float(updated_profile.get("addon_credits", 0)),
+                "total_credits": float(updated_profile.get("free_credits", 0)) +
+                                 float(updated_profile.get("trial_credits", 0)) +
+                                 float(updated_profile.get("sub_credits", 0)) +
+                                 float(updated_profile.get("addon_credits", 0))
             }
 
             try:
@@ -780,11 +782,13 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
             )
             updated_balance = {
                 "free_credits": float(updated_profile.get("free_credits", 0)),
-                "basic_credits": float(updated_profile.get("basic_credits", 0)),
-                "pro_credits": float(updated_profile.get("pro_credits", 0)),
-                "total_credits": float(updated_profile.get("free_credits", 0)) + 
-                                 float(updated_profile.get("basic_credits", 0)) + 
-                                 float(updated_profile.get("pro_credits", 0))
+                "trial_credits": float(updated_profile.get("trial_credits", 0)),
+                "sub_credits": float(updated_profile.get("sub_credits", 0)),
+                "addon_credits": float(updated_profile.get("addon_credits", 0)),
+                "total_credits": float(updated_profile.get("free_credits", 0)) +
+                                 float(updated_profile.get("trial_credits", 0)) +
+                                 float(updated_profile.get("sub_credits", 0)) +
+                                 float(updated_profile.get("addon_credits", 0))
             }
 
             # Save to Supabase (don't fail task if Supabase is down)

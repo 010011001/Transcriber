@@ -11,31 +11,70 @@ from app.services.redis_service import get_redis_client
 from app.services.exceptions import ValidationError, NotFoundError, ServiceUnavailableError, ProcessingError, StorageError
 
 
+# ── 2026-07-16 billing redesign ──────────────────────────────────────────────
+# Tiers are STORED subscription state (Dodo auto-renew), no longer derived from
+# credit balances. Pools: free_credits (daily 6, file/URL only) · sub_credits
+# (monthly, reset on renewal, no rollover) · addon_credits (never expire) ·
+# trial_credits (7-day welcome pass, all services).
+# See docs/superpowers/specs/2026-07-16-billing-redesign-subscriptions-design.md
+
+PAID_TIERS = ("starter", "creator", "pro")
+
+# Legacy tier values that may still be stored pre-migration.
+_LEGACY_TIER_MAP = {"basic": "starter"}
+
+
+def _parse_iso_dt(value) -> Optional[datetime]:
+    """Parse a Supabase timestamp (str or datetime) to aware UTC datetime."""
+    if not value:
+        return None
+    try:
+        if isinstance(value, datetime):
+            dt = value
+        else:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
 def has_active_trial(profile: dict) -> bool:
     """Return True if user is on free tier with an active trial."""
     if profile.get("subscription_tier") != "free":
         return False
-    trial_ends_at = profile.get("trial_ends_at")
-    if not trial_ends_at:
-        return False
-    try:
-        from datetime import datetime, timezone
-        trial_dt = datetime.fromisoformat(
-            str(trial_ends_at).replace("Z", "+00:00")
-        )
-        return trial_dt > datetime.now(timezone.utc)
-    except Exception:
-        return False
+    trial_dt = _parse_iso_dt(profile.get("trial_ends_at"))
+    return bool(trial_dt and trial_dt > datetime.now(timezone.utc))
+
+
+def trial_credits_available(profile: dict) -> float:
+    """Trial welcome-pass credits, spendable on ALL services while the 7-day
+    trial is active. 0 once trial_ends_at passes — no cron needed."""
+    if not has_active_trial(profile):
+        return 0.0
+    return max(0.0, float(profile.get("trial_credits", 0.0)))
+
 
 def is_premium_or_trial(profile: dict) -> bool:
     """Return True if user has access to premium features.
-    
-    Premium = basic, pro, or free with active trial.
+
+    Premium = any paid subscription tier, or free with active trial.
     """
     tier = profile.get("subscription_tier", "free")
-    if tier in ("basic", "pro"):
+    if tier in PAID_TIERS:
         return True
     return has_active_trial(profile)
+
+
+def sub_credits_for_tier(tier: str) -> float:
+    """Monthly subscription-credit allowance for a paid tier."""
+    from app.config import settings
+    return {
+        "starter": settings.SUB_CREDITS_STARTER,
+        "creator": settings.SUB_CREDITS_CREATOR,
+        "pro": settings.SUB_CREDITS_PRO,
+    }.get(tier, 0.0)
 
 
 def get_user_profile(user_id: str) -> Dict[str, Any]:
@@ -45,19 +84,36 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
         result = client.from_("profiles").select("*").eq("id", user_id).execute()
         if result.data:
             profile = result.data[0]
-            # Compute real tier from credit balances — self-heal if stored tier is wrong
-            computed_tier = _compute_tier(
-                float(profile.get("pro_credits", 0.0)),
-                float(profile.get("basic_credits", 0.0)),
-            )
-            if profile.get("subscription_tier") != computed_tier:
+            # Map any pre-migration legacy tier value to its new name.
+            stored_tier = profile.get("subscription_tier", "free")
+            if stored_tier in _LEGACY_TIER_MAP:
+                stored_tier = _LEGACY_TIER_MAP[stored_tier]
+                profile["subscription_tier"] = stored_tier
                 try:
                     client.from_("profiles").update(
-                        {"subscription_tier": computed_tier}
+                        {"subscription_tier": stored_tier}
                     ).eq("id", user_id).execute()
                 except Exception:
-                    pass  # Non-blocking — computed tier still returned correctly
-            profile["subscription_tier"] = computed_tier
+                    pass
+            # Lazy subscription expiry (belt-and-braces behind Dodo webhooks):
+            # a paid tier whose renewal date is > grace days past due drops to
+            # free. Webhooks are the primary driver; this catches missed ones.
+            if stored_tier in PAID_TIERS:
+                from app.config import settings
+                from datetime import timedelta
+                renews_at = _parse_iso_dt(profile.get("sub_renews_at"))
+                grace = timedelta(days=settings.SUB_EXPIRY_GRACE_DAYS)
+                if renews_at and datetime.now(timezone.utc) > renews_at + grace:
+                    downgrade = {
+                        "subscription_tier": "free",
+                        "sub_status": "expired",
+                        "sub_credits": 0.0,
+                    }
+                    try:
+                        client.from_("profiles").update(downgrade).eq("id", user_id).execute()
+                    except Exception:
+                        pass  # Non-blocking — returned profile is corrected anyway
+                    profile.update(downgrade)
             return profile
     except Exception as e:
         import sys; sys.stderr.write(f"get_user_profile exception for {user_id}: {e}\n"); sys.stderr.flush()
@@ -82,17 +138,23 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
         except Exception as auth_err:
             import sys; sys.stderr.write(f"supabase auth fetch error: {auth_err}\n"); sys.stderr.flush()
 
-        from datetime import datetime, timezone
+        from datetime import datetime, timezone, timedelta
+        from app.config import settings
+        now = datetime.now(timezone.utc)
         insert_payload = {
             "id": user_id,
             "email": email,
             "full_name": full_name,
             "birthdate": birthdate,
             "subscription_tier": "free",
-            "free_credits": 5.0,
-            "basic_credits": 0.0,
-            "pro_credits": 0.0,
-            "terms_accepted_at": datetime.now(timezone.utc).isoformat()
+            "free_credits": settings.DAILY_FREE_CREDITS,
+            "sub_credits": 0.0,
+            "addon_credits": 0.0,
+            # 7-day welcome pass: 30 credits, all services (mirrors signup).
+            "trial_credits": settings.TRIAL_CREDITS,
+            "trial_ends_at": (now + timedelta(days=7)).isoformat(),
+            "sub_status": "none",
+            "terms_accepted_at": now.isoformat()
         }
         insert_res = client.from_("profiles").insert(insert_payload).execute()
         if insert_res.data:
@@ -106,46 +168,48 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
 
 
 def get_paid_credits(user_id: str) -> float:
-    """Paid pools only (pro + basic) — no free credits, no reset simulation.
-
-    Precheck balance for premium voice/live features that bill paid_only
-    (Live, TTS Translator speak, Voice AI). Trial users are exempt from
-    paid_only billing, so callers should use get_available_credits for them.
+    """Credits spendable on paid-only services (live, TTS Translator, Voice AI):
+    subscription pool + add-on pool + active-trial welcome pass. The daily free
+    pool is EXCLUDED — it is reserved for file/URL transcription.
     """
     profile = get_user_profile(user_id)
-    return float(profile.get("basic_credits", 0.0)) + float(profile.get("pro_credits", 0.0))
+    return (
+        float(profile.get("sub_credits", 0.0))
+        + float(profile.get("addon_credits", 0.0))
+        + trial_credits_available(profile)
+    )
 
 
 def get_available_credits(user_id: str) -> float:
-    """Returns the total number of credits a user currently has available."""
+    """Returns the total number of credits a user currently has available
+    (daily + trial + subscription + add-on)."""
     from datetime import datetime, timezone
+    from app.config import settings
     profile = get_user_profile(user_id)
-    
-    tier = profile.get("subscription_tier", "free")
-    free_credits = float(profile.get("free_credits", 0.0))
-    basic_credits = float(profile.get("basic_credits", 0.0))
-    pro_credits = float(profile.get("pro_credits", 0.0))
-    last_reset_str = profile.get("last_reset_date")
 
+    free_credits = float(profile.get("free_credits", 0.0))
+    last_reset_str = profile.get("last_reset_date")
     now_utc = datetime.now(timezone.utc)
 
-    # Simulate free credit reset if necessary just for the count
-    if tier == "free":
-        needs_reset = False
-        if not last_reset_str:
+    # Simulate the daily free-credit reset just for the count (all tiers get
+    # the daily pool as of 2026-07-16).
+    needs_reset = False
+    if not last_reset_str:
+        needs_reset = True
+    else:
+        last_reset_date = _parse_iso_dt(last_reset_str)
+        if last_reset_date is None or last_reset_date.date() < now_utc.date():
             needs_reset = True
-        else:
-            try:
-                last_reset_date = datetime.fromisoformat(last_reset_str)
-                if last_reset_date.date() < now_utc.date():
-                    needs_reset = True
-            except ValueError:
-                pass
 
-        if needs_reset:
-            free_credits = float(profile.get("max_free_credits", 5.0))
+    if needs_reset:
+        free_credits = float(profile.get("max_free_credits", settings.DAILY_FREE_CREDITS))
 
-    return free_credits + basic_credits + pro_credits
+    return (
+        free_credits
+        + trial_credits_available(profile)
+        + float(profile.get("sub_credits", 0.0))
+        + float(profile.get("addon_credits", 0.0))
+    )
 
 
 # ─── In-flight credit reservations ────────────────────────────────────────────
@@ -233,86 +297,59 @@ def release_credits(user_id: str, reservation_id: Optional[str]) -> None:
 
 def estimate_transcription_credits(
     duration_minutes: float,
-    free_credits: float,
-    basic_credits: float,
-    pro_credits: float,
+    free_credits: float = 0.0,
+    basic_credits: float = 0.0,
+    pro_credits: float = 0.0,
 ) -> float:
     """
     Estimate credits required for a transcription (matches consume_transcription_credit).
 
-    Free pool: ceil(duration_minutes / 10), each credit covers 10 minutes.
-    Remainder: ceil(remaining_minutes / 30) from basic + pro pools.
+    2026-07-16 redesign: one uniform unit — ceil(duration_minutes / 5) — no
+    matter which pool pays. The legacy pool args are accepted and ignored so
+    old call sites don't break.
     """
     import math
+    from app.config import settings
 
     if duration_minutes <= 0:
         duration_minutes = 1.0
-
-    remaining_minutes = duration_minutes
-    free_cost = 0.0
-
-    if free_credits > 0:
-        required_free = math.ceil(remaining_minutes / 10)
-        if free_credits >= required_free:
-            free_cost = float(required_free)
-            remaining_minutes = 0.0
-        else:
-            free_cost = float(free_credits)
-            minutes_covered = free_credits * 10
-            remaining_minutes = max(0.0, duration_minutes - minutes_covered)
-
-    paid_cost = math.ceil(remaining_minutes / 30) if remaining_minutes > 0 else 0
-    return free_cost + float(paid_cost)
+    return float(math.ceil(duration_minutes / settings.CREDIT_UNIT_MINUTES))
 
 
 def estimate_transcription_credits_for_user(
     user_id: str, duration_minutes: float
 ) -> float:
-    """Estimate credits for user_id using current profile balances."""
-    profile = get_user_profile(user_id)
-    return estimate_transcription_credits(
-        duration_minutes,
-        float(profile.get("free_credits", 0.0)),
-        float(profile.get("basic_credits", 0.0)),
-        float(profile.get("pro_credits", 0.0)),
-    )
+    """Estimate credits for user_id (uniform rate — balances don't change cost)."""
+    return estimate_transcription_credits(duration_minutes)
 
 
-def consume_transcription_credit(
+def consume_credits(
     user_id: str,
-    duration_minutes: float = 0,
-    amount: Optional[float] = None,
-    paid_only: bool = False,
-) -> tuple[Dict[str, Any], float]:
+    amount: float,
+    service: str = "generic",
+    allow_daily: bool = False,
+) -> tuple[Dict[str, Any], Dict[str, float]]:
+    """Core deduction engine (2026-07-16 redesign). Single drain order:
+
+        [daily free_credits — only if allow_daily (file/URL transcription)]
+        → trial_credits (only while the 7-day trial is active)
+        → sub_credits   (monthly subscription pool)
+        → addon_credits (never-expiring add-on packs)
+
+    The whole amount must be affordable across the eligible pools or nothing
+    is deducted (ValueError). Serialized per-user via the Redis credit lock
+    (fail closed — no lock, no spend).
+
+    Returns (updated_profile, breakdown) where breakdown maps pool → amount
+    drained, e.g. {"daily": 2.0, "sub": 3.0}.
     """
-    Consumes credits using split logic:
-
-    Step 1 — Free credits (all users get 5/day):
-        cost = ceil(duration_minutes / 10)
-        Use as many free credits as available up to cost
-        Track remaining_minutes after free deduction
-
-    Step 2 — If remaining_minutes > 0:
-        cost = ceil(remaining_minutes / 30)
-        Deduct from basic_credits then pro_credits
-        If not enough → raise ValueError
-
-    If amount is passed directly (legacy path), use old cascade logic.
-
-    paid_only=True (amount path only) skips the free pool entirely and
-    deducts pro→basic. Used by premium voice/live features (Live, TTS
-    Translator speak, Voice AI) so free daily credits stay reserved for
-    file/URL transcription. Callers must pass paid_only=False for
-    active-trial users — the trial rides on free credits by design.
-    Returns updated profile dict.
-    """
-    import math
+    import time as _time
     from datetime import datetime, timezone
-    import time
+    from app.config import settings
 
-    profile = get_user_profile(user_id)
+    if amount <= 0:
+        return get_user_profile(user_id), {}
 
-    # ── Redis lock ────────────────────────────────────────────────────
     redis_client = None
     lock_key = f"lock:user_credits:{user_id}"
     try:
@@ -324,17 +361,16 @@ def consume_transcription_credit(
             if redis_client.set(lock_key, "1", nx=True, ex=30):
                 lock_acquired = True
                 break
-            time.sleep(0.1)
+            _time.sleep(0.1)
         if not lock_acquired:
             raise ServiceUnavailableError(
                 "Could not acquire lock to consume credit. System busy."
             )
     except ServiceUnavailableError:
         raise
-    except Exception as e:
+    except Exception:
         # FAIL CLOSED: if Redis is unreachable we cannot serialize the credit
-        # deduction, so refuse rather than risk a double-spend by proceeding
-        # lock-free. Surfaces as a transient "system busy" to the caller.
+        # deduction, so refuse rather than risk a double-spend.
         raise ServiceUnavailableError(
             "Credit system temporarily unavailable. Please try again."
         )
@@ -342,157 +378,100 @@ def consume_transcription_credit(
     try:
         # Re-fetch inside lock
         profile = get_user_profile(user_id)
-
         tier = profile.get("subscription_tier", "free")
-        free_credits = float(profile.get("free_credits", 5.0))
-        basic_credits = float(profile.get("basic_credits", 0.0))
-        pro_credits = float(profile.get("pro_credits", 0.0))
-        last_reset = profile.get("last_reset_date")
+
+        free_credits = float(profile.get("free_credits", 0.0))
+        trial_credits = float(profile.get("trial_credits", 0.0))
+        sub_credits = float(profile.get("sub_credits", 0.0))
+        addon_credits = float(profile.get("addon_credits", 0.0))
+        trial_active = has_active_trial(profile)
 
         now_utc = datetime.now(timezone.utc)
         update_data: Dict[str, Any] = {}
 
-        # ── Daily free credit reset ───────────────────────────────────
-        needs_reset = True
-        if last_reset:
-            try:
-                if isinstance(last_reset, str):
-                    if last_reset.endswith("Z"):
-                        last_reset = last_reset[:-1] + "+00:00"
-                    last_reset_dt = datetime.fromisoformat(last_reset)
-                else:
-                    last_reset_dt = last_reset
-                last_reset_utc = last_reset_dt.astimezone(timezone.utc)
-                if last_reset_utc.date() == now_utc.date():
-                    needs_reset = False
-            except Exception as e:
-                print(f"Time parse error: {e}")
+        # ── Daily free-credit reset (all tiers, noon-boundary by date) ──
+        last_reset_dt = _parse_iso_dt(profile.get("last_reset_date"))
+        needs_reset = last_reset_dt is None or last_reset_dt.date() != now_utc.date()
 
         reset_granted = 0.0
         if needs_reset:
-            reset_granted = 5.0 - float(free_credits)
-            free_credits = 5.0
+            daily_max = float(profile.get("max_free_credits", settings.DAILY_FREE_CREDITS))
+            reset_granted = max(0.0, daily_max - free_credits)
+            free_credits = daily_max
             update_data["free_credits"] = free_credits
             update_data["last_reset_date"] = now_utc.isoformat()
 
-        # ── Legacy path: amount passed directly ───────────────────────
-        if amount is not None:
-            remaining = float(amount)
-            while remaining > 0:
-                if not paid_only and free_credits >= 1.0:
-                    deduct = min(free_credits, remaining)
-                    free_credits -= deduct
-                    remaining -= deduct
-                    update_data["free_credits"] = free_credits
-                elif pro_credits >= 1.0:
-                    deduct = min(pro_credits, remaining)
-                    pro_credits -= deduct
-                    remaining -= deduct
-                    update_data["pro_credits"] = pro_credits
-                elif basic_credits >= 1.0:
-                    deduct = min(basic_credits, remaining)
-                    basic_credits -= deduct
-                    remaining -= deduct
-                    update_data["basic_credits"] = basic_credits
-                else:
-                    raise ValueError(
-                        f"Insufficient credits. Please purchase more credits "
-                        f"or wait for your daily reset at 12:00 PM UTC."
-                    )
-            updated_profile = update_user_profile(user_id, update_data)
-            recalculate_subscription_tier(user_id, {
-                "pro_credits": pro_credits,
-                "basic_credits": basic_credits,
-                "subscription_tier": profile.get("subscription_tier", "free"),
-            })
-            return updated_profile, float(amount)
+        # ── Plan the drain (nothing persists unless fully affordable) ──
+        remaining = float(amount)
+        breakdown: Dict[str, float] = {}
 
-        # ── New split path: duration_minutes based ────────────────────
-        if duration_minutes <= 0:
-            duration_minutes = 1.0
+        if allow_daily and free_credits > 0 and remaining > 0:
+            take = min(free_credits, remaining)
+            free_credits -= take
+            remaining -= take
+            breakdown["daily"] = take
+            update_data["free_credits"] = free_credits
 
-        remaining_minutes = duration_minutes
-        free_cost = 0.0
-        paid_cost = 0.0
+        if trial_active and trial_credits > 0 and remaining > 0:
+            take = min(trial_credits, remaining)
+            trial_credits -= take
+            remaining -= take
+            breakdown["trial"] = take
+            update_data["trial_credits"] = trial_credits
 
-        # Step 1 — Deduct from free credits (ceil per 10min)
-        if free_credits > 0:
-            required_free = math.ceil(remaining_minutes / 10)
-            if free_credits >= required_free:
-                # Free credits cover the full cost
-                free_cost = required_free
-                free_credits -= required_free
-                remaining_minutes = 0
-                update_data["free_credits"] = free_credits
-            else:
-                # Use all available free credits
-                # Each free credit covers 10 minutes
-                free_cost = free_credits
-                minutes_covered = free_credits * 10
-                remaining_minutes = max(0, remaining_minutes - minutes_covered)
-                free_credits = 0
-                update_data["free_credits"] = 0.0
+        if sub_credits > 0 and remaining > 0:
+            take = min(sub_credits, remaining)
+            sub_credits -= take
+            remaining -= take
+            breakdown["sub"] = take
+            update_data["sub_credits"] = sub_credits
 
-        # Step 2 — Deduct remaining from basic/pro (ceil per 30min)
-        if remaining_minutes > 0:
-            paid_cost = math.ceil(remaining_minutes / 30)
-            paid_available = basic_credits + pro_credits
+        if addon_credits > 0 and remaining > 0:
+            take = min(addon_credits, remaining)
+            addon_credits -= take
+            remaining -= take
+            breakdown["addon"] = take
+            update_data["addon_credits"] = addon_credits
 
-            if paid_available < paid_cost:
-                # Check if it's because they have no paid credits at all
-                if paid_available == 0:
-                    raise ValueError(
-                        f"Not enough credits. You have {int(free_credits)} free credit(s) remaining. "
-                        f"Buy a subscription or credit bundle to continue."
-                    )
-                else:
-                    raise ValueError(
-                        f"Not enough credits. You need {paid_cost} credit(s) but have "
-                        f"{int(paid_available)} remaining. "
-                        f"Buy more credits to continue."
-                    )
-
-            # Deduct from pro first, then basic
-            remaining_paid = float(paid_cost)
-            if pro_credits > 0:
-                deduct = min(pro_credits, remaining_paid)
-                pro_credits -= deduct
-                remaining_paid -= deduct
-                update_data["pro_credits"] = pro_credits
-
-            if remaining_paid > 0 and basic_credits > 0:
-                deduct = min(basic_credits, remaining_paid)
-                basic_credits -= deduct
-                remaining_paid -= deduct
-                update_data["basic_credits"] = basic_credits
-
-        total_cost = free_cost + paid_cost
+        if remaining > 0:
+            # Persist only the daily reset (a real grant), never the partial drain.
+            if reset_granted:
+                update_user_profile(user_id, {
+                    "free_credits": float(profile.get("max_free_credits", settings.DAILY_FREE_CREDITS)),
+                    "last_reset_date": now_utc.isoformat(),
+                })
+            if tier in PAID_TIERS:
+                raise ValueError(
+                    f"Not enough credits. You need {amount:g} credit(s) for this. "
+                    f"Buy an add-on credit pack, or wait for your subscription "
+                    f"credits to reset at renewal."
+                )
+            raise ValueError(
+                "Not enough credits. Subscribe to a plan to get monthly credits, "
+                "or wait for your daily free credits to reset at 12:00 PM UTC."
+            )
 
         updated_profile = update_user_profile(user_id, update_data)
 
         # Ledger: record the daily reset grant (if any) then the deduction.
         try:
             from app.services.credit_ledger_service import record_transaction
-            total_after = (float(updated_profile.get("free_credits", 0)) +
-                           float(updated_profile.get("basic_credits", 0)) +
-                           float(updated_profile.get("pro_credits", 0)))
+            total_after = (
+                float(updated_profile.get("free_credits", 0))
+                + float(updated_profile.get("trial_credits", 0))
+                + float(updated_profile.get("sub_credits", 0))
+                + float(updated_profile.get("addon_credits", 0))
+            )
             if reset_granted:
                 record_transaction(user_id, reset_granted, "daily_free_reset",
                                    metadata={"note": "daily 12:00 UTC reset"})
-            record_transaction(user_id, -total_cost, "transcription",
+            record_transaction(user_id, -float(amount), service,
                                balance_after=total_after,
-                               metadata={"duration_minutes": duration_minutes})
+                               metadata={"pools": breakdown})
         except Exception:
             pass
 
-        # Recalculate tier based on remaining paid credit pools
-        recalculate_subscription_tier(user_id, {
-            "pro_credits": pro_credits,
-            "basic_credits": basic_credits,
-            "subscription_tier": profile.get("subscription_tier", "free"),
-        })
-
-        return updated_profile, float(total_cost)
+        return updated_profile, breakdown
 
     finally:
         if redis_client:
@@ -502,129 +481,253 @@ def consume_transcription_credit(
                 pass
 
 
-def recalculate_subscription_tier(user_id: str, profile: Dict[str, Any]) -> None:
-    """Recalculate and update subscription_tier based on remaining credit pools.
+def consume_transcription_credit(
+    user_id: str,
+    duration_minutes: float = 0,
+    amount: Optional[float] = None,
+    paid_only: bool = False,
+) -> tuple[Dict[str, Any], float]:
+    """Deduct credits for a transcription (or, via `amount`, any flat charge).
 
-    Priority:
-        pro_credits > 0              → tier = pro
-        pro_credits = 0, basic > 0   → tier = basic
-        both = 0                     → tier = free
+    2026-07-16 redesign:
+      - duration path: cost = ceil(duration_minutes / CREDIT_UNIT_MINUTES),
+        drains daily → trial → sub → addon (daily pool is file/URL-only, which
+        is exactly this path).
+      - amount path (voice/live/TTS flat charges): drains trial → sub → addon.
+        The daily pool is NEVER eligible here, so the legacy `paid_only` flag
+        is accepted but redundant (trial spending works for trial users by
+        design — no caller-side branching needed anymore).
 
-    Free credits never affect tier — they're a daily bonus for all tiers.
-    Only called after a credit deduction, not on every request.
+    Returns (updated_profile, credits_charged).
     """
-    import logging
-    logger = logging.getLogger(__name__)
+    import math
+    from app.config import settings
 
-    pro = float(profile.get("pro_credits", 0.0))
-    basic = float(profile.get("basic_credits", 0.0))
-    current_tier = profile.get("subscription_tier", "free")
-
-    if pro > 0:
-        new_tier = "pro"
-    elif basic > 0:
-        new_tier = "basic"
-    else:
-        new_tier = "free"
-
-    if new_tier != current_tier:
-        update_user_profile(user_id, {"subscription_tier": new_tier})
-        logger.info(
-            f"Tier downgrade: user={user_id} {current_tier} → {new_tier} "
-            f"(pro={pro}, basic={basic})"
+    if amount is not None:
+        updated_profile, _ = consume_credits(
+            user_id, float(amount), service="premium_feature", allow_daily=False
         )
+        return updated_profile, float(amount)
+
+    if duration_minutes <= 0:
+        duration_minutes = 1.0
+    cost = float(math.ceil(duration_minutes / settings.CREDIT_UNIT_MINUTES))
+    updated_profile, _ = consume_credits(
+        user_id, cost, service="transcription", allow_daily=True
+    )
+    return updated_profile, cost
+
+
+# ── Subscription lifecycle (called by the Dodo webhook) ───────────────────
+
+def apply_subscription_activation(
+    user_id: str, tier: str, renews_at: Optional[str], subscription_id: Optional[str]
+) -> Dict[str, Any]:
+    """Activate (or switch to) a paid tier: full monthly pool, new period end.
+
+    Mid-cycle plan changes go through here too — the pool is set to the NEW
+    tier's full amount immediately (operator decision: upgrades feel instant).
+    """
+    if tier not in PAID_TIERS:
+        raise ValidationError(f"Unknown subscription tier: {tier}")
+    update = {
+        "subscription_tier": tier,
+        "sub_status": "active",
+        "sub_credits": sub_credits_for_tier(tier),
+        "sub_renews_at": renews_at,
+        "dodo_subscription_id": subscription_id,
+    }
+    updated = update_user_profile(user_id, update)
+    try:
+        from app.services.credit_ledger_service import record_transaction
+        record_transaction(user_id, sub_credits_for_tier(tier), "subscription_activation",
+                           metadata={"tier": tier, "subscription_id": subscription_id})
+    except Exception:
+        pass
+    return updated
+
+
+def apply_subscription_renewal(user_id: str, tier: str, renews_at: Optional[str]) -> Dict[str, Any]:
+    """Renewal: RESET the monthly pool to the tier amount (no rollover)."""
+    if tier not in PAID_TIERS:
+        raise ValidationError(f"Unknown subscription tier: {tier}")
+    update = {
+        "subscription_tier": tier,
+        "sub_status": "active",
+        "sub_credits": sub_credits_for_tier(tier),
+        "sub_renews_at": renews_at,
+    }
+    updated = update_user_profile(user_id, update)
+    try:
+        from app.services.credit_ledger_service import record_transaction
+        record_transaction(user_id, sub_credits_for_tier(tier), "subscription_renewal",
+                           metadata={"tier": tier})
+    except Exception:
+        pass
+    return updated
+
+
+def apply_subscription_end(user_id: str, status: str = "expired") -> Dict[str, Any]:
+    """Subscription over (expired/cancelled at period end): back to free.
+    Add-on credits are kept forever — only the monthly pool dies."""
+    return update_user_profile(user_id, {
+        "subscription_tier": "free",
+        "sub_status": status,
+        "sub_credits": 0.0,
+    })
+
+
+def set_subscription_status(user_id: str, status: str) -> None:
+    """Mark sub_status (e.g. 'past_due', 'cancelled') without changing tier —
+    the lazy expiry in get_user_profile handles the eventual downgrade."""
+    try:
+        update_user_profile(user_id, {"sub_status": status})
+    except Exception:
+        pass
+
+
+# ── Starter AI-assistant weekly previews ──────────────────────────────────
+
+def _current_iso_week(now: Optional[datetime] = None) -> str:
+    now = now or datetime.now(timezone.utc)
+    iso = now.isocalendar()
+    return f"{iso[0]}-W{iso[1]:02d}"
+
+
+def get_coach_preview_status(profile: dict) -> Dict[str, Any]:
+    """Starter-tier weekly assistant-preview status (no writes)."""
+    from app.config import settings
+    limit = settings.STARTER_COACH_PREVIEWS_PER_WEEK
+    week = _current_iso_week()
+    used = int(profile.get("coach_previews_used", 0) or 0)
+    if profile.get("coach_previews_week") != week:
+        used = 0
+    return {"limit": limit, "used": used, "remaining": max(0, limit - used), "week": week}
+
+
+def use_coach_preview(user_id: str) -> Dict[str, Any]:
+    """Consume one Starter assistant-preview session (5/week, ISO-week reset).
+
+    Returns {"allowed": bool, "used": int, "limit": int, "remaining": int}.
+    Serialized with a short Redis lock; fails OPEN on Redis trouble (a free
+    preview is not worth blocking a session over).
+    """
+    import time as _time
+    from app.config import settings
+
+    limit = settings.STARTER_COACH_PREVIEWS_PER_WEEK
+    lock_key = f"lock:coach_preview:{user_id}"
+    redis_client = None
+    try:
+        redis_client = get_redis_client()
+        for _ in range(30):
+            if redis_client.set(lock_key, "1", nx=True, ex=10):
+                break
+            _time.sleep(0.1)
+    except Exception:
+        redis_client = None
+
+    try:
+        profile = get_user_profile(user_id)
+        status = get_coach_preview_status(profile)
+        if status["used"] >= limit:
+            return {"allowed": False, **{k: status[k] for k in ("used", "limit", "remaining")}}
+        update_user_profile(user_id, {
+            "coach_previews_used": status["used"] + 1,
+            "coach_previews_week": status["week"],
+        })
+        return {
+            "allowed": True,
+            "used": status["used"] + 1,
+            "limit": limit,
+            "remaining": max(0, limit - status["used"] - 1),
+        }
+    finally:
+        if redis_client:
+            try:
+                redis_client.delete(lock_key)
+            except Exception:
+                pass
+
+
+# Studio AI cards: free daily allowance per tier (2026-07-16 redesign), then
+# AI_CARD_OVERFLOW_COST credits per extra card from trial → sub → addon pools.
+AI_CARD_DAILY_ALLOWANCE = {
+    "free": 3,
+    "starter": 20,
+    "creator": 50,
+    "pro": 100,
+}
+
+
+def _ai_cards_used_after_reset(profile: dict) -> int:
+    """Card count for today, honoring the noon-UTC reset boundary (read-only)."""
+    from datetime import datetime, timezone
+    ai_cards_used_today = int(profile.get("ai_cards_used_today", 0) or 0)
+    reset_dt = _parse_iso_dt(profile.get("ai_cards_reset_date"))
+    if reset_dt is None:
+        return 0
+    now_utc = datetime.now(timezone.utc)
+    today_noon = now_utc.replace(hour=12, minute=0, second=0, microsecond=0)
+    if reset_dt < today_noon and now_utc >= today_noon:
+        return 0
+    return ai_cards_used_today
 
 
 def check_ai_card_limit(user_id: str) -> None:
     """
-    Checks if the user has enough credits or free daily cards to access AI cards.
-    Raises ValueError if insufficient, otherwise does nothing. (No credits deducted)
+    Checks if the user has enough allowance or credits for one more AI card.
+    Raises ValueError if insufficient, otherwise does nothing. (No deduction.)
     """
-    from datetime import datetime, timezone
+    from app.config import settings
     profile = get_user_profile(user_id)
     tier = profile.get("subscription_tier", "free")
-    free_credits = float(profile.get("free_credits", 0.0))
-    basic_credits = float(profile.get("basic_credits", 0.0))
-    pro_credits = float(profile.get("pro_credits", 0.0))
-    ai_cards_used_today = int(profile.get("ai_cards_used_today", 0))
-    ai_cards_reset_date = profile.get("ai_cards_reset_date")
-    now_utc = datetime.now(timezone.utc)
-    
-    def _is_trial_active() -> bool:
-        trial_ends_at = profile.get("trial_ends_at")
-        if not trial_ends_at: return False
-        try:
-            trial_dt = datetime.fromisoformat(str(trial_ends_at).replace("Z", "+00:00"))
-            return now_utc < trial_dt
-        except Exception:
-            return False
+    allowance = AI_CARD_DAILY_ALLOWANCE.get(tier, AI_CARD_DAILY_ALLOWANCE["free"])
+    used_today = _ai_cards_used_after_reset(profile)
 
-    needs_reset = False
-    if not ai_cards_reset_date:
-        needs_reset = True
-    else:
-        try:
-            if isinstance(ai_cards_reset_date, str):
-                reset_dt = datetime.fromisoformat(ai_cards_reset_date.replace("Z", "+00:00"))
-            else:
-                reset_dt = ai_cards_reset_date
-            reset_utc = reset_dt.astimezone(timezone.utc)
-            today_noon = now_utc.replace(hour=12, minute=0, second=0, microsecond=0)
-            if reset_utc < today_noon and now_utc >= today_noon:
-                needs_reset = True
-        except Exception:
-            needs_reset = True
+    if used_today < allowance:
+        return
 
-    if needs_reset:
-        ai_cards_used_today = 0
-
-    total_credits = free_credits + basic_credits + pro_credits
-
-    if tier == "free" and _is_trial_active():
-        if total_credits < 1.0:
+    # Over the daily allowance → overflow costs credits (trial → sub → addon).
+    cost = float(settings.AI_CARD_OVERFLOW_COST)
+    spendable = (
+        trial_credits_available(profile)
+        + float(profile.get("sub_credits", 0.0))
+        + float(profile.get("addon_credits", 0.0))
+    )
+    if spendable < cost:
+        if tier == "free":
             raise ValueError(
-                "Not enough credits. You have 0 credits remaining. "
-                "Buy more credits or wait for your daily reset at 12:00 PM UTC."
+                f"You've used your {allowance} free Studio AI cards today. "
+                f"Subscribe to a plan for a bigger daily allowance."
             )
-    elif tier == "basic":
-        if ai_cards_used_today >= 10 and total_credits < 0.5:
-            raise ValueError(
-                f"You've used your 10 free AI cards today. "
-                f"You need 0.5 credits per card but have {round(total_credits, 1)} credits remaining. "
-                f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
-            )
-    elif tier == "pro":
-        if ai_cards_used_today >= 20 and total_credits < 0.5:
-            raise ValueError(
-                f"You've used your 20 free AI cards today. "
-                f"You need 0.5 credits per card but have {round(total_credits, 1)} credits remaining. "
-                f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
-            )
-    elif tier == "free":
-        raise ValueError("You must be on a trial or paid plan to generate AI cards.")
+        raise ValueError(
+            f"You've used your {allowance} free Studio AI cards today. "
+            f"Extra cards cost {cost:g} credits but you have {spendable:g} "
+            f"spendable credit(s). Buy an add-on pack or wait for renewal."
+        )
 
 
 def consume_ai_card(user_id: str) -> Dict[str, Any]:
     """
-    Handles AI card generation cost per user tier.
+    Handles AI card generation cost per user tier (2026-07-16 redesign).
 
-    Free trial: 1 credit per card (always, no free allowance)
-    Basic: 10 free cards/day, then 0.5 credits per card
-    Pro: 20 free cards/day, then 0.5 credits per card
-    Free (no trial): blocked — should never reach here
+    Every tier gets a free daily allowance (AI_CARD_DAILY_ALLOWANCE:
+    free 3 / starter 20 / creator 50 / pro 100). Beyond the allowance a card
+    costs AI_CARD_OVERFLOW_COST credits from trial -> sub -> addon (never the
+    daily file/URL pool). Free tier without spendable pools is blocked at
+    the allowance.
 
     Resets daily at 12:00 PM UTC (same as free credits).
     Unused free cards do NOT carry over.
     Returns updated profile dict.
     Raises ValueError if insufficient credits.
     """
-    import math
-    from datetime import datetime, timezone
     import time
+    from datetime import datetime, timezone
+    from app.config import settings
 
-    profile = get_user_profile(user_id)
-
-    # ── Redis lock ────────────────────────────────────────────────────
+    # -- Redis lock -----------------------------------------------------
     redis_client = None
     lock_key = f"lock:user_ai_cards:{user_id}"
     try:
@@ -647,181 +750,48 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
     try:
         # Re-fetch inside lock
         profile = get_user_profile(user_id)
-
         tier = profile.get("subscription_tier", "free")
-        free_credits = float(profile.get("free_credits", 0.0))
-        basic_credits = float(profile.get("basic_credits", 0.0))
-        pro_credits = float(profile.get("pro_credits", 0.0))
-        ai_cards_used_today = int(profile.get("ai_cards_used_today", 0))
-        ai_cards_reset_date = profile.get("ai_cards_reset_date")
+        allowance = AI_CARD_DAILY_ALLOWANCE.get(tier, AI_CARD_DAILY_ALLOWANCE["free"])
 
         now_utc = datetime.now(timezone.utc)
         update_data: Dict[str, Any] = {}
 
-        # ── Check if trial is active ──────────────────────────────────
-        def _is_trial_active() -> bool:
-            trial_ends_at = profile.get("trial_ends_at")
-            if not trial_ends_at:
-                return False
-            try:
-                trial_dt = datetime.fromisoformat(
-                    str(trial_ends_at).replace("Z", "+00:00")
-                )
-                return now_utc < trial_dt
-            except Exception:
-                return False
-
-        # ── Daily reset check ─────────────────────────────────────────
-        needs_reset = False
-        if not ai_cards_reset_date:
-            needs_reset = True
-        else:
-            try:
-                if isinstance(ai_cards_reset_date, str):
-                    reset_dt = datetime.fromisoformat(
-                        ai_cards_reset_date.replace("Z", "+00:00")
-                    )
-                else:
-                    reset_dt = ai_cards_reset_date
-                reset_utc = reset_dt.astimezone(timezone.utc)
-                # Reset if last reset was before today's noon
-                today_noon = now_utc.replace(
-                    hour=12, minute=0, second=0, microsecond=0
-                )
-                if reset_utc < today_noon and now_utc >= today_noon:
-                    needs_reset = True
-            except Exception:
-                needs_reset = True
-
-        if needs_reset:
-            ai_cards_used_today = 0
-            update_data["ai_cards_used_today"] = 0
+        used_today = _ai_cards_used_after_reset(profile)
+        if used_today != int(profile.get("ai_cards_used_today", 0) or 0):
+            # Crossed the noon boundary - persist the reset alongside the use.
             update_data["ai_cards_reset_date"] = now_utc.isoformat()
 
-        # ── Free trial: 1 credit per card always ─────────────────────
-        if tier == "free" and _is_trial_active():
-            total_credits = free_credits + basic_credits + pro_credits
-            if total_credits < 1.0:
-                raise ValueError(
-                    "Not enough credits. You have 0 credits remaining. "
-                    "Buy more credits or wait for your daily reset at 12:00 PM UTC."
-                )
-            # Deduct 1 credit (cascade free → basic → pro)
-            remaining = 1.0
-            if free_credits >= remaining:
-                free_credits -= remaining
-                update_data["free_credits"] = free_credits
-            elif free_credits > 0:
-                remaining -= free_credits
-                free_credits = 0
-                update_data["free_credits"] = 0.0
-                if basic_credits >= remaining:
-                    basic_credits -= remaining
-                    update_data["basic_credits"] = basic_credits
-                elif pro_credits >= remaining:
-                    pro_credits -= remaining
-                    update_data["pro_credits"] = pro_credits
-            elif basic_credits >= remaining:
-                basic_credits -= remaining
-                update_data["basic_credits"] = basic_credits
-            elif pro_credits >= remaining:
-                pro_credits -= remaining
-                update_data["pro_credits"] = pro_credits
-
-            update_data["ai_cards_used_today"] = ai_cards_used_today + 1
+        # -- Within the free daily allowance: no credit cost ------------
+        if used_today < allowance:
+            update_data["ai_cards_used_today"] = used_today + 1
+            if "ai_cards_reset_date" not in update_data and used_today == 0:
+                update_data["ai_cards_reset_date"] = now_utc.isoformat()
             return update_user_profile(user_id, update_data)
 
-        # ── Basic: 10 free/day then 0.5 credits ──────────────────────
-        if tier == "basic":
-            daily_limit = 10
-            if ai_cards_used_today < daily_limit:
-                # Within free allowance — no credit cost
-                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
-                return update_user_profile(user_id, update_data)
-            else:
-                # Over free limit — charge 0.5 credits
-                cost = 0.5
-                total_credits = free_credits + basic_credits + pro_credits
-                if total_credits < cost:
-                    raise ValueError(
-                        f"You've used your {daily_limit} free AI cards today. "
-                        f"You need 0.5 credits per card but have "
-                        f"{round(total_credits, 1)} credits remaining. "
-                        f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
-                    )
-                # Deduct 0.5 credits (cascade free → basic → pro)
-                remaining = cost
-                if free_credits >= remaining:
-                    free_credits -= remaining
-                    update_data["free_credits"] = round(free_credits, 2)
-                    remaining = 0
-                elif free_credits > 0:
-                    remaining -= free_credits
-                    free_credits = 0
-                    update_data["free_credits"] = 0.0
-
-                if remaining > 0 and basic_credits >= remaining:
-                    basic_credits -= remaining
-                    update_data["basic_credits"] = round(basic_credits, 2)
-                    remaining = 0
-                elif remaining > 0 and basic_credits > 0:
-                    remaining -= basic_credits
-                    basic_credits = 0
-                    update_data["basic_credits"] = 0.0
-
-                if remaining > 0 and pro_credits >= remaining:
-                    pro_credits -= remaining
-                    update_data["pro_credits"] = round(pro_credits, 2)
-
-                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
-                return update_user_profile(user_id, update_data)
-
-        # ── Pro: 20 free/day then 0.5 credits ────────────────────────
-        if tier == "pro":
-            daily_limit = 20
-            if ai_cards_used_today < daily_limit:
-                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
-                return update_user_profile(user_id, update_data)
-            else:
-                cost = 0.5
-                total_credits = free_credits + basic_credits + pro_credits
-                if total_credits < cost:
-                    raise ValueError(
-                        f"You've used your {daily_limit} free AI cards today. "
-                        f"You need 0.5 credits per card but have "
-                        f"{round(total_credits, 1)} credits remaining. "
-                        f"Buy more credits or wait for your daily reset at 12:00 PM UTC."
-                    )
-                remaining = cost
-                if free_credits >= remaining:
-                    free_credits -= remaining
-                    update_data["free_credits"] = round(free_credits, 2)
-                    remaining = 0
-                elif free_credits > 0:
-                    remaining -= free_credits
-                    free_credits = 0
-                    update_data["free_credits"] = 0.0
-
-                if remaining > 0 and basic_credits >= remaining:
-                    basic_credits -= remaining
-                    update_data["basic_credits"] = round(basic_credits, 2)
-                    remaining = 0
-                elif remaining > 0 and basic_credits > 0:
-                    remaining -= basic_credits
-                    basic_credits = 0
-                    update_data["basic_credits"] = 0.0
-
-                if remaining > 0 and pro_credits >= remaining:
-                    pro_credits -= remaining
-                    update_data["pro_credits"] = round(pro_credits, 2)
-
-                update_data["ai_cards_used_today"] = ai_cards_used_today + 1
-                return update_user_profile(user_id, update_data)
-
-        # ── Fallback — free with no trial: blocked ────────────────────
-        raise ValueError(
-            "Studio AI cards require a Basic or Pro plan. Upgrade to unlock."
+        # -- Overflow: charge credits (trial -> sub -> addon) -----------
+        cost = float(settings.AI_CARD_OVERFLOW_COST)
+        spendable = (
+            trial_credits_available(profile)
+            + float(profile.get("sub_credits", 0.0))
+            + float(profile.get("addon_credits", 0.0))
         )
+        if spendable < cost:
+            if tier == "free":
+                raise ValueError(
+                    f"You've used your {allowance} free Studio AI cards today. "
+                    f"Subscribe to a plan for a bigger daily allowance."
+                )
+            raise ValueError(
+                f"You've used your {allowance} free Studio AI cards today. "
+                f"Extra cards cost {cost:g} credits but you have {spendable:g} "
+                f"spendable credit(s). Buy an add-on pack or wait for renewal."
+            )
+
+        # consume_credits uses its own lock (lock:user_credits) - distinct key
+        # from ours (lock:user_ai_cards), consistent ordering, no deadlock.
+        consume_credits(user_id, cost, service="studio_card_overflow", allow_daily=False)
+        update_data["ai_cards_used_today"] = used_today + 1
+        return update_user_profile(user_id, update_data)
 
     finally:
         if redis_client:
@@ -829,15 +799,6 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
                 redis_client.delete(lock_key)
             except Exception:
                 pass
-
-
-def _compute_tier(pro_credits: float, basic_credits: float) -> str:
-    """Derive subscription tier from credit balances. Source of truth."""
-    if pro_credits > 0:
-        return "pro"
-    elif basic_credits > 0:
-        return "basic"
-    return "free"
 
 
 def update_user_profile(user_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -1135,20 +1096,22 @@ def _total_output_size(output_dir: Path) -> int:
 
 
 def reset_all_free_credits() -> int:
-    """Reset free_credits to 5.0 for ALL users and
-    reset ai_cards_used_today for basic/pro users
-    daily at 12:00 PM UTC."""
+    """Reset free_credits to DAILY_FREE_CREDITS (6) for ALL users and reset
+    ai_cards_used_today for ALL tiers (every tier has a daily card allowance
+    as of 2026-07-16) daily at 12:00 PM UTC."""
     import logging
+    from app.config import settings
     logger = logging.getLogger(__name__)
     client = get_supabase_client()
     now_utc = datetime.now(timezone.utc)
     today_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    daily = float(settings.DAILY_FREE_CREDITS)
 
     try:
         # Pass 1: Reset free_credits for all users
         # with stale last_reset_date
         result1 = client.from_("profiles").update({
-            "free_credits": 5.0,
+            "free_credits": daily,
             "last_reset_date": now_utc.isoformat(),
         }).lt(
             "last_reset_date", today_start_utc.isoformat()
@@ -1158,25 +1121,23 @@ def reset_all_free_credits() -> int:
         # Pass 2: Reset free_credits for users
         # with null last_reset_date
         result2 = client.from_("profiles").update({
-            "free_credits": 5.0,
+            "free_credits": daily,
             "last_reset_date": now_utc.isoformat(),
         }).is_("last_reset_date", "null").execute()
         count2 = len(result2.data) if result2.data else 0
 
-        # Pass 3: Reset ai_cards_used_today for
-        # basic and pro users
+        # Pass 3: Reset ai_cards_used_today for ALL users (free tier now has
+        # a 3-card daily allowance, so nobody is excluded from the reset)
         result3 = client.from_("profiles").update({
             "ai_cards_used_today": 0,
             "ai_cards_reset_date": now_utc.isoformat(),
-        }).in_(
-            "subscription_tier", ["basic", "pro"]
-        ).execute()
+        }).gt("ai_cards_used_today", 0).execute()
         cards_reset = len(result3.data) if result3.data else 0
 
         total = count1 + count2
         logger.info(
             f"[DailyReset] Reset free_credits for {total} users, "
-            f"AI cards reset for {cards_reset} basic/pro users"
+            f"AI cards reset for {cards_reset} users"
         )
         return total
 

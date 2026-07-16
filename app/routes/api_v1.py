@@ -336,14 +336,16 @@ async def api_transcribe_history_detail(
 #
 # REST lifecycle over the SAME engine as the browser /ws/voice-agent flow:
 # same persona (the account's 'voice' profile), same reply generation, same
-# billing rate (1 credit / VOICE_AGENT_MIN_PER_CREDIT elapsed minutes), same
+# billing rate (VOICE_AGENT_CREDITS_PER_BLOCK per started
+# VOICE_AGENT_BLOCK_MINUTES block of elapsed time), same
 # transcript persistence (source_type='voice_ai'), same empty-session guard.
 # Turn-based request/response — NOT real-time streaming (see docs).
 
 
 def _require_voice_ai_access(user: dict) -> dict:
-    """Voice AI over the API keeps the browser flow's Pro gate (LIVE_COACH)
-    on top of the API-key gate — same feature, same tier, different transport."""
+    """Voice AI is a Pro-tier, API-first product (Service.VOICE_AGENT). This
+    gate sits on top of the API-key gate — Creator holds API access but NOT
+    the Voice AI API (2026-07-16 tier matrix), so this must stay separate."""
     from app.services.user_service import get_user_profile
     from app.services.access_control import can_access, Service
 
@@ -351,7 +353,7 @@ def _require_voice_ai_access(user: dict) -> dict:
         profile = get_user_profile(user["sub"])
     except Exception:
         profile = {"subscription_tier": "free"}
-    if not can_access(profile, Service.LIVE_COACH):
+    if not can_access(profile, Service.VOICE_AGENT):
         raise HTTPException(status_code=403, detail={
             "error": "voice_ai_access_denied",
             "message": "Voice AI is available on the Pro plan or during your free trial.",
@@ -370,10 +372,12 @@ async def api_voice_ai_start(user=Depends(require_api_key)):
     (billed and saved) as if /end had been called at the last activity.
     """
     from app.services import voice_api_service
-    from app.services.user_service import get_available_credits
+    from app.services.user_service import get_paid_credits
+    from app.config import settings
 
     profile = _require_voice_ai_access(user)
-    if get_available_credits(user["sub"]) < 1:
+    # Voice AI drains trial → sub → addon (never the daily file/URL pool).
+    if get_paid_credits(user["sub"]) < settings.VOICE_AGENT_CREDITS_PER_BLOCK:
         raise HTTPException(status_code=402, detail="No credits available.")
 
     return await voice_api_service.start_session(user["sub"], profile)
@@ -420,7 +424,7 @@ async def api_voice_ai_turn(
 @router.post("/voice-ai/sessions/{session_id}/end")
 async def api_voice_ai_end(session_id: str, user=Depends(require_api_key)):
     """End a Voice AI session: bills elapsed time (1 credit per
-    VOICE_AGENT_MIN_PER_CREDIT minutes, rounded up) and saves the conversation
+    VOICE_AGENT_BLOCK_MINUTES blocks, rounded up) and saves the conversation
     to your Transcripts as a 'voice_ai' transcript. A session with zero user
     turns is discarded free of charge."""
     import asyncio

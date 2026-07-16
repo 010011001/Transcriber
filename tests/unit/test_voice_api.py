@@ -58,7 +58,9 @@ def test_start_session_creates_state(redis, monkeypatch):
     monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: "prof-1")
     result = _start(redis)
     sid = result["session_id"]
-    assert result["minutes_per_credit"] >= 1
+    # 2026-07-16 billing: 2 credits per started 5-min block.
+    assert result["block_minutes"] >= 1
+    assert result["credits_per_block"] == 2
     session = vapi._get_session(sid)
     assert session["user_id"] == "user-1"
     assert session["status"] == "active"
@@ -140,8 +142,10 @@ def test_end_bills_elapsed_and_saves(redis, monkeypatch):
     monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: None)
     sid = _start(redis)["session_id"]
 
-    # Simulate a 20-minute-old session with one exchange.
-    redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 20 * 60))
+    # Simulate an 18-minute-old session with one exchange. (Not a multiple of
+    # the 5-min block so the seconds that elapse during the test can't tip
+    # the ceil() over a block boundary.)
+    redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 18 * 60))
     vapi._append_turn(sid, {"role": "user", "start": 1, "end": 1, "text": "hi"})
     vapi._append_turn(sid, {"role": "assistant", "start": 2, "end": 2, "text": "hello"})
 
@@ -154,9 +158,9 @@ def test_end_bills_elapsed_and_saves(redis, monkeypatch):
     monkeypatch.setattr(va, "save_voice_ai_transcript", lambda **k: saved.update(k))
 
     result = vapi.end_session(sid, "user-1")
-    # 20 min at 15 min/credit => ceil = 2 credits.
-    assert billed["amount"] == 2.0
-    assert result["credits_used"] == 2
+    # 18 min at 2 credits per 5-min block => 4 blocks × 2 = 8 credits.
+    assert billed["amount"] == 8.0
+    assert result["credits_used"] == 8
     assert result["transcript_saved"] is True
     assert saved["user_id"] == "user-1"
     assert len(saved["turns"]) == 2
@@ -167,7 +171,7 @@ def test_sweep_ends_idle_session_billed_to_last_activity(redis, monkeypatch):
     sid = _start(redis)["session_id"]
 
     # 30-min-old session, last active 16 min ago (past the 10-min grace):
-    # billable time is 14 min => 1 credit, not 30 min => 2.
+    # billable time is 14 min => 3 blocks × 2 = 6 credits, not 30 min => 12.
     now = time.time()
     redis.hset(vapi._session_key(sid), mapping={
         "started_at": str(now - 30 * 60),
@@ -184,7 +188,7 @@ def test_sweep_ends_idle_session_billed_to_last_activity(redis, monkeypatch):
 
     ended = vapi.sweep_stale_voice_api_sessions()
     assert ended == 1
-    assert billed["amount"] == 1.0
+    assert billed["amount"] == 6.0
     assert vapi._get_session(sid) is None
 
 
@@ -214,7 +218,9 @@ def test_concurrent_end_bills_and_saves_exactly_once(redis, monkeypatch):
 
     monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: None)
     sid = _start(redis)["session_id"]
-    redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 5 * 60))
+    # 4 min old (inside one 5-min block, off the boundary so elapsed seconds
+    # during the race can't add a block).
+    redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 4 * 60))
     vapi._append_turn(sid, {"role": "user", "start": 1, "end": 1, "text": "hi"})
     vapi._append_turn(sid, {"role": "assistant", "start": 2, "end": 2, "text": "hello"})
 
@@ -289,7 +295,8 @@ def test_concurrent_end_bills_and_saves_exactly_once(redis, monkeypatch):
     assert save_count["n"] == 1, f"saved {save_count['n']} times (expected 1)"
     assert len(oks) == 1, f"{len(oks)} settlements returned 200 (expected 1)"
     assert oks[0]["transcript_saved"] is True
-    assert oks[0]["credits_used"] == 1
+    # 4-min session => 1 block × 2 credits (2026-07-16 billing).
+    assert oks[0]["credits_used"] == 2
     assert all(code == 404 for code in errs), f"non-404 losers: {errs}"
     assert len(errs) == N - 1
 

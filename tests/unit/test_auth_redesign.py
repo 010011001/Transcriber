@@ -435,7 +435,9 @@ def test_callback_for_new_user_creates_profile_with_terms_accepted(ctx):
     patch = next(u for f, u in ctx.svc.updates if ("id", "g-new") in f.items())
     assert patch["terms_accepted"] is True
     # Google emails arrive verified → credits granted right away
-    assert patch["free_credits"] == 5.0
+    # (2026-07-16: 6 daily credits + the 30-credit trial welcome pass)
+    assert patch["free_credits"] == 6.0
+    assert patch["trial_credits"] == 30.0
     assert patch["signup_credits_granted"] is True
     # onboarding still pending
     assert patch.get("profile_completed") is not True

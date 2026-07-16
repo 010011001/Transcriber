@@ -51,7 +51,7 @@ export async function getUsers(
 
 export async function updateUserCredits(
   userId: string,
-  credits: { free_credits: number; basic_credits: number; pro_credits: number }
+  credits: { free_credits: number; sub_credits: number; addon_credits: number; trial_credits?: number }
 ): Promise<void> {
   await adminAxios.post(`/admin/users/${userId}/credits`, credits);
 }
@@ -141,7 +141,7 @@ export async function getTrends(days: number = 30): Promise<TrendPoint[]> {
 
 export async function updateUserAccount(
   userId: string,
-  fields: Partial<{ subscription_tier: string; free_credits: number; basic_credits: number; pro_credits: number }>
+  fields: Partial<{ subscription_tier: string; free_credits: number; sub_credits: number; addon_credits: number; trial_credits: number; sub_status: string; sub_renews_at: string }>
 ): Promise<void> {
   await adminAxios.put(`/admin/users/${userId}/account`, fields);
 }

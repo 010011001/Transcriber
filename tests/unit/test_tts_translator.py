@@ -132,7 +132,13 @@ def test_synthesize_skips_terms_unaccepted_key_and_succeeds(monkeypatch):
     assert cooled[0][1] == 3600.0                 # long cooldown (terms won't self-resolve)
 
 
-# ─────────────────────────── routes ───────────────────────────
+
+
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ routes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+#
+# 2026-07-16 billing redesign: TTS Translator is Creator/Pro (or active
+# trial); a capture bills a flat TTS_CAPTURE_CREDIT_COST (1) from the
+# trialâ†’subâ†’addon pools, and Speak is INCLUDED (TTS_PRESS_CREDIT_COST=0).
 
 @pytest.fixture
 def client():
@@ -142,63 +148,90 @@ def client():
     return TestClient(app)
 
 
-def _mock_paid_user(monkeypatch, paid=5.0):
+def _mock_creator_user(monkeypatch, paid=5.0):
     import app.services.user_service as us
     charged = {}
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "creator"})
     monkeypatch.setattr(us, "get_paid_credits", lambda uid: paid)
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: paid + 3.0)
     monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda uid, amount, paid_only=False: charged.update(amt=amount, paid_only=paid_only))
+                        lambda uid, amount: charged.update(amt=amount))
+    return charged
+
+
+def _mock_trial_user(monkeypatch, paid=30.0):
+    import app.services.user_service as us
+    charged = {}
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {
+        "subscription_tier": "free", "trial_ends_at": "2999-01-01T00:00:00+00:00",
+    })
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: paid)
+    monkeypatch.setattr(us, "consume_transcription_credit",
+                        lambda uid, amount: charged.update(amt=amount))
     return charged
 
 
 def test_translate_text_charges_capture_credit(client, monkeypatch):
-    """A successful capture (live-WS path) bills TTS_CAPTURE_CREDIT_COST, paid-only."""
+    """A successful capture (live-WS path) bills TTS_CAPTURE_CREDIT_COST."""
     import app.services.ollama_processor as op
     fake_op = MagicMock()
     fake_op.translate.return_value = ("Hola mundo", 0, 0)
     monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
 
-    charged = _mock_paid_user(monkeypatch)
+    charged = _mock_creator_user(monkeypatch)
 
     resp = client.post("/api/tts-translator/translate-text",
                        json={"text": "Hello world", "target_language": "Spanish"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["translated_text"] == "Hola mundo"
     assert charged["amt"] == ttsroute.settings.TTS_CAPTURE_CREDIT_COST
-    assert charged["paid_only"] is True
 
 
-def test_translate_text_trial_bills_free_credits(client, monkeypatch):
-    """Active-trial users have no paid pool — the capture rides free credits."""
+def test_translate_text_trial_user_allowed(client, monkeypatch):
+    """Active-trial users get the full feature (trial pool pays)."""
     import app.services.ollama_processor as op
     fake_op = MagicMock()
     fake_op.translate.return_value = ("Hola", 0, 0)
     monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
 
-    import app.services.user_service as us
-    charged = {}
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {
-        "subscription_tier": "free", "trial_ends_at": "2999-01-01T00:00:00+00:00",
-    })
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
-    monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda uid, amount, paid_only=False: charged.update(paid_only=paid_only))
+    charged = _mock_trial_user(monkeypatch)
 
     resp = client.post("/api/tts-translator/translate-text",
                        json={"text": "Hi", "target_language": "Spanish"})
     assert resp.status_code == 200
-    assert charged["paid_only"] is False
+    assert charged["amt"] == ttsroute.settings.TTS_CAPTURE_CREDIT_COST
 
 
-def test_translate_text_free_user_gated_402(client, monkeypatch):
-    """Post-trial free user (no paid credits) is gated — 402, no Ollama call."""
+def test_translate_text_free_user_tier_locked_403(client, monkeypatch):
+    """Post-trial free user is tier-locked â€” 403, no Ollama call."""
     import app.services.user_service as us
     monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "free"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 99.0)
+
+    import app.services.ollama_processor as op
+    monkeypatch.setattr(op, "OllamaProcessor",
+                        lambda: (_ for _ in ()).throw(AssertionError("should not translate")))
+
+    resp = client.post("/api/tts-translator/translate-text",
+                       json={"text": "Hi", "target_language": "Spanish"})
+    assert resp.status_code == 403
+
+
+def test_translate_text_starter_user_tier_locked_403(client, monkeypatch):
+    """Starter does NOT include the TTS Translator (Creator upsell)."""
+    import app.services.user_service as us
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "starter"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 99.0)
+
+    resp = client.post("/api/tts-translator/translate-text",
+                       json={"text": "Hi", "target_language": "Spanish"})
+    assert resp.status_code == 403
+
+
+def test_translate_text_insufficient_credits_402(client, monkeypatch):
+    """Creator with an empty wallet: gated 402 before any work."""
+    import app.services.user_service as us
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "creator"})
     monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
 
     import app.services.ollama_processor as op
     monkeypatch.setattr(op, "OllamaProcessor",
@@ -216,7 +249,7 @@ def test_translate_text_no_charge_on_failure(client, monkeypatch):
     fake_op.translate.side_effect = Exception("ollama down")
     monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
 
-    charged = _mock_paid_user(monkeypatch)
+    charged = _mock_creator_user(monkeypatch)
 
     resp = client.post("/api/tts-translator/translate-text",
                        json={"text": "Hi", "target_language": "Spanish"})
@@ -224,11 +257,12 @@ def test_translate_text_no_charge_on_failure(client, monkeypatch):
     assert "amt" not in charged
 
 
-def test_translate_text_requires_fields(client):
-    # Missing target_language → 422 validation.
+def test_translate_text_requires_fields(client, monkeypatch):
+    _mock_creator_user(monkeypatch)
+    # Missing target_language â†’ 422 validation.
     resp = client.post("/api/tts-translator/translate-text", json={"text": "Hi"})
     assert resp.status_code == 422
-    # Empty text → 422.
+    # Empty text â†’ 422.
     resp2 = client.post("/api/tts-translator/translate-text",
                         json={"text": "", "target_language": "Spanish"})
     assert resp2.status_code == 422
@@ -251,7 +285,7 @@ def test_process_transcribes_translates_and_charges(client, monkeypatch):
     fake_op.translate.return_value = ("Hello world", 0, 0)
     monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
 
-    charged = _mock_paid_user(monkeypatch)
+    charged = _mock_creator_user(monkeypatch)
 
     resp = client.post(
         "/api/tts-translator/process",
@@ -265,14 +299,25 @@ def test_process_transcribes_translates_and_charges(client, monkeypatch):
     assert body["source_language"] == "Spanish"
     assert body["target_language"] == "English"
     assert charged["amt"] == ttsroute.settings.TTS_CAPTURE_CREDIT_COST
-    assert charged["paid_only"] is True
+
+
+def test_process_free_user_tier_locked_403(client, monkeypatch):
+    import app.services.user_service as us
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "free"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 99.0)
+
+    resp = client.post(
+        "/api/tts-translator/process",
+        files={"file": ("clip.webm", b"bytes", "audio/webm")},
+        data={"target_language": "English"},
+    )
+    assert resp.status_code == 403
 
 
 def test_process_insufficient_credits_402(client, monkeypatch):
     import app.services.user_service as us
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "free"})
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "creator"})
     monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
 
     resp = client.post(
         "/api/tts-translator/process",
@@ -283,7 +328,7 @@ def test_process_insufficient_credits_402(client, monkeypatch):
 
 
 def test_process_empty_audio_400(client, monkeypatch):
-    _mock_paid_user(monkeypatch)
+    _mock_creator_user(monkeypatch)
     resp = client.post(
         "/api/tts-translator/process",
         files={"file": ("clip.webm", b"", "audio/webm")},
@@ -298,7 +343,7 @@ def test_process_no_speech_422_no_charge(client, monkeypatch):
     import app.services.groq_whisper as gw
     monkeypatch.setattr(gw, "GroqWhisperService", lambda: fake_whisper)
 
-    charged = _mock_paid_user(monkeypatch)
+    charged = _mock_creator_user(monkeypatch)
 
     resp = client.post(
         "/api/tts-translator/process",
@@ -309,15 +354,9 @@ def test_process_no_speech_422_no_charge(client, monkeypatch):
     assert "amt" not in charged  # failed capture never bills
 
 
-def test_speak_charges_credit_on_success(client, monkeypatch):
-    charged = {}
-    import app.services.user_service as us
-    # Paid user (2026-07-05 paid-only billing): route consults the profile
-    # for trial status, then the PAID balance, and bills with paid_only=True.
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
-    monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda uid, amount, paid_only=False: charged.update(amt=amount, paid_only=paid_only))
+def test_speak_is_included_no_charge(client, monkeypatch):
+    """2026-07-16: Speak is included in the capture credit â€” playback bills 0."""
+    charged = _mock_creator_user(monkeypatch, paid=0.0)  # even an empty wallet
     import app.services.orpheus_service as osvc
     monkeypatch.setattr(osvc, "synthesize", lambda text, voice=None: b"WAV")
 
@@ -325,53 +364,35 @@ def test_speak_charges_credit_on_success(client, monkeypatch):
     assert resp.status_code == 200
     assert resp.content == b"WAV"
     assert resp.headers["content-type"] == "audio/wav"
-    assert charged["amt"] == ttsroute.settings.TTS_PRESS_CREDIT_COST
-    assert charged["paid_only"] is True  # paid users never burn free credits
+    assert "amt" not in charged  # no per-press charge while cost is 0
 
 
-def test_speak_trial_user_bills_free_credits(client, monkeypatch):
-    charged = {}
+def test_speak_free_user_tier_locked_403(client, monkeypatch):
     import app.services.user_service as us
-    # Active-trial exception: no paid pools exist, so /speak checks the
-    # total balance and bills with paid_only=False (free pool allowed).
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {
-        "subscription_tier": "free", "trial_ends_at": "2999-01-01T00:00:00+00:00",
-    })
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
-    monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda uid, amount, paid_only=False: charged.update(paid_only=paid_only))
-    import app.services.orpheus_service as osvc
-    monkeypatch.setattr(osvc, "synthesize", lambda text, voice=None: b"WAV")
-
-    resp = client.post("/api/tts-translator/speak", json={"text": "Hello"})
-    assert resp.status_code == 200
-    assert charged["paid_only"] is False
-
-
-def test_speak_insufficient_credits_402(client, monkeypatch):
-    import app.services.user_service as us
-    # Paid-only billing: a paid user with free credits but an empty paid
-    # pool is still 402 for /speak.
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 5.0)
-    # synth should never be called
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "free"})
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 99.0)
     import app.services.orpheus_service as osvc
     monkeypatch.setattr(osvc, "synthesize",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not synth")))
 
     resp = client.post("/api/tts-translator/speak", json={"text": "Hello"})
-    assert resp.status_code == 402
+    assert resp.status_code == 403
 
 
-def test_speak_no_charge_on_synth_failure(client, monkeypatch):
-    charged = {"called": False}
-    import app.services.user_service as us
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
-    monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda uid, amount, paid_only=False: charged.update(called=True))
+def test_speak_press_cost_env_reenables_billing(client, monkeypatch):
+    """The kill-switch: TTS_PRESS_CREDIT_COST > 0 restores the per-press charge."""
+    charged = _mock_creator_user(monkeypatch, paid=5.0)
+    monkeypatch.setattr(ttsroute.settings, "TTS_PRESS_CREDIT_COST", 0.5, raising=False)
+    import app.services.orpheus_service as osvc
+    monkeypatch.setattr(osvc, "synthesize", lambda text, voice=None: b"WAV")
+
+    resp = client.post("/api/tts-translator/speak", json={"text": "Hello"})
+    assert resp.status_code == 200
+    assert charged["amt"] == 0.5
+
+
+def test_speak_no_synth_on_failure_returns_502(client, monkeypatch):
+    charged = _mock_creator_user(monkeypatch)
     import app.services.orpheus_service as osvc
 
     def boom(text, voice=None):
@@ -380,16 +401,13 @@ def test_speak_no_charge_on_synth_failure(client, monkeypatch):
 
     resp = client.post("/api/tts-translator/speak", json={"text": "Hello"})
     assert resp.status_code == 502
-    assert charged["called"] is False  # never billed on failure
+    assert "amt" not in charged  # never billed on failure
 
 
 def test_speak_passes_selected_voice_through(client, monkeypatch):
     """Voice picker (2026-07-08): a valid voice reaches synthesize()."""
     captured = {}
-    import app.services.user_service as us
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
-    monkeypatch.setattr(us, "consume_transcription_credit", lambda *a, **k: None)
+    _mock_creator_user(monkeypatch)
     import app.services.orpheus_service as osvc
     monkeypatch.setattr(osvc, "synthesize",
                         lambda text, voice=None: captured.update(voice=voice) or b"WAV")
@@ -400,21 +418,17 @@ def test_speak_passes_selected_voice_through(client, monkeypatch):
 
 
 def test_speak_unknown_voice_422_never_bills(client, monkeypatch):
-    charged = {"called": False}
-    import app.services.user_service as us
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "basic"})
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 5.0)
-    monkeypatch.setattr(us, "consume_transcription_credit",
-                        lambda *a, **k: charged.update(called=True))
+    charged = _mock_creator_user(monkeypatch)
     import app.services.orpheus_service as osvc
     monkeypatch.setattr(osvc, "synthesize",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not synth")))
 
     resp = client.post("/api/tts-translator/speak", json={"text": "Hello", "voice": "gollum"})
     assert resp.status_code == 422
-    assert charged["called"] is False
+    assert "amt" not in charged
 
 
 def test_orpheus_voice_allowlist_matches_groq_lineup():
     from app.services.orpheus_service import ORPHEUS_VOICES
     assert set(ORPHEUS_VOICES) == {"autumn", "diana", "hannah", "austin", "daniel", "troy"}
+

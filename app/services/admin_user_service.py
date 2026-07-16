@@ -8,7 +8,11 @@ from app.services.admin_audit_service import record_audit
 
 logger = logging.getLogger(__name__)
 
-_EDITABLE = ("subscription_tier", "free_credits", "basic_credits", "pro_credits")
+_EDITABLE = (
+    "subscription_tier", "free_credits",
+    "sub_credits", "addon_credits", "trial_credits",
+    "sub_status", "sub_renews_at",
+)
 
 
 def _profile(user_id: str) -> Optional[Dict[str, Any]]:

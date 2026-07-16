@@ -47,9 +47,11 @@ def build_context(report: dict) -> dict:
         account = get_user_profile(user_id)
         account_state = {
             "subscription_tier": account.get("subscription_tier"),
+            "sub_status": account.get("sub_status"),
             "free_credits": account.get("free_credits"),
-            "basic_credits": account.get("basic_credits"),
-            "pro_credits": account.get("pro_credits"),
+            "sub_credits": account.get("sub_credits"),
+            "addon_credits": account.get("addon_credits"),
+            "trial_credits": account.get("trial_credits"),
         }
     except Exception:
         account_state = {}

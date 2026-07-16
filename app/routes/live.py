@@ -183,6 +183,52 @@ async def live_transcription_ws(websocket: WebSocket):
             raw_tlc = start_data.get("transcript_lang_code")
             transcript_lang_code = raw_tlc.strip() if isinstance(raw_tlc, str) else ""
 
+        # ── AI-assistant session admission (2026-07-16 tiers) ─────────────
+        # interview/sales/discovery: Creator/Pro/trial = unlimited; Starter =
+        # 5 preview sessions per week (weekly Creator upsell); below = off.
+        # Live Translator mode is NOT the assistant — all paid tiers keep it.
+        if coach_mode in ("interview", "sales", "discovery"):
+            from app.services.access_control import assistant_session_access
+            from app.services.user_service import get_user_profile, use_coach_preview
+            try:
+                access = assistant_session_access(get_user_profile(user_id))
+            except Exception:
+                access = "none"
+            if access == "preview":
+                preview = use_coach_preview(user_id)
+                if preview["allowed"]:
+                    await websocket.send_json({
+                        "type": "coach_preview",
+                        "used": preview["used"],
+                        "limit": preview["limit"],
+                        "remaining": preview["remaining"],
+                        "message": (
+                            f"Creator preview {preview['used']}/{preview['limit']} this week — "
+                            f"the AI assistant is included on the Creator plan."
+                        ),
+                    })
+                else:
+                    await websocket.send_json({
+                        "type": "coach_disabled",
+                        "reason": "preview_exhausted",
+                        "message": (
+                            f"You've used your {preview['limit']} Creator previews this week. "
+                            f"Upgrade to Creator for the unlimited AI assistant — "
+                            f"recording continues without it."
+                        ),
+                    })
+                    coach_mode = "off"
+            elif access == "none":
+                await websocket.send_json({
+                    "type": "coach_disabled",
+                    "reason": "coach_locked",
+                    "message": (
+                        "The AI assistant is available on Creator and Pro plans. "
+                        "Recording continues without it."
+                    ),
+                })
+                coach_mode = "off"
+
         # ── Create OR resume the billing session ──────────────────────────────
         # A reconnecting client passes resume=true + the existing session_id so
         # we re-attach to the SAME session (no new credit, no new slot, same

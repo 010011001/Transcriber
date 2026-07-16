@@ -9,9 +9,13 @@ export default function Developer() {
   const { user, loading } = useAuth();
   const { showToast, showSuccess } = useToast();
 
-  const isApiLocked = !['basic', 'pro'].includes(user?.subscription_tier || '') && 
-    !(user?.subscription_tier === 'free' && user?.trial_ends_at && 
-      new Date(user.trial_ends_at) > new Date());
+  // 2026-07-16 tiers: API access is Creator/Pro (or active trial). Prefer the
+  // backend's access_summary when present so the gate can't drift.
+  const isApiLocked = user?.access_summary?.api_access !== undefined
+    ? !user.access_summary.api_access
+    : (!['creator', 'pro'].includes(user?.subscription_tier || '') &&
+       !(user?.subscription_tier === 'free' && user?.trial_ends_at &&
+         new Date(user.trial_ends_at) > new Date()));
 
   // API Key state
   const [apiKeyInfo, setApiKeyInfo] = useState<{ has_key: boolean; key_prefix?: string; created_at?: string; last_used_at?: string } | null>(null);
@@ -137,7 +141,7 @@ def verify(secret, payload_bytes, signature_header):
         {isApiLocked ? (
           <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-container">
             <Lock size={14} className="text-on-surface-variant shrink-0" />
-            <p className="text-[13px] text-on-surface-variant">API access requires a Basic or Pro plan.</p>
+            <p className="text-[13px] text-on-surface-variant">API access requires a Creator or Pro plan. Voice AI endpoints are Pro only.</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -435,7 +439,7 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
         {isApiLocked ? (
           <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-container">
             <Lock size={14} className="text-on-surface-variant shrink-0" />
-            <p className="text-[13px] text-on-surface-variant">Webhooks require a Basic or Pro plan.</p>
+            <p className="text-[13px] text-on-surface-variant">Webhooks require a Creator or Pro plan.</p>
           </div>
         ) : (
           <div className="space-y-5">

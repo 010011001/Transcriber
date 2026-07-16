@@ -183,8 +183,14 @@ class ProfileResponse(BaseModel):
     birthdate: str | None = None
     subscription_tier: str | None = None
     free_credits: float | None = None
-    basic_credits: float | None = None
-    pro_credits: float | None = None
+    # 2026-07-16 pool model: monthly subscription + never-expiring add-ons +
+    # 7-day trial welcome pass. (basic/pro pools retired.)
+    sub_credits: float | None = None
+    addon_credits: float | None = None
+    trial_credits: float | None = None
+    sub_status: str | None = None       # none|active|cancelled|past_due|grandfathered|expired
+    sub_renews_at: str | None = None    # current period end (subscription credits reset then)
+    coach_previews_used: int | None = None   # Starter: assistant previews used this ISO week
     last_reset_date: str | None = None
     trial_ends_at: str | None = None  # only the free trial has an expiry
     ai_cards_used_today: int | None = None
@@ -428,8 +434,12 @@ async def signup_email_start(request: Request, body: SignupEmailStartRequest):
         "terms_accepted_at": now.isoformat(),
         "subscription_tier": "free",
         "free_credits": 0.0,
-        "basic_credits": 0.0,
-        "pro_credits": 0.0,
+        "sub_credits": 0.0,
+        "addon_credits": 0.0,
+        # Trial welcome pass withheld until email confirmation (same
+        # race-fixed grant path as free_credits — see /auth/me).
+        "trial_credits": 0.0,
+        "sub_status": "none",
         "trial_ends_at": (now + timedelta(days=7)).isoformat(),
         "signup_credits_granted": False,
         "profile_completed": False,
@@ -601,9 +611,12 @@ async def auth_callback(body: CallbackRequest, response: Response):
             "terms_accepted": True,
             "terms_accepted_at": now.isoformat(),
             "subscription_tier": "free",
-            "free_credits": 5.0 if email_verified else 0.0,
-            "basic_credits": 0.0,
-            "pro_credits": 0.0,
+            "free_credits": settings.DAILY_FREE_CREDITS if email_verified else 0.0,
+            "sub_credits": 0.0,
+            "addon_credits": 0.0,
+            # 7-day welcome pass (all services) — granted only once verified.
+            "trial_credits": settings.TRIAL_CREDITS if email_verified else 0.0,
+            "sub_status": "none",
             "trial_ends_at": (now + timedelta(days=7)).isoformat(),
             "signup_credits_granted": email_verified,
             "profile_completed": False,
@@ -791,10 +804,14 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
     if not profile.get("signup_credits_granted", True):
         try:
             get_supabase_client().from_("profiles").update({
-                "free_credits": 5.0,
+                "free_credits": settings.DAILY_FREE_CREDITS,
+                # 7-day welcome pass: 30 credits, spendable on ALL services
+                # while trial_ends_at is in the future.
+                "trial_credits": settings.TRIAL_CREDITS,
                 "signup_credits_granted": True,
             }).eq("id", user_id).execute()
-            profile["free_credits"] = 5.0
+            profile["free_credits"] = settings.DAILY_FREE_CREDITS
+            profile["trial_credits"] = settings.TRIAL_CREDITS
         except Exception as e:
             print(f"[auth] Failed to grant signup credits: {e}")
 

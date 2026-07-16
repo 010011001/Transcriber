@@ -1,4 +1,4 @@
-"""Tests for tier-priority live-session admission allowances."""
+"""Tests for tier-priority live-session admission allowances (2026-07-16 tiers)."""
 import app.services.live_transcription_service as live_svc
 
 
@@ -11,19 +11,24 @@ def test_pro_gets_full_cap(monkeypatch):
     assert _allowance(monkeypatch, 10, "pro") == 10
 
 
-def test_basic_gets_eighty_percent(monkeypatch):
-    assert _allowance(monkeypatch, 10, "basic") == 8
+def test_creator_gets_eighty_percent(monkeypatch):
+    assert _allowance(monkeypatch, 10, "creator") == 8
 
 
-def test_free_gets_sixty_percent(monkeypatch):
-    assert _allowance(monkeypatch, 10, "free") == 6
+def test_starter_gets_sixty_percent(monkeypatch):
+    assert _allowance(monkeypatch, 10, "starter") == 6
 
 
-def test_priority_ordering_pro_ge_basic_ge_free(monkeypatch):
+def test_free_gets_fifty_percent(monkeypatch):
+    assert _allowance(monkeypatch, 10, "free") == 5
+
+
+def test_priority_ordering_across_tiers(monkeypatch):
     pro = _allowance(monkeypatch, 10, "pro")
-    basic = _allowance(monkeypatch, 10, "basic")
+    creator = _allowance(monkeypatch, 10, "creator")
+    starter = _allowance(monkeypatch, 10, "starter")
     free = _allowance(monkeypatch, 10, "free")
-    assert pro >= basic >= free
+    assert pro >= creator >= starter >= free
 
 
 def test_allowance_never_below_one(monkeypatch):
@@ -37,4 +42,4 @@ def test_allowance_capped_at_max(monkeypatch):
 
 def test_unknown_tier_treated_as_lowest(monkeypatch):
     # Defensive: an unexpected tier string falls back to the free fraction.
-    assert _allowance(monkeypatch, 10, "mystery") == 6
+    assert _allowance(monkeypatch, 10, "mystery") == 5

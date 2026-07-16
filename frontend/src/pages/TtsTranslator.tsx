@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Volume2, Loader2, Languages } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 import { canSpeak, languageByCode, ORPHEUS_VOICES, DEFAULT_ORPHEUS_VOICE } from '../lib/languages';
@@ -8,9 +8,9 @@ import { apiErrorMessage } from '../lib/api';
 import { unlockAudio, playBlob, playUrlElement } from '../lib/audioUnlock';
 import { useTtsLiveTranscribe } from '../hooks/useTtsLiveTranscribe';
 
-// Flow: record (live transcript streams in) → stop → translate the final text
-// (0.5 credit per successful capture) → show source + translation → optional
-// Speak (English, 0.5 credit). Paid credits only; trial users ride free credits.
+// Flow: record (live transcript streams in) â†’ stop â†’ translate the final text
+// (1 credit per successful capture) â†’ show source + translation â†’ optional
+// Speak (English, included in the capture credit). Creator/Pro or trial only.
 type Phase = 'idle' | 'recording' | 'processing' | 'done';
 
 export default function TtsTranslator() {
@@ -24,7 +24,7 @@ export default function TtsTranslator() {
   const [translatedText, setTranslatedText] = useState('');
   const [speaking, setSpeaking] = useState(false);
   // Voice choice persists client-side (matches the app's other UI prefs,
-  // e.g. si_float_mode). No billing impact — all 6 voices cost the same.
+  // e.g. si_float_mode). No billing impact â€” all 6 voices cost the same.
   const [voice, setVoice] = useState<string>(() => {
     try {
       const saved = window.localStorage.getItem('si_tts_voice');
@@ -37,7 +37,7 @@ export default function TtsTranslator() {
     try { window.localStorage.setItem('si_tts_voice', v); } catch {}
   };
 
-  // Orpheus speaks English only — the voice button is enabled only when the
+  // Orpheus speaks English only â€” the voice button is enabled only when the
   // target language is English.
   const voiceAvailable = canSpeak(targetLang);
 
@@ -64,7 +64,7 @@ export default function TtsTranslator() {
       setPhase('idle');
       return;
     }
-    // Translate the final text — this completes the capture and bills 0.5 credit.
+    // Translate the final text â€” this completes the capture and bills 1 credit.
     try {
       const targetName = languageByCode(targetLang)?.name || targetLang;
       const translated = await translateText(cleaned, targetName);
@@ -121,7 +121,7 @@ export default function TtsTranslator() {
             <h1 className="text-[20px] font-bold text-on-surface">TTS Translator</h1>
             <p className="text-[13px] text-on-surface-variant">
               Speak and watch the text appear live, then translate & hear it aloud.
-              Each capture uses 0.5 credit; voice playback is 0.5 more.
+              Each capture uses 1 credit — voice playback included.
             </p>
           </div>
         </header>
@@ -136,7 +136,7 @@ export default function TtsTranslator() {
               disabled={phase === 'recording' || phase === 'processing'}
             />
           </label>
-          <span className="pb-2 text-on-surface-variant">→</span>
+          <span className="pb-2 text-on-surface-variant">â†’</span>
           <label className="flex-1">
             <span className="block text-[11px] text-on-surface-variant mb-1">Translate to</span>
             <LanguageSelect
@@ -147,7 +147,7 @@ export default function TtsTranslator() {
           </label>
         </div>
 
-        {/* Voice picker — English target only (Orpheus is English-only) */}
+        {/* Voice picker â€” English target only (Orpheus is English-only) */}
         {voiceAvailable && (
           <div className="flex items-center gap-3 bg-surface-container rounded-xl px-4 py-3 border border-outline/10">
             <Volume2 size={16} className="text-primary shrink-0" />
@@ -172,7 +172,7 @@ export default function TtsTranslator() {
           {phase === 'processing' ? (
             <div className="flex flex-col items-center gap-2 text-on-surface-variant">
               <Loader2 size={40} className="animate-spin text-primary" />
-              <span className="text-[13px]">Translating…</span>
+              <span className="text-[13px]">Translatingâ€¦</span>
             </div>
           ) : phase === 'recording' ? (
             <button
@@ -184,7 +184,7 @@ export default function TtsTranslator() {
                 ? <Loader2 size={28} className="animate-spin" />
                 : <Square size={28} />}
               <span className="text-[11px] font-semibold">
-                {sttStatus === 'connecting' ? 'Starting…' : 'Stop'}
+                {sttStatus === 'connecting' ? 'Startingâ€¦' : 'Stop'}
               </span>
             </button>
           ) : (
@@ -198,7 +198,7 @@ export default function TtsTranslator() {
           )}
         </div>
 
-        {/* Live transcript — streams in while recording */}
+        {/* Live transcript â€” streams in while recording */}
         {phase === 'recording' && (
           <div className="bg-surface-container rounded-xl p-4 border border-outline/10 min-h-[80px]">
             <p className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider mb-1 flex items-center gap-1.5">
@@ -206,7 +206,7 @@ export default function TtsTranslator() {
               Listening ({languageByCode(sourceLang)?.name})
             </p>
             <p className="text-[15px] text-on-surface leading-relaxed">
-              {liveText || <span className="text-on-surface-variant italic">Start speaking…</span>}
+              {liveText || <span className="text-on-surface-variant italic">Start speakingâ€¦</span>}
             </p>
           </div>
         )}
@@ -230,7 +230,7 @@ export default function TtsTranslator() {
                     onClick={handleSpeak}
                     disabled={!voiceAvailable || speaking}
                     title={voiceAvailable
-                      ? 'Hear this translation (uses 0.5 credit)'
+                      ? 'Hear this translation (included with your capture)'
                       : 'Voice is available for English translations only'}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold transition-colors ${
                       voiceAvailable
@@ -239,13 +239,13 @@ export default function TtsTranslator() {
                     }`}
                   >
                     {speaking ? <Loader2 size={14} className="animate-spin" /> : <Volume2 size={14} />}
-                    {speaking ? 'Speaking…' : 'Speak'}
+                    {speaking ? 'Speakingâ€¦' : 'Speak'}
                   </button>
                 </div>
                 <p className="text-[15px] text-on-surface leading-relaxed font-medium">{translatedText}</p>
                 {!voiceAvailable && (
                   <p className="text-[11px] text-on-surface-variant mt-2">
-                    🔊 Voice output is English-only for now. Choose English as the target to enable it.
+                    ðŸ”Š Voice output is English-only for now. Choose English as the target to enable it.
                   </p>
                 )}
               </div>

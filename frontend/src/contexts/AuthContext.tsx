@@ -52,9 +52,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         avatar_url: userData.avatar_url,
         birthdate: userData.birthdate,
         subscription_tier: userData.subscription_tier || 'free',
-        free_credits: userData.free_credits ?? 5,
-        basic_credits: userData.basic_credits ?? 0,
-        pro_credits: userData.pro_credits ?? 0,
+        free_credits: userData.free_credits ?? 0,
+        sub_credits: userData.sub_credits ?? 0,
+        addon_credits: userData.addon_credits ?? 0,
+        trial_credits: userData.trial_credits ?? 0,
+        sub_status: userData.sub_status || 'none',
+        sub_renews_at: userData.sub_renews_at || null,
+        coach_previews_used: userData.coach_previews_used ?? 0,
         trial_ends_at: userData.trial_ends_at || null,
         ai_cards_used_today: userData.ai_cards_used_today ?? 0,
         ai_cards_reset_date: userData.ai_cards_reset_date || null,
@@ -293,7 +297,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(null);
   };
 
-  const updateCredits = (credits: { free_credits: number; basic_credits: number; pro_credits: number }) => {
+  const updateCredits = (credits: { free_credits: number; sub_credits: number; addon_credits: number; trial_credits?: number }) => {
     setUser(prev =>
       prev ? { ...prev, ...credits } : null
     );

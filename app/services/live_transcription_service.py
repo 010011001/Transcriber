@@ -39,8 +39,15 @@ ACTIVE_COUNT_KEY = "live:active_count"
 # the old 360s which left only a 60s window a `compose down` could miss.
 SESSION_HEARTBEAT_TTL = 600  # 10 min — wide margin so the grace sweep always wins
 
-# Credit rates (minutes per 1 credit)
+# Credit rates (minutes per 1 credit). 2026-07-16 redesign: ONE uniform unit —
+# 1 credit = 5 minutes, whichever pool pays (trial / sub / addon). Keys are
+# pool names for informational display; legacy keys kept for old sessions
+# still in Redis at deploy time.
 CREDIT_RATES = {
+    "trial": settings.CREDIT_UNIT_MINUTES,
+    "sub": settings.CREDIT_UNIT_MINUTES,
+    "addon": settings.CREDIT_UNIT_MINUTES,
+    # Legacy pool names (pre-redesign sessions):
     "free": 10,
     "basic": 30,
     "pro": 30,
@@ -50,15 +57,13 @@ CREDIT_RATES = {
 #
 # All sessions share the hard cap MAX_LIVE_SESSIONS (set via env, default 10).
 # Lower tiers are admitted only up to a fraction of that cap, which reserves
-# headroom so a burst of free-trial / basic sessions can't lock Pro users out.
+# headroom so a burst of lower-tier sessions can't lock Pro users out.
 # Pro may always use the full cap. Expressed as a fraction of MAX_LIVE_SESSIONS:
-#   pro   → 100%  (e.g. 10/10)
-#   basic →  80%  (e.g.  8/10)
-#   free  →  60%  (e.g.  6/10)  — applies to free-trial users
 _TIER_LIVE_ALLOWANCE_FRACTION = {
     "pro": 1.0,
-    "basic": 0.8,
-    "free": 0.6,
+    "creator": 0.8,
+    "starter": 0.6,
+    "free": 0.5,  # applies to free-trial users
 }
 
 
@@ -69,7 +74,7 @@ def get_tier_live_allowance(tier: str) -> int:
     locked out by rounding) and never above MAX_LIVE_SESSIONS.
     """
     cap = settings.MAX_LIVE_SESSIONS
-    fraction = _TIER_LIVE_ALLOWANCE_FRACTION.get(tier, 0.6)
+    fraction = _TIER_LIVE_ALLOWANCE_FRACTION.get(tier, 0.5)
     return max(1, min(cap, int(cap * fraction)))
 
 
@@ -80,213 +85,140 @@ LIVE_AT_CAPACITY_MESSAGE = (
 
 
 def _get_user_credit_info(user_id: str) -> Dict[str, Any]:
-    """Get user credit info and determine which credit type to use.
-    
-    Priority: free → basic → pro
-    
+    """Get user credit info and determine which pool live billing draws from.
+
+    2026-07-16 redesign — live drain order: trial (while active) → sub → addon.
+    The daily free pool is NEVER spendable on live (file/URL only).
+
     Returns:
-        Dict with credit_type, minutes_per_credit, available_credits (of that type),
-        total_credits (all types).
+        Dict with credit_type (next pool to pay), minutes_per_credit (uniform 5),
+        available_credits (of that pool), total_credits (all live-spendable pools).
     """
-    from app.services.user_service import get_user_profile
+    from app.services.user_service import get_user_profile, trial_credits_available
     profile = get_user_profile(user_id)
-    
+
     tier = profile.get("subscription_tier", "free")
-    free_credits = float(profile.get("free_credits", 0))
-    basic_credits = float(profile.get("basic_credits", 0))
-    pro_credits = float(profile.get("pro_credits", 0))
-    
-    # Check trial status for free tier
-    has_trial = False
-    if tier == "free":
-        trial_ends = profile.get("trial_ends_at")
-        if trial_ends:
-            from datetime import datetime, timezone
-            try:
-                trial_end_dt = datetime.fromisoformat(str(trial_ends).replace("Z", "+00:00"))
-                has_trial = trial_end_dt > datetime.now(timezone.utc)
-            except (ValueError, TypeError):
-                pass
-    
+    trial_credits = trial_credits_available(profile)
+    sub_credits = float(profile.get("sub_credits", 0))
+    addon_credits = float(profile.get("addon_credits", 0))
+
     # Free tier without trial cannot use live transcription.
     # Centralized in app.services.access_control so the policy matches the
     # /api/live/preflight route's gate (single source of truth).
     from app.services.access_control import can_access, Service
     can_use_live = can_access(profile, Service.LIVE_TRANSCRIPTION)
-    
-    # Determine credit type to use (priority: free → basic → pro)
-    if free_credits >= 1:
-        credit_type = "free"
-        available = free_credits
-    elif basic_credits >= 1:
-        credit_type = "basic"
-        available = basic_credits
-    elif pro_credits >= 1:
-        credit_type = "pro"
-        available = pro_credits
+
+    # Which pool pays next (drain order: trial → sub → addon)
+    if trial_credits >= 1:
+        credit_type = "trial"
+        available = trial_credits
+    elif sub_credits >= 1:
+        credit_type = "sub"
+        available = sub_credits
+    elif addon_credits >= 1:
+        credit_type = "addon"
+        available = addon_credits
     else:
-        credit_type = "free" if tier == "free" else tier
+        credit_type = "sub"
         available = 0
-    
-    total = free_credits + basic_credits + pro_credits
-    
+
+    total = trial_credits + sub_credits + addon_credits
+
     return {
         "credit_type": credit_type,
-        "minutes_per_credit": CREDIT_RATES.get(credit_type, 10),
+        "minutes_per_credit": CREDIT_RATES.get(credit_type, settings.CREDIT_UNIT_MINUTES),
         "available_credits": available,
         "total_credits": total,
         "tier": tier,
         "can_use_live": can_use_live,
-        "free_credits": free_credits,
-        "basic_credits": basic_credits,
-        "pro_credits": pro_credits,
+        "trial_credits": trial_credits,
+        "sub_credits": sub_credits,
+        "addon_credits": addon_credits,
     }
 
 
 def deduct_single_credit(user_id: str) -> Dict[str, Any]:
-    """Deduct exactly 1 credit from the user.
+    """Deduct exactly 1 credit for a live block (1 credit = 5 minutes).
 
-    Priority (2026-07-05 policy): live billing is PAID-ONLY — pro → basic.
-    Free daily credits are reserved for file/URL transcription. The one
-    exception is an active free trial (no paid pools exist): trial users
-    keep the old free → pro → basic order so the trial stays usable.
+    2026-07-16 redesign: drains trial → sub → addon via the central
+    consume_credits engine. The daily free pool is NEVER used for live.
 
     Returns:
-        Dict with credit_type, minutes_per_credit, credits_remaining (total).
+        Dict with credit_type (pool that paid), minutes_per_credit,
+        credits_remaining (live-spendable total).
 
     Raises:
         ValueError: If no usable credits available.
     """
-    from app.services.user_service import get_user_profile, update_user_profile, has_active_trial
-    
-    redis_client = get_redis_client()
-    lock_key = f"lock:user_credits:{user_id}"
-    
-    # Acquire lock
-    lock_acquired = False
-    for _ in range(50):
-        if redis_client.set(lock_key, "1", nx=True, ex=10):
-            lock_acquired = True
-            break
-        time.sleep(0.1)
-    
-    if not lock_acquired:
-        raise ProcessingError("Could not acquire credit lock. System busy.")
-    
+    from app.services.user_service import consume_credits, trial_credits_available
+
     try:
-        profile = get_user_profile(user_id)
-        free = float(profile.get("free_credits", 0))
-        basic = float(profile.get("basic_credits", 0))
-        pro = float(profile.get("pro_credits", 0))
-        
-        update_data = {}
-        credit_type = None
+        updated_profile, breakdown = consume_credits(
+            user_id, 1.0, service="live_transcription", allow_daily=False
+        )
+    except ValueError:
+        raise ValueError("No credits available. Please purchase more credits.")
 
-        # Free pool only usable while an active trial (paid users never
-        # burn free credits on live — those are for file/URL transcription).
-        if has_active_trial(profile) and free >= 1:
-            free -= 1
-            update_data["free_credits"] = free
-            credit_type = "free"
-        elif pro >= 1:
-            pro -= 1
-            update_data["pro_credits"] = pro
-            credit_type = "pro"
-        elif basic >= 1:
-            basic -= 1
-            update_data["basic_credits"] = basic
-            credit_type = "basic"
-        else:
-            raise ValueError("No credits available. Please purchase more credits.")
-        
-        update_user_profile(user_id, update_data)
+    # Which pool actually paid (breakdown has exactly one entry for amount=1)
+    credit_type = next(iter(breakdown), "sub")
 
-        # Recalculate tier based on remaining paid pools
-        from app.services.user_service import recalculate_subscription_tier
-        recalculate_subscription_tier(user_id, {
-            "pro_credits": pro,
-            "basic_credits": basic,
-            "subscription_tier": profile.get("subscription_tier", "free"),
-        })
-
-        remaining = free + basic + pro
-        return {
-            "credit_type": credit_type,
-            "minutes_per_credit": CREDIT_RATES.get(credit_type, 10),
-            "credits_remaining": remaining,
-        }
-    finally:
-        try:
-            redis_client.delete(lock_key)
-        except Exception:
-            pass
+    remaining = (
+        trial_credits_available(updated_profile)
+        + float(updated_profile.get("sub_credits", 0))
+        + float(updated_profile.get("addon_credits", 0))
+    )
+    return {
+        "credit_type": credit_type,
+        "minutes_per_credit": CREDIT_RATES.get(credit_type, settings.CREDIT_UNIT_MINUTES),
+        "credits_remaining": remaining,
+    }
 
 
 AI_SURCHARGE_MODES = ("interview", "sales", "discovery", "translator")
 
 
+# Pool name → profiles column, for refunds. Legacy pool names from sessions
+# created before the 2026-07-16 redesign map to addon_credits (never-expiring)
+# so a refund is never silently dropped.
+_POOL_COLUMN = {
+    "trial": "trial_credits",
+    "sub": "sub_credits",
+    "addon": "addon_credits",
+    "free": "free_credits",     # legacy
+    "basic": "addon_credits",   # legacy
+    "pro": "addon_credits",     # legacy
+}
+
+
 def deduct_ai_mode_surcharge(user_id: str) -> Dict[str, Any]:
-    """Flat AI surcharge for coach/translator live modes (Part of the AI-mode
-    billing layer): waived while the user still has free credits; otherwise
-    LIVE_AI_MODE_CREDIT_COST is deducted from pro then basic.
+    """AI-assisted live modes are FREE as of 2026-07-16 (the Ollama free cloud
+    models absorb the cost) — LIVE_AI_MODE_CREDIT_COST defaults to 0. Kept as
+    a kill-switch: setting the env > 0 re-enables a flat per-session surcharge
+    (drained trial → sub → addon via the central engine).
 
-    Returns {"charged": float, "pool": "pro"|"basic"|""} — charged==0 means
-    waived (free pool covers it). Raises ValueError if a charge is due but no
-    paid pool can cover it.
+    Returns {"charged": float, "pool": pool-name-or-""}. Raises ValueError if
+    a charge is due but no pool can cover it.
     """
-    from app.services.user_service import get_user_profile, update_user_profile
-
     cost = float(settings.LIVE_AI_MODE_CREDIT_COST)
     if cost <= 0:
         return {"charged": 0.0, "pool": ""}
 
-    redis_client = get_redis_client()
-    lock_key = f"lock:user_credits:{user_id}"
-    lock_acquired = False
-    for _ in range(50):
-        if redis_client.set(lock_key, "1", nx=True, ex=10):
-            lock_acquired = True
-            break
-        time.sleep(0.1)
-    if not lock_acquired:
-        raise ProcessingError("Could not acquire credit lock. System busy.")
-
-    try:
-        profile = get_user_profile(user_id)
-        free = float(profile.get("free_credits", 0))
-        basic = float(profile.get("basic_credits", 0))
-        pro = float(profile.get("pro_credits", 0))
-
-        # Free pool first: while the user still has free credit, the AI mode
-        # rides on it — no extra charge.
-        if free >= 1:
-            return {"charged": 0.0, "pool": ""}
-
-        if pro >= cost:
-            update_user_profile(user_id, {"pro_credits": pro - cost})
-            return {"charged": cost, "pool": "pro"}
-        if basic >= cost:
-            update_user_profile(user_id, {"basic_credits": basic - cost})
-            return {"charged": cost, "pool": "basic"}
-        raise ValueError(
-            f"AI-assisted live modes cost {cost} extra credit per session once "
-            f"free credits run out. Please purchase more credits."
-        )
-    finally:
-        try:
-            redis_client.delete(lock_key)
-        except Exception:
-            pass
+    from app.services.user_service import consume_credits
+    _, breakdown = consume_credits(
+        user_id, cost, service="live_ai_surcharge", allow_daily=False
+    )
+    pool = next(iter(breakdown), "")
+    return {"charged": cost, "pool": pool}
 
 
 def refund_ai_mode_surcharge(user_id: str, amount: float, pool: str) -> None:
     """Refund a previously charged AI-mode surcharge (empty/aborted session)."""
-    if amount <= 0 or pool not in ("pro", "basic"):
+    if amount <= 0 or pool not in _POOL_COLUMN:
         return
     from app.services.user_service import get_user_profile, update_user_profile
     try:
         profile = get_user_profile(user_id)
-        field = f"{pool}_credits"
+        field = _POOL_COLUMN[pool]
         update_user_profile(user_id, {field: float(profile.get(field, 0)) + amount})
         logger.info(f"[LiveService] Refunded AI surcharge {amount} {pool} to user {user_id}")
     except Exception as e:
@@ -294,11 +226,12 @@ def refund_ai_mode_surcharge(user_id: str, amount: float, pool: str) -> None:
 
 
 def refund_single_credit(user_id: str, credit_type: str) -> None:
-    """Refund 1 credit back to the user (e.g., session cancelled within 10s)."""
+    """Refund 1 credit back to the pool it came from (e.g., session cancelled
+    within 10s)."""
     from app.services.user_service import get_user_profile, update_user_profile
-    
+
     profile = get_user_profile(user_id)
-    field = f"{credit_type}_credits"
+    field = _POOL_COLUMN.get(credit_type, "addon_credits")
     current = float(profile.get(field, 0))
     update_user_profile(user_id, {field: current + 1})
     logger.info(f"[LiveService] Refunded 1 {credit_type} credit to user {user_id}")
@@ -392,8 +325,8 @@ def create_session(
     # Check credits
     if not credit_info["can_use_live"]:
         raise ValueError(
-            "Live transcription is available for trial, Basic, and Pro users. "
-            "Please upgrade your plan."
+            "Live transcription is available on Starter, Creator, and Pro "
+            "plans, or during your free trial. Please upgrade your plan."
         )
     
     if credit_info["total_credits"] < 1:

@@ -52,59 +52,80 @@ export default function Terms() {
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">4. Credits and Payments</h2>
-              <p className="mb-3">SoundInked operates on a credit-based system.</p>
+              <h2 className="text-lg font-bold text-on-surface mb-3">4. Subscriptions, Credits and Payments</h2>
+              <p className="mb-3">
+                SoundInked operates on monthly auto-renewing subscriptions with a credit-based
+                usage system. One credit equals 5 minutes of audio, on every plan and every pool.
+              </p>
 
               <div className="space-y-4">
                 <div className="bg-surface-container rounded-xl p-4">
-                  <p className="font-semibold text-on-surface mb-1">Free Plan</p>
+                  <p className="font-semibold text-on-surface mb-1">Free</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>5 free credits per day, resetting daily at 12:00 PM UTC</li>
-                    <li>1 credit = 10 minutes of audio</li>
-                    <li>Premium features (Studio AI, Live Transcription, translator features, Voice AI, API) are not included, but all are unlocked during the 7-day free trial for new accounts</li>
+                    <li>6 free credits per day (30 minutes of file/URL transcription), resetting daily at 12:00 PM UTC</li>
+                    <li>3 free Studio AI cards per day</li>
+                    <li>Premium features (Live Transcription, AI assistant, TTS Translator, Voice AI, API) are not included, but all are unlocked during the 7-day free trial for new accounts (30 trial credits)</li>
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
-                  <p className="font-semibold text-on-surface mb-1">Basic Plan ($9.99)</p>
+                  <p className="font-semibold text-on-surface mb-1">Starter ($9.99/month, auto-renews)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>100 credits included + 5 free credits per day</li>
-                    <li>1 paid credit = 30 minutes of audio</li>
-                    <li>Studio AI, Live Transcription, Live Translator, TTS Translator, and API access</li>
-                    <li>10 free Studio AI card generations per day</li>
-                    <li>Credit top-up bundles available</li>
+                    <li>600 subscription credits per month + 6 free daily credits</li>
+                    <li>Live Transcription and Live Translator</li>
+                    <li>5 AI-assistant preview sessions per week (resets weekly)</li>
+                    <li>20 free Studio AI cards per day · 2 concurrent services</li>
+                    <li>Add-on credit packs available</li>
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
-                  <p className="font-semibold text-on-surface mb-1">Pro Plan ($29.99)</p>
+                  <p className="font-semibold text-on-surface mb-1">Creator ($19.99/month, auto-renews)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>300 credits included + 5 free credits per day</li>
-                    <li>1 paid credit = 30 minutes of audio</li>
-                    <li>Everything in Basic, plus AI Assistant (Interview, Sales &amp; Discovery coaching) and Voice AI</li>
-                    <li>20 free Studio AI card generations per day</li>
-                    <li>Priority processing and higher API rate limits</li>
+                    <li>1,300 subscription credits per month + 6 free daily credits</li>
+                    <li>Everything in Starter, plus unlimited AI assistant (Interview, Sales &amp; Discovery — no per-session charge), TTS Translator, and public API + webhooks (Voice AI API not included)</li>
+                    <li>50 free Studio AI cards per day · 3 concurrent services · higher queue priority</li>
+                  </ul>
+                </div>
+                <div className="bg-surface-container rounded-xl p-4">
+                  <p className="font-semibold text-on-surface mb-1">Pro ($29.99/month, auto-renews)</p>
+                  <ul className="list-disc pl-5 space-y-1 text-sm">
+                    <li>2,000 subscription credits per month + 6 free daily credits</li>
+                    <li>Everything in Creator, plus Voice AI (via the public API) and full API access</li>
+                    <li>100 free Studio AI cards per day · up to 7 concurrent services · top queue priority and highest API rate limits</li>
                   </ul>
                 </div>
               </div>
 
+              <p className="mt-4 font-semibold text-on-surface">How credits work:</p>
+              <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
+                <li><strong>Daily free credits</strong> (6/day, all plans) can be spent on file and URL transcription only, and reset daily at 12:00 PM UTC — they do not accumulate.</li>
+                <li><strong>Subscription credits</strong> reset to your plan's full monthly amount at each renewal. Unused subscription credits do NOT roll over.</li>
+                <li><strong>Add-on pack credits never expire.</strong> They are spent only after your subscription credits run out, and they remain in your account even if your subscription ends.</li>
+                <li><strong>Trial credits</strong> (30 for new accounts) work on every feature and expire 7 days after signup.</li>
+                <li>Spend order: daily free credits (file/URL only) → trial credits → subscription credits → add-on credits.</li>
+              </ul>
+
               <p className="mt-4 font-semibold text-on-surface">Per-feature credit rates:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
-                <li>File and URL transcription: 1 free credit per 10 minutes, or 1 paid credit per 30 minutes of audio</li>
-                <li>Live Transcription, TTS Translator, and Voice AI bill paid credits only (pro, then basic) — free daily credits are reserved for file and URL transcription. Exception: during the 7-day free trial these features run on your free daily credits.</li>
-                <li>Live session AI mode (AI Assistant or Live Translator enabled): additional flat 0.5 credits per live session; waived while you have free daily credits remaining, and refunded if the session produces no transcript</li>
-                <li>Text translation: 0.5 credits per translation</li>
-                <li>TTS Translator: 0.5 paid credits per successful audio capture (record, transcribe & translate), plus 0.5 paid credits per spoken playback</li>
-                <li>Voice AI: 1 paid credit per 15 minutes of conversation, metered at session end</li>
-                <li>Studio AI custom analysis: 0.5 credits for recordings under 30 minutes, 1 credit for longer recordings</li>
+                <li>File and URL transcription: 1 credit per 5 minutes of audio</li>
+                <li>Live Transcription: 1 credit per 5 minutes; the AI assistant and Live Translator add NO extra charge</li>
+                <li>TTS Translator: 1 credit per successful audio capture (record, transcribe &amp; translate) — voice playback included at no extra charge</li>
+                <li>Voice AI (Pro, via API): 2 credits per started 5 minutes of conversation, metered at session end; sessions with no user speech are free</li>
+                <li>Studio AI cards: free within your plan's daily allowance, then 2 credits per additional card</li>
+                <li>Transcript translation: 3 credits for recordings under 30 minutes, 6 credits for longer recordings</li>
               </ul>
               <p className="mt-2 text-sm">Current rates are always displayed in the app before you use a paid feature. We may adjust rates with notice per Section 13.</p>
 
-              <p className="mt-4 font-semibold text-on-surface">Payment terms:</p>
+              <p className="mt-4 font-semibold text-on-surface">Payment and renewal terms:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2">
-                <li>All purchases are one-time payments — no automatic renewals</li>
+                <li><strong>Subscriptions renew automatically each month</strong> on your billing date, and your payment method is charged the plan price until you cancel</li>
+                <li><strong>You can cancel anytime</strong> from your account. Cancellation takes effect at the end of the current billing period — you keep your plan's features and remaining subscription credits until then. No partial-month refunds.</li>
+                <li>Changing plans takes effect immediately: you receive the new plan's full monthly credits and a new billing date, and your previous subscription is cancelled</li>
+                <li>Add-on credit packs are one-time purchases — no automatic renewal — and their credits never expire</li>
                 <li>Payments are processed by Dodo Payments</li>
                 <li>All sales are final — no refunds except where required by law</li>
                 <li>Credits are non-transferable between accounts</li>
-                <li>When your plan expires, unused credits remain in your account</li>
+                <li>If your subscription ends, unused add-on credits remain in your account and stay usable for file and URL transcription; subscription credits and plan features end with the subscription</li>
+                <li>We will give at least 30 days' notice before any subscription price increase; continued renewal after the notice period constitutes acceptance</li>
               </ul>
             </section>
 

@@ -43,8 +43,9 @@ class AdminVerifyResponse(BaseModel):
 
 class CreditAdjustmentRequest(BaseModel):
     free_credits: float
-    basic_credits: float
-    pro_credits: float
+    sub_credits: float
+    addon_credits: float
+    trial_credits: float = 0.0
 
 class UserSuspensionRequest(BaseModel):
     suspended: bool
@@ -303,13 +304,17 @@ async def get_users_stats(
                 "email": user.get("email"),
                 "full_name": user.get("full_name"),
                 "subscription_tier": user.get("subscription_tier", "free"),
-                "free_credits": user.get("free_credits", 5.0),
-                "basic_credits": user.get("basic_credits", 0.0),
-                "pro_credits": user.get("pro_credits", 0.0),
+                "sub_status": user.get("sub_status", "none"),
+                "sub_renews_at": user.get("sub_renews_at"),
+                "free_credits": user.get("free_credits", 0.0),
+                "sub_credits": user.get("sub_credits", 0.0),
+                "addon_credits": user.get("addon_credits", 0.0),
+                "trial_credits": user.get("trial_credits", 0.0),
                 "total_credits": (
-                    user.get("free_credits", 5.0) +
-                    user.get("basic_credits", 0.0) +
-                    user.get("pro_credits", 0.0)
+                    (user.get("free_credits") or 0.0) +
+                    (user.get("sub_credits") or 0.0) +
+                    (user.get("addon_credits") or 0.0) +
+                    (user.get("trial_credits") or 0.0)
                 ),
                 "suspended": user.get("suspended", False),
                 "online": uid in online_ids,
@@ -425,11 +430,12 @@ async def adjust_user_credits(
         )
 
     try:
-        # Update user credits
+        # Update user credits (2026-07-16 pool model)
         update_data = {
             "free_credits": body.free_credits,
-            "basic_credits": body.basic_credits,
-            "pro_credits": body.pro_credits,
+            "sub_credits": body.sub_credits,
+            "addon_credits": body.addon_credits,
+            "trial_credits": body.trial_credits,
         }
 
         result = supabase.from_("profiles").update(update_data).eq("id", user_id).execute()

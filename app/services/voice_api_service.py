@@ -11,7 +11,7 @@ Deliberately reuses — never forks — the existing pieces:
   - persona + reply generation: voice_agent_service (get_persona/generate_reply)
   - STT: Groq Whisper batch (GroqWhisperService), one file per turn
   - TTS: orpheus_service.synthesize (best-effort, like the WS flow)
-  - billing: consume_transcription_credit(amount=ceil(elapsed/VOICE_AGENT_MIN_PER_CREDIT))
+  - billing: consume_transcription_credit(amount=ceil(elapsed/VOICE_AGENT_BLOCK_MINUTES) * VOICE_AGENT_CREDITS_PER_BLOCK)
   - persistence: voice_agent_service.save_voice_ai_transcript (source_type='voice_ai')
   - staleness: sweep_stale_voice_api_sessions mirrors sweep_stale_live_sessions —
     an idle session past the grace window is ended exactly as if the caller
@@ -159,7 +159,7 @@ def _get_active_voice_profile_id(user_id: str) -> Optional[str]:
 
 async def start_session(user_id: str, profile: Dict[str, Any]) -> Dict[str, Any]:
     """Create a REST voice session. Caller must already be gated (API key +
-    LIVE_COACH) and hold >= 1 credit — mirrors the WS precheck."""
+    VOICE_AGENT) and hold enough credits — mirrors the WS precheck."""
     from app.services import voice_agent_service as va
 
     profile_id = _get_active_voice_profile_id(user_id)
@@ -185,7 +185,8 @@ async def start_session(user_id: str, profile: Dict[str, Any]) -> Dict[str, Any]
     return {
         "session_id": session_id,
         "idle_timeout_seconds": STALE_GRACE_SEC,
-        "minutes_per_credit": max(1, settings.VOICE_AGENT_MIN_PER_CREDIT),
+        "block_minutes": max(1, settings.VOICE_AGENT_BLOCK_MINUTES),
+        "credits_per_block": settings.VOICE_AGENT_CREDITS_PER_BLOCK,
     }
 
 
@@ -289,7 +290,7 @@ def end_session(
 
     user_id=None is the sweep path (trusts the stored owner). Billing and
     persistence are IDENTICAL to the WS handler's finally block: empty-session
-    guard, ceil(elapsed_min / VOICE_AGENT_MIN_PER_CREDIT) credits, then
+    guard, ceil(elapsed_min / VOICE_AGENT_BLOCK_MINUTES) * CREDITS_PER_BLOCK, then
     save_voice_ai_transcript (source_type='voice_ai').
     """
     session = _get_session(session_id)
@@ -323,8 +324,9 @@ def end_session(
     else:
         try:
             elapsed_min = duration_seconds / 60.0
-            per_credit = max(1, settings.VOICE_AGENT_MIN_PER_CREDIT)
-            credits = math.ceil(elapsed_min / per_credit) if elapsed_min > 0 else 0
+            block_min = max(1, settings.VOICE_AGENT_BLOCK_MINUTES)
+            blocks = math.ceil(elapsed_min / block_min) if elapsed_min > 0 else 0
+            credits = blocks * settings.VOICE_AGENT_CREDITS_PER_BLOCK
             if credits > 0:
                 from app.services.user_service import consume_transcription_credit
                 consume_transcription_credit(owner, amount=float(credits))

@@ -143,12 +143,21 @@ class Settings:
     DODO_PAYMENTS_WEBHOOK_KEY: str = os.getenv("DODO_PAYMENTS_WEBHOOK_KEY", "")
     DODO_ENVIRONMENT: str = os.getenv("DODO_ENVIRONMENT", "test_mode")  # "test_mode" | "live_mode"
     # Product IDs (per-environment; created in the Dodo dashboard, set in .env)
+    # ── Billing redesign 2026-07-16: auto-renewing subscription products ──
+    # (recurring; created in the Dodo dashboard per environment)
+    DODO_PRODUCT_SUB_STARTER: str = os.getenv("DODO_PRODUCT_SUB_STARTER", "")
+    DODO_PRODUCT_SUB_CREATOR: str = os.getenv("DODO_PRODUCT_SUB_CREATOR", "")
+    DODO_PRODUCT_SUB_PRO: str = os.getenv("DODO_PRODUCT_SUB_PRO", "")
+    # Add-on credit packs (one-time; never-expiring credits). Fall back to the
+    # legacy bundle product envs so existing Dodo products keep working.
+    DODO_PRODUCT_ADDON_BOOST: str = os.getenv("DODO_PRODUCT_ADDON_BOOST", "") or os.getenv("DODO_PRODUCT_STARTER", "")
+    DODO_PRODUCT_ADDON_STANDARD: str = os.getenv("DODO_PRODUCT_ADDON_STANDARD", "") or os.getenv("DODO_PRODUCT_STANDARD", "")
+    DODO_PRODUCT_ADDON_PLUS: str = os.getenv("DODO_PRODUCT_ADDON_PLUS", "") or os.getenv("DODO_PRODUCT_PLUS", "")
+    DODO_PRODUCT_ADDON_MEGA: str = os.getenv("DODO_PRODUCT_ADDON_MEGA", "") or os.getenv("DODO_PRODUCT_BULK", "")
+    # Legacy one-time plan products (pre-2026-07-16 packs) — kept only so old
+    # in-flight checkouts/webhooks can still be recognized by the webhook.
     DODO_PRODUCT_BASIC: str = os.getenv("DODO_PRODUCT_BASIC", "")
     DODO_PRODUCT_PRO: str = os.getenv("DODO_PRODUCT_PRO", "")
-    DODO_PRODUCT_STARTER: str = os.getenv("DODO_PRODUCT_STARTER", "")
-    DODO_PRODUCT_STANDARD: str = os.getenv("DODO_PRODUCT_STANDARD", "")
-    DODO_PRODUCT_PLUS: str = os.getenv("DODO_PRODUCT_PLUS", "")
-    DODO_PRODUCT_BULK: str = os.getenv("DODO_PRODUCT_BULK", "")
 
     # AssemblyAI configuration
     ASSEMBLYAI_API_KEY: str = os.getenv("ASSEMBLYAI_API_KEY", "")
@@ -176,10 +185,12 @@ class Settings:
     GROQ_ORPHEUS_VOICE: str = os.getenv("GROQ_ORPHEUS_VOICE", "troy")
     # Cost guard: max characters per single TTS synthesis (bounds Orpheus $/press).
     MAX_TTS_CHARS: int = int(os.getenv("MAX_TTS_CHARS", "2000"))
-    # Credits charged per on-demand voice press (Feature 2). Flat per use.
-    TTS_PRESS_CREDIT_COST: float = float(os.getenv("TTS_PRESS_CREDIT_COST", "0.5"))
+    # Credits charged per on-demand voice press (Feature 2).
+    # 2026-07-16 billing redesign: Speak is INCLUDED in the capture credit —
+    # flat 1 credit per capture, TTS playback free.
+    TTS_PRESS_CREDIT_COST: float = float(os.getenv("TTS_PRESS_CREDIT_COST", "0"))
     # Credits charged per successful capture (record -> transcribe -> translate).
-    TTS_CAPTURE_CREDIT_COST: float = float(os.getenv("TTS_CAPTURE_CREDIT_COST", "0.5"))
+    TTS_CAPTURE_CREDIT_COST: float = float(os.getenv("TTS_CAPTURE_CREDIT_COST", "1"))
     # Route the 6 AssemblyAI-streaming languages of the TTS Translator live
     # preview to AssemblyAI (parity with Live Translator). ⚠️ This costs per
     # connection-hour on an otherwise-free/unbilled path — set false to keep
@@ -189,12 +200,33 @@ class Settings:
     TTS_TRANSLATOR_AAI_ROUTING: bool = os.getenv("TTS_TRANSLATOR_AAI_ROUTING", "true").lower() == "true"
     # Feature 3 Voice Agent: brain model (heavy gpt-oss) + credit metering.
     VOICE_AGENT_MODEL: str = os.getenv("VOICE_AGENT_MODEL", "") or os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
-    # Minutes of voice-agent conversation per 1 credit.
-    VOICE_AGENT_MIN_PER_CREDIT: int = int(os.getenv("VOICE_AGENT_MIN_PER_CREDIT", "15"))
-    # Flat AI surcharge (credits) for AI-assisted live modes (interview/sales/
-    # discovery/translator) once the free pool is exhausted. Waived while the
-    # user still has free credits; refunded if the session ends empty.
-    LIVE_AI_MODE_CREDIT_COST: float = float(os.getenv("LIVE_AI_MODE_CREDIT_COST", "0.5"))
+    # 2026-07-16 billing redesign: Voice AI bills 2 credits per started 5-min
+    # block (it costs ~2× a plain transcription minute in LLM+TTS).
+    VOICE_AGENT_BLOCK_MINUTES: int = int(os.getenv("VOICE_AGENT_BLOCK_MINUTES", "5"))
+    VOICE_AGENT_CREDITS_PER_BLOCK: float = float(os.getenv("VOICE_AGENT_CREDITS_PER_BLOCK", "2"))
+    # AI-assisted live modes (interview/sales/discovery/translator) are FREE as
+    # of the 2026-07-16 redesign — the surcharge is retired (Ollama free cloud
+    # models absorb the cost). Kept as a kill-switch: >0 re-enables a surcharge.
+    LIVE_AI_MODE_CREDIT_COST: float = float(os.getenv("LIVE_AI_MODE_CREDIT_COST", "0"))
+    # Starter tier: AI-assistant preview sessions per ISO week (Creator upsell).
+    STARTER_COACH_PREVIEWS_PER_WEEK: int = int(os.getenv("STARTER_COACH_PREVIEWS_PER_WEEK", "5"))
+    # ── 2026-07-16 credit redesign: 1 credit = 5 minutes, everywhere ──
+    CREDIT_UNIT_MINUTES: int = int(os.getenv("CREDIT_UNIT_MINUTES", "5"))
+    # Daily free credits (file/URL transcription ONLY), all tiers.
+    DAILY_FREE_CREDITS: float = float(os.getenv("DAILY_FREE_CREDITS", "6"))
+    # 7-day welcome-pass pool granted at signup (spendable on ALL services).
+    TRIAL_CREDITS: float = float(os.getenv("TRIAL_CREDITS", "30"))
+    # Monthly subscription credits per tier (reset in full on each renewal).
+    SUB_CREDITS_STARTER: float = float(os.getenv("SUB_CREDITS_STARTER", "600"))
+    SUB_CREDITS_CREATOR: float = float(os.getenv("SUB_CREDITS_CREATOR", "1300"))
+    SUB_CREDITS_PRO: float = float(os.getenv("SUB_CREDITS_PRO", "2000"))
+    # Credits per Studio AI card beyond the daily tier allowance.
+    AI_CARD_OVERFLOW_COST: float = float(os.getenv("AI_CARD_OVERFLOW_COST", "2"))
+    # Credits per standalone text translation.
+    TEXT_TRANSLATION_CREDIT_COST: float = float(os.getenv("TEXT_TRANSLATION_CREDIT_COST", "1"))
+    # Grace days past sub_renews_at before a lazy downgrade to free (covers
+    # Dodo's payment-retry window and webhook delivery delays).
+    SUB_EXPIRY_GRACE_DAYS: int = int(os.getenv("SUB_EXPIRY_GRACE_DAYS", "3"))
 
     # Hermes Sentry health-probe targets.
     #   SENTRY_ORIGIN_HEALTH_URL — the EC2 service itself, reached from INSIDE the

@@ -14,8 +14,14 @@ export interface User {
   provider?: string; // "email" | "google"
   subscription_tier?: string;
   free_credits?: number;
-  basic_credits?: number;
-  pro_credits?: number;
+  /** 2026-07-16 pool model: monthly subscription / never-expiring add-on /
+   * 7-day trial welcome pass. (basic/pro pools retired.) */
+  sub_credits?: number;
+  addon_credits?: number;
+  trial_credits?: number;
+  sub_status?: string;      // none|active|cancelled|past_due|grandfathered|expired
+  sub_renews_at?: string;   // subscription credits reset in full at this date
+  coach_previews_used?: number; // Starter: AI-assistant previews used this week
   trial_ends_at?: string;
   ai_cards_used_today?: number;
   ai_cards_reset_date?: string | null;
@@ -40,7 +46,7 @@ export interface AuthContextType {
   checkAuth: () => Promise<void>;
   refreshUser: () => Promise<void>;
   updateProfile: (data: any) => Promise<any>;
-  updateCredits: (credits: { free_credits: number, basic_credits: number, pro_credits: number }) => void;
+  updateCredits: (credits: { free_credits: number, sub_credits: number, addon_credits: number, trial_credits?: number }) => void;
   forgotPassword: (email: string) => Promise<void>;
   changePassword: (password: string) => Promise<void>;
   deleteAccount: () => Promise<void>;

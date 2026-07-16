@@ -45,12 +45,15 @@ export default function Navbar() {
               
               <Link to="/pricing" title="Credits Balance" className="relative group flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 hover:shadow-glow transition-all rounded-full font-bold text-sm shrink-0">
                 <Zap size={14} className="fill-current" />
-                <span>{((user.free_credits ?? 0) + (user.basic_credits ?? 0) + (user.pro_credits ?? 0))} credits</span>
+                <span>{((user.free_credits ?? 0) + (user.sub_credits ?? 0) + (user.addon_credits ?? 0) + (user.trial_credits ?? 0))} credits</span>
                 {/* Hover breakdown tooltip */}
                 <div className="pointer-events-none absolute top-full mt-2 right-0 w-48 bg-surface border border-outline rounded-xl shadow-ambient p-3 opacity-0 group-hover:opacity-100 transition-opacity z-50 text-xs font-medium text-on-surface-variant">
-                  <div className="flex justify-between mb-1"><span>🟢 Free Plan</span><span className="text-on-surface">{user.free_credits ?? 0}</span></div>
-                  <div className="flex justify-between mb-1"><span>🔵 Basic Plan</span><span className="text-on-surface">{user.basic_credits ?? 0}</span></div>
-                  <div className="flex justify-between"><span>⭐ Pro Plan</span><span className="text-on-surface">{user.pro_credits ?? 0}</span></div>
+                  <div className="flex justify-between mb-1"><span>🟢 Daily free</span><span className="text-on-surface">{user.free_credits ?? 0}</span></div>
+                  {(user.trial_credits ?? 0) > 0 && (
+                    <div className="flex justify-between mb-1"><span>✨ Trial</span><span className="text-on-surface">{user.trial_credits ?? 0}</span></div>
+                  )}
+                  <div className="flex justify-between mb-1"><span>🔵 Plan (monthly)</span><span className="text-on-surface">{user.sub_credits ?? 0}</span></div>
+                  <div className="flex justify-between"><span>⭐ Add-on (never expire)</span><span className="text-on-surface">{user.addon_credits ?? 0}</span></div>
                 </div>
               </Link>
               

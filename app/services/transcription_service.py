@@ -29,11 +29,16 @@ import hashlib
 
 logger = logging.getLogger(__name__)
 
-# Per-user concurrent transcription limits by tier
+# Per-user concurrent service limits by tier (2026-07-16 redesign).
+# "Services" = in-flight file/URL transcriptions + active live sessions.
+# Trial users carry tier 'free' → limit 1 by design.
 TIER_CONCURRENT_LIMITS = {
     "free": 1,
-    "basic": 3,
+    "starter": 2,
+    "creator": 3,
     "pro": 7,
+    # Legacy tier value (pre-migration rows):
+    "basic": 2,
 }
 
 
@@ -70,21 +75,32 @@ def get_user_active_task_count(user_id: str) -> int:
         return 0  # fail open — don't block on count failure
 
 
-def check_concurrent_limit(user_id: str, tier: str) -> None:
-    """Raise ValueError if user has hit their concurrent task limit.
+def get_user_active_service_count(user_id: str) -> int:
+    """In-flight file/URL tasks PLUS active live sessions — the 'concurrent
+    services' number the pricing page promises (1/2/3/7 by tier)."""
+    count = get_user_active_task_count(user_id)
+    try:
+        from app.services.live_transcription_service import get_user_active_session
+        if get_user_active_session(user_id):
+            count += 1
+    except Exception as e:
+        logger.warning(f"Failed to count live session for {user_id}: {e}")
+    return count
 
-    Limits by tier:
-        free  → 1 concurrent task
-        basic → 3 concurrent tasks
-        pro   → 7 concurrent tasks
+
+def check_concurrent_limit(user_id: str, tier: str) -> None:
+    """Raise ValueError if user has hit their concurrent service limit.
+
+    Limits by tier (2026-07-16):
+        free/trial → 1 · starter → 2 · creator → 3 · pro → 7
     """
     limit = TIER_CONCURRENT_LIMITS.get(tier, 1)
-    active = get_user_active_task_count(user_id)
+    active = get_user_active_service_count(user_id)
     if active >= limit:
         raise ValueError(
-            f"You have {active} transcription{'s' if active > 1 else ''} already "
-            f"in progress. Your {tier.capitalize()} plan allows {limit} concurrent "
-            f"transcription{'s' if limit > 1 else ''} at a time. "
+            f"You have {active} service{'s' if active > 1 else ''} already "
+            f"running. Your {tier.capitalize()} plan allows {limit} concurrent "
+            f"service{'s' if limit > 1 else ''} at a time. "
             f"Please wait for one to complete before submitting another."
         )
 
@@ -302,16 +318,22 @@ from fastapi import UploadFile
 
 def _get_priority_for_user(user_id: Optional[str]) -> int:
     """
-    Return task priority based on subscription tier.
-    Pro=9, Basic=5, Free=1. Fails safe to 1 — never blocks a job.
+    Return Celery task priority based on subscription tier (2026-07-16):
+    Pro=9, Creator=6, Starter=3, active trial=3, Free=1.
+    Spacing is deliberate — room to add tiers without renumbering; Free stays
+    at 1 so a burst of free traffic can never starve a paid tier.
+    Fails safe to 1 — never blocks a job.
     """
     if not user_id:
         return 1
     try:
-        from app.services.user_service import get_user_profile
+        from app.services.user_service import get_user_profile, has_active_trial
         profile = get_user_profile(user_id)
         tier = (profile.get('subscription_tier', 'free') if profile else 'free')
-        return {'pro': 9, 'basic': 5, 'free': 1}.get(tier, 1)
+        priority = {'pro': 9, 'creator': 6, 'starter': 3, 'basic': 3, 'free': 1}.get(tier, 1)
+        if priority == 1 and profile and has_active_trial(profile):
+            priority = 3  # trial rides at Starter priority
+        return priority
     except Exception:
         return 1
 

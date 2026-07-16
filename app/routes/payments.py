@@ -1,9 +1,15 @@
 """Dodo Payments integration for SoundInked.
 
-One-time Checkout for credit packs/plans (Dodo `checkout_sessions`, no
-subscriptions). Replaces the prior Stripe integration. The `payments` table
-uses provider-neutral columns: `payment_provider` ('dodo'),
-`provider_session_id` (Dodo payment_id), `provider_event_id` (webhook-id).
+2026-07-16 billing redesign:
+  - Subscription plans (Starter/Creator/Pro) are RECURRING Dodo subscription
+    products — auto-renew monthly. The webhook drives tier + monthly credit
+    pool (sub_credits resets in full each renewal, no rollover).
+  - Add-on credit packs (Boost/Standard/Plus/Mega) stay one-time Checkout —
+    their credits go to addon_credits and NEVER expire.
+
+The `payments` table uses provider-neutral columns: `payment_provider`
+('dodo'), `provider_session_id` (Dodo payment_id/subscription_id),
+`provider_event_id` (webhook-id).
 """
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,81 +32,63 @@ dodo = DodoPayments(
     environment=settings.DODO_ENVIRONMENT,
 )
 
-# ── Product IDs (per-environment; created in the Dodo dashboard) ──────
-PRODUCT_IDS = {
-    "basic":    settings.DODO_PRODUCT_BASIC,
-    "pro":      settings.DODO_PRODUCT_PRO,
-    "starter":  settings.DODO_PRODUCT_STARTER,
-    "standard": settings.DODO_PRODUCT_STANDARD,
-    "plus":     settings.DODO_PRODUCT_PLUS,
-    "bulk":     settings.DODO_PRODUCT_BULK,
-}
-
-# ── Pack definitions ─────────────────────────────────────────────────
-PACKS = {
-    "basic": {
-        "credit_column": "basic_credits",
-        "added_credits": 100.0,
-        "tier": "basic",
-        "is_plan": True,
-        "label": "Basic Plan",
-        "price": "$9.99",
+# ── Subscription plans (recurring Dodo products) ──────────────────────
+PLANS = {
+    "starter": {
+        "product_id_setting": "DODO_PRODUCT_SUB_STARTER",
+        "monthly_credits": settings.SUB_CREDITS_STARTER,
+        "label": "Starter Plan",
+        "price": "$9.99/mo",
+        "amount_usd": 9.99,
+    },
+    "creator": {
+        "product_id_setting": "DODO_PRODUCT_SUB_CREATOR",
+        "monthly_credits": settings.SUB_CREDITS_CREATOR,
+        "label": "Creator Plan",
+        "price": "$19.99/mo",
+        "amount_usd": 19.99,
     },
     "pro": {
-        "credit_column": "pro_credits",
-        "added_credits": 300.0,
-        "tier": "pro",
-        "is_plan": True,
+        "product_id_setting": "DODO_PRODUCT_SUB_PRO",
+        "monthly_credits": settings.SUB_CREDITS_PRO,
         "label": "Pro Plan",
-        "price": "$29.99",
-    },
-    "starter": {
-        "credit_column": None,  # determined by user tier
-        "added_credits": 25.0,
-        "tier": None,           # no tier change
-        "is_plan": False,
-        "label": "Starter Bundle",
-        "price": "$3",
-    },
-    "standard": {
-        "credit_column": None,
-        "added_credits": 60.0,
-        "tier": None,
-        "is_plan": False,
-        "label": "Standard Bundle",
-        "price": "$6",
-    },
-    "plus": {
-        "credit_column": None,
-        "added_credits": 100.0,
-        "tier": None,
-        "is_plan": False,
-        "label": "Plus Bundle",
-        "price": "$10",
-    },
-    "bulk": {
-        "credit_column": None,
-        "added_credits": 500.0,
-        "tier": None,
-        "is_plan": False,
-        "label": "Bulk Bundle",
-        "price": "$45",
+        "price": "$29.99/mo",
+        "amount_usd": 29.99,
     },
 }
 
-
-PACK_AMOUNTS = {
-    "basic": 9.99,
-    "pro": 29.99,
-    "starter": 3.00,
-    "standard": 6.00,
-    "plus": 10.00,
-    "bulk": 45.00,
+# ── Add-on credit packs (one-time; credits never expire) ──────────────
+ADDONS = {
+    "boost":    {"product_id_setting": "DODO_PRODUCT_ADDON_BOOST",    "credits": 150.0,  "label": "Boost Pack",    "amount_usd": 3.00},
+    "standard": {"product_id_setting": "DODO_PRODUCT_ADDON_STANDARD", "credits": 360.0,  "label": "Standard Pack", "amount_usd": 6.00},
+    "plus":     {"product_id_setting": "DODO_PRODUCT_ADDON_PLUS",     "credits": 600.0,  "label": "Plus Pack",     "amount_usd": 10.00},
+    "mega":     {"product_id_setting": "DODO_PRODUCT_ADDON_MEGA",     "credits": 3000.0, "label": "Mega Pack",     "amount_usd": 45.00},
 }
+
+# Legacy bundle ids still accepted from older clients (pre-2026-07-16 UI).
+_LEGACY_ADDON_ALIASES = {"bulk": "mega"}
+
+# Legacy ONE-TIME plan packs (pre-redesign) — recognized in the webhook only,
+# so a checkout completed right before deploy still credits correctly. Their
+# credits land in addon_credits at the ×6 unit conversion (old paid credit
+# = 30 min = 6 new 5-min credits); tier is NOT granted (tier now requires a
+# subscription).
+LEGACY_PACKS = {
+    "basic": {"credits": 100.0 * 6, "label": "Basic Plan (legacy)", "amount_usd": 9.99},
+    "pro":   {"credits": 300.0 * 6, "label": "Pro Plan (legacy)",   "amount_usd": 29.99},
+    "starter":  {"credits": 25.0 * 6,  "label": "Starter Bundle (legacy)",  "amount_usd": 3.00},
+    "standard": {"credits": 60.0 * 6,  "label": "Standard Bundle (legacy)", "amount_usd": 6.00},
+    "plus":     {"credits": 100.0 * 6, "label": "Plus Bundle (legacy)",     "amount_usd": 10.00},
+    "bulk":     {"credits": 500.0 * 6, "label": "Bulk Bundle (legacy)",     "amount_usd": 45.00},
+}
+
+
+def _product_id(setting_name: str) -> str:
+    return getattr(settings, setting_name, "") or ""
 
 
 class CheckoutRequest(BaseModel):
-    pack: str
+    pack: str  # "starter" | "creator" | "pro"
 
 
 class CheckoutSessionResponse(BaseModel):
@@ -109,7 +97,7 @@ class CheckoutSessionResponse(BaseModel):
 
 
 class BundleCheckoutRequest(BaseModel):
-    bundle: str  # "starter" | "standard" | "plus" | "bulk"
+    bundle: str  # "boost" | "standard" | "plus" | "mega"
 
 
 @router.post(
@@ -122,22 +110,22 @@ async def create_checkout_session(
     payload: dict = Depends(require_auth)
 ):
     """
-    Create a Dodo Checkout session for plan purchase.
-    Returns checkout_url — frontend redirects user there.
+    Create a Dodo Checkout session for a SUBSCRIPTION plan (auto-renews
+    monthly). Returns checkout_url — frontend redirects user there.
     """
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    pack_key = body.pack.lower()
-    pack = PACKS.get(pack_key)
-    if not pack or not pack["is_plan"]:
+    plan_key = body.pack.lower()
+    plan = PLANS.get(plan_key)
+    if not plan:
         raise HTTPException(
             status_code=400,
-            detail="Invalid plan. Choose 'basic' or 'pro'."
+            detail="Invalid plan. Choose 'starter', 'creator' or 'pro'."
         )
 
-    product_id = PRODUCT_IDS.get(pack_key)
+    product_id = _product_id(plan["product_id_setting"])
     if not product_id:
         raise HTTPException(status_code=400, detail="Product not configured")
 
@@ -150,14 +138,14 @@ async def create_checkout_session(
             customer={"email": user_email} if user_email else None,
             metadata={
                 "user_id": user_id,
-                "pack": pack_key,
+                "plan": plan_key,
             },
-            return_url=f"{settings.FRONTEND_URL}/payment/success?pack={pack_key}",
+            return_url=f"{settings.FRONTEND_URL}/payment/success?sub={plan_key}",
         )
 
         logger.info(
-            f"Created checkout session {session.session_id} "
-            f"for user {user_id} pack={pack_key}"
+            f"Created subscription checkout {session.session_id} "
+            f"for user {user_id} plan={plan_key}"
         )
 
         return CheckoutSessionResponse(
@@ -180,15 +168,15 @@ async def create_bundle_checkout(
     payload: dict = Depends(require_auth)
 ):
     """
-    Create a Dodo Checkout session for credit bundle purchase.
-    Only available to Basic and Pro subscribers.
+    Create a Dodo Checkout session for an ADD-ON credit pack (one-time;
+    credits never expire). Subscribers only — trial users cannot buy add-ons.
     """
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    # Bundles are paid-only by operator decision (trial users CANNOT buy bundles
-    # even though they're otherwise premium). The policy is centralized in
+    # Add-ons are subscriber-only by operator decision (trial users CANNOT buy
+    # them even though they're otherwise premium). The policy is centralized in
     # app.services.access_control.SERVICE_POLICY[Service.CREDIT_BUNDLES] —
     # never inline this check again.
     from app.services.access_control import can_access, Service
@@ -199,24 +187,25 @@ async def create_bundle_checkout(
             status_code=403,
             detail={
                 "error": "bundle_access_denied",
-                "message": "Credit bundles are available for Basic and Pro members only.",
+                "message": "Add-on credit packs are available for subscribers only.",
                 "service": Service.CREDIT_BUNDLES.value,
                 "upgrade_url": "/pricing",
             }
         )
     tier = profile.get("subscription_tier", "free")
 
-    bundle_key = body.bundle.lower()
-    bundle = PACKS.get(bundle_key)
-    if not bundle or bundle["is_plan"]:
+    addon_key = body.bundle.lower()
+    addon_key = _LEGACY_ADDON_ALIASES.get(addon_key, addon_key)
+    addon = ADDONS.get(addon_key)
+    if not addon:
         raise HTTPException(
             status_code=400,
-            detail="Invalid bundle. Choose: starter, standard, plus, bulk."
+            detail="Invalid pack. Choose: boost, standard, plus, mega."
         )
 
-    product_id = PRODUCT_IDS.get(bundle_key)
+    product_id = _product_id(addon["product_id_setting"])
     if not product_id:
-        raise HTTPException(status_code=400, detail="Bundle product not configured")
+        raise HTTPException(status_code=400, detail="Add-on product not configured")
 
     user_email = profile.get("email", "")
 
@@ -226,10 +215,10 @@ async def create_bundle_checkout(
             customer={"email": user_email} if user_email else None,
             metadata={
                 "user_id": user_id,
-                "bundle": bundle_key,
+                "addon": addon_key,
                 "user_tier": tier,
             },
-            return_url=f"{settings.FRONTEND_URL}/payment/success?bundle={bundle_key}",
+            return_url=f"{settings.FRONTEND_URL}/payment/success?addon={addon_key}",
         )
 
         return CheckoutSessionResponse(
@@ -238,15 +227,26 @@ async def create_bundle_checkout(
         )
 
     except Exception as e:
-        logger.error(f"Dodo bundle error: {e}")
+        logger.error(f"Dodo add-on error: {e}")
         raise HTTPException(status_code=500, detail=f"Payment error: {str(e)}")
 
 
 @router.post("/webhook")
 async def dodo_webhook(request: Request):
     """
-    Dodo Payments webhook — handles payment completion.
-    Updates user credits and tier after a successful payment.
+    Dodo Payments webhook.
+
+    Handles BOTH the subscription lifecycle (tier + monthly credit pool) and
+    one-time payments (add-on packs, legacy packs):
+
+        subscription.active     → activate/switch plan, full monthly pool
+        subscription.renewed    → RESET monthly pool, new period end
+        subscription.on_hold    → sub_status='past_due' (tier kept until grace)
+        subscription.cancelled  → sub_status='cancelled' (tier until period end)
+        subscription.expired/failed → downgrade to free now
+        payment.succeeded       → add-on credits (or legacy pack credits);
+                                  subscription-cycle charges are recorded only
+        payment.failed          → recorded only
 
     Dodo follows the Standard Webhooks spec: the signature is verified with the
     webhook secret over (webhook-id, webhook-timestamp, webhook-signature)
@@ -275,11 +275,14 @@ async def dodo_webhook(request: Request):
         logger.info(f"Webhook event {event_id} already processed — skipping (idempotent)")
         return {"status": "ok", "idempotent": True}
 
-    if event.type == "payment.succeeded":
-        await _handle_successful_payment(event.data, event_id)
+    event_type = str(getattr(event, "type", "") or "")
 
-    elif event.type == "payment.failed":
-        await _handle_failed_payment(event.data, event.type, event_id)
+    if event_type.startswith("subscription."):
+        await _handle_subscription_event(event_type, event.data, event_id)
+    elif event_type == "payment.succeeded":
+        await _handle_successful_payment(event.data, event_id)
+    elif event_type == "payment.failed":
+        await _handle_failed_payment(event.data, event_type, event_id)
 
     return {"status": "ok"}
 
@@ -322,158 +325,268 @@ def _already_processed(event_id: str) -> bool:
         return False
 
 
+def _obj_get(obj, key, default=None):
+    """Read `key` from a Dodo SDK object OR a plain dict."""
+    val = getattr(obj, key, None)
+    if val is None and isinstance(obj, dict):
+        val = obj.get(key)
+    return default if val is None else val
+
+
 def _payment_metadata(payment) -> dict:
-    """Extract the metadata dict from a Dodo Payment object (or dict)."""
-    md = getattr(payment, "metadata", None)
-    if md is None and isinstance(payment, dict):
-        md = payment.get("metadata")
-    return md or {}
+    """Extract the metadata dict from a Dodo Payment/Subscription object."""
+    md = _obj_get(payment, "metadata")
+    return dict(md) if md else {}
 
 
 def _payment_id(payment) -> str:
     """Extract the payment_id from a Dodo Payment object (or dict)."""
-    pid = getattr(payment, "payment_id", None)
-    if pid is None and isinstance(payment, dict):
-        pid = payment.get("payment_id")
-    return pid or ""
+    return str(_obj_get(payment, "payment_id", "") or "")
 
+
+# ── Subscription lifecycle ─────────────────────────────────────────────
+
+def _subscription_fields(sub) -> dict:
+    """Normalize the useful fields off a Dodo Subscription object/dict."""
+    next_billing = _obj_get(sub, "next_billing_date") or _obj_get(sub, "current_period_end")
+    return {
+        "subscription_id": str(_obj_get(sub, "subscription_id", "") or ""),
+        "next_billing_date": str(next_billing) if next_billing else None,
+        "metadata": _payment_metadata(sub),
+        "status": str(_obj_get(sub, "status", "") or ""),
+    }
+
+
+async def _handle_subscription_event(event_type: str, sub, event_id: str):
+    """Drive tier + monthly credit pool from the Dodo subscription lifecycle."""
+    from app.services.user_service import (
+        apply_subscription_activation,
+        apply_subscription_renewal,
+        apply_subscription_end,
+        set_subscription_status,
+    )
+
+    fields = _subscription_fields(sub)
+    metadata = fields["metadata"]
+    user_id = metadata.get("user_id")
+    plan_key = (metadata.get("plan") or "").lower()
+
+    if not user_id:
+        logger.error(f"Subscription webhook {event_type} missing user_id in metadata")
+        return
+    if plan_key not in PLANS:
+        logger.error(f"Subscription webhook {event_type} with unknown plan '{plan_key}'")
+        return
+
+    plan = PLANS[plan_key]
+    sub_id = fields["subscription_id"]
+
+    try:
+        if event_type == "subscription.active":
+            # Mid-cycle plan change: if the user already has a DIFFERENT active
+            # Dodo subscription, this activation replaces it — set the new
+            # plan's full pool immediately and best-effort cancel the old one
+            # so they aren't double-billed next cycle.
+            old_sub_id = None
+            try:
+                profile = get_user_profile(user_id)
+                old_sub_id = profile.get("dodo_subscription_id")
+            except Exception:
+                pass
+
+            apply_subscription_activation(
+                user_id, plan_key, fields["next_billing_date"], sub_id
+            )
+            _insert_payment_record(
+                user_id=user_id,
+                session_id=sub_id or f"sub_{event_id}",
+                event_id=event_id,
+                pack_key=plan_key,
+                pack={"label": plan["label"], "is_plan": True},
+                credits_added=plan["monthly_credits"],
+                credit_column="sub_credits",
+                status="succeeded",
+                record_type="subscription",
+                amount_usd=plan["amount_usd"],
+            )
+            if old_sub_id and sub_id and old_sub_id != sub_id:
+                _cancel_dodo_subscription(old_sub_id)
+            logger.info(f"Subscription ACTIVE: user={user_id} plan={plan_key} sub={sub_id}")
+
+        elif event_type == "subscription.renewed":
+            apply_subscription_renewal(user_id, plan_key, fields["next_billing_date"])
+            logger.info(f"Subscription RENEWED: user={user_id} plan={plan_key} "
+                        f"pool reset to {plan['monthly_credits']}")
+
+        elif event_type in ("subscription.on_hold", "subscription.past_due"):
+            set_subscription_status(user_id, "past_due")
+            logger.warning(f"Subscription PAST DUE: user={user_id} sub={sub_id}")
+
+        elif event_type == "subscription.cancelled":
+            # Keep the tier until the period end — the lazy expiry check in
+            # get_user_profile downgrades after sub_renews_at + grace.
+            set_subscription_status(user_id, "cancelled")
+            logger.info(f"Subscription CANCELLED (runs to period end): user={user_id}")
+
+        elif event_type in ("subscription.expired", "subscription.failed"):
+            apply_subscription_end(user_id, status="expired")
+            logger.info(f"Subscription ENDED: user={user_id} — downgraded to free")
+
+        else:
+            logger.info(f"Unhandled subscription event {event_type} for user {user_id}")
+    except Exception as e:
+        logger.error(f"Failed to process {event_type} for user {user_id}: {e}")
+
+
+def _cancel_dodo_subscription(subscription_id: str) -> None:
+    """Best-effort cancel of a replaced subscription (mid-cycle plan change)."""
+    try:
+        dodo.subscriptions.update(subscription_id, status="cancelled")
+        logger.info(f"Cancelled replaced subscription {subscription_id}")
+        return
+    except Exception as e:
+        logger.warning(f"subscriptions.update cancel failed for {subscription_id}: {e}")
+    try:
+        dodo.subscriptions.update(subscription_id, cancel_at_next_billing_date=True)
+        logger.info(f"Flagged replaced subscription {subscription_id} to cancel at next cycle")
+    except Exception as e:
+        logger.error(
+            f"Could not cancel replaced subscription {subscription_id}: {e} — "
+            f"MANUAL ACTION: cancel it in the Dodo dashboard to avoid double-billing."
+        )
+
+
+# ── One-time payments (add-ons + legacy packs) ─────────────────────────
 
 async def _handle_failed_payment(payment, event_type: str, event_id: str = ""):
     """Record a failed payment — no credit changes."""
     metadata = _payment_metadata(payment)
     user_id = metadata.get("user_id")
-    pack_key = metadata.get("pack") or metadata.get("bundle")
+    pack_key = metadata.get("addon") or metadata.get("plan") or metadata.get("pack") or metadata.get("bundle")
 
     if not user_id or not pack_key:
         logger.warning(f"Failed payment missing metadata: {event_type}")
         return
 
-    pack = PACKS.get(pack_key)
-    if not pack:
-        logger.error(f"Unknown pack in failed payment: {pack_key}")
-        return
-
-    credit_column = pack.get("credit_column") or "basic_credits"
+    label = (ADDONS.get(pack_key) or LEGACY_PACKS.get(pack_key) or
+             PLANS.get(pack_key) or {}).get("label", pack_key)
 
     _insert_payment_record(
         user_id=user_id,
         session_id=_payment_id(payment),
         event_id=event_id,
         pack_key=pack_key,
-        pack=pack,
+        pack={"label": label, "is_plan": pack_key in PLANS},
         credits_added=0,
-        credit_column=credit_column,
+        credit_column="addon_credits",
         status="failed",
     )
     logger.info(f"Recorded failed payment: user={user_id} pack={pack_key}")
 
 
 async def _handle_successful_payment(payment, event_id: str = ""):
-    """Process successful payment — update user credits and tier."""
+    """Process a successful one-time payment.
+
+    - metadata.addon → grant never-expiring addon_credits.
+    - metadata.pack/bundle (LEGACY, pre-redesign checkout) → grant the old
+      pack's credits ×6 into addon_credits (unit conversion; no tier grant).
+    - subscription-cycle charge (has subscription_id, plan metadata) → record
+      the payment row only; the pool reset happens on subscription.renewed.
+    """
     metadata = _payment_metadata(payment)
     session_id = _payment_id(payment)
     user_id = metadata.get("user_id")
-    pack_key = metadata.get("pack")
-    bundle_key = metadata.get("bundle")
-    user_tier = metadata.get("user_tier")
+    addon_key = (metadata.get("addon") or "").lower()
+    legacy_key = metadata.get("pack") or metadata.get("bundle")
+    plan_key = (metadata.get("plan") or "").lower()
+    subscription_id = _obj_get(payment, "subscription_id")
 
     if not user_id:
         logger.error("Webhook missing user_id in metadata")
         return
 
     try:
-        profile = get_user_profile(user_id)
-        update_data = {}
-
-        # ── Plan purchase ─────────────────────────────────────────────
-        if pack_key:
-            pack = PACKS.get(pack_key)
-            if not pack:
-                logger.error(f"Unknown pack: {pack_key}")
-                return
-
-            credit_column = pack["credit_column"]
-            current_credits = float(profile.get(credit_column, 0.0))
-
-            update_data = {
-                credit_column: current_credits + pack["added_credits"],
-                "subscription_tier": pack["tier"],
-            }
-
-            logger.info(
-                f"Plan purchase: user={user_id} pack={pack_key} "
-                f"credits=+{pack['added_credits']}"
+        # ── Subscription-cycle charge: record only ────────────────────
+        if plan_key in PLANS or subscription_id:
+            plan = PLANS.get(plan_key)
+            _insert_payment_record(
+                user_id=user_id,
+                session_id=session_id,
+                event_id=event_id,
+                pack_key=plan_key or "subscription",
+                pack={"label": (plan or {}).get("label", "Subscription charge"), "is_plan": True},
+                credits_added=0,
+                credit_column="sub_credits",
+                status="succeeded",
+                record_type="subscription",
+                amount_usd=(plan or {}).get("amount_usd"),
             )
-            # Insert FIRST — this is the idempotency gate. If it returns False the
-            # event is a duplicate (or insert failed); skip crediting entirely.
+            logger.info(f"Recorded subscription charge: user={user_id} plan={plan_key or '?'}")
+            return
+
+        # ── Add-on pack ───────────────────────────────────────────────
+        if addon_key:
+            addon = ADDONS.get(addon_key)
+            if not addon:
+                logger.error(f"Unknown addon: {addon_key}")
+                return
+            # Insert FIRST — this is the idempotency gate. If it returns False
+            # the event is a duplicate (or insert failed); skip crediting.
             if not _insert_payment_record(
                 user_id=user_id,
                 session_id=session_id,
                 event_id=event_id,
-                pack_key=pack_key,
-                pack=pack,
-                credits_added=pack["added_credits"],
-                credit_column=credit_column,
+                pack_key=addon_key,
+                pack={"label": addon["label"], "is_plan": False},
+                credits_added=addon["credits"],
+                credit_column="addon_credits",
                 status="succeeded",
+                record_type="addon",
+                amount_usd=addon["amount_usd"],
             ):
                 return
+            _grant_addon_credits(user_id, addon["credits"], addon_key)
+            return
 
-        # ── Bundle purchase ───────────────────────────────────────────
-        elif bundle_key:
-            bundle = PACKS.get(bundle_key)
-            if not bundle:
-                logger.error(f"Unknown bundle: {bundle_key}")
+        # ── Legacy pack/bundle (bought before the redesign deploy) ────
+        if legacy_key:
+            legacy = LEGACY_PACKS.get(legacy_key)
+            if not legacy:
+                logger.error(f"Unknown legacy pack: {legacy_key}")
                 return
-
-            # Add credits to the correct pool based on user tier
-            tier = user_tier or profile.get("subscription_tier", "free")
-            if tier == "pro":
-                credit_column = "pro_credits"
-            else:
-                credit_column = "basic_credits"
-
-            current_credits = float(profile.get(credit_column, 0.0))
-            update_data = {
-                credit_column: current_credits + bundle["added_credits"],
-            }
-
-            logger.info(
-                f"Bundle purchase: user={user_id} bundle={bundle_key} "
-                f"credits=+{bundle['added_credits']} column={credit_column}"
-            )
-            # Insert FIRST — idempotency gate (see plan branch above).
             if not _insert_payment_record(
                 user_id=user_id,
                 session_id=session_id,
                 event_id=event_id,
-                pack_key=bundle_key,
-                pack=bundle,
-                credits_added=bundle["added_credits"],
-                credit_column=credit_column,
+                pack_key=legacy_key,
+                pack={"label": legacy["label"], "is_plan": False},
+                credits_added=legacy["credits"],
+                credit_column="addon_credits",
                 status="succeeded",
+                record_type="addon",
+                amount_usd=legacy["amount_usd"],
             ):
                 return
+            _grant_addon_credits(user_id, legacy["credits"], legacy_key)
+            return
 
-        if update_data:
-            update_user_profile(user_id, update_data)
-            logger.info(f"Updated profile for user {user_id}: {update_data}")
-
-            # Ledger: record the credit grant from this purchase.
-            try:
-                from app.services.credit_ledger_service import record_transaction
-                if pack_key and PACKS.get(pack_key):
-                    added, tag = PACKS[pack_key]["added_credits"], pack_key
-                elif bundle_key and PACKS.get(bundle_key):
-                    added, tag = PACKS[bundle_key]["added_credits"], bundle_key
-                else:
-                    added, tag = 0, None
-                if added:
-                    record_transaction(user_id, float(added), "purchase", metadata={"pack": tag})
-            except Exception:
-                pass
+        logger.warning(f"payment.succeeded with no recognizable metadata for user {user_id}")
 
     except Exception as e:
         logger.error(f"Failed to process payment for user {user_id}: {e}")
+
+
+def _grant_addon_credits(user_id: str, credits: float, tag: str) -> None:
+    """Add never-expiring credits to addon_credits + ledger entry."""
+    profile = get_user_profile(user_id)
+    current = float(profile.get("addon_credits", 0.0))
+    update_user_profile(user_id, {"addon_credits": current + float(credits)})
+    logger.info(f"Add-on credits granted: user={user_id} +{credits} ({tag})")
+    try:
+        from app.services.credit_ledger_service import record_transaction
+        record_transaction(user_id, float(credits), "purchase", metadata={"pack": tag})
+    except Exception:
+        pass
 
 
 def _insert_payment_record(
@@ -485,6 +598,8 @@ def _insert_payment_record(
     credits_added: float,
     credit_column: str,
     status: str,
+    record_type: str = None,
+    amount_usd: float = None,
 ):
     """Insert a payment record. Returns True if a new row was inserted, False if
     this is a duplicate (unique violation on provider_event_id) or insert failed.
@@ -493,6 +608,7 @@ def _insert_payment_record(
     gate: even if the Redis pre-check is bypassed (Redis down) and two duplicate
     webhooks race, only one insert wins — the caller adds credits only on True.
     """
+    sb = None
     try:
         from app.services.supabase_client import get_supabase_client
         sb = get_supabase_client()
@@ -503,10 +619,10 @@ def _insert_payment_record(
             # Store NULL (not "") when there's no event id, so the partial unique
             # index on provider_event_id never collides on blank strings.
             "provider_event_id": event_id or None,
-            "type": "plan" if pack.get("is_plan") else "bundle",
+            "type": record_type or ("plan" if pack.get("is_plan") else "bundle"),
             "pack": pack_key,
             "label": pack.get("label", pack_key),
-            "amount_usd": PACK_AMOUNTS.get(pack_key),
+            "amount_usd": amount_usd,
             "credits_added": credits_added,
             "credit_column": credit_column,
             "status": status,
@@ -522,7 +638,7 @@ def _insert_payment_record(
             # prior 'failed' record (same payment retried/settled under the same
             # id), upgrade it to succeeded so the legitimate credit isn't lost.
             # We NEVER upgrade a 'succeeded' row → no double-credit window.
-            if status == "succeeded" and _upgrade_failed_to_succeeded(
+            if status == "succeeded" and sb is not None and _upgrade_failed_to_succeeded(
                 sb, session_id, event_id, credits_added, credit_column
             ):
                 logger.info(f"Upgraded prior failed payment {session_id} → succeeded; crediting")
@@ -567,6 +683,41 @@ def _upgrade_failed_to_succeeded(sb, session_id, event_id, credits_added, credit
     except Exception as e:
         logger.error(f"Failed to upgrade failed→succeeded for {session_id}: {e}")
         return False
+
+
+# ── Subscription self-service ──────────────────────────────────────────
+
+@router.post("/subscription/cancel", dependencies=[Depends(enforce_browser_origin)])
+async def cancel_subscription(payload: dict = Depends(require_auth)):
+    """Cancel the user's auto-renewing subscription at the END of the current
+    period. Tier + remaining monthly credits stay usable until sub_renews_at;
+    add-on credits are kept forever."""
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    profile = get_user_profile(user_id)
+    sub_id = profile.get("dodo_subscription_id")
+    if profile.get("subscription_tier", "free") == "free" or not sub_id:
+        raise HTTPException(status_code=400, detail="No active subscription to cancel.")
+
+    try:
+        dodo.subscriptions.update(sub_id, cancel_at_next_billing_date=True)
+    except Exception as e:
+        logger.warning(f"cancel_at_next_billing_date failed for {sub_id}: {e}; trying status update")
+        try:
+            dodo.subscriptions.update(sub_id, status="cancelled")
+        except Exception as e2:
+            logger.error(f"Failed to cancel subscription {sub_id}: {e2}")
+            raise HTTPException(status_code=502, detail="Could not cancel the subscription. Please try again or contact support.")
+
+    from app.services.user_service import set_subscription_status
+    set_subscription_status(user_id, "cancelled")
+    return {
+        "status": "cancelled",
+        "message": "Auto-renew is off. Your plan stays active until the end of the current period.",
+        "active_until": profile.get("sub_renews_at"),
+    }
 
 
 @router.get("/config")
@@ -620,8 +771,8 @@ async def verify_payment(payment_id: str, payload: dict = Depends(require_auth))
         if payment.status == "succeeded":
             return {
                 "paid": True,
-                "pack": metadata.get("pack"),
-                "bundle": metadata.get("bundle"),
+                "plan": metadata.get("plan") or metadata.get("pack"),
+                "addon": metadata.get("addon") or metadata.get("bundle"),
             }
         # Not paid — surface Dodo's specific reason so the UI can tell the user
         # WHY (e.g. "Your card was declined." / "...insufficient funds.") rather

@@ -35,7 +35,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   const getPlanBadge = () => {
     if (user?.subscription_tier === 'pro') return '★ PRO';
-    if (user?.subscription_tier === 'basic') return '✦ BASIC';
+    if (user?.subscription_tier === 'creator') return '✦ CREATOR';
+    if (user?.subscription_tier === 'starter') return '✦ STARTER';
     if (user?.subscription_tier === 'free' && user?.trial_ends_at) {
       const trialEnd = new Date(user.trial_ends_at);
       if (trialEnd > new Date()) return '✦ TRIAL';
@@ -44,27 +45,30 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   };
 
   const freeCredits = user?.free_credits ?? 0;
-  const basicCredits = user?.basic_credits ?? 0;
-  const proCredits = user?.pro_credits ?? 0;
-  const totalCredits = freeCredits + basicCredits + proCredits;
+  const subCredits = user?.sub_credits ?? 0;
+  const addonCredits = user?.addon_credits ?? 0;
+  const trialCredits = user?.trial_credits ?? 0;
+  const totalCredits = freeCredits + subCredits + addonCredits + trialCredits;
 
   const activeCreditsBreakdown = totalCredits > 0 ? (
     <>
-      {freeCredits > 0 && <div>{freeCredits} Free credit{freeCredits !== 1 ? 's' : ''}</div>}
-      {basicCredits > 0 && <div>{basicCredits} Basic credit{basicCredits !== 1 ? 's' : ''}</div>}
-      {proCredits > 0 && <div>{proCredits} Pro credit{proCredits !== 1 ? 's' : ''}</div>}
+      {freeCredits > 0 && <div>{freeCredits} Daily credit{freeCredits !== 1 ? 's' : ''}</div>}
+      {trialCredits > 0 && <div>{trialCredits} Trial credit{trialCredits !== 1 ? 's' : ''}</div>}
+      {subCredits > 0 && <div>{subCredits} Plan credit{subCredits !== 1 ? 's' : ''}</div>}
+      {addonCredits > 0 && <div>{addonCredits} Add-on credit{addonCredits !== 1 ? 's' : ''}</div>}
     </>
   ) : (
     <div>0 credits</div>
   );
 
   /** Nominal plan caps for "X of Y" copy — only when balance is within the daily/plan allowance. */
-  const NOMINAL_CAP = { free: 5, basic: 100, pro: 300 } as const;
+  const NOMINAL_CAP = { free: 6, starter: 600, creator: 1300, pro: 2000 } as const;
 
   const capacity = (() => {
     const tier = user?.subscription_tier || 'free';
     if (tier === 'pro') return Math.max(totalCredits, NOMINAL_CAP.pro);
-    if (tier === 'basic') return Math.max(totalCredits, NOMINAL_CAP.basic);
+    if (tier === 'creator') return Math.max(totalCredits, NOMINAL_CAP.creator);
+    if (tier === 'starter') return Math.max(totalCredits, NOMINAL_CAP.starter);
     return Math.max(totalCredits, NOMINAL_CAP.free);
   })();
 

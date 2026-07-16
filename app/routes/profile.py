@@ -69,8 +69,13 @@ class ProfileResponse(BaseModel):
     avatar_url: str | None = None
     subscription_tier: str | None = None
     free_credits: float | None = None
-    basic_credits: float | None = None
-    pro_credits: float | None = None
+    # 2026-07-16 pool model (basic/pro pools retired):
+    sub_credits: float | None = None
+    addon_credits: float | None = None
+    trial_credits: float | None = None
+    sub_status: str | None = None
+    sub_renews_at: str | None = None
+    coach_previews_used: int | None = None
     last_reset_date: str | None = None
     trial_ends_at: str | None = None  # only the free trial has an expiry
     ai_cards_used_today: int | None = None

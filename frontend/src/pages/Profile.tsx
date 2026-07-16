@@ -177,7 +177,8 @@ export default function Profile() {
 
   const getPlanBadge = () => {
     if (user?.subscription_tier === 'pro') return '⭐ Pro Plan';
-    if (user?.subscription_tier === 'basic') return '✦ Basic Plan';
+    if (user?.subscription_tier === 'creator') return '✦ Creator Plan';
+    if (user?.subscription_tier === 'starter') return '✦ Starter Plan';
     if (user?.subscription_tier === 'free' && user?.trial_ends_at) {
       const trialEnd = new Date(user.trial_ends_at);
       if (trialEnd > new Date()) return '✦ Free Trial';
@@ -186,9 +187,18 @@ export default function Profile() {
   };
 
   const getRenewsText = () => {
-    // Paid tiers are credit-based with NO renewal/expiry — only the free trial
-    // has a countdown. (Plans don't renew; tier follows credit balances.)
-    if (user?.subscription_tier === 'free' && user?.trial_ends_at) {
+    // 2026-07-16: paid tiers are auto-renewing subscriptions — show the
+    // renewal (or cancellation-end) date. Free trial keeps its countdown.
+    const tier = user?.subscription_tier;
+    if (tier && tier !== 'free' && user?.sub_renews_at) {
+      const renews = new Date(user.sub_renews_at);
+      const dateStr = renews.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      if (user?.sub_status === 'cancelled') return `Cancelled — active until ${dateStr}`;
+      if (user?.sub_status === 'past_due') return `Payment issue — please update your card`;
+      if (user?.sub_status === 'grandfathered') return `Legacy plan — subscribe by ${dateStr} to keep your tier`;
+      return `Renews ${dateStr} — credits reset to full`;
+    }
+    if (tier === 'free' && user?.trial_ends_at) {
       const trialEnd = new Date(user.trial_ends_at);
       const now = new Date();
       if (trialEnd > now) {
@@ -257,13 +267,31 @@ export default function Profile() {
                 <div className="font-bold text-[15px] text-on-surface">{getPlanBadge().replace(/^[⭐✦]\s*/, '')}</div>
                 {getRenewsText() && <div className="text-[11px] text-on-surface-variant mt-0.5">{getRenewsText()}</div>}
               </div>
-              <button 
+              <button
                 onClick={() => navigate('/pricing')}
                 className="px-3 py-1.5 border border-outline rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors"
               >
                 Change plan
               </button>
             </div>
+
+            {user?.sub_status === 'active' && user?.subscription_tier !== 'free' && (
+              <button
+                onClick={async () => {
+                  if (!window.confirm('Turn off auto-renew? Your plan stays active until the end of the current period, and add-on credits are yours forever.')) return;
+                  try {
+                    await api.post('/api/payments/subscription/cancel', {});
+                    await refreshUser();
+                    showToast({ type: 'success', message: 'Auto-renew is off. Your plan stays active until the period ends.' });
+                  } catch {
+                    showToast({ type: 'error', message: 'Could not cancel the subscription. Please try again.' });
+                  }
+                }}
+                className="text-[11px] text-on-surface-variant hover:text-error transition-colors self-start"
+              >
+                Cancel auto-renew
+              </button>
+            )}
             
             <hr className="border-outline/30 my-1" />
             
@@ -271,9 +299,17 @@ export default function Profile() {
                 <div className="text-[13px] font-semibold text-on-surface mb-3">Credit balance</div>
                 <div className="space-y-2.5">
                   {[
-                    { label: 'Free credits', value: user?.free_credits ?? 5, max: 5, color: 'bg-green-500' },
-                    { label: 'Basic credits', value: user?.basic_credits ?? 0, max: 500, color: 'bg-blue-500' },
-                    { label: 'Pro credits', value: user?.pro_credits ?? 0, max: 500, color: 'bg-primary' },
+                    { label: 'Daily free credits', value: user?.free_credits ?? 0, max: 6, color: 'bg-green-500' },
+                    ...((user?.trial_credits ?? 0) > 0
+                      ? [{ label: 'Trial credits', value: user?.trial_credits ?? 0, max: 30, color: 'bg-amber-400' }]
+                      : []),
+                    {
+                      label: 'Plan credits (monthly)',
+                      value: user?.sub_credits ?? 0,
+                      max: user?.subscription_tier === 'pro' ? 2000 : user?.subscription_tier === 'creator' ? 1300 : 600,
+                      color: 'bg-blue-500',
+                    },
+                    { label: 'Add-on credits (never expire)', value: user?.addon_credits ?? 0, max: Math.max(user?.addon_credits ?? 0, 600), color: 'bg-primary' },
                   ].map(({ label, value, max, color }) => (
                     <div key={label}>
                       <div className="flex items-center justify-between mb-1">
@@ -283,14 +319,15 @@ export default function Profile() {
                       <div className="h-1.5 bg-surface-container-high rounded-full overflow-hidden">
                         <div
                           className={`h-full ${color} rounded-full transition-all`}
-                          style={{ width: `${Math.min((value / max) * 100, 100)}%` }}
+                          style={{ width: `${Math.min((value / Math.max(max, 1)) * 100, 100)}%` }}
                         />
                       </div>
                     </div>
                   ))}
                 </div>
                 <p className="text-[10px] text-on-surface-variant/70 mt-4 leading-relaxed">
-                  Credits used in order: Free → Basic → Pro. Free credits reset daily at noon UTC.
+                  Spend order: daily free (file/URL only) → trial → plan → add-on. Daily credits reset at noon UTC;
+                  plan credits reset in full at renewal; add-on credits never expire.
                 </p>
               </div>
           </SaaSCard>
