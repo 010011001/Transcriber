@@ -746,7 +746,7 @@ export default function Home() {
           Simple monthly plans, honest credits
         </h2>
         <p className="text-sm text-on-surface-variant text-center mb-4 max-w-sm mx-auto">
-          1 credit = 5 minutes, on every plan. Cancel anytime — add-on credits never expire.
+          1 credit = 10 min of file transcription (5 min live). Cancel anytime — add-on credits never expire.
         </p>
         <p className="text-xs font-semibold text-primary text-center mb-12">
           ✦ Every new account starts with a 7-day free trial — all features unlocked
@@ -757,7 +757,7 @@ export default function Home() {
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Starter</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">600 credits/month (~50 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">600 credits/month (100 hrs file · 50 hrs live) + 6 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Live transcription in 100+ languages</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -788,7 +788,7 @@ export default function Home() {
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">Creator</h4>
             <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$19.99<span className="text-base font-semibold text-white/60">/mo</span></div>
-            <p className="text-xs text-white/70 font-medium mb-1">1,300 credits/month (~108 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-white/70 font-medium mb-1">1,300 credits/month (216 hrs file · 108 hrs live) + 6 free daily credits</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
@@ -819,7 +819,7 @@ export default function Home() {
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">2,000 credits/month (~166 hrs) + 6 free daily credits</p>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">2,000 credits/month (333 hrs file · 166 hrs live) + 6 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -844,7 +844,7 @@ export default function Home() {
           </div>
         </div>
         <p className="text-center text-xs text-gray-400 mt-6">
-          Free tier included: 6 credits (30 min) of file &amp; URL transcription daily + 3 Studio AI cards, forever.
+          Free tier included: 6 credits (1 hour) of file &amp; URL transcription daily + 3 Studio AI cards, forever.
         </p>
       </section>}
       </div>

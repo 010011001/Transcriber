@@ -210,8 +210,11 @@ class Settings:
     LIVE_AI_MODE_CREDIT_COST: float = float(os.getenv("LIVE_AI_MODE_CREDIT_COST", "0"))
     # Starter tier: AI-assistant preview sessions per ISO week (Creator upsell).
     STARTER_COACH_PREVIEWS_PER_WEEK: int = int(os.getenv("STARTER_COACH_PREVIEWS_PER_WEEK", "5"))
-    # ── 2026-07-16 credit redesign: 1 credit = 5 minutes, everywhere ──
+    # ── 2026-07-16 credit redesign: 1 credit = 5 minutes (live/voice) ──
     CREDIT_UNIT_MINUTES: int = int(os.getenv("CREDIT_UNIT_MINUTES", "5"))
+    # 2026-07-16 (rev 2): file/URL transcription is cheaper — 1 credit covers
+    # up to 10 minutes (batch Groq Whisper costs far less than live AAI).
+    FILE_CREDIT_UNIT_MINUTES: int = int(os.getenv("FILE_CREDIT_UNIT_MINUTES", "10"))
     # Daily free credits (file/URL transcription ONLY), all tiers.
     DAILY_FREE_CREDITS: float = float(os.getenv("DAILY_FREE_CREDITS", "6"))
     # 7-day welcome-pass pool granted at signup (spendable on ALL services).

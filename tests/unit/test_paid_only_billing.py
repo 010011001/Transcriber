@@ -122,38 +122,41 @@ def test_amount_path_trial_credits_cover_premium_features(monkeypatch):
 
 
 # ── consume_transcription_credit(duration_minutes=...) (file/URL) ──────
+# Rev 2 (2026-07-16): file/URL bills 1 credit per started 10 minutes
+# (FILE_CREDIT_UNIT_MINUTES) — cheaper than the 5-min live unit.
 
 def test_duration_path_uses_daily_pool_first(monkeypatch):
-    # 12 minutes -> ceil(12/5) = 3 credits, daily pool covers it
+    # 12 minutes -> ceil(12/10) = 2 credits, daily pool covers it
     state = _patch_billing(monkeypatch, _profile(tier="starter", free=6, sub=10))
     _, cost = user_svc.consume_transcription_credit("u1", duration_minutes=12)
-    assert cost == 3.0
-    assert state["profile"]["free_credits"] == 3
+    assert cost == 2.0
+    assert state["profile"]["free_credits"] == 4
     assert state["profile"]["sub_credits"] == 10
 
 
 def test_duration_path_overflows_daily_into_sub(monkeypatch):
-    # 45 minutes -> 9 credits: 6 daily + 3 sub
+    # 75 minutes -> 8 credits: 6 daily + 2 sub
     state = _patch_billing(monkeypatch, _profile(tier="starter", free=6, sub=10))
-    _, cost = user_svc.consume_transcription_credit("u1", duration_minutes=45)
-    assert cost == 9.0
+    _, cost = user_svc.consume_transcription_credit("u1", duration_minutes=75)
+    assert cost == 8.0
     assert state["profile"]["free_credits"] == 0
-    assert state["profile"]["sub_credits"] == 7
+    assert state["profile"]["sub_credits"] == 8
 
 
 def test_insufficient_funds_never_persists_a_partial_drain(monkeypatch):
-    # 60 minutes -> 12 credits, but only 6 daily + 2 sub exist -> ValueError
+    # 120 minutes -> 12 credits, but only 6 daily + 2 sub exist -> ValueError
     state = _patch_billing(monkeypatch, _profile(tier="starter", free=6, sub=2))
     with pytest.raises(ValueError):
-        user_svc.consume_transcription_credit("u1", duration_minutes=60)
+        user_svc.consume_transcription_credit("u1", duration_minutes=120)
     # nothing was deducted
     assert state["profile"]["free_credits"] == 6
     assert state["profile"]["sub_credits"] == 2
 
 
-def test_estimate_is_uniform_ceil_per_5_minutes():
+def test_estimate_is_ceil_per_10_minutes_for_file_url():
     assert user_svc.estimate_transcription_credits(1) == 1
-    assert user_svc.estimate_transcription_credits(5) == 1
-    assert user_svc.estimate_transcription_credits(5.1) == 2
-    assert user_svc.estimate_transcription_credits(30) == 6
+    assert user_svc.estimate_transcription_credits(10) == 1
+    assert user_svc.estimate_transcription_credits(10.1) == 2
+    assert user_svc.estimate_transcription_credits(30) == 3
+    assert user_svc.estimate_transcription_credits(60) == 6
     assert user_svc.estimate_transcription_credits(0) == 1  # min charge

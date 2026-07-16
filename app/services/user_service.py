@@ -304,16 +304,17 @@ def estimate_transcription_credits(
     """
     Estimate credits required for a transcription (matches consume_transcription_credit).
 
-    2026-07-16 redesign: one uniform unit — ceil(duration_minutes / 5) — no
-    matter which pool pays. The legacy pool args are accepted and ignored so
-    old call sites don't break.
+    2026-07-16 redesign (rev 2): file/URL transcription bills 1 credit per
+    started FILE_CREDIT_UNIT_MINUTES (10 min) — no matter which pool pays.
+    The legacy pool args are accepted and ignored so old call sites don't
+    break. (Live/voice features bill at the 5-min unit separately.)
     """
     import math
     from app.config import settings
 
     if duration_minutes <= 0:
         duration_minutes = 1.0
-    return float(math.ceil(duration_minutes / settings.CREDIT_UNIT_MINUTES))
+    return float(math.ceil(duration_minutes / settings.FILE_CREDIT_UNIT_MINUTES))
 
 
 def estimate_transcription_credits_for_user(
@@ -489,10 +490,11 @@ def consume_transcription_credit(
 ) -> tuple[Dict[str, Any], float]:
     """Deduct credits for a transcription (or, via `amount`, any flat charge).
 
-    2026-07-16 redesign:
-      - duration path: cost = ceil(duration_minutes / CREDIT_UNIT_MINUTES),
-        drains daily → trial → sub → addon (daily pool is file/URL-only, which
-        is exactly this path).
+    2026-07-16 redesign (rev 2):
+      - duration path (file/URL): cost = ceil(duration_minutes /
+        FILE_CREDIT_UNIT_MINUTES) — 1 credit covers up to 10 minutes.
+        Drains daily → trial → sub → addon (daily pool is file/URL-only,
+        which is exactly this path).
       - amount path (voice/live/TTS flat charges): drains trial → sub → addon.
         The daily pool is NEVER eligible here, so the legacy `paid_only` flag
         is accepted but redundant (trial spending works for trial users by
@@ -511,7 +513,7 @@ def consume_transcription_credit(
 
     if duration_minutes <= 0:
         duration_minutes = 1.0
-    cost = float(math.ceil(duration_minutes / settings.CREDIT_UNIT_MINUTES))
+    cost = float(math.ceil(duration_minutes / settings.FILE_CREDIT_UNIT_MINUTES))
     updated_profile, _ = consume_credits(
         user_id, cost, service="transcription", allow_daily=True
     )

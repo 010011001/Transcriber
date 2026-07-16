@@ -7,6 +7,12 @@ Operator-approved redesign (chat session 2026-07-15→16). Replaces the credit-p
 
 **Credit unit: 1 credit = 5 minutes** (was: 1 free credit = 10 min, 1 paid credit = 30 min).
 
+**Rev 2 (2026-07-16, operator):** file/URL transcription bills 1 credit per started
+**10 minutes** (`FILE_CREDIT_UNIT_MINUTES=10`) — batch Groq Whisper is far cheaper
+than live AssemblyAI, so file gets 2× the minutes per credit. The 5-min unit
+(`CREDIT_UNIT_MINUTES`) stays for live/voice/TTS. Daily free 6 credits = 1 hr/day
+of file transcription. Rate rows below updated accordingly.
+
 ### Tiers
 
 | | Free | Starter $9.99/mo | Creator $19.99/mo | Pro $29.99/mo |
@@ -29,7 +35,7 @@ Operator-approved redesign (chat session 2026-07-15→16). Replaces the credit-p
 
 | Service | Rate |
 |---|---|
-| File/URL transcription | ceil(minutes/5) credits |
+| File/URL transcription | ceil(minutes/10) credits (rev 2) |
 | Live transcription | 1 credit per 5-min rolling block |
 | Live AI assistant modes | FREE (0 surcharge — Ollama free cloud absorbs it) |
 | TTS Translator | 1 credit per capture FLAT (Speak/TTS included, used or not) |

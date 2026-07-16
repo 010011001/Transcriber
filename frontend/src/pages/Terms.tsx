@@ -55,14 +55,15 @@ export default function Terms() {
               <h2 className="text-lg font-bold text-on-surface mb-3">4. Subscriptions, Credits and Payments</h2>
               <p className="mb-3">
                 SoundInked operates on monthly auto-renewing subscriptions with a credit-based
-                usage system. One credit equals 5 minutes of audio, on every plan and every pool.
+                usage system. One credit covers up to 10 minutes of file/URL transcription, or
+                5 minutes of real-time features, on every plan and every pool.
               </p>
 
               <div className="space-y-4">
                 <div className="bg-surface-container rounded-xl p-4">
                   <p className="font-semibold text-on-surface mb-1">Free</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>6 free credits per day (30 minutes of file/URL transcription), resetting daily at 12:00 PM UTC</li>
+                    <li>6 free credits per day (1 hour of file/URL transcription), resetting daily at 12:00 PM UTC</li>
                     <li>3 free Studio AI cards per day</li>
                     <li>Premium features (Live Transcription, AI assistant, TTS Translator, Voice AI, API) are not included, but all are unlocked during the 7-day free trial for new accounts (30 trial credits)</li>
                   </ul>
@@ -106,7 +107,7 @@ export default function Terms() {
 
               <p className="mt-4 font-semibold text-on-surface">Per-feature credit rates:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
-                <li>File and URL transcription: 1 credit per 5 minutes of audio</li>
+                <li>File and URL transcription: 1 credit per started 10 minutes of audio</li>
                 <li>Live Transcription: 1 credit per 5 minutes; the AI assistant and Live Translator add NO extra charge</li>
                 <li>TTS Translator: 1 credit per successful audio capture (record, transcribe &amp; translate) — voice playback included at no extra charge</li>
                 <li>Voice AI (Pro, via API): 2 credits per started 5 minutes of conversation, metered at session end; sessions with no user speech are free</li>

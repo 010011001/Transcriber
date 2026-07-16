@@ -325,7 +325,9 @@ def end_session(
         try:
             elapsed_min = duration_seconds / 60.0
             block_min = max(1, settings.VOICE_AGENT_BLOCK_MINUTES)
-            blocks = math.ceil(elapsed_min / block_min) if elapsed_min > 0 else 0
+            # Per STARTED block: a session with user turns has started one, so
+            # bill at least a block even if the measured elapsed rounds to 0.
+            blocks = max(1, math.ceil(elapsed_min / block_min))
             credits = blocks * settings.VOICE_AGENT_CREDITS_PER_BLOCK
             if credits > 0:
                 from app.services.user_service import consume_transcription_credit
