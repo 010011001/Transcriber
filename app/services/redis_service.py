@@ -44,6 +44,120 @@ def get_redis_client() -> redis.Redis:
     return _redis_client
 
 
+# ── Per-user task index ────────────────────────────────────────────────
+# user_tasks:{user_id} is a set of the user's task ids, maintained at every
+# task-hash creation point (file/URL via create_task_in_redis, live and
+# voice_ai transcript mirrors). It makes per-user queries (concurrency
+# check, profile stats, recent transcriptions) O(own tasks) instead of a
+# full task:* keyspace SCAN. Mirrors the queue:inflight pattern above:
+# idempotent, fail-open, TTL-bounded.
+
+USER_TASKS_PREFIX = "user_tasks:"
+_USER_TASKS_TTL = 604800  # 7 days — matches the task:{id} hash TTL
+
+
+def register_user_task(client, user_id: Optional[str], task_id: str) -> None:
+    """Add a task to its owner's index set (no-op without a user_id).
+
+    Fail-open: index bookkeeping must never break task creation. The set's
+    TTL is refreshed on every add, so an active user's index outlives every
+    task hash inside it; a stale member (hash expired first) is pruned
+    lazily by iter_user_task_hashes.
+    """
+    if not user_id:
+        return
+    try:
+        key = f"{USER_TASKS_PREFIX}{user_id}"
+        client.sadd(key, task_id)
+        client.expire(key, _USER_TASKS_TTL)
+    except Exception:
+        pass
+
+
+def _decode_hash(raw: Dict) -> Dict[str, str]:
+    """Shallow bytes→str decode of a Redis hash."""
+    fields = {}
+    for k, v in raw.items():
+        k_str = k.decode() if isinstance(k, bytes) else k
+        v_str = v.decode() if isinstance(v, bytes) else v
+        fields[k_str] = v_str
+    return fields
+
+
+def iter_task_hashes(match: str = "task:*", count: int = 200):
+    """Yield (task_id, fields) for every top-level task hash.
+
+    The one shared SCAN loop for global consumers (admin stats, queue
+    monitor, dashboards). Skips :generated:/:analysis sub-keys, tolerates
+    non-hash keys, and decodes bytes — the boilerplate that used to be
+    copy-pasted at every call site.
+    """
+    client = get_redis_client()
+    for key in client.scan_iter(match=match, count=count):
+        key_str = key.decode() if isinstance(key, bytes) else key
+        # Skip sub-keys and Celery-internal keys ("@" never appears in a
+        # real task id — they're uuids).
+        if ":generated:" in key_str or ":analysis" in key_str or "@" in key_str:
+            continue
+        try:
+            raw = client.hgetall(key_str)
+        except redis.exceptions.ResponseError:
+            continue  # non-hash key under the task: prefix
+        if not raw:
+            continue
+        yield key_str.split("task:", 1)[-1], _decode_hash(raw)
+
+
+def iter_user_task_hashes(user_id: str):
+    """Yield (task_id, fields) for ONE user via the user_tasks index.
+
+    O(own tasks). Self-heals: members whose task hash has expired are
+    removed from the set as they're encountered. If the user has NO index
+    set at all (account predates the index deploy), falls back to one full
+    scan and backfills the set so the next call takes the fast path.
+    """
+    client = get_redis_client()
+    key = f"{USER_TASKS_PREFIX}{user_id}"
+
+    if not client.exists(key):
+        # Backfill path (pre-index accounts): one legacy scan, then index.
+        found = False
+        for task_id, fields in iter_task_hashes():
+            if fields.get("user_id") == user_id:
+                found = True
+                register_user_task(client, user_id, task_id)
+                yield task_id, fields
+        if not found:
+            # Leave a short-lived empty marker so repeat calls for taskless
+            # users don't re-scan the world. (SADD of a sentinel would show
+            # up as a task id; an empty set can't exist in Redis, so we use
+            # a placeholder member that iter below prunes naturally.)
+            try:
+                client.sadd(key, "__none__")
+                client.expire(key, 3600)
+            except Exception:
+                pass
+        return
+
+    members = client.smembers(key)
+    for member in members:
+        task_id = member.decode() if isinstance(member, bytes) else member
+        if task_id == "__none__":
+            continue
+        try:
+            raw = client.hgetall(f"task:{task_id}")
+        except redis.exceptions.ResponseError:
+            raw = None
+        if not raw:
+            # Task hash expired (or placeholder) — prune the index member.
+            try:
+                client.srem(key, member)
+            except Exception:
+                pass
+            continue
+        yield task_id, _decode_hash(raw)
+
+
 def get_task(task_id: str) -> Optional[Dict[str, Any]]:
     """Get task data from Redis.
 

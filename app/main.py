@@ -318,8 +318,7 @@ async def workers_health(user=Depends(require_auth)):
 
         # Also get task counts from Redis for tasks_today
         # Also detect active tasks to determine working vs standby state
-        import redis
-        redis_client = redis.from_url(settings.REDIS_URL)
+        from app.services.redis_service import iter_task_hashes
 
         # UTC today start (midnight UTC)
         utc_now = datetime.now(timezone.utc)
@@ -329,24 +328,7 @@ async def workers_health(user=Depends(require_auth)):
         # Track workers with active (processing) tasks
         workers_with_active_tasks = set()
 
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            if "@" in key_str:
-                continue
-
-            # Safely read hash data — skip keys that are not hashes
-            task = {}
-            try:
-                raw_data = redis_client.hgetall(key)
-                if raw_data:
-                    for k, v in raw_data.items():
-                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                        task[k_str] = v_str
-            except redis.ResponseError:
-                # Key is not a hash (e.g., Celery result string key) — skip
-                continue
-
+        for _task_id, task in iter_task_hashes():
             worker = task.get("worker")
             task_status = task.get("status")
 
@@ -544,35 +526,15 @@ async def error_rate(user=Depends(require_auth)):
 @app.get("/api/recent-tasks", tags=["monitoring"])
 async def recent_tasks(limit: int = 10, user=Depends(require_auth)):
     """Get the most recent tasks across all statuses."""
-    import redis
+    from app.services.redis_service import iter_task_hashes
 
     tasks = []
     try:
-        redis_client = redis.from_url(settings.REDIS_URL)
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            if "@" in key_str:
-                continue
-
-            task_data = redis_client.hgetall(key)
-            if not task_data:
-                continue
-
-            task = {}
-            for k, v in task_data.items():
-                k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                task[k_str] = v_str if v_str and v_str != "None" else None
-
-            # Use completed_at or created_at for sorting
-            ts = task.get("completed_at") or task.get("created_at") or "0"
-            try:
-                ts = float(ts)
-            except (ValueError, TypeError):
-                ts = 0
+        for task_id, fields in iter_task_hashes():
+            task = {k: (v if v and v != "None" else None) for k, v in fields.items()}
 
             tasks.append({
-                "task_id": key_str.replace("task:", ""),
+                "task_id": task_id,
                 "source_name": task.get("source_name"),
                 "status": task.get("status"),
                 "duration_seconds": float(task["duration_seconds"]) if task.get("duration_seconds") else None,

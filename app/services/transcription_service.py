@@ -45,31 +45,16 @@ TIER_CONCURRENT_LIMITS = {
 def get_user_active_task_count(user_id: str) -> int:
     """Return number of currently processing/pending tasks for a user.
 
-    Scans Redis task:* hashes (created at submission time) rather than
-    Supabase (written asynchronously by Celery workers).
+    Reads the user_tasks:{user_id} index (O(own tasks)) instead of scanning
+    every task:* hash in Redis — this runs on EVERY file/URL submission as
+    the concurrency gate, so it must not walk the whole keyspace.
     """
     try:
-        r = redis.from_url(settings.REDIS_URL)
-        count = 0
-        cursor = 0
-        while True:
-            cursor, keys = r.scan(cursor, match="task:*", count=200)
-            for key in keys:
-                try:
-                    data = r.hgetall(key)
-                except redis.exceptions.ResponseError:
-                    continue  # Skip non-hash keys like task:id:analysis
-                if not data:
-                    continue
-                uid = data.get(b"user_id", b"").decode() if isinstance(
-                    data.get(b"user_id", b""), bytes) else data.get("user_id", "")
-                status = data.get(b"status", b"").decode() if isinstance(
-                    data.get(b"status", b""), bytes) else data.get("status", "")
-                if uid == user_id and status in ("pending", "processing"):
-                    count += 1
-            if cursor == 0:
-                break
-        return count
+        from app.services.redis_service import iter_user_task_hashes
+        return sum(
+            1 for _, fields in iter_user_task_hashes(user_id)
+            if fields.get("status") in ("pending", "processing")
+        )
     except Exception as e:
         logger.warning(f"Failed to check active task count for {user_id}: {e}")
         return 0  # fail open — don't block on count failure
@@ -193,8 +178,9 @@ def create_task_in_redis(task_id: str, source_name: Optional[str] = None, user_i
     })
     # Set expiry to 7 days
     redis_client.expire(task_key, 604800)
-    from app.services.redis_service import sync_inflight
+    from app.services.redis_service import sync_inflight, register_user_task
     sync_inflight(redis_client, task_id, TaskStatus.PENDING.value)
+    register_user_task(redis_client, user_id, task_id)
 
 
 import time

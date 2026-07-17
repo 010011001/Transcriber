@@ -231,6 +231,8 @@ def save_voice_ai_transcript(
             "completed_at": str(_time.time()),
         })
         redis_client.expire(f"task:{session_id}", 86400)
+        from app.services.redis_service import register_user_task
+        register_user_task(redis_client, user_id, session_id)
     except Exception as e:
         logger.warning(f"[VoiceAgent] Redis task mirror failed (DB row saved): {e}")
 

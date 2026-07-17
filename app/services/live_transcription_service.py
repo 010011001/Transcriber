@@ -1230,7 +1230,9 @@ def save_live_transcription(
         "completed_at": str(time.time()),
     })
     redis_client.expire(f"task:{task_id}", 86400)  # 24h TTL
-    
+    from app.services.redis_service import register_user_task
+    register_user_task(redis_client, user_id, task_id)
+
     return task_id
 
 

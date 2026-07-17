@@ -363,37 +363,22 @@ async def get_user_detail(
 
         user = user_result.data[0]
 
-        # Get user transcriptions from Redis
+        # Get user transcriptions from Redis (per-user index, O(own tasks))
         transcriptions = []
         try:
-            redis_client = get_redis_client()
-            for key in redis_client.scan_iter("task:*"):
-                key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-                if "@" in key_str:
-                    continue
-
-                raw_data = redis_client.hgetall(key)
-                if not raw_data:
-                    continue
-
-                task = {}
-                for k, v in raw_data.items():
-                    k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                    v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                    task[k_str] = v_str if v_str and v_str != "None" else None
-
-                task_user_id = task.get("user_id")
-                if task_user_id == user_id:
-                    transcriptions.append({
-                        "task_id": key_str.replace("task:", ""),
-                        "source_name": task.get("source_name"),
-                        "status": task.get("status"),
-                        "from_cache": task.get("from_cache", "false").lower() == "true",
-                        "groq_tokens": int(task.get("groq_tokens", 0)) if task.get("groq_tokens") else 0,
-                        "duration_seconds": float(task.get("duration_seconds")) if task.get("duration_seconds") else 0.0,
-                        "created_at": float(task.get("created_at")) if task.get("created_at") else None,
-                        "completed_at": float(task.get("completed_at")) if task.get("completed_at") else None,
-                    })
+            from app.services.redis_service import iter_user_task_hashes
+            for task_id, fields in iter_user_task_hashes(user_id):
+                task = {k: (v if v and v != "None" else None) for k, v in fields.items()}
+                transcriptions.append({
+                    "task_id": task_id,
+                    "source_name": task.get("source_name"),
+                    "status": task.get("status"),
+                    "from_cache": task.get("from_cache", "false").lower() == "true",
+                    "groq_tokens": int(task.get("groq_tokens", 0)) if task.get("groq_tokens") else 0,
+                    "duration_seconds": float(task.get("duration_seconds")) if task.get("duration_seconds") else 0.0,
+                    "created_at": float(task.get("created_at")) if task.get("created_at") else None,
+                    "completed_at": float(task.get("completed_at")) if task.get("completed_at") else None,
+                })
         except Exception as e:
             logger.error(f"Failed to get transcriptions for user {user_id}: {e}")
 
@@ -541,21 +526,11 @@ async def get_transcriptions_stats(
             except ValueError:
                 pass
 
-        # Collect all transcriptions
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            if "@" in key_str:
-                continue
-
-            raw_data = redis_client.hgetall(key)
-            if not raw_data:
-                continue
-
-            task = {}
-            for k, v in raw_data.items():
-                k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                task[k_str] = v_str if v_str and v_str != "None" else None
+        # Collect all transcriptions (global admin view — shared iterator)
+        from app.services.redis_service import iter_task_hashes
+        for _key_task_id, fields in iter_task_hashes():
+            task = {k: (v if v and v != "None" else None) for k, v in fields.items()}
+            task["_task_id"] = _key_task_id
 
             # Apply filters
             if status and task.get("status") != status:
@@ -586,7 +561,7 @@ async def get_transcriptions_stats(
                         pass
 
             transcriptions.append({
-                "id": key_str.replace("task:", ""),
+                "id": task["_task_id"],
                 "user_id": task.get("user_id"),
                 "source_type": task.get("source_type"),
                 "source_name": task.get("source_name"),
@@ -667,21 +642,8 @@ async def get_cache_stats(admin_payload: dict = Depends(require_admin_auth)):
             today_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
             today_start_ts = today_start.timestamp()
 
-            for key in redis_client.scan_iter("task:*"):
-                key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-                if "@" in key_str:
-                    continue
-
-                raw_data = redis_client.hgetall(key)
-                if not raw_data:
-                    continue
-
-                task = {}
-                for k, v in raw_data.items():
-                    k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                    v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                    task[k_str] = v_str if v_str and v_str != "None" else None
-
+            from app.services.redis_service import iter_task_hashes
+            for _task_id, task in iter_task_hashes():
                 if (task.get("status") == "completed" and
                     task.get("from_cache", "false").lower() == "true"):
                     completed_at_str = task.get("completed_at")
@@ -758,20 +720,14 @@ async def get_system_stats(admin_payload: dict = Depends(require_admin_auth)):
         active_tasks = 0
         total_tasks = 0
         try:
-            for key in redis_client.scan_iter("task:*"):
-                key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-                if "@" in key_str:
-                    continue
+            from app.services.redis_service import iter_task_hashes
+            for _task_id, fields in iter_task_hashes():
                 total_tasks += 1
-
-                # Check task status
-                task_status = redis_client.hget(key, "status")
-                if task_status:
-                    s = task_status.decode('utf-8') if isinstance(task_status, bytes) else task_status
-                    if s == "processing":
-                        active_tasks += 1
-                    elif s in ("pending", "queued", "uploading"):
-                        queue_size += 1
+                s = fields.get("status")
+                if s == "processing":
+                    active_tasks += 1
+                elif s in ("pending", "queued", "uploading"):
+                    queue_size += 1
         except Exception as e:
             logger.error(f"Failed to get Redis queue stats: {e}")
 

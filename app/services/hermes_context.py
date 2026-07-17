@@ -7,19 +7,22 @@ logger = logging.getLogger(__name__)
 
 
 def get_recent_tasks_for_user(user_id: str, limit: int = 10) -> list:
-    """Recent task summaries for this user from Redis task hashes (read-only)."""
+    """Recent task summaries for this user from Redis task hashes (read-only).
+
+    Uses the user_tasks index (O(own tasks), decoded fields). The old
+    full-keyspace scan also compared str keys against a BINARY client's
+    bytes output, so it silently matched nothing in production.
+    """
     try:
-        client = get_redis_client()
+        from app.services.redis_service import iter_user_task_hashes
         out = []
-        for key in client.scan_iter(match="task:*", count=200):
-            task = client.hgetall(key)
-            if task.get("user_id") == user_id:
-                out.append({
-                    "task_id": task.get("task_id") or key.split(":", 1)[-1],
-                    "status": task.get("status"),
-                    "error": task.get("error"),
-                    "source_name": task.get("source_name"),
-                })
+        for task_id, task in iter_user_task_hashes(user_id):
+            out.append({
+                "task_id": task.get("task_id") or task_id,
+                "status": task.get("status"),
+                "error": task.get("error"),
+                "source_name": task.get("source_name"),
+            })
             if len(out) >= limit:
                 break
         return out
@@ -31,8 +34,9 @@ def get_recent_tasks_for_user(user_id: str, limit: int = 10) -> list:
 def get_task_for_user(user_id: str, task_id: str) -> dict:
     """Full task hash, only if it belongs to this user (read-only)."""
     try:
+        from app.services.redis_service import _decode_hash
         client = get_redis_client()
-        task = client.hgetall(f"task:{task_id}")
+        task = _decode_hash(client.hgetall(f"task:{task_id}") or {})
         if task.get("user_id") != user_id:
             return {}
         return task

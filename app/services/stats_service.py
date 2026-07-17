@@ -25,34 +25,16 @@ def get_dashboard_stats(user_id: Optional[str] = None) -> Dict[str, Any]:
     total_minutes_transcribed = 0
 
     try:
-        redis_client = get_redis_client()
+        from app.services.redis_service import iter_task_hashes, iter_user_task_hashes
         active_tasks_info = []
 
-        # Scan for all task keys (exclude Celery result keys with @ in them)
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-
-            # Skip Celery internal keys (they have @ in the key name)
-            if "@" in key_str:
-                continue
-
-            task_id = key_str.replace("task:", "")
-
-            # Get task data as hash — skip keys that are not hashes
-            task = {}
-            try:
-                raw_data = redis_client.hgetall(key)
-                if raw_data:
-                    for k, v in raw_data.items():
-                        k_str = k.decode('utf-8') if isinstance(k, bytes) else k
-                        v_str = v.decode('utf-8') if isinstance(v, bytes) else v
-                        task[k_str] = None if v_str == "" or v_str == "None" else v_str
-            except redis.ResponseError:
-                # Key is not a hash (e.g., Celery result string key) — skip
-                continue
-
-            if user_id and task.get("user_id") != user_id:
-                continue
+        # Per-user calls take the O(own tasks) index; the global (admin)
+        # variant walks the shared iterator.
+        source = iter_user_task_hashes(user_id) if user_id else iter_task_hashes()
+        for task_id, fields in source:
+            # Preserve the original ""/"None" → None normalization so the
+            # response payload shape is unchanged.
+            task = {k: (None if v in ("", "None") else v) for k, v in fields.items()}
 
             status_val = task.get("status")
 
@@ -133,16 +115,11 @@ def get_queue_status() -> Dict[str, int]:
     counts = {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
 
     try:
-        redis_client = get_redis_client()
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            if "@" in key_str:
-                continue
-            status = redis_client.hget(key, "status")
-            if status:
-                s = status.decode('utf-8') if isinstance(status, bytes) else status
-                if s in counts:
-                    counts[s] += 1
+        from app.services.redis_service import iter_task_hashes
+        for _task_id, fields in iter_task_hashes():
+            s = fields.get("status")
+            if s in counts:
+                counts[s] += 1
     except Exception as e:
         logger.error(f"Failed to get queue status: {e}")
 
@@ -232,22 +209,16 @@ def get_error_rate() -> Dict[str, Dict[str, Any]]:
     week_failed = 0
 
     try:
-        redis_client = get_redis_client()
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            if "@" in key_str:
+        from app.services.redis_service import iter_task_hashes
+        for _task_id, fields in iter_task_hashes():
+            s = fields.get("status")
+            if not s:
                 continue
 
-            status = redis_client.hget(key, "status")
-            completed_at = redis_client.hget(key, "completed_at")
-            if not status:
-                continue
-
-            s = status.decode('utf-8') if isinstance(status, bytes) else status
             completed_ts = None
-            if completed_at:
+            if fields.get("completed_at"):
                 try:
-                    completed_ts = float(completed_at.decode('utf-8') if isinstance(completed_at, bytes) else completed_at)
+                    completed_ts = float(fields["completed_at"])
                 except (ValueError, TypeError):
                     pass
 
@@ -291,24 +262,18 @@ def get_usage_stats() -> Dict[str, Dict[str, Any]]:
     week = {"duration_seconds": 0.0, "groq_tokens": 0, "ollama_tokens": 0}
 
     try:
-        redis_client = get_redis_client()
-        for key in redis_client.scan_iter("task:*"):
-            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
-            if "@" in key_str:
+        from app.services.redis_service import iter_task_hashes
+        for _task_id, data in iter_task_hashes():
+            if data.get("status") != "completed":
                 continue
-
-            data = redis_client.hgetall(key)
-            status = data.get(b"status", b"").decode() if isinstance(data.get(b"status"), bytes) else data.get("status", "")
-            if status != "completed":
-                continue
-            completed_at = data.get(b"completed_at", b"").decode() if isinstance(data.get(b"completed_at"), bytes) else data.get("completed_at", "")
+            completed_at = data.get("completed_at", "")
             if not completed_at:
                 continue
             try:
                 ts = float(completed_at)
-                duration = float(data.get(b"duration_seconds", b"0") or 0)
-                groq = int(data.get(b"groq_tokens", b"0") or 0)
-                ollama = int(data.get(b"ollama_tokens", b"0") or 0)
+                duration = float(data.get("duration_seconds") or 0)
+                groq = int(data.get("groq_tokens") or 0)
+                ollama = int(data.get("ollama_tokens") or 0)
 
                 if ts >= week_start:
                     week["duration_seconds"] += duration

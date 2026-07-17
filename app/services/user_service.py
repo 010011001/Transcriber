@@ -912,10 +912,7 @@ def change_user_password(user_id: str, email: str, current_password: str, new_pa
 
 def get_user_stats(user_id: str) -> Dict[str, Any]:
     """Get usage statistics for the current user."""
-    try:
-        client = get_redis_client()
-    except Exception as e:
-        raise ServiceUnavailableError(f"Redis unavailable: {e}")
+    from app.services.redis_service import iter_user_task_hashes
 
     now_ts = time.time()
     day_start = _start_of_day(now_ts)
@@ -927,28 +924,13 @@ def get_user_stats(user_id: str) -> Dict[str, Any]:
     dur_month = 0.0
     total_completed = 0
 
-    # Use SCAN (avoid KEYS which blocks Redis) to iterate task:* hashes
-    for key_bytes in client.scan_iter(match="task:*", count=200):
-        key = key_bytes.decode() if isinstance(key_bytes, bytes) else key_bytes
-        # Skip generated/analysis sub-keys — only top-level task hashes
-        if ":generated:" in key or ":analysis" in key:
-            continue
+    # Per-user index (O(own tasks)) — replaces the full task:* keyspace scan.
+    try:
+        user_tasks = list(iter_user_task_hashes(user_id))
+    except Exception as e:
+        raise ServiceUnavailableError(f"Redis unavailable: {e}")
 
-        raw = client.hgetall(key)
-        if not raw:
-            continue
-
-        fields = {}
-        for k, v in raw.items():
-            k_str = k.decode() if isinstance(k, bytes) else k
-            v_str = v.decode() if isinstance(v, bytes) else v
-            fields[k_str] = v_str
-
-        # Check if this task belongs to the requesting user
-        task_user_id = fields.get("user_id")
-        if task_user_id and task_user_id != user_id:
-            continue
-
+    for _task_id, fields in user_tasks:
         status = fields.get("status", "")
         if status != "completed":
             continue
@@ -1006,36 +988,19 @@ def get_user_stats(user_id: str) -> Dict[str, Any]:
 
 def get_user_transcriptions(user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
     """Get the last N completed transcriptions sorted by completed_at desc."""
+    from app.services.redis_service import iter_user_task_hashes
+
+    # Per-user index (O(own tasks)) — replaces the full task:* keyspace scan.
     try:
-        client = get_redis_client()
+        user_tasks = list(iter_user_task_hashes(user_id))
     except Exception as e:
         raise ServiceUnavailableError(f"Redis unavailable: {e}")
 
     tasks = []
-    for key_bytes in client.scan_iter(match="task:*", count=200):
-        key = key_bytes.decode() if isinstance(key_bytes, bytes) else key_bytes
-        if ":generated:" in key or ":analysis" in key:
-            continue
-
-        raw = client.hgetall(key)
-        if not raw:
-            continue
-
-        fields = {}
-        for k, v in raw.items():
-            k_str = k.decode() if isinstance(k, bytes) else k
-            v_str = v.decode() if isinstance(v, bytes) else v
-            fields[k_str] = v_str
-
-        # Check if this task belongs to the requesting user
-        task_user_id = fields.get("user_id")
-        if task_user_id and task_user_id != user_id:
-            continue
-
+    for task_id, fields in user_tasks:
         if fields.get("status") != "completed":
             continue
 
-        task_id = key.replace("task:", "")
         completed_at_str = fields.get("completed_at", "")
         completed_at = float(completed_at_str) if completed_at_str else None
 
