@@ -11,14 +11,13 @@ from app.services.redis_service import get_redis_client
 logger = logging.getLogger(__name__)
 
 # Rate limits per tier (2026-07-16: API access is Creator+; free covers
-# active-trial users, who may hold a key during the 7-day trial)
+# active-trial users, who may hold a key during the 7-day trial).
+# Quantities live in the tier matrix (app/services/tiers.py).
+from app.services.tiers import TIER_MATRIX as _TIER_MATRIX
+
 RATE_LIMITS = {
-    "free":    {"rpm": 5, "rpd": 50},
-    "starter": {"rpm": 5, "rpd": 50},    # no API access — defensive only
-    "creator": {"rpm": 10, "rpd": 100},
-    "pro":     {"rpm": 20, "rpd": 200},
-    # Legacy tier value (pre-migration rows):
-    "basic":   {"rpm": 5, "rpd": 50},
+    tier: {"rpm": row["api_rpm"], "rpd": row["api_rpd"]}
+    for tier, row in _TIER_MATRIX.items()
 }
 
 

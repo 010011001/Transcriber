@@ -10,6 +10,7 @@ import ReportProblemModal from '../components/ReportProblemModal';
 import { usePwa } from '../contexts/PwaContext';
 import DeviceSplitIcon from '../components/common/DeviceSplitIcon';
 import LinkGoogleAccountButton from '../components/auth/LinkGoogleAccountButton';
+import { PLANS, monthlyCredits } from '../lib/plans';
 
 export default function Profile() {
   const { user, updateProfile, refreshUser, changePassword, deleteAccount } = useAuth();
@@ -306,7 +307,7 @@ export default function Profile() {
                     {
                       label: 'Plan credits (monthly)',
                       value: user?.sub_credits ?? 0,
-                      max: user?.subscription_tier === 'pro' ? 2000 : user?.subscription_tier === 'creator' ? 1300 : 600,
+                      max: monthlyCredits(user?.subscription_tier) || PLANS.starter.monthlyCredits,
                       color: 'bg-blue-500',
                     },
                     { label: 'Add-on credits (never expire)', value: user?.addon_credits ?? 0, max: Math.max(user?.addon_credits ?? 0, 600), color: 'bg-primary' },

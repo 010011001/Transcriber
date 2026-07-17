@@ -8,6 +8,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../lib/api';
+import { cardsPerDay } from '../lib/plans';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError } from '../utils/errorMessages';
@@ -1027,13 +1028,7 @@ export default function TranscriptView() {
             <div className="flex items-center gap-1 text-xs text-on-surface-variant mt-1">
               <Sparkles size={11} />
               <span>
-                {(() => {
-                  const allowance =
-                    user.subscription_tier === 'pro' ? 100 :
-                    user.subscription_tier === 'creator' ? 50 :
-                    user.subscription_tier === 'starter' ? 20 : 3;
-                  return `${Math.max(0, allowance - (user.ai_cards_used_today || 0))} free AI cards left today`;
-                })()}
+                {`${Math.max(0, cardsPerDay(user.subscription_tier) - (user.ai_cards_used_today || 0))} free AI cards left today`}
                 {' · '}
                 <span className="text-on-surface-variant/60">
                   then 2 credits each

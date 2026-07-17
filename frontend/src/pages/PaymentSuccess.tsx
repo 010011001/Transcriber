@@ -4,6 +4,7 @@ import { CheckCircle, Loader2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotificationContext } from '../contexts/NotificationContext';
+import { PLANS, ADDONS } from '../lib/plans';
 
 export default function PaymentSuccess() {
   const [searchParams] = useSearchParams();
@@ -38,12 +39,10 @@ export default function PaymentSuccess() {
           setStatus('success');
 
           if (pack) {
-            const planInfo: Record<string, { credits: number; label: string }> = {
-              starter: { credits: 600, label: 'Starter Plan' },
-              creator: { credits: 1300, label: 'Creator Plan' },
-              pro: { credits: 2000, label: 'Pro Plan' },
-            };
-            const info = planInfo[pack] || { credits: 0, label: 'Subscription' };
+            const plan = (PLANS as Record<string, { monthlyCredits: number; name: string } | undefined>)[pack];
+            const info = plan
+              ? { credits: plan.monthlyCredits, label: `${plan.name} Plan` }
+              : { credits: 0, label: 'Subscription' };
             setMessage(
               `Welcome to ${info.label.split(' ')[0]}! ${info.credits.toLocaleString()} monthly credits are now active — they reset in full every renewal.`
             );
@@ -55,13 +54,10 @@ export default function PaymentSuccess() {
               dedup_key: paymentId,
             });
           } else if (bundle) {
-            const addonInfo: Record<string, { credits: number; label: string; price: string }> = {
-              boost: { credits: 150, label: 'Boost Pack', price: '$3' },
-              standard: { credits: 360, label: 'Standard Pack', price: '$6' },
-              plus: { credits: 600, label: 'Plus Pack', price: '$10' },
-              mega: { credits: 3000, label: 'Mega Pack', price: '$45' },
-            };
-            const info = addonInfo[bundle] || { credits: 0, label: 'Add-on Pack', price: '' };
+            const addon = ADDONS.find((a) => a.id === bundle);
+            const info = addon
+              ? { credits: addon.credits, label: `${addon.name} Pack`, price: addon.price }
+              : { credits: 0, label: 'Add-on Pack', price: '' };
             setMessage(`${info.credits.toLocaleString()} add-on credits have been added — they never expire.`);
             pushLocalNotification({
               type: 'credits',

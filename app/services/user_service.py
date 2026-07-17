@@ -18,34 +18,17 @@ from app.services.exceptions import ValidationError, NotFoundError, ServiceUnava
 # trial_credits (7-day welcome pass, all services).
 # See docs/superpowers/specs/2026-07-16-billing-redesign-subscriptions-design.md
 
-PAID_TIERS = ("starter", "creator", "pro")
+# Tier facts + the trial predicate live in the leaf module app.services.tiers
+# (single source of truth; re-exported here because most callers import them
+# from user_service).
+from app.services.tiers import (  # noqa: F401  (re-exports)
+    PAID_TIERS,
+    has_active_trial,
+    parse_iso_dt as _parse_iso_dt,
+)
 
 # Legacy tier values that may still be stored pre-migration.
 _LEGACY_TIER_MAP = {"basic": "starter"}
-
-
-def _parse_iso_dt(value) -> Optional[datetime]:
-    """Parse a Supabase timestamp (str or datetime) to aware UTC datetime."""
-    if not value:
-        return None
-    try:
-        if isinstance(value, datetime):
-            dt = value
-        else:
-            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    except Exception:
-        return None
-
-
-def has_active_trial(profile: dict) -> bool:
-    """Return True if user is on free tier with an active trial."""
-    if profile.get("subscription_tier") != "free":
-        return False
-    trial_dt = _parse_iso_dt(profile.get("trial_ends_at"))
-    return bool(trial_dt and trial_dt > datetime.now(timezone.utc))
 
 
 def trial_credits_available(profile: dict) -> float:
@@ -654,11 +637,11 @@ def use_coach_preview(user_id: str) -> Dict[str, Any]:
 
 # Studio AI cards: free daily allowance per tier (2026-07-16 redesign), then
 # AI_CARD_OVERFLOW_COST credits per extra card from trial → sub → addon pools.
+# Quantities live in the tier matrix (app/services/tiers.py).
+from app.services.tiers import TIER_MATRIX as _TIER_MATRIX
+
 AI_CARD_DAILY_ALLOWANCE = {
-    "free": 3,
-    "starter": 20,
-    "creator": 50,
-    "pro": 100,
+    tier: row["cards_per_day"] for tier, row in _TIER_MATRIX.items()
 }
 
 

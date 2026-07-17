@@ -58,13 +58,8 @@ CREDIT_RATES = {
 # All sessions share the hard cap MAX_LIVE_SESSIONS (set via env, default 10).
 # Lower tiers are admitted only up to a fraction of that cap, which reserves
 # headroom so a burst of lower-tier sessions can't lock Pro users out.
-# Pro may always use the full cap. Expressed as a fraction of MAX_LIVE_SESSIONS:
-_TIER_LIVE_ALLOWANCE_FRACTION = {
-    "pro": 1.0,
-    "creator": 0.8,
-    "starter": 0.6,
-    "free": 0.5,  # applies to free-trial users
-}
+# Pro may always use the full cap. Fractions live in the tier matrix
+# (app/services/tiers.py).
 
 
 def get_tier_live_allowance(tier: str) -> int:
@@ -73,8 +68,9 @@ def get_tier_live_allowance(tier: str) -> int:
     Always at least 1 (so a configured-eligible user is never structurally
     locked out by rounding) and never above MAX_LIVE_SESSIONS.
     """
+    from app.services.tiers import tier_row
     cap = settings.MAX_LIVE_SESSIONS
-    fraction = _TIER_LIVE_ALLOWANCE_FRACTION.get(tier, 0.5)
+    fraction = tier_row(tier)["live_fraction"]
     return max(1, min(cap, int(cap * fraction)))
 
 

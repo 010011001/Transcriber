@@ -6,6 +6,7 @@ import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
 import PwaInstallBadge from './PwaInstallBadge';
 import { useHasTranscripts } from '../../lib/firstRun';
+import { monthlyCredits, FREE_TIER } from '../../lib/plans';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
@@ -62,14 +63,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   );
 
   /** Nominal plan caps for "X of Y" copy — only when balance is within the daily/plan allowance. */
-  const NOMINAL_CAP = { free: 6, starter: 600, creator: 1300, pro: 2000 } as const;
-
   const capacity = (() => {
     const tier = user?.subscription_tier || 'free';
-    if (tier === 'pro') return Math.max(totalCredits, NOMINAL_CAP.pro);
-    if (tier === 'creator') return Math.max(totalCredits, NOMINAL_CAP.creator);
-    if (tier === 'starter') return Math.max(totalCredits, NOMINAL_CAP.starter);
-    return Math.max(totalCredits, NOMINAL_CAP.free);
+    const cap = monthlyCredits(tier) || FREE_TIER.dailyCredits;
+    return Math.max(totalCredits, cap);
   })();
 
   const progressPct = Math.min(

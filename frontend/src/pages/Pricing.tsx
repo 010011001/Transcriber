@@ -4,8 +4,7 @@ import { Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotificationContext } from '../contexts/NotificationContext';
 import { api } from '../lib/api';
-
-type Tier = 'free' | 'starter' | 'creator' | 'pro';
+import { PLANS, ADDONS, type Tier } from '../lib/plans';
 
 export default function Pricing() {
   const { user } = useAuth();
@@ -87,12 +86,6 @@ export default function Pricing() {
   //   - lower tier than yours → "Included"
   //   - different paid tier → "Switch to X" / "Upgrade to X" (subscription
   //     change is instant: full new pool, new renewal date)
-  const PLAN_PRICES: Record<Exclude<Tier, 'free'>, string> = {
-    starter: '$9.99', creator: '$19.99', pro: '$29.99',
-  };
-  const PLAN_NAMES: Record<Exclude<Tier, 'free'>, string> = {
-    starter: 'Starter', creator: 'Creator', pro: 'Pro',
-  };
   const ctaFor = (targetTier: Tier) => {
     const order: Record<Tier, number> = { free: 0, starter: 1, creator: 2, pro: 3 };
     const currentTier = (user?.subscription_tier as Tier) || 'free';
@@ -110,7 +103,7 @@ export default function Pricing() {
       return { label: 'Included', onClick: () => {} };
     }
     return {
-      label: `Upgrade to ${PLAN_NAMES[targetTier]} — ${PLAN_PRICES[targetTier]}/mo`,
+      label: `Upgrade to ${PLANS[targetTier].name} — ${PLANS[targetTier].price}/mo`,
       onClick: () => handleSubscribe(targetTier),
     };
   };
@@ -179,9 +172,9 @@ export default function Pricing() {
 
           {/* Starter Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Starter</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">600 credits/month (100 hrs file · 50 hrs live) + 6 free daily credits</p>
+            <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.starter.name}</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.starter.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + 6 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Real-time transcription in 100+ languages</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -220,9 +213,9 @@ export default function Pricing() {
             <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
               MOST POPULAR
             </div>
-            <h4 className="text-sm font-bold text-white mb-2 mt-8">Creator</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$19.99<span className="text-base font-semibold text-white/60">/mo</span></div>
-            <p className="text-xs text-white/70 font-medium mb-1">1,300 credits/month (216 hrs file · 108 hrs live) + 6 free daily credits</p>
+            <h4 className="text-sm font-bold text-white mb-2 mt-8">{PLANS.creator.name}</h4>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">{PLANS.creator.price}<span className="text-base font-semibold text-white/60">/mo</span></div>
+            <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + 6 free daily credits</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
@@ -258,9 +251,9 @@ export default function Pricing() {
 
           {/* Pro Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-            <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">2,000 credits/month (333 hrs file · 166 hrs live) + 6 free daily credits</p>
+            <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.pro.name}</h4>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.pro.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + 6 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -319,12 +312,7 @@ export default function Pricing() {
             {(() => {
               // Add-ons are subscriber-only (matches backend access_control).
               const canBuyAddons = user?.access_summary?.credit_bundles ?? false;
-              return [
-                { name: "Boost", credits: 150, price: "$3", id: "boost" },
-                { name: "Standard", credits: 360, price: "$6", id: "standard" },
-                { name: "Plus", credits: 600, price: "$10", id: "plus" },
-                { name: "Mega", credits: 3000, price: "$45", id: "mega" },
-              ].map((addon) => (
+              return ADDONS.map((addon) => (
                 <div key={addon.name} className="border border-gray-200 rounded-xl p-4 text-center hover:border-primary transition-colors bg-white">
                   <p className="font-bold text-gray-900">{addon.name}</p>
                   <p className="text-2xl font-bold text-primary mt-1">{addon.price}</p>

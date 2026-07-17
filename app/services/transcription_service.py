@@ -31,14 +31,12 @@ logger = logging.getLogger(__name__)
 
 # Per-user concurrent service limits by tier (2026-07-16 redesign).
 # "Services" = in-flight file/URL transcriptions + active live sessions.
-# Trial users carry tier 'free' → limit 1 by design.
+# Trial users carry tier 'free' → limit 1 by design. Quantities live in
+# the tier matrix (app/services/tiers.py).
+from app.services.tiers import TIER_MATRIX as _TIER_MATRIX
+
 TIER_CONCURRENT_LIMITS = {
-    "free": 1,
-    "starter": 2,
-    "creator": 3,
-    "pro": 7,
-    # Legacy tier value (pre-migration rows):
-    "basic": 2,
+    tier: row["concurrent"] for tier, row in _TIER_MATRIX.items()
 }
 
 
@@ -313,12 +311,13 @@ def _get_priority_for_user(user_id: Optional[str]) -> int:
     if not user_id:
         return 1
     try:
-        from app.services.user_service import get_user_profile, has_active_trial
+        from app.services.user_service import get_user_profile
+        from app.services.tiers import tier_row, has_active_trial, TRIAL_PRIORITY
         profile = get_user_profile(user_id)
         tier = (profile.get('subscription_tier', 'free') if profile else 'free')
-        priority = {'pro': 9, 'creator': 6, 'starter': 3, 'basic': 3, 'free': 1}.get(tier, 1)
+        priority = tier_row(tier)["priority"]
         if priority == 1 and profile and has_active_trial(profile):
-            priority = 3  # trial rides at Starter priority
+            priority = TRIAL_PRIORITY  # trial rides at Starter priority
         return priority
     except Exception:
         return 1

@@ -35,9 +35,7 @@ from fastapi import Depends, HTTPException
 
 from app.middleware.auth import require_auth
 from app.services.user_service import get_user_profile
-
-# All paid subscription tiers, low → high.
-PAID_TIERS = ("starter", "creator", "pro")
+from app.services.tiers import PAID_TIERS, has_active_trial  # single source of truth
 
 
 class Service(str, Enum):
@@ -58,21 +56,11 @@ class Service(str, Enum):
 def _trial_is_active(profile: dict) -> bool:
     """True if the user is on free tier with an unexpired trial.
 
-    Duplicated from user_service.has_active_trial to avoid a circular
-    import. The check is intentionally identical (same fields, same
-    parse). If you change one, change the other.
+    Delegates to tiers.has_active_trial — the ONE trial predicate. (This
+    used to be a documented copy "to avoid a circular import"; the leaf
+    tiers module removed that constraint.)
     """
-    if profile.get("subscription_tier") != "free":
-        return False
-    trial_ends_at = profile.get("trial_ends_at")
-    if not trial_ends_at:
-        return False
-    from datetime import datetime, timezone
-    try:
-        trial_dt = datetime.fromisoformat(str(trial_ends_at).replace("Z", "+00:00"))
-        return datetime.now(timezone.utc) < trial_dt
-    except Exception:
-        return False
+    return has_active_trial(profile)
 
 
 def _has_access(profile: dict, allowed_tiers: Iterable[str], allow_trial: bool) -> bool:

@@ -1,0 +1,87 @@
+/**
+ * Single source of truth for plan/add-on facts shown in the UI.
+ *
+ * Mirrors the backend's app/services/tiers.py + payments.py PLANS/ADDONS.
+ * If a price or credit amount changes, change it HERE (and in the backend
+ * config + Dodo dashboard) — Pricing, Home, PaymentSuccess, Profile and
+ * AppLayout all render from this file, so they can no longer drift apart.
+ *
+ * Rates (2026-07-16 rev 2): 1 credit = 10 min of file/URL transcription,
+ * 5 min of live; Voice AI 2 credits / 5-min block.
+ */
+
+export type PaidTier = 'starter' | 'creator' | 'pro';
+export type Tier = 'free' | PaidTier;
+
+export interface PlanInfo {
+  id: PaidTier;
+  name: string;
+  price: string;        // "$9.99"
+  priceMonthly: number; // 9.99
+  monthlyCredits: number;
+  cardsPerDay: number;
+  concurrent: number;
+  fileHours: number;    // monthlyCredits × 10 min
+  liveHours: number;    // monthlyCredits × 5 min
+}
+
+export const PLANS: Record<PaidTier, PlanInfo> = {
+  starter: {
+    id: 'starter', name: 'Starter', price: '$9.99', priceMonthly: 9.99,
+    monthlyCredits: 600, cardsPerDay: 20, concurrent: 2,
+    fileHours: 100, liveHours: 50,
+  },
+  creator: {
+    id: 'creator', name: 'Creator', price: '$19.99', priceMonthly: 19.99,
+    monthlyCredits: 1300, cardsPerDay: 50, concurrent: 3,
+    fileHours: 216, liveHours: 108,
+  },
+  pro: {
+    id: 'pro', name: 'Pro', price: '$29.99', priceMonthly: 29.99,
+    monthlyCredits: 2000, cardsPerDay: 100, concurrent: 7,
+    fileHours: 333, liveHours: 166,
+  },
+};
+
+export const FREE_TIER = {
+  dailyCredits: 6,       // file/URL only, resets daily at noon UTC
+  dailyFileMinutes: 60,  // 6 credits × 10 min
+  cardsPerDay: 3,
+  concurrent: 1,
+};
+
+export const TRIAL = {
+  days: 7,
+  credits: 30,           // welcome pass, all services
+};
+
+export interface AddonInfo {
+  id: string;
+  name: string;
+  credits: number;
+  price: string;
+}
+
+/** One-time add-on packs — subscriber-only, credits never expire. */
+export const ADDONS: AddonInfo[] = [
+  { id: 'boost',    name: 'Boost',    credits: 150,  price: '$3' },
+  { id: 'standard', name: 'Standard', credits: 360,  price: '$6' },
+  { id: 'plus',     name: 'Plus',     credits: 600,  price: '$10' },
+  { id: 'mega',     name: 'Mega',     credits: 3000, price: '$45' },
+];
+
+/** Daily Studio AI card allowance for any tier value. */
+export function cardsPerDay(tier: string | undefined): number {
+  if (tier === 'starter' || tier === 'creator' || tier === 'pro') {
+    return PLANS[tier].cardsPerDay;
+  }
+  return FREE_TIER.cardsPerDay;
+}
+
+/** Monthly plan credits for any tier value (0 for free/unknown). */
+export function monthlyCredits(tier: string | undefined): number {
+  if (tier === 'starter' || tier === 'creator' || tier === 'pro') {
+    return PLANS[tier].monthlyCredits;
+  }
+  return 0;
+}
