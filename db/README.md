@@ -9,8 +9,20 @@ files — they are applied **by hand in the Supabase SQL editor**.
 
 | File | Purpose |
 |------|---------|
+| `schema.sql` | **Authoritative schema snapshot** — real `pg_dump --schema-only` of the live DB (2026-07-17). Regenerate after every applied migration (command below). Contains no data/secrets — safe to commit. |
+| `schema_introspection.txt` | Human-readable audit report (tables, RLS policies, indexes, constraints) from the same date. |
 | `migrations/` | Ordered, incremental migrations. Apply in numeric order. |
-| `supabase_schema.STALE.sql` | ⚠️ **DO NOT RUN.** Historical pg_dump snapshot, out of date and dangerous (old self-edit `profiles` policy + dead `folders` table). Reference only. |
+
+> The old `supabase_schema.STALE.sql` was DELETED 2026-07-17 — it still contained the
+> dangerous pre-hardening `profiles` UPDATE policy and had drifted badly (8 live tables
+> missing, dead `folders` table present). `schema.sql` replaces it.
+
+Regenerating the snapshot:
+
+```
+pg_dump --schema-only --schema=public --no-owner --no-privileges \
+    --file=db/schema.sql "$SUPABASE_DB_URL"
+```
 
 ## Migration order
 
@@ -33,14 +45,18 @@ folders on 2026-06-22 — files were `git mv`'d, history preserved).
 | 11 | `11_add_bug_reports.sql` | Hermes `bug_reports` table | ✅ |
 | 12 | `12_add_hermes_incidents.sql` | Hermes sentry `hermes_incidents` table | ✅ |
 | 13 | `13_signup_credit_gate.sql` | `profiles.signup_credits_granted` (email-gated free credits) | ✅ |
-| 14 | `14_rls_hardening.sql` | **authoritative RLS** — all tables RLS-on, `profiles UPDATE` denied | ✅ |
+| 14 | `14_rls_hardening.sql` | RLS hardening — all tables RLS-on, `profiles UPDATE` denied | ✅ |
+| 15 | `15_voice_profile_mode.sql` | `voice` mode on assistant_profiles | ✅ |
+| 16 | `16_voice_knowledge_sections.sql` | voice_* knowledge sections | ✅ |
+| 17 | `17_auth_redesign_terms_profile_completed.sql` | terms/profile_completed columns (auth redesign) | ✅ |
+| 18 | `18_billing_redesign_subscriptions.sql` | **billing redesign**: sub/addon/trial pools, tier CHECK, grandfathering | ❌ **apply together with deploying the 2026-07-16 billing code** |
+| 19 | `19_rls_update_check_and_hygiene.sql` | UPDATE `WITH CHECK` fixes (notifications/failed_attempts), api_keys + failed_attempts Data-API writes dropped, consent-mode + source_type CHECKs, 4 duplicate indexes dropped | ✅ 2026-07-17 (applied before 18 — independent) |
 
-> ⚠️ The migrations `ALTER` tables that were originally created in the Supabase dashboard
-> (not in a tracked file). For a brand-new database, recreate the base tables first
-> (`profiles`, `transcriptions`, `generated_outputs`, `url_cache`, `payments`, `api_keys`,
-> etc. — see the table list in `Soundinkedcore.md`), then apply 01→14. **14_rls_hardening.sql
-> is idempotent and is the single source of truth for RLS** — re-run it any time to reassert
-> the security posture. Never run `supabase_schema.STALE.sql`.
+> ⚠️ Migrations 01–17 `ALTER` tables that were originally created in the Supabase dashboard
+> (not in a tracked file). For a brand-new database, apply **`schema.sql`** (the full
+> authoritative snapshot — includes every table AND the current RLS posture), then only
+> migrations newer than the snapshot date. **14 + 19 are idempotent** — re-run them any
+> time to reassert the RLS security posture.
 
 ## Known dead schema
 

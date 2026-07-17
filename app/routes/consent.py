@@ -20,7 +20,8 @@ router = APIRouter(tags=["consent"])
 
 class ConsentLogRequest(BaseModel):
     acknowledged_at: str  # ISO 8601 datetime string
-    mode: Optional[str] = None  # 'interview' | 'sales' | 'off' | None
+    # 'interview' | 'sales' | 'discovery' | 'translator' | 'off' | None
+    mode: Optional[str] = None
 
 
 @router.post("/api/sessions/consent")
@@ -36,9 +37,12 @@ async def log_session_consent(
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token payload")
 
-    # Normalize mode: must be one of the allowed values or NULL
+    # Normalize mode: must be one of the allowed values or NULL.
+    # discovery/translator added 2026-07-17 (migration 19 widened the DB
+    # CHECK) — they used to be silently nulled, losing which mode the user
+    # consented to.
     mode = (body.mode or "").strip().lower() or None
-    if mode not in ("interview", "sales", "off", None):
+    if mode not in ("interview", "sales", "discovery", "translator", "off", None):
         mode = None
 
     # Validate acknowledged_at is a parseable ISO 8601 string; we store it as-is

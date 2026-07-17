@@ -1,0 +1,514 @@
+SERVER: PostgreSQL 17.6 on aarch64-unknown-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit
+
+=== TABLES IN public (22) ===
+  admin_audit_log                     RLS=ON
+  admin_cost_config                   RLS=ON
+  api_keys                            RLS=ON
+  assistant_knowledge                 RLS=ON
+  assistant_profiles                  RLS=ON
+  bug_reports                         RLS=ON
+  credit_transactions                 RLS=ON
+  failed_attempts                     RLS=ON
+  generated_outputs                   RLS=ON
+  global_translation_cache            RLS=ON
+  hermes_episodes                     RLS=ON
+  hermes_incidents                    RLS=ON
+  notifications                       RLS=ON
+  payments                            RLS=ON
+  profiles                            RLS=ON
+  session_consent_logs                RLS=ON
+  transcriptions                      RLS=ON
+  url_cache                           RLS=ON
+  user_card_preferences               RLS=ON
+  user_card_seen_versions             RLS=ON
+  user_paid_translations              RLS=ON
+  user_webhooks                       RLS=ON
+
+=== COLUMNS ===
+
+-- admin_audit_log
+    id                               bigint NOT NULL DEFAULT nextval('admin_audit_log_id_seq'::regclass)
+    admin_email                      text NOT NULL
+    action                           text NOT NULL
+    target_user_id                   uuid
+    before                           jsonb
+    after                            jsonb
+    created_at                       timestamp with time zone NOT NULL DEFAULT now()
+
+-- admin_cost_config
+    id                               integer NOT NULL DEFAULT 1
+    stripe_pct                       numeric NOT NULL DEFAULT 0.029
+    stripe_flat                      numeric NOT NULL DEFAULT 0.30
+    groq_usd_per_1k_tokens           numeric NOT NULL DEFAULT 0.0
+    ollama_usd_per_1k_tokens         numeric NOT NULL DEFAULT 0.0
+    monthly_infra_usd                numeric NOT NULL DEFAULT 0.0
+    updated_at                       timestamp with time zone NOT NULL DEFAULT now()
+
+-- api_keys
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    key_hash                         text NOT NULL
+    key_prefix                       text NOT NULL
+    created_at                       timestamp with time zone DEFAULT now()
+    last_used_at                     timestamp with time zone
+    is_active                        boolean DEFAULT true
+
+-- assistant_knowledge
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    profile_id                       uuid NOT NULL
+    section                          text NOT NULL
+    content                          text NOT NULL
+    sort_order                       integer DEFAULT 0
+    created_at                       timestamp with time zone DEFAULT now()
+    updated_at                       timestamp with time zone DEFAULT now()
+
+-- assistant_profiles
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    mode                             text NOT NULL
+    name                             text NOT NULL
+    is_active                        boolean DEFAULT false
+    created_at                       timestamp with time zone DEFAULT now()
+    updated_at                       timestamp with time zone DEFAULT now()
+
+-- bug_reports
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    user_email                       text
+    category                         text NOT NULL
+    what_doing                       text NOT NULL
+    what_wrong                       text NOT NULL
+    what_expected                    text
+    page_url                         text
+    user_agent                       text
+    client_errors                    jsonb DEFAULT '[]'::jsonb
+    screenshot_path                  text
+    status                           text NOT NULL DEFAULT 'queued'::text
+    severity                         text
+    hermes                           jsonb
+    hermes_episode_id                uuid
+    telegram_message_id              bigint
+    resolved_at                      timestamp with time zone
+    created_at                       timestamp with time zone DEFAULT now()
+    updated_at                       timestamp with time zone DEFAULT now()
+
+-- credit_transactions
+    id                               bigint NOT NULL DEFAULT nextval('credit_transactions_id_seq'::regclass)
+    user_id                          uuid NOT NULL
+    delta                            numeric NOT NULL
+    reason                           text NOT NULL
+    balance_after                    numeric
+    metadata                         jsonb
+    created_at                       timestamp with time zone NOT NULL DEFAULT now()
+
+-- failed_attempts
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    video_id                         text NOT NULL
+    attempt_count                    integer NOT NULL DEFAULT 1
+    penalty_level                    text NOT NULL DEFAULT 'none'::text
+    last_attempted_at                timestamp with time zone NOT NULL DEFAULT now()
+    last_succeeded_at                timestamp with time zone
+    created_at                       timestamp with time zone NOT NULL DEFAULT now()
+
+-- generated_outputs
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    transcription_id                 uuid
+    user_id                          uuid NOT NULL
+    content                          text
+    created_at                       timestamp with time zone DEFAULT now()
+    content_type                     text
+    user_prompt                      text NOT NULL
+    tokens_used                      integer NOT NULL DEFAULT 0
+    card_id                          text
+    version                          integer DEFAULT 1
+    cache_key                        character varying
+
+-- global_translation_cache
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    canonical_video_id               text NOT NULL
+    source_language                  text
+    source_language_code             text
+    translated_text                  text NOT NULL
+    created_at                       timestamp with time zone DEFAULT now()
+
+-- hermes_episodes
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    report_id                        uuid
+    user_id                          uuid
+    input                            jsonb NOT NULL
+    steps                            jsonb DEFAULT '[]'::jsonb
+    findings                         jsonb
+    outcome                          jsonb
+    created_at                       timestamp with time zone DEFAULT now()
+    updated_at                       timestamp with time zone DEFAULT now()
+
+-- hermes_incidents
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    check_key                        text NOT NULL
+    category                         text NOT NULL
+    severity                         text NOT NULL
+    title                            text NOT NULL
+    detail                           text
+    metric                           jsonb DEFAULT '{}'::jsonb
+    status                           text NOT NULL DEFAULT 'open'::text
+    llm_explanation                  text
+    recall                           jsonb DEFAULT '[]'::jsonb
+    digested                         boolean DEFAULT false
+    fired_at                         timestamp with time zone DEFAULT now()
+    resolved_at                      timestamp with time zone
+    created_at                       timestamp with time zone DEFAULT now()
+
+-- notifications
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    type                             text NOT NULL
+    title                            text NOT NULL
+    message                          text NOT NULL
+    is_read                          boolean DEFAULT false
+    link                             text
+    created_at                       timestamp with time zone DEFAULT now()
+
+-- payments
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    provider_session_id              text NOT NULL
+    provider_event_id                text
+    type                             text NOT NULL
+    pack                             text NOT NULL
+    label                            text NOT NULL
+    amount_usd                       numeric
+    credits_added                    numeric
+    credit_column                    text
+    status                           text NOT NULL DEFAULT 'succeeded'::text
+    created_at                       timestamp with time zone DEFAULT now()
+    payment_provider                 text DEFAULT 'dodo'::text
+
+-- profiles
+    id                               uuid NOT NULL
+    email                            text
+    full_name                        text
+    avatar_url                       text
+    created_at                       timestamp with time zone DEFAULT now()
+    updated_at                       timestamp with time zone DEFAULT now()
+    birthdate                        date
+    phone                            character varying
+    subscription_tier                character varying DEFAULT 'free'::character varying
+    last_reset_date                  timestamp with time zone DEFAULT now()
+    free_credits                     double precision DEFAULT 5.0
+    basic_credits                    double precision DEFAULT 0.0
+    pro_credits                      double precision DEFAULT 0.0
+    last_login_at                    timestamp with time zone
+    timezone                         text NOT NULL DEFAULT 'UTC'::text
+    trial_ends_at                    timestamp with time zone
+    ai_cards_used_today              integer DEFAULT 0
+    ai_cards_reset_date              timestamp with time zone
+    terms_accepted_at                timestamp with time zone
+    welcome_email_sent               boolean DEFAULT false
+    signup_credits_granted           boolean DEFAULT true
+    terms_accepted                   boolean DEFAULT false
+    profile_completed                boolean DEFAULT false
+
+-- session_consent_logs
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    acknowledged_at                  timestamp with time zone NOT NULL
+    mode                             text
+    created_at                       timestamp with time zone DEFAULT now()
+
+-- transcriptions
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    task_id                          text
+    title                            text
+    source_type                      text NOT NULL
+    source_url                       text
+    transcript                       text NOT NULL
+    content_type                     text
+    status                           USER-DEFINED DEFAULT 'completed'::transcription_status
+    from_cache                       boolean DEFAULT false
+    created_at                       timestamp with time zone DEFAULT now()
+    duration_seconds                 integer
+    groq_tokens                      integer
+    source_name                      text
+    completed_at                     timestamp with time zone
+    search_vector                    tsvector
+    content_type_confidence          double precision DEFAULT 0.0
+    created_via                      text DEFAULT 'webapp'::text
+    credits_cost                     double precision DEFAULT 1.0
+    source_language                  text
+    source_language_code             text
+    coach_mode                       text DEFAULT 'off'::text
+    coach_qa                         jsonb DEFAULT '[]'::jsonb
+
+-- url_cache
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    source_url                       text NOT NULL
+    transcript                       text NOT NULL
+    content_type                     text
+    hit_count                        integer DEFAULT 1
+    created_at                       timestamp with time zone DEFAULT now()
+    last_used_at                     timestamp with time zone DEFAULT now()
+    groq_tokens                      integer
+    source_name                      text
+    duration_seconds                 integer DEFAULT 0
+
+-- user_card_preferences
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    transcription_id                 uuid
+    user_id                          uuid NOT NULL
+    card_id                          text NOT NULL
+    last_version                     integer DEFAULT 1
+    updated_at                       timestamp with time zone DEFAULT now()
+    cache_key                        character varying
+
+-- user_card_seen_versions
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    cache_key                        text
+    transcription_id                 uuid
+    card_id                          text NOT NULL
+    version                          integer NOT NULL
+    seen_at                          timestamp with time zone DEFAULT now()
+
+-- user_paid_translations
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    transcription_id                 uuid NOT NULL
+    credits_charged                  numeric NOT NULL DEFAULT 0.5
+    created_at                       timestamp with time zone DEFAULT now()
+    translated_text                  text
+    source_language                  character varying
+    source_language_code             character varying
+
+-- user_webhooks
+    id                               uuid NOT NULL DEFAULT gen_random_uuid()
+    user_id                          uuid NOT NULL
+    webhook_url                      text
+    webhook_transcript_enabled       boolean NOT NULL DEFAULT false
+    webhook_live_enabled             boolean NOT NULL DEFAULT false
+    created_at                       timestamp with time zone DEFAULT now()
+    updated_at                       timestamp with time zone DEFAULT now()
+
+=== INDEXES ===
+  [admin_audit_log] CREATE INDEX admin_audit_created_idx ON public.admin_audit_log USING btree (created_at DESC)
+  [admin_audit_log] CREATE UNIQUE INDEX admin_audit_log_pkey ON public.admin_audit_log USING btree (id)
+  [admin_cost_config] CREATE UNIQUE INDEX admin_cost_config_pkey ON public.admin_cost_config USING btree (id)
+  [api_keys] CREATE UNIQUE INDEX api_keys_key_hash_key ON public.api_keys USING btree (key_hash)
+  [api_keys] CREATE UNIQUE INDEX api_keys_pkey ON public.api_keys USING btree (id)
+  [api_keys] CREATE INDEX idx_api_keys_hash ON public.api_keys USING btree (key_hash)
+  [api_keys] CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id)
+  [assistant_knowledge] CREATE UNIQUE INDEX assistant_knowledge_pkey ON public.assistant_knowledge USING btree (id)
+  [assistant_knowledge] CREATE INDEX idx_assistant_knowledge_profile_id ON public.assistant_knowledge USING btree (profile_id)
+  [assistant_profiles] CREATE UNIQUE INDEX assistant_profiles_pkey ON public.assistant_profiles USING btree (id)
+  [assistant_profiles] CREATE UNIQUE INDEX assistant_profiles_user_mode_key ON public.assistant_profiles USING btree (user_id, mode)
+  [assistant_profiles] CREATE INDEX idx_assistant_profiles_user_id ON public.assistant_profiles USING btree (user_id)
+  [bug_reports] CREATE UNIQUE INDEX bug_reports_pkey ON public.bug_reports USING btree (id)
+  [bug_reports] CREATE INDEX idx_bug_reports_status ON public.bug_reports USING btree (status)
+  [bug_reports] CREATE INDEX idx_bug_reports_user_id ON public.bug_reports USING btree (user_id)
+  [credit_transactions] CREATE UNIQUE INDEX credit_transactions_pkey ON public.credit_transactions USING btree (id)
+  [credit_transactions] CREATE INDEX credit_tx_user_created_idx ON public.credit_transactions USING btree (user_id, created_at DESC)
+  [failed_attempts] CREATE UNIQUE INDEX failed_attempts_pkey ON public.failed_attempts USING btree (id)
+  [failed_attempts] CREATE UNIQUE INDEX failed_attempts_user_id_video_id_key ON public.failed_attempts USING btree (user_id, video_id)
+  [failed_attempts] CREATE INDEX idx_failed_attempts_user_video ON public.failed_attempts USING btree (user_id, video_id)
+  [generated_outputs] CREATE UNIQUE INDEX generated_outputs_pkey ON public.generated_outputs USING btree (id)
+  [generated_outputs] CREATE INDEX idx_generated_outputs_cache_key ON public.generated_outputs USING btree (cache_key, card_id) WHERE (cache_key IS NOT NULL)
+  [generated_outputs] CREATE UNIQUE INDEX idx_generated_outputs_card_version ON public.generated_outputs USING btree (transcription_id, card_id, version)
+  [generated_outputs] CREATE INDEX idx_generated_outputs_transcription_id ON public.generated_outputs USING btree (transcription_id, card_id) WHERE (transcription_id IS NOT NULL)
+  [global_translation_cache] CREATE UNIQUE INDEX global_translation_cache_canonical_video_id_key ON public.global_translation_cache USING btree (canonical_video_id)
+  [global_translation_cache] CREATE UNIQUE INDEX global_translation_cache_pkey ON public.global_translation_cache USING btree (id)
+  [hermes_episodes] CREATE UNIQUE INDEX hermes_episodes_pkey ON public.hermes_episodes USING btree (id)
+  [hermes_episodes] CREATE INDEX idx_hermes_episodes_report_id ON public.hermes_episodes USING btree (report_id)
+  [hermes_incidents] CREATE UNIQUE INDEX hermes_incidents_pkey ON public.hermes_incidents USING btree (id)
+  [hermes_incidents] CREATE INDEX idx_hermes_incidents_check_key ON public.hermes_incidents USING btree (check_key, created_at DESC)
+  [hermes_incidents] CREATE INDEX idx_hermes_incidents_status ON public.hermes_incidents USING btree (status)
+  [notifications] CREATE INDEX idx_notifications_is_read ON public.notifications USING btree (user_id, is_read)
+  [notifications] CREATE INDEX idx_notifications_user_id ON public.notifications USING btree (user_id)
+  [notifications] CREATE UNIQUE INDEX notifications_pkey ON public.notifications USING btree (id)
+  [payments] CREATE INDEX payments_created_at_idx ON public.payments USING btree (created_at DESC)
+  [payments] CREATE INDEX payments_created_idx ON public.payments USING btree (created_at DESC)
+  [payments] CREATE UNIQUE INDEX payments_pkey ON public.payments USING btree (id)
+  [payments] CREATE UNIQUE INDEX payments_provider_event_id_uniq ON public.payments USING btree (provider_event_id) WHERE (provider_event_id IS NOT NULL)
+  [payments] CREATE UNIQUE INDEX payments_stripe_session_id_key ON public.payments USING btree (provider_session_id)
+  [payments] CREATE INDEX payments_user_id_idx ON public.payments USING btree (user_id)
+  [profiles] CREATE UNIQUE INDEX profiles_pkey ON public.profiles USING btree (id)
+  [session_consent_logs] CREATE INDEX idx_consent_logs_user_id ON public.session_consent_logs USING btree (user_id)
+  [session_consent_logs] CREATE UNIQUE INDEX session_consent_logs_pkey ON public.session_consent_logs USING btree (id)
+  [transcriptions] CREATE INDEX idx_transcriptions_content_type ON public.transcriptions USING btree (content_type)
+  [transcriptions] CREATE INDEX idx_transcriptions_source_type ON public.transcriptions USING btree (source_type)
+  [transcriptions] CREATE INDEX idx_transcriptions_user_created ON public.transcriptions USING btree (user_id, created_at DESC)
+  [transcriptions] CREATE UNIQUE INDEX transcriptions_pkey ON public.transcriptions USING btree (id)
+  [transcriptions] CREATE INDEX transcriptions_search_idx ON public.transcriptions USING gin (search_vector)
+  [transcriptions] CREATE INDEX transcriptions_user_created_idx ON public.transcriptions USING btree (user_id, created_at DESC)
+  [url_cache] CREATE INDEX idx_url_cache_source_url ON public.url_cache USING btree (source_url)
+  [url_cache] CREATE UNIQUE INDEX url_cache_pkey ON public.url_cache USING btree (id)
+  [url_cache] CREATE UNIQUE INDEX url_cache_source_url_key ON public.url_cache USING btree (source_url)
+  [user_card_preferences] CREATE INDEX idx_user_card_preferences_cache_key ON public.user_card_preferences USING btree (cache_key, user_id, card_id) WHERE (cache_key IS NOT NULL)
+  [user_card_preferences] CREATE INDEX idx_user_card_prefs_lookup ON public.user_card_preferences USING btree (transcription_id, user_id, card_id)
+  [user_card_preferences] CREATE UNIQUE INDEX user_card_preferences_pkey ON public.user_card_preferences USING btree (id)
+  [user_card_preferences] CREATE UNIQUE INDEX user_card_preferences_transcription_id_user_id_card_id_key ON public.user_card_preferences USING btree (transcription_id, user_id, card_id)
+  [user_card_seen_versions] CREATE INDEX user_card_seen_versions_lookup_idx ON public.user_card_seen_versions USING btree (user_id, card_id, cache_key)
+  [user_card_seen_versions] CREATE UNIQUE INDEX user_card_seen_versions_pkey ON public.user_card_seen_versions USING btree (id)
+  [user_card_seen_versions] CREATE UNIQUE INDEX user_card_seen_versions_unique ON public.user_card_seen_versions USING btree (user_id, card_id, version, cache_key)
+  [user_paid_translations] CREATE INDEX idx_upt_user_transcription ON public.user_paid_translations USING btree (user_id, transcription_id)
+  [user_paid_translations] CREATE UNIQUE INDEX user_paid_translations_pkey ON public.user_paid_translations USING btree (id)
+  [user_paid_translations] CREATE UNIQUE INDEX user_paid_translations_user_id_transcription_id_key ON public.user_paid_translations USING btree (user_id, transcription_id)
+  [user_webhooks] CREATE UNIQUE INDEX user_webhooks_pkey ON public.user_webhooks USING btree (id)
+  [user_webhooks] CREATE UNIQUE INDEX user_webhooks_user_id_key ON public.user_webhooks USING btree (user_id)
+
+=== RLS POLICIES ===
+  [api_keys] api_keys_delete_own FOR DELETE TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [api_keys] api_keys_insert_own FOR INSERT TO ['authenticated']
+      USING: None
+      WITH CHECK: (auth.uid() = user_id)
+  [api_keys] api_keys_select_own FOR SELECT TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [api_keys] api_keys_service_role FOR ALL TO ['service_role']
+      USING: true
+      WITH CHECK: true
+  [api_keys] api_keys_update_own FOR UPDATE TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: (auth.uid() = user_id)
+  [assistant_knowledge] Users can manage own knowledge FOR ALL TO ['public']
+      USING: (profile_id IN ( SELECT assistant_profiles.id
+   FROM assistant_profiles
+  WHERE (assistant_profiles.user_id = auth.uid())))
+      WITH CHECK: (profile_id IN ( SELECT assistant_profiles.id
+   FROM assistant_profiles
+  WHERE (assistant_profiles.user_id = auth.uid())))
+  [assistant_profiles] Users can manage own profiles FOR ALL TO ['public']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: (auth.uid() = user_id)
+  [bug_reports] Users can view own bug reports FOR SELECT TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [failed_attempts] failed_attempts_delete_own FOR DELETE TO ['public']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [failed_attempts] failed_attempts_insert_own FOR INSERT TO ['public']
+      USING: None
+      WITH CHECK: (auth.uid() = user_id)
+  [failed_attempts] failed_attempts_select_own FOR SELECT TO ['public']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [failed_attempts] failed_attempts_update_own FOR UPDATE TO ['public']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [generated_outputs] generated_outputs_all_own FOR ALL TO ['public']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: (auth.uid() = user_id)
+  [notifications] Users can delete own notifications FOR DELETE TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [notifications] Users can update own notifications FOR UPDATE TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [notifications] Users can view own notifications FOR SELECT TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [payments] Service role full access FOR ALL TO ['service_role']
+      USING: true
+      WITH CHECK: true
+  [payments] Users can read own payments FOR SELECT TO ['authenticated']
+      USING: (user_id = auth.uid())
+      WITH CHECK: None
+  [profiles] profiles_select_own FOR SELECT TO ['public']
+      USING: (auth.uid() = id)
+      WITH CHECK: None
+  [profiles] profiles_update_own FOR UPDATE TO ['authenticated']
+      USING: false
+      WITH CHECK: false
+  [session_consent_logs] Users can insert own consent logs FOR INSERT TO ['public']
+      USING: None
+      WITH CHECK: (auth.uid() = user_id)
+  [session_consent_logs] Users can view own consent logs FOR SELECT TO ['public']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [transcriptions] transcriptions_all_own FOR ALL TO ['public']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: (auth.uid() = user_id)
+  [url_cache] url_cache_select_all FOR SELECT TO ['public']
+      USING: true
+      WITH CHECK: None
+  [url_cache] url_cache_service_delete FOR DELETE TO ['public']
+      USING: false
+      WITH CHECK: None
+  [url_cache] url_cache_service_update FOR UPDATE TO ['public']
+      USING: false
+      WITH CHECK: None
+  [url_cache] url_cache_service_write FOR INSERT TO ['public']
+      USING: None
+      WITH CHECK: false
+  [user_paid_translations] Users can view own paid translations FOR SELECT TO ['authenticated']
+      USING: (auth.uid() = user_id)
+      WITH CHECK: None
+  [user_webhooks] user_webhooks_service_only FOR ALL TO ['service_role']
+      USING: true
+      WITH CHECK: true
+
+=== CHECK & FK CONSTRAINTS ===
+  [admin_cost_config] single_row: CHECK ((id = 1))
+  [api_keys] api_keys_key_hash_key: UNIQUE (key_hash)
+  [api_keys] api_keys_user_id_fkey: FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+  [assistant_knowledge] assistant_knowledge_profile_id_fkey: FOREIGN KEY (profile_id) REFERENCES assistant_profiles(id) ON DELETE CASCADE
+  [assistant_knowledge] assistant_knowledge_section_check: CHECK ((section = ANY (ARRAY['experience'::text, 'skills'::text, 'about_me'::text, 'achievements'::text, 'product'::text, 'pricing'::text, 'objections'::text, 'case_studies'::text, 'projects'::text, 'free_text'::text, 'voice_role'::text, 'voice_instructions'::text, 'voice_knowledge'::text, 'voice_greeting'::text, 'voice_guardrails'::text])))
+  [assistant_profiles] assistant_profiles_mode_check: CHECK ((mode = ANY (ARRAY['interview'::text, 'sales'::text, 'discovery'::text, 'voice'::text])))
+  [assistant_profiles] assistant_profiles_user_id_fkey: FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+  [assistant_profiles] assistant_profiles_user_mode_key: UNIQUE (user_id, mode)
+  [bug_reports] bug_reports_category_check: CHECK ((category = ANY (ARRAY['transcription'::text, 'billing'::text, 'live'::text, 'ui'::text, 'other'::text])))
+  [bug_reports] bug_reports_severity_check: CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text])))
+  [bug_reports] bug_reports_status_check: CHECK ((status = ANY (ARRAY['queued'::text, 'analyzing'::text, 'analyzed'::text, 'resolved'::text, 'failed'::text])))
+  [bug_reports] bug_reports_user_id_fkey: FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+  [failed_attempts] failed_attempts_penalty_level_check: CHECK ((penalty_level = ANY (ARRAY['none'::text, 'warning'::text, 'partial'::text, 'full'::text])))
+  [failed_attempts] failed_attempts_user_id_fkey: FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+  [failed_attempts] failed_attempts_user_id_video_id_key: UNIQUE (user_id, video_id)
+  [generated_outputs] generated_outputs_transcription_id_fkey: FOREIGN KEY (transcription_id) REFERENCES transcriptions(id) ON DELETE CASCADE
+  [generated_outputs] generated_outputs_user_id_fkey: FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+  [global_translation_cache] global_translation_cache_canonical_video_id_key: UNIQUE (canonical_video_id)
+  [hermes_episodes] hermes_episodes_report_id_fkey: FOREIGN KEY (report_id) REFERENCES bug_reports(id) ON DELETE CASCADE
+  [hermes_incidents] hermes_incidents_severity_check: CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text])))
+  [hermes_incidents] hermes_incidents_status_check: CHECK ((status = ANY (ARRAY['open'::text, 'resolved'::text])))
+  [notifications] notifications_type_check: CHECK ((type = ANY (ARRAY['transcription'::text, 'translation'::text, 'ai_card'::text, 'credits'::text, 'subscription'::text])))
+  [notifications] notifications_user_id_fkey: FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+  [payments] payments_stripe_session_id_key: UNIQUE (provider_session_id)
+  [payments] payments_user_id_fkey: FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+  [profiles] profiles_id_fkey: FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE
+  [session_consent_logs] session_consent_logs_mode_check: CHECK ((mode = ANY (ARRAY['interview'::text, 'sales'::text, 'off'::text])))
+  [session_consent_logs] session_consent_logs_user_id_fkey: FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+  [transcriptions] transcriptions_user_id_fkey: FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+  [url_cache] chk_url_cache_video_id_only: CHECK (((length(source_url) <= 100) AND (source_url !~~ '%http%'::text) AND (source_url !~~ '%/%'::text)))
+  [url_cache] url_cache_source_url_key: UNIQUE (source_url)
+  [user_card_preferences] user_card_preferences_transcription_id_user_id_card_id_key: UNIQUE (transcription_id, user_id, card_id)
+  [user_card_seen_versions] user_card_seen_versions_unique: UNIQUE (user_id, card_id, version, cache_key)
+  [user_paid_translations] user_paid_translations_transcription_id_fkey: FOREIGN KEY (transcription_id) REFERENCES transcriptions(id) ON DELETE CASCADE
+  [user_paid_translations] user_paid_translations_user_id_fkey: FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+  [user_paid_translations] user_paid_translations_user_id_transcription_id_key: UNIQUE (user_id, transcription_id)
+  [user_webhooks] user_webhooks_user_id_fkey: FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+  [user_webhooks] user_webhooks_user_id_key: UNIQUE (user_id)
+
+=== ROW ESTIMATES ===
+  admin_audit_log                     ~-1
+  admin_cost_config                   ~-1
+  api_keys                            ~9
+  assistant_knowledge                 ~10
+  assistant_profiles                  ~4
+  bug_reports                         ~-1
+  credit_transactions                 ~49
+  failed_attempts                     ~-1
+  generated_outputs                   ~136
+  global_translation_cache            ~-1
+  hermes_episodes                     ~-1
+  hermes_incidents                    ~1431
+  notifications                       ~52
+  payments                            ~24
+  profiles                            ~43
+  session_consent_logs                ~168
+  transcriptions                      ~375
+  url_cache                           ~78
+  user_card_preferences               ~88
+  user_card_seen_versions             ~-1
+  user_paid_translations              ~-1
+  user_webhooks                       ~-1
