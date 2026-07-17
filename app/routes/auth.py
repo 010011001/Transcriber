@@ -1,4 +1,5 @@
 """Auth routes: 2-step signin/signup, Google OAuth, onboarding, me, passwords, delete."""
+import logging
 import secrets
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, BackgroundTasks
@@ -14,6 +15,8 @@ from app.middleware.auth import (
 from app.services.supabase_client import get_supabase_client, get_auth_client
 from app.services.redis_service import get_redis_client
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["auth"])
 
@@ -175,34 +178,9 @@ class MessageResponse(BaseModel):
     message: str
 
 
-class ProfileResponse(BaseModel):
-    id: str
-    email: str | None = None
-    full_name: str | None = None
-    avatar_url: str | None = None
-    birthdate: str | None = None
-    subscription_tier: str | None = None
-    free_credits: float | None = None
-    # 2026-07-16 pool model: monthly subscription + never-expiring add-ons +
-    # 7-day trial welcome pass. (basic/pro pools retired.)
-    sub_credits: float | None = None
-    addon_credits: float | None = None
-    trial_credits: float | None = None
-    sub_status: str | None = None       # none|active|cancelled|past_due|grandfathered|expired
-    sub_renews_at: str | None = None    # current period end (subscription credits reset then)
-    coach_previews_used: int | None = None   # Starter: assistant previews used this ISO week
-    last_reset_date: str | None = None
-    trial_ends_at: str | None = None  # only the free trial has an expiry
-    ai_cards_used_today: int | None = None
-    ai_cards_reset_date: str | None = None
-    terms_accepted_at: str | None = None
-    terms_accepted: bool | None = None
-    profile_completed: bool | None = None
-    provider: str | None = None  # "email" | "google" — from the JWT app_metadata
-    # {service_name: bool} for every gated service — populated by /auth/me
-    # and /profile/me so the frontend can render upgrade prompts without
-    # making one request per service. See app.services.access_control.
-    access_summary: dict | None = None
+# ProfileResponse is shared with /profile/me — single model, no drifting
+# copies (app/models/user.py).
+from app.models.user import ProfileResponse  # noqa: E402
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -290,7 +268,7 @@ def _mint_terms_state() -> str:
         # Fail open for the email flow (which doesn't consume the token);
         # the Google callback fails CLOSED (missing key → 422), so a Redis
         # outage can never become a terms bypass.
-        print(f"[auth] Failed to store terms state token: {e}")
+        logger.warning(f"[auth] Failed to store terms state token: {e}")
     return token
 
 
@@ -301,7 +279,7 @@ def _consume_terms_state(token: str | None) -> bool:
     try:
         value = get_redis_client().getdel(f"terms_pending:{token}")
     except Exception as e:
-        print(f"[auth] Failed to consume terms state token: {e}")
+        logger.warning(f"[auth] Failed to consume terms state token: {e}")
         return False
     return value in (b"true", "true")
 
@@ -325,7 +303,7 @@ def _admin_user_status(user_id: str) -> tuple[list[str], bool]:
         res = get_supabase_client().auth.admin.get_user_by_id(user_id)
         user = getattr(res, "user", None)
     except Exception as e:
-        print(f"[auth] admin user lookup failed: {e}")
+        logger.warning(f"[auth] admin user lookup failed: {e}")
         user = None
     if user is None:
         return ["email"], True
@@ -364,7 +342,7 @@ def _patch_profile(user_id: str, patch: dict, email: str | None = None) -> dict 
         if inserted and inserted.data:
             return inserted.data[0]
     except Exception as e:
-        print(f"[auth] Profile insert fallback failed: {e}")
+        logger.warning(f"[auth] Profile insert fallback failed: {e}")
     return None
 
 
@@ -416,7 +394,7 @@ async def signup_email_start(request: Request, body: SignupEmailStartRequest):
         )
     except Exception as e:
         error_msg = str(e)
-        print(f"[auth] Signup start error: {error_msg}")
+        logger.warning(f"[auth] Signup start error: {error_msg}")
         err_lower = error_msg.lower()
         if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower:
             raise HTTPException(status_code=503, detail="Registration service temporarily unavailable")
@@ -459,7 +437,7 @@ async def resend_verification(request: Request, body: ResendVerificationRequest)
     try:
         get_auth_client().auth.resend({"type": "signup", "email": body.email})
     except Exception as e:
-        print(f"[auth] Resend verification error: {e}")
+        logger.warning(f"[auth] Resend verification error: {e}")
     # Uniform response — no email enumeration
     return MessageResponse(message="If the address needs verification, a new email has been sent.")
 
@@ -494,7 +472,7 @@ async def signin_email_complete(request: Request, body: SigninEmailCompleteReque
         )
     except Exception as e:
         error_msg = str(e)
-        print(f"[auth] Login error: {error_msg}")
+        logger.warning(f"[auth] Login error: {error_msg}")
         err_lower = error_msg.lower()
         if any(c in error_msg for c in ["500", "502", "503", "504"]) or "timeout" in err_lower or "connect" in err_lower:
             raise HTTPException(status_code=503, detail="Authentication service is temporarily unavailable.\nPlease try again in a moment.")
@@ -518,14 +496,14 @@ async def signin_email_complete(request: Request, body: SigninEmailCompleteReque
             {"last_login_at": datetime.now(timezone.utc).isoformat()}
         ).eq("id", str(result.user.id)).execute()
     except Exception as e:
-        print(f"[auth] Failed to update last_login_at: {e}")
+        logger.warning(f"[auth] Failed to update last_login_at: {e}")
 
     # Enrich defensively: a profile-read hiccup must never fail a valid login.
     user_dict = _user_to_dict(result.user)
     try:
         user_dict = _enrich_user_dict(result.user, _profile_by("id", str(result.user.id)))
     except Exception as e:
-        print(f"[auth] Login enrichment skipped: {e}")
+        logger.warning(f"[auth] Login enrichment skipped: {e}")
 
     _set_auth_cookies(response, session_dict)
     return AuthResponse(
@@ -548,7 +526,7 @@ async def google_oauth_url(flow: str = "signin", terms_accepted: bool = False):
             "options": {"redirect_to": f"{settings.FRONTEND_URL}/auth/callback"},
         })
     except Exception as e:
-        print(f"[auth] Google OAuth URL error: {e}")
+        logger.warning(f"[auth] Google OAuth URL error: {e}")
         raise HTTPException(status_code=503, detail="Google sign-in is temporarily unavailable")
     return GoogleOAuthResponse(
         url=result.url,
@@ -572,7 +550,7 @@ async def auth_callback(body: CallbackRequest, response: Response):
         else:
             result = client.auth.refresh_session(body.refresh_token)
     except Exception as e:
-        print(f"[auth] Callback exchange error: {e}")
+        logger.warning(f"[auth] Callback exchange error: {e}")
         raise HTTPException(status_code=401, detail="Could not complete sign-in. Please try again.")
 
     if result.user is None or result.session is None:
@@ -631,7 +609,7 @@ async def auth_callback(body: CallbackRequest, response: Response):
                 {"last_login_at": datetime.now(timezone.utc).isoformat()}
             ).eq("id", user_id).execute()
         except Exception as e:
-            print(f"[auth] Failed to update last_login_at: {e}")
+            logger.warning(f"[auth] Failed to update last_login_at: {e}")
 
     session_dict = _session_to_dict(result.session)
     _set_auth_cookies(response, session_dict)
@@ -666,7 +644,7 @@ async def signup_onboarding(body: OnboardingRequest, payload: dict = Depends(req
                 user_id, {"password": body.password}
             )
         except Exception as e:
-            print(f"[auth] Onboarding password set error: {e}")
+            logger.warning(f"[auth] Onboarding password set error: {e}")
             raise HTTPException(status_code=500, detail="Failed to set password")
 
     patch = {
@@ -703,13 +681,13 @@ async def link_google(request: Request, body: LinkGoogleRequest, payload: dict =
                 try:
                     client.auth.set_session(access, refresh)
                 except Exception as e:
-                    print(f"[auth] link set_session failed: {e}")
+                    logger.warning(f"[auth] link set_session failed: {e}")
             result = client.auth.link_identity({
                 "provider": "google",
                 "options": {"redirect_to": f"{settings.FRONTEND_URL}/auth/callback?link=1"},
             })
         except Exception as e:
-            print(f"[auth] link_identity error: {e}")
+            logger.warning(f"[auth] link_identity error: {e}")
             raise HTTPException(status_code=503, detail="Account linking is temporarily unavailable")
         return LinkGoogleResponse(url=result.url)
 
@@ -722,7 +700,7 @@ async def logout(response: Response, payload: dict = Depends(require_auth)):
     try:
         get_auth_client().auth.sign_out()
     except Exception as e:
-        print(f"[auth] Logout error: {e}")
+        logger.warning(f"[auth] Logout error: {e}")
     _clear_auth_cookies(response)
     return MessageResponse(message="Logged out successfully")
 
@@ -813,7 +791,7 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
             profile["free_credits"] = settings.DAILY_FREE_CREDITS
             profile["trial_credits"] = settings.TRIAL_CREDITS
         except Exception as e:
-            print(f"[auth] Failed to grant signup credits: {e}")
+            logger.warning(f"[auth] Failed to grant signup credits: {e}")
 
     # Send welcome email once — on the first authenticated /me call
     if not profile.get("welcome_email_sent", True):
@@ -829,7 +807,7 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
                             {"welcome_email_sent": True}
                         ).eq("id", user_id).execute()
                     except Exception as e:
-                        print(f"[auth] Failed to mark welcome_email_sent: {e}")
+                        logger.warning(f"[auth] Failed to mark welcome_email_sent: {e}")
             background_tasks.add_task(_send_and_mark)
 
     # Populate the access summary so the frontend can render upgrade prompts
@@ -839,7 +817,7 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
         profile["access_summary"] = user_access_summary(profile)
     except Exception as e:
         # Non-fatal — omit the field rather than failing /auth/me.
-        print(f"[auth] access_summary failed: {e}")
+        logger.warning(f"[auth] access_summary failed: {e}")
         profile["access_summary"] = None
 
     # Auth redesign: provider comes from the JWT app_metadata (no extra I/O);
@@ -865,7 +843,7 @@ async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_
             raise HTTPException(status_code=404, detail="Profile not found or update failed")
         return ProfileResponse(**result.data[0])
     except Exception as e:
-        print(f"[auth] Update profile error: {e}")
+        logger.warning(f"[auth] Update profile error: {e}")
         raise HTTPException(status_code=500, detail="Failed to update profile")
 
 
@@ -888,7 +866,7 @@ async def forgot_password(body: ForgotPasswordRequest):
         # Broker hiccup: never surface it (that itself could become a signal),
         # and never fall back to an inline send (that would reintroduce the
         # timing leak). The user still gets the generic reply below.
-        print(f"[auth] Failed to enqueue password-reset email: {e}")
+        logger.warning(f"[auth] Failed to enqueue password-reset email: {e}")
     # Always return the same message to avoid email enumeration (content + timing).
     return MessageResponse(message="If an account exists with that email, a reset link has been sent.")
 
@@ -908,7 +886,7 @@ async def change_password(body: ChangePasswordRequest, payload: dict = Depends(r
             user_id, {"password": body.password}
         )
     except Exception as e:
-        print(f"[auth] Change password error: {e}")
+        logger.warning(f"[auth] Change password error: {e}")
         raise HTTPException(status_code=500, detail="Failed to update password")
 
     return MessageResponse(message="Password updated successfully")
@@ -924,7 +902,7 @@ async def delete_account(response: Response, payload: dict = Depends(require_aut
     try:
         get_supabase_client().auth.admin.delete_user(user_id)
     except Exception as e:
-        print(f"[auth] Delete account error: {e}")
+        logger.warning(f"[auth] Delete account error: {e}")
         raise HTTPException(status_code=500, detail="Failed to delete account")
 
     # The deleted user's access JWT would otherwise stay valid in the cookie

@@ -1,7 +1,10 @@
 """Transactional email service via Resend REST API."""
+import logging
+
 import httpx
 from app.config import settings
 
+logger = logging.getLogger(__name__)
 
 RESEND_API_URL = "https://api.resend.com/emails"
 
@@ -127,7 +130,7 @@ async def send_welcome_email(to_email: str, full_name: str) -> bool:
             resp.raise_for_status()
             return True
     except Exception as e:
-        print(f"[email] Failed to send welcome email to {to_email}: {e}")
+        logger.error(f"[email] Failed to send welcome email to {to_email}: {e}")
         return False
 
 
@@ -159,5 +162,5 @@ async def send_bug_reply_email(to_email: str, reply_text: str) -> bool:
             )
             return resp.status_code in (200, 201)
     except Exception as e:
-        print(f"[email] Failed to send bug reply email to {to_email}: {e}")
+        logger.error(f"[email] Failed to send bug reply email to {to_email}: {e}")
         return False

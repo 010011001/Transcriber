@@ -36,10 +36,14 @@ def _profile(tier="starter", free=6.0, sub=0.0, addon=0.0, trial=0.0, trial_ends
 
 def _patch_billing(monkeypatch, profile):
     """In-memory profile store + fakeredis for both billing modules."""
+    import app.services.redis_service as redis_svc
+
     state = {"profile": dict(profile)}
     r = fakeredis.FakeStrictRedis(decode_responses=True)
     monkeypatch.setattr(live_svc, "get_redis_client", lambda: r)
     monkeypatch.setattr(user_svc, "get_redis_client", lambda: r, raising=False)
+    # The credit lock (redis_lock) resolves its client inside redis_service.
+    monkeypatch.setattr(redis_svc, "get_redis_client", lambda: r)
     monkeypatch.setattr(user_svc, "get_user_profile", lambda uid: dict(state["profile"]))
 
     def _update(uid, data):

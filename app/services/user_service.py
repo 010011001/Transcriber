@@ -1,4 +1,5 @@
 """User service for profile-related operations."""
+import logging
 import os
 import time
 import redis
@@ -9,6 +10,8 @@ from typing import Dict, Any, List, Tuple, Optional
 from app.services.supabase_client import get_supabase_client, get_auth_client
 from app.services.redis_service import get_redis_client
 from app.services.exceptions import ValidationError, NotFoundError, ServiceUnavailableError, ProcessingError, StorageError
+
+logger = logging.getLogger(__name__)
 
 
 # ── 2026-07-16 billing redesign ──────────────────────────────────────────────
@@ -99,11 +102,11 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
                     profile.update(downgrade)
             return profile
     except Exception as e:
-        import sys; sys.stderr.write(f"get_user_profile exception for {user_id}: {e}\n"); sys.stderr.flush()
+        logger.warning(f"get_user_profile exception for {user_id}: {e}")
 
     # Profile not found — dynamically create it to recover gracefully
     try:
-        import sys; sys.stderr.write(f"Profile not found for user_id={user_id}. Attempting auto-creation...\n"); sys.stderr.flush()
+        logger.info(f"Profile not found for user_id={user_id}. Attempting auto-creation...")
         # Fallback values
         email = f"user_{user_id}@soundinked-test.com"
         full_name = "QA User"
@@ -119,7 +122,7 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
                     full_name = meta.get("full_name", full_name)
                     birthdate = meta.get("birthdate", birthdate)
         except Exception as auth_err:
-            import sys; sys.stderr.write(f"supabase auth fetch error: {auth_err}\n"); sys.stderr.flush()
+            logger.warning(f"supabase auth fetch error: {auth_err}")
 
         from datetime import datetime, timezone, timedelta
         from app.config import settings
@@ -141,10 +144,10 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
         }
         insert_res = client.from_("profiles").insert(insert_payload).execute()
         if insert_res.data:
-            import sys; sys.stderr.write(f"Successfully auto-created profile for {email}\n"); sys.stderr.flush()
+            logger.info(f"Successfully auto-created profile for {email}")
             return insert_res.data[0]
     except Exception as create_err:
-        import sys; sys.stderr.write(f"Failed to auto-create profile: {create_err}\n"); sys.stderr.flush()
+        logger.error(f"Failed to auto-create profile: {create_err}")
 
     raise NotFoundError(f"Profile not found and auto-creation failed for user_id={user_id}")
 
@@ -327,39 +330,21 @@ def consume_credits(
     Returns (updated_profile, breakdown) where breakdown maps pool → amount
     drained, e.g. {"daily": 2.0, "sub": 3.0}.
     """
-    import time as _time
     from datetime import datetime, timezone
     from app.config import settings
+    from app.services.redis_service import redis_lock
 
     if amount <= 0:
         return get_user_profile(user_id), {}
 
-    redis_client = None
-    lock_key = f"lock:user_credits:{user_id}"
-    try:
-        redis_client = get_redis_client()
-        lock_acquired = False
-        for _ in range(50):
-            # TTL 30s covers multiple Supabase round-trips inside the lock so it
-            # can't auto-expire mid-deduction and let a second request in (TOCTOU).
-            if redis_client.set(lock_key, "1", nx=True, ex=30):
-                lock_acquired = True
-                break
-            _time.sleep(0.1)
-        if not lock_acquired:
-            raise ServiceUnavailableError(
-                "Could not acquire lock to consume credit. System busy."
-            )
-    except ServiceUnavailableError:
-        raise
-    except Exception:
-        # FAIL CLOSED: if Redis is unreachable we cannot serialize the credit
-        # deduction, so refuse rather than risk a double-spend.
-        raise ServiceUnavailableError(
-            "Credit system temporarily unavailable. Please try again."
-        )
-
-    try:
+    # FAIL CLOSED: no lock (contention OR Redis down) => no spend — never
+    # risk a double-spend by proceeding unlocked. TTL 30s covers multiple
+    # Supabase round-trips inside the lock so it can't auto-expire
+    # mid-deduction and let a second request in (TOCTOU).
+    with redis_lock(
+        f"lock:user_credits:{user_id}", ttl=30,
+        busy_message="Credit system busy. Please try again.",
+    ):
         # Re-fetch inside lock
         profile = get_user_profile(user_id)
         tier = profile.get("subscription_tier", "free")
@@ -456,13 +441,6 @@ def consume_credits(
             pass
 
         return updated_profile, breakdown
-
-    finally:
-        if redis_client:
-            try:
-                redis_client.delete(lock_key)
-            except Exception:
-                pass
 
 
 def consume_transcription_credit(
@@ -597,22 +575,11 @@ def use_coach_preview(user_id: str) -> Dict[str, Any]:
     Serialized with a short Redis lock; fails OPEN on Redis trouble (a free
     preview is not worth blocking a session over).
     """
-    import time as _time
     from app.config import settings
+    from app.services.redis_service import redis_lock
 
     limit = settings.STARTER_COACH_PREVIEWS_PER_WEEK
-    lock_key = f"lock:coach_preview:{user_id}"
-    redis_client = None
-    try:
-        redis_client = get_redis_client()
-        for _ in range(30):
-            if redis_client.set(lock_key, "1", nx=True, ex=10):
-                break
-            _time.sleep(0.1)
-    except Exception:
-        redis_client = None
-
-    try:
+    with redis_lock(f"lock:coach_preview:{user_id}", retries=30, fail_open=True):
         profile = get_user_profile(user_id)
         status = get_coach_preview_status(profile)
         if status["used"] >= limit:
@@ -627,12 +594,6 @@ def use_coach_preview(user_id: str) -> Dict[str, Any]:
             "limit": limit,
             "remaining": max(0, limit - status["used"] - 1),
         }
-    finally:
-        if redis_client:
-            try:
-                redis_client.delete(lock_key)
-            except Exception:
-                pass
 
 
 # Studio AI cards: free daily allowance per tier (2026-07-16 redesign), then
@@ -708,31 +669,16 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
     Returns updated profile dict.
     Raises ValueError if insufficient credits.
     """
-    import time
     from datetime import datetime, timezone
     from app.config import settings
+    from app.services.redis_service import redis_lock
 
-    # -- Redis lock -----------------------------------------------------
-    redis_client = None
-    lock_key = f"lock:user_ai_cards:{user_id}"
-    try:
-        redis_client = get_redis_client()
-        lock_acquired = False
-        for _ in range(50):
-            if redis_client.set(lock_key, "1", nx=True, ex=10):
-                lock_acquired = True
-                break
-            time.sleep(0.1)
-        if not lock_acquired:
-            raise ServiceUnavailableError(
-                "Could not acquire lock. System busy."
-            )
-    except Exception as e:
-        if isinstance(e, ServiceUnavailableError):
-            raise
-        redis_client = None
-
-    try:
+    # Historic policy: fail CLOSED on contention (concurrent card requests
+    # must serialize) but OPEN on a Redis outage — a duplicate free card is
+    # cheaper than blocking generation, and the credit overflow path below
+    # still goes through the fail-closed consume_credits lock.
+    with redis_lock(f"lock:user_ai_cards:{user_id}", fail_open="outage",
+                    busy_message="Could not acquire lock. System busy."):
         # Re-fetch inside lock
         profile = get_user_profile(user_id)
         tier = profile.get("subscription_tier", "free")
@@ -777,13 +723,6 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
         consume_credits(user_id, cost, service="studio_card_overflow", allow_daily=False)
         update_data["ai_cards_used_today"] = used_today + 1
         return update_user_profile(user_id, update_data)
-
-    finally:
-        if redis_client:
-            try:
-                redis_client.delete(lock_key)
-            except Exception:
-                pass
 
 
 def update_user_profile(user_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,11 +1,68 @@
 """Redis service for centralized Redis operations."""
 import logging
+import time
+from contextlib import contextmanager
+
 import redis
 from typing import Optional, Dict, Any, List
 from app.config import settings
 from app.models import TaskStatus
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def redis_lock(
+    key: str,
+    ttl: int = 10,
+    retries: int = 50,
+    interval: float = 0.1,
+    fail_open: bool = False,
+    busy_message: str = "System busy. Please try again.",
+):
+    """SET-NX spin lock — the acquire/retry/finally-delete ritual that used
+    to be copy-pasted at every serialized section.
+
+    fail_open=False (money paths): raises ServiceUnavailableError when the
+    lock can't be acquired OR Redis is unreachable — never proceed unlocked
+    where a double-spend is possible.
+    fail_open=True (nice-to-have paths, e.g. preview counters): yields even
+    without the lock; the caller accepts the small race over blocking a user.
+    fail_open="outage": fail CLOSED on lock contention (another holder =
+    real concurrent work) but OPEN on a Redis outage (infrastructure hiccup
+    shouldn't block the feature).
+
+    Yields True if the lock is genuinely held, False on a fail-open pass.
+    """
+    from app.services.exceptions import ServiceUnavailableError
+
+    client = None
+    acquired = False
+    outage = False
+    try:
+        client = get_redis_client()
+        for _ in range(retries):
+            if client.set(key, "1", nx=True, ex=ttl):
+                acquired = True
+                break
+            time.sleep(interval)
+    except Exception:
+        outage = True
+        if fail_open is False:
+            raise ServiceUnavailableError(busy_message)
+
+    if not acquired and not outage and fail_open is not True:
+        # Contention: somebody genuinely holds the lock.
+        raise ServiceUnavailableError(busy_message)
+
+    try:
+        yield acquired
+    finally:
+        if client is not None and acquired:
+            try:
+                client.delete(key)
+            except Exception:
+                pass
 
 # Singleton Redis client instance
 _redis_client: Optional[redis.Redis] = None

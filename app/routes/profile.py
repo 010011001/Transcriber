@@ -61,28 +61,9 @@ class ProfileTranscriptionsResponse(BaseModel):
     transcriptions: list[TranscriptionSummary]
 
 
-class ProfileResponse(BaseModel):
-    id: str
-    email: str | None = None
-    full_name: str | None = None
-    birthdate: str | None = None
-    avatar_url: str | None = None
-    subscription_tier: str | None = None
-    free_credits: float | None = None
-    # 2026-07-16 pool model (basic/pro pools retired):
-    sub_credits: float | None = None
-    addon_credits: float | None = None
-    trial_credits: float | None = None
-    sub_status: str | None = None
-    sub_renews_at: str | None = None
-    coach_previews_used: int | None = None
-    last_reset_date: str | None = None
-    trial_ends_at: str | None = None  # only the free trial has an expiry
-    ai_cards_used_today: int | None = None
-    ai_cards_reset_date: str | None = None
-    terms_accepted_at: str | None = None
-    # {service_name: bool} — see app.services.access_control
-    access_summary: dict | None = None
+# ProfileResponse is shared with /auth/me — single model, no drifting
+# copies (app/models/user.py).
+from app.models.user import ProfileResponse  # noqa: E402
 
 
 @router.get("/me", response_model=ProfileResponse)

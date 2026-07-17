@@ -573,8 +573,8 @@ async def delete_assemblyai_transcript(transcript_id: str) -> None:
                 timeout=10.0
             )
             if response.status_code not in (200, 204, 404):
-                print(f"[assemblyai] Unexpected delete status {response.status_code} for {transcript_id}")
+                logger.info(f"[assemblyai] Unexpected delete status {response.status_code} for {transcript_id}")
             else:
-                print(f"[assemblyai] Transcript {transcript_id} deleted from AssemblyAI servers")
+                logger.info(f"[assemblyai] Transcript {transcript_id} deleted from AssemblyAI servers")
     except Exception as e:
-        print(f"[assemblyai] Failed to delete transcript {transcript_id}: {e}")
+        logger.info(f"[assemblyai] Failed to delete transcript {transcript_id}: {e}")

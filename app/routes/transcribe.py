@@ -46,6 +46,59 @@ def _paid_pools_available(profile: dict) -> float:
         + trial_credits_available(profile)
     )
 
+
+def _insufficient_credits_response(
+    user_id: str,
+    balance_profile: dict,
+    estimated_minutes: float,
+    *,
+    notify: bool = False,
+    extra_fields: Optional[dict] = None,
+):
+    """The shared pre-flight credit gate for all four submission endpoints
+    (file upload, URL, R2 init, chunk init).
+
+    Returns a 402 JSONResponse if the user can't afford the estimate, else
+    None. `notify` also drops an in-app notification (the file/URL/chunk
+    endpoints do; R2 init historically didn't).
+    """
+    from fastapi.responses import JSONResponse
+
+    free_credits = float(balance_profile.get("free_credits", 0.0))
+    paid_available = _paid_pools_available(balance_profile)
+    total_cost = estimate_transcription_credits(estimated_minutes)
+
+    if get_available_credits(user_id) >= total_cost:
+        return None
+
+    if notify:
+        try:
+            from app.services.notification_service import create_notification
+            create_notification(
+                user_id=user_id,
+                type="transcription",
+                title="Transcription failed",
+                message="Not enough credits. Please purchase more to continue.",
+                link="/pricing",
+            )
+        except Exception:
+            pass
+
+    content = {
+        "error": "insufficient_credits",
+        "message": (
+            f"Not enough credits. You have {int(free_credits)} free and "
+            f"{int(paid_available)} paid credit(s) remaining. Buy more credits "
+            f"or wait for your daily reset at 12:00 PM UTC."
+        ),
+        "credits_required": total_cost,
+        "free_credits_available": int(free_credits),
+        "paid_credits_available": int(paid_available),
+    }
+    if extra_fields:
+        content.update(extra_fields)
+    return JSONResponse(status_code=402, content=content)
+
 # Allowed audio/video file extensions
 ALLOWED_EXTENSIONS = {
     ".mp3", ".mp4", ".wav", ".m4a", ".webm", ".ogg", ".flac",
@@ -169,34 +222,15 @@ def transcribe_file(
         file_size_mb = file_size_bytes / (1024 * 1024)
 
         balance_profile = get_user_profile(user_id)
-        free_credits = float(balance_profile.get("free_credits", 0.0))
-        paid_available = _paid_pools_available(balance_profile)
 
         # Estimate duration from file size (1MB ≈ 1 min)
         estimated_minutes = max(1.0, file_size_mb)
 
-        total_cost = estimate_transcription_credits(estimated_minutes)
-
-        if get_available_credits(user_id) < total_cost:
-            # Send notification for insufficient credits
-            try:
-                from app.services.notification_service import create_notification
-                create_notification(
-                    user_id=user_id,
-                    type="transcription",
-                    title="Transcription failed",
-                    message="Not enough credits. Please purchase more to continue.",
-                    link="/pricing",
-                )
-            except Exception:
-                pass
-            return JSONResponse(status_code=402, content={
-                "error": "insufficient_credits",
-                "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining. Buy more credits or wait for your daily reset at 12:00 PM UTC.",
-                "credits_required": total_cost,
-                "free_credits_available": int(free_credits),
-                "paid_credits_available": int(paid_available),
-            })
+        gate = _insufficient_credits_response(
+            user_id, balance_profile, estimated_minutes, notify=True
+        )
+        if gate:
+            return gate
 
         # Concurrent task limit check
         tier = balance_profile.get("subscription_tier", "free")
@@ -303,31 +337,13 @@ def transcribe_url(
 
         # Get current credits
         balance_profile = get_user_profile(user_id)
-        free_credits = float(balance_profile.get("free_credits", 0.0))
-        paid_available = _paid_pools_available(balance_profile)
 
-        total_cost = estimate_transcription_credits(duration_minutes)
-
-        if get_available_credits(user_id) < total_cost:
-            try:
-                from app.services.notification_service import create_notification
-                create_notification(
-                    user_id=user_id,
-                    type="transcription",
-                    title="Transcription failed",
-                    message="Not enough credits. Please purchase more to continue.",
-                    link="/pricing",
-                )
-            except Exception:
-                pass
-            return JSONResponse(status_code=402, content={
-                "error": "insufficient_credits",
-                "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining. Buy more credits or wait for your daily reset at 12:00 PM UTC.",
-                "credits_required": total_cost,
-                "free_credits_available": int(free_credits),
-                "paid_credits_available": int(paid_available),
-                "duration_seconds": duration_seconds,
-            })
+        gate = _insufficient_credits_response(
+            user_id, balance_profile, duration_minutes,
+            notify=True, extra_fields={"duration_seconds": duration_seconds},
+        )
+        if gate:
+            return gate
 
         # Concurrent task limit check
         try:
@@ -453,19 +469,13 @@ def init_r2_upload(
 
     try:
         balance_profile = get_user_profile(user_id)
-        free_credits   = float(balance_profile.get("free_credits",  0.0))
-        paid_available = _paid_pools_available(balance_profile)
 
         total_size_mb = request_data.content_length / (1024 * 1024)
         estimated_minutes = max(1.0, total_size_mb)
 
-        total_cost = estimate_transcription_credits(estimated_minutes)
-
-        if get_available_credits(user_id) < total_cost:
-            return JSONResponse(status_code=402, content={
-                "error": "insufficient_credits",
-                "message": f"Not enough credits. You have {int(free_credits)} free and {int(paid_available)} paid credit(s) remaining.",
-            })
+        gate = _insufficient_credits_response(user_id, balance_profile, estimated_minutes)
+        if gate:
+            return gate
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Credit check failed: {e}")
 
@@ -606,36 +616,15 @@ def init_chunked_upload(
     #    Actual billing uses the real FFmpeg-measured duration, same as today.
     try:
         balance_profile = get_user_profile(user_id)
-        free_credits   = float(balance_profile.get("free_credits",  0.0))
-        paid_available = _paid_pools_available(balance_profile)
 
         total_size_mb       = total_size / (1024 * 1024)
         estimated_minutes   = max(1.0, total_size_mb)   # 1MB ≈ 1 min (same as /file)
 
-        total_cost = estimate_transcription_credits(estimated_minutes)
-
-        if get_available_credits(user_id) < total_cost:
-            try:
-                from app.services.notification_service import create_notification
-                create_notification(
-                    user_id=user_id,
-                    type="transcription",
-                    title="Transcription failed",
-                    message="Not enough credits. Please purchase more to continue.",
-                    link="/pricing",
-                )
-            except Exception:
-                pass
-            return JSONResponse(status_code=402, content={
-                "error": "insufficient_credits",
-                "message": (
-                    f"Not enough credits. You have {int(free_credits)} free and "
-                    f"{int(paid_available)} paid credit(s) remaining."
-                ),
-                "credits_required": total_cost,
-                "free_credits_available": int(free_credits),
-                "paid_credits_available": int(paid_available),
-            })
+        gate = _insufficient_credits_response(
+            user_id, balance_profile, estimated_minutes, notify=True
+        )
+        if gate:
+            return gate
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Credit check failed: {e}")
 
