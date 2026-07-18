@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Lock, Droplet } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { useFollowLatest } from '../hooks/useFollowLatest';
 
 interface Suggestion {
@@ -43,24 +43,10 @@ export default function FloatWindow() {
   const waveformBars = Array.from({ length: 12 }, (_, i) => i);
   const [isCompact, setIsCompact] = useState(window.innerWidth < 420);
 
-  // Background opacity — user-adjustable (0.2–1.0), persisted. Applied to the
-  // dark surfaces so the overlay can be dimmed/lightened. NOTE: a browser
-  // window is opaque to the desktop, so lower values reveal the browser's own
-  // backdrop (not whatever is behind the window) — it dims the panel, it does
-  // not make the window see-through.
-  const [bgOpacity, setBgOpacity] = useState(() => {
-    const saved = parseFloat(localStorage.getItem('si_float_bg_opacity') || '1');
-    return isNaN(saved) ? 1 : Math.min(1, Math.max(0.2, saved));
-  });
-  const [showOpacity, setShowOpacity] = useState(false);
-  useEffect(() => {
-    localStorage.setItem('si_float_bg_opacity', String(bgOpacity));
-  }, [bgOpacity]);
-  // Dark surface at the current opacity — ONLY the background dims with the
-  // slider. Text never uses bgOpacity; instead it stays fully opaque and wears
-  // a tight dark shadow (crispText) so it reads sharply over the dimmed panel
-  // AND over whatever backdrop shows through at low opacity (caption style).
-  const surface = (r: number, g: number, b: number) => `rgba(${r},${g},${b},${bgOpacity})`;
+  // Fully-opaque text with a tight dark shadow so lines read crisply on the
+  // dark panel. (An opacity/dim control was tried and removed — a browser
+  // popup is opaque to the desktop, so it could only mute the panel, never
+  // make it see-through; not worth the clutter.)
   const crispText = { textShadow: '0 1px 3px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85)' } as const;
 
   useEffect(() => {
@@ -125,10 +111,7 @@ export default function FloatWindow() {
 
   return (
     // Full-viewport dark background — panel fills the entire window
-    <div
-      className="w-screen h-screen flex flex-col overflow-hidden"
-      style={{ background: surface(13, 13, 16) }}
-    >
+    <div className="w-screen h-screen flex flex-col overflow-hidden bg-[#0d0d10]">
       {/* Panel fills the whole viewport with no centering wrapper */}
       <div
         className="flex flex-col flex-1 overflow-hidden"
@@ -136,7 +119,7 @@ export default function FloatWindow() {
       >
         {/* ── TOP ROW: REC dot + waveform + timer ── fixed height */}
         <div className="flex items-center justify-between px-4 py-3 border-b shrink-0"
-             style={{ borderColor: 'rgba(167,139,250,0.12)', background: surface(26, 26, 30) }}>
+             style={{ borderColor: 'rgba(167,139,250,0.12)', background: '#1a1a1e' }}>
           <span className="flex items-center gap-1.5">
             <span className={`w-2 h-2 rounded-full shrink-0 ${state.status === 'complete' ? 'bg-green-500' : 'bg-red-500 animate-pulse'}`} />
             <span className={`text-[10px] font-semibold tracking-widest uppercase ${state.status === 'complete' ? 'text-green-500' : state.status === 'stopping' ? 'text-yellow-400' : 'text-red-500'}`}>
@@ -144,68 +127,35 @@ export default function FloatWindow() {
             </span>
           </span>
 
-          {/* Right cluster: waveform + timer (non-interactive) + opacity control */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-4 pointer-events-none">
-              <div className="flex items-center gap-[2px] h-5">
-                {waveformBars.map((i) => (
-                  <div
-                    key={i}
-                    className="w-[2px] rounded-full bg-[#a78bfa]"
-                    style={{
-                      height: state.status === 'recording' ? `${40 + Math.sin(i * 0.8) * 40}%` : '30%',
-                      // Delay inside the shorthand — a separate animationDelay
-                      // triggers React's conflicting-style warning per rerender.
-                      animation: state.status === 'recording'
-                        ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out ${i * 0.04}s infinite alternate`
-                        : 'none',
-                    }}
-                  />
-                ))}
-              </div>
-              <span className="text-[15px] font-mono font-semibold text-white tabular-nums" style={crispText}>
-                {formatTime(state.elapsed)}
-              </span>
-              {state.aiMode && state.aiMode !== 'off' && (
-                <div className="flex items-center gap-1.5 px-2 py-0.5 bg-[#a78bfa]/10 rounded-md ml-1">
-                  <Lock size={10} className="text-[#a78bfa]" />
-                  <span className="text-[9px] font-semibold text-[#a78bfa] uppercase tracking-wider">
-                    {state.aiMode}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Background-opacity control (popover slider) */}
-            <div className="relative">
-              <button
-                onClick={() => setShowOpacity(v => !v)}
-                title="Background opacity"
-                className="p-1.5 rounded-md transition-colors hover:bg-white/5"
-              >
-                <Droplet size={14} className="text-[#a78bfa]" />
-              </button>
-              {showOpacity && (
+          {/* Waveform + timer */}
+          <div className="flex items-center gap-4 pointer-events-none">
+            <div className="flex items-center gap-[2px] h-5">
+              {waveformBars.map((i) => (
                 <div
-                  className="absolute right-0 top-full mt-1 z-50 flex items-center gap-2 px-3 py-2 rounded-lg"
-                  style={{ background: '#1a1a1e', border: '1px solid rgba(167,139,250,0.25)' }}
-                >
-                  <span className="text-[9px] text-white/50 uppercase tracking-wider">Opacity</span>
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={1}
-                    step={0.05}
-                    value={bgOpacity}
-                    onChange={e => setBgOpacity(parseFloat(e.target.value))}
-                    className="w-24 accent-[#a78bfa] cursor-pointer"
-                  />
-                  <span className="text-[10px] text-white/70 font-mono w-8 text-right">
-                    {Math.round(bgOpacity * 100)}%
-                  </span>
-                </div>
-              )}
+                  key={i}
+                  className="w-[2px] rounded-full bg-[#a78bfa]"
+                  style={{
+                    height: state.status === 'recording' ? `${40 + Math.sin(i * 0.8) * 40}%` : '30%',
+                    // Delay inside the shorthand — a separate animationDelay
+                    // triggers React's conflicting-style warning per rerender.
+                    animation: state.status === 'recording'
+                      ? `waveform ${0.8 + (i % 5) * 0.15}s ease-in-out ${i * 0.04}s infinite alternate`
+                      : 'none',
+                  }}
+                />
+              ))}
             </div>
+            <span className="text-[15px] font-mono font-semibold text-white tabular-nums" style={crispText}>
+              {formatTime(state.elapsed)}
+            </span>
+            {state.aiMode && state.aiMode !== 'off' && (
+              <div className="flex items-center gap-1.5 px-2 py-0.5 bg-[#a78bfa]/10 rounded-md ml-1">
+                <Lock size={10} className="text-[#a78bfa]" />
+                <span className="text-[9px] font-semibold text-[#a78bfa] uppercase tracking-wider">
+                  {state.aiMode}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -216,7 +166,7 @@ export default function FloatWindow() {
             <div
               ref={transcriptRef}
               className="flex-1 overflow-y-auto px-4 py-3 hide-scrollbar flex flex-col"
-              style={{ background: surface(17, 17, 20) }}
+              style={{ background: '#111114' }}
             >
               {displaySegments.length === 0 ? (
                 <span className="text-[13px] text-white/60 italic mt-auto" style={crispText}>
@@ -251,10 +201,10 @@ export default function FloatWindow() {
 
           {/* ── RIGHT PANE: AI Assistant ── */}
           {state.aiMode && state.aiMode !== 'off' && !isCompact && (
-            <div className="flex-1 flex flex-col overflow-hidden" style={{ background: surface(13, 13, 16) }}>
+            <div className="flex-1 flex flex-col overflow-hidden bg-[#0d0d10]">
               {/* Right pane header — translator mode shows translations, all
                   other coach modes show suggestions */}
-              <div className="px-3 py-2 border-b shrink-0" style={{ borderColor: 'rgba(167,139,250,0.12)', background: surface(26, 26, 30) }}>
+              <div className="px-3 py-2 border-b shrink-0" style={{ borderColor: 'rgba(167,139,250,0.12)', background: '#1a1a1e' }}>
                 <p className="text-[10px] font-semibold text-[#a78bfa] uppercase tracking-wider">
                   {state.aiMode === 'translator' ? 'Live Translation' : 'AI Suggestions'}
                 </p>
@@ -323,7 +273,7 @@ export default function FloatWindow() {
         {/* ── FOOTER ROW: credits + buttons ── fixed height */}
         <div
           className="flex items-center justify-between px-4 py-3 shrink-0 border-t"
-          style={{ borderColor: 'rgba(167,139,250,0.12)', background: surface(26, 26, 30) }}
+          style={{ borderColor: 'rgba(167,139,250,0.12)', background: '#1a1a1e' }}
         >
           <div className="text-[11px] text-white/60" style={crispText}>
             {state.creditInfo ? (
@@ -357,7 +307,7 @@ export default function FloatWindow() {
       </div>
 
       <style>{`
-        html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: transparent; }
+        html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; }
         @keyframes waveform {
           from { transform: scaleY(0.3); }
           to   { transform: scaleY(1); }
