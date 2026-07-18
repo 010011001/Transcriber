@@ -4,9 +4,12 @@ import time
 import fakeredis
 import app.services.live_transcription_service as live_svc
 
+# 2026-07-16 pool model shape. Prod incident 2026-07-18: this mock carried
+# the RETIRED free/basic/pro keys, so preflight_check's KeyError on the real
+# shape sailed through CI. Keep this dict in step with _get_user_credit_info.
 _CREDIT = {
-    "total_credits": 9, "tier": "pro", "credit_type": "pro", "minutes_per_credit": 60,
-    "can_use_live": True, "free_credits": 0, "basic_credits": 0, "pro_credits": 9,
+    "total_credits": 9, "tier": "pro", "credit_type": "sub", "minutes_per_credit": 5,
+    "can_use_live": True, "trial_credits": 0, "sub_credits": 9, "addon_credits": 0,
 }
 
 
@@ -15,6 +18,27 @@ def _setup(monkeypatch):
     monkeypatch.setattr(live_svc, "get_redis_client", lambda: r)
     monkeypatch.setattr(live_svc, "_get_user_credit_info", lambda uid: dict(_CREDIT))
     return r
+
+
+def test_preflight_works_with_the_REAL_credit_info_shape(monkeypatch):
+    """Regression for 2026-07-18: run the REAL _get_user_credit_info (only the
+    profile + gate mocked) through the REAL preflight_check, so a key renamed
+    in one but not the other can never 500 in prod again."""
+    import app.services.user_service as us
+    from app.services import access_control
+
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(live_svc, "get_redis_client", lambda: r)
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {
+        "id": uid, "subscription_tier": "pro", "sub_status": "grandfathered",
+        "sub_credits": 2000.0, "addon_credits": 0.0, "trial_credits": 0.0,
+        "free_credits": 6.0, "trial_ends_at": None,
+    })
+    pf = live_svc.preflight_check("userA")   # KeyError before the fix
+    assert pf["can_start"] is True
+    assert pf["credit_type"] == "sub"
+    # live-spendable minutes = 2000 sub credits x 5 min (daily pool excluded)
+    assert pf["minutes_available"] == 10000
 
 
 def _seed_recording(r, sid, user):

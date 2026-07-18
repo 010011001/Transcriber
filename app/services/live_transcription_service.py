@@ -1289,16 +1289,14 @@ def preflight_check(user_id: str) -> Dict[str, Any]:
         and active_count < allowance
     )
 
-    # Calculate total minutes available
-    total_minutes = 0
-    free = credit_info["free_credits"]
-    basic = credit_info["basic_credits"]
-    pro = credit_info["pro_credits"]
-    total_minutes = (free * 10) + (basic * 30) + (pro * 30)
+    # Total live minutes available: every live-spendable pool (trial → sub →
+    # addon, which is exactly what total_credits sums) bills at the uniform
+    # 5-min unit as of 2026-07-16.
+    total_minutes = int(credit_info["total_credits"] * settings.CREDIT_UNIT_MINUTES)
 
     reason = None
     if not credit_info["can_use_live"]:
-        reason = "Live transcription requires a trial, Basic, or Pro plan."
+        reason = "Live transcription requires a subscription (or an active free trial)."
     elif credit_info["total_credits"] < 1:
         reason = "No credits available. Please purchase credits."
     elif active_count >= allowance:
