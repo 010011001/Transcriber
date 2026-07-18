@@ -290,8 +290,10 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
         OSError,
     )
     max_retries = 3
-    retry_backoff = 30
-    retry_backoff_max = 120
+    retry_backoff = 10       # 2026-07-18: was 30 → total retry cycle ~3.5 min.
+    retry_backoff_max = 30   # 10/20/30s → fails (or recovers) in ~60s, so a
+                             # doomed job surfaces 'failed' + its notification
+                             # promptly instead of after minutes.
     retry_jitter = False
 
     def run(self, task_id: str, file_path: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
@@ -536,6 +538,14 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
 
         except (AudioExtractorError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
+            if self._will_retry(e):
+                # Transient — autoretry re-runs this body. Keep the task
+                # 'processing' (a 'retrying' step, NOT 'failed') so the UI never
+                # shows a premature failure; the 'failed' status + notification
+                # fire together on the FINAL attempt (fixed 2026-07-18).
+                update_task_status(task_id, "processing",
+                                   step="retrying after a temporary issue")
+                raise
             update_task_status(task_id, "failed", error=str(e))
             # Send error notification to user
             try:
@@ -570,6 +580,12 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
 
         except Exception as e:
             logger.error(f"Unexpected error for task {task_id}: {e}")
+            if self._will_retry(e):
+                # Transient (retryable) — defer 'failed' + notification to the
+                # final attempt; show a 'retrying' step meanwhile (2026-07-18).
+                update_task_status(task_id, "processing",
+                                   step="retrying after a temporary issue")
+                raise
             update_task_status(task_id, "failed", error=str(e))
             # Only signal the user on the FINAL attempt — retryable exceptions
             # (autoretry_for) re-run this body, so notifying/webhooking every
@@ -634,8 +650,10 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
         OSError,
     )
     max_retries = 3
-    retry_backoff = 30
-    retry_backoff_max = 120
+    retry_backoff = 10       # 2026-07-18: was 30 → total retry cycle ~3.5 min.
+    retry_backoff_max = 30   # 10/20/30s → fails (or recovers) in ~60s, so a
+                             # doomed job surfaces 'failed' + its notification
+                             # promptly instead of after minutes.
     retry_jitter = False
 
     def run(self, task_id: str, video_url: str, canonical_id: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
@@ -948,6 +966,14 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
 
         except (DownloaderError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
+            if self._will_retry(e):
+                # Transient — autoretry re-runs this body. Keep the task
+                # 'processing' (a 'retrying' step, NOT 'failed') so the UI never
+                # shows a premature failure; the 'failed' status + notification
+                # fire together on the FINAL attempt (fixed 2026-07-18).
+                update_task_status(task_id, "processing",
+                                   step="retrying after a temporary issue")
+                raise
             update_task_status(task_id, "failed", error=str(e))
             # Only signal the user on the FINAL attempt — autoretry re-runs this
             # whole body, so notifying/webhooking on every retry duplicated the
@@ -986,6 +1012,12 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
 
         except Exception as e:
             logger.error(f"Unexpected error for task {task_id}: {e}")
+            if self._will_retry(e):
+                # Transient (retryable) — defer 'failed' + notification to the
+                # final attempt; show a 'retrying' step meanwhile (2026-07-18).
+                update_task_status(task_id, "processing",
+                                   step="retrying after a temporary issue")
+                raise
             update_task_status(task_id, "failed", error=str(e))
             # Final-attempt-only (see note above) — retryable exceptions in
             # autoretry_for land here too.
@@ -1047,8 +1079,10 @@ class DownloadAndProcessR2FileTask(TranscriptionTask):
     # Retries for R2 download issues
     autoretry_for = (DownloaderError, ConnectionError, TimeoutError, OSError)
     max_retries = 3
-    retry_backoff = 30
-    retry_backoff_max = 120
+    retry_backoff = 10       # 2026-07-18: was 30 → total retry cycle ~3.5 min.
+    retry_backoff_max = 30   # 10/20/30s → fails (or recovers) in ~60s, so a
+                             # doomed job surfaces 'failed' + its notification
+                             # promptly instead of after minutes.
     
     def run(self, task_id: str, object_key: str, source_name: Optional[str], client_ip: str, user_id: str = "unknown") -> dict:
         from app.services.r2_service import download_from_r2, delete_from_r2
@@ -1088,6 +1122,10 @@ class DownloadAndProcessR2FileTask(TranscriptionTask):
             logger.info(f"Successfully downloaded {object_key} to {local_path}")
         except Exception as e:
             logger.error(f"Failed to download from R2 for task {task_id}: {e}")
+            if self._will_retry(e):
+                update_task_status(task_id, "processing",
+                                   step="retrying after a temporary issue")
+                raise
             update_task_status(task_id, "failed", error=f"Failed to download file from storage: {e}")
             _notify_upload_failed(
                 e,
@@ -1108,6 +1146,10 @@ class DownloadAndProcessR2FileTask(TranscriptionTask):
             process_file_task.apply_async(args=[task_id, str(local_path), source_name, client_ip, user_id])
         except Exception as e:
             logger.error(f"Failed to enqueue process_file_task for {task_id}: {e}")
+            if self._will_retry(e):
+                update_task_status(task_id, "processing",
+                                   step="retrying after a temporary issue")
+                raise
             update_task_status(task_id, "failed", error="Failed to queue transcription job. Please try again.")
             _notify_upload_failed(
                 e,
