@@ -56,8 +56,12 @@ export default function FloatWindow() {
   useEffect(() => {
     localStorage.setItem('si_float_bg_opacity', String(bgOpacity));
   }, [bgOpacity]);
-  // Dark surface at the current opacity.
+  // Dark surface at the current opacity — ONLY the background dims with the
+  // slider. Text never uses bgOpacity; instead it stays fully opaque and wears
+  // a tight dark shadow (crispText) so it reads sharply over the dimmed panel
+  // AND over whatever backdrop shows through at low opacity (caption style).
   const surface = (r: number, g: number, b: number) => `rgba(${r},${g},${b},${bgOpacity})`;
+  const crispText = { textShadow: '0 1px 3px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85)' } as const;
 
   useEffect(() => {
     const handleResize = () => {
@@ -159,7 +163,7 @@ export default function FloatWindow() {
                   />
                 ))}
               </div>
-              <span className="text-[15px] font-mono font-semibold text-white tabular-nums">
+              <span className="text-[15px] font-mono font-semibold text-white tabular-nums" style={crispText}>
                 {formatTime(state.elapsed)}
               </span>
               {state.aiMode && state.aiMode !== 'off' && (
@@ -215,7 +219,7 @@ export default function FloatWindow() {
               style={{ background: surface(17, 17, 20) }}
             >
               {displaySegments.length === 0 ? (
-                <span className="text-[13px] text-[rgba(255,255,255,0.35)] italic mt-auto">
+                <span className="text-[13px] text-white/60 italic mt-auto" style={crispText}>
                   Listening…
                 </span>
               ) : (
@@ -226,13 +230,15 @@ export default function FloatWindow() {
                 <div className="flex flex-col gap-2 mt-auto">
                   {displaySegments.map((s, idx) => (
                     <div key={s.id + idx} className="flex items-start gap-3 w-full">
-                      <span className="font-mono text-[11px] text-[rgba(255,255,255,0.35)] shrink-0 min-w-fit mt-0.5">
+                      <span
+                        className="font-mono text-[11px] shrink-0 min-w-fit mt-0.5"
+                        style={{ color: '#b7b7c2', ...crispText }}
+                      >
                         {formatTime(s.start)}
                       </span>
                       <span
-                        className={`text-[13px] leading-relaxed whitespace-pre-wrap break-words select-none flex-1 ${
-                          s.isNewest ? 'text-[#a78bfa]' : 'text-[rgba(255,255,255,0.8)]'
-                        }`}
+                        className="text-[13px] leading-relaxed whitespace-pre-wrap break-words select-none flex-1 font-medium"
+                        style={{ color: s.isNewest ? '#c4b5fd' : '#ffffff', ...crispText }}
                       >
                         {s.text}
                       </span>
@@ -257,7 +263,7 @@ export default function FloatWindow() {
                 <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-3 space-y-2 hide-scrollbar">
                   {(!state.translations || state.translations.length === 0) ? (
                     <div className="flex items-center justify-center h-full">
-                      <p className="text-[10px] text-[rgba(255,255,255,0.3)] text-center leading-relaxed">
+                      <p className="text-[10px] text-white/60 text-center leading-relaxed" style={crispText}>
                         Translating live…<br />
                         <span className="opacity-60">Translated speech will appear here</span>
                       </p>
@@ -272,8 +278,8 @@ export default function FloatWindow() {
                           border: '1px solid rgba(167,139,250,0.2)',
                         }}
                       >
-                        <p className="text-[9px] text-[rgba(255,255,255,0.4)] leading-snug mb-1 italic">{t.sourceText}</p>
-                        <p className="text-[11px] text-[rgba(255,255,255,0.85)] leading-relaxed">{t.translatedText}</p>
+                        <p className="text-[9px] leading-snug mb-1 italic" style={{ color: '#c2c2cc', ...crispText }}>{t.sourceText}</p>
+                        <p className="text-[11px] leading-relaxed" style={{ color: '#ffffff', ...crispText }}>{t.translatedText}</p>
                       </div>
                     ))
                   )}
@@ -282,7 +288,7 @@ export default function FloatWindow() {
               <div ref={suggestionsRef} className="flex-1 overflow-y-auto p-3 space-y-2 hide-scrollbar">
                 {(!state.suggestions || state.suggestions.length === 0) ? (
                   <div className="flex items-center justify-center h-full">
-                    <p className="text-[10px] text-[rgba(255,255,255,0.3)] text-center leading-relaxed">
+                    <p className="text-[10px] text-white/60 text-center leading-relaxed" style={crispText}>
                       Listening for {state.aiMode === 'interview' ? 'questions' : state.aiMode === 'discovery' ? 'conversation cues' : 'objections'}…
                     </p>
                   </div>
@@ -303,7 +309,7 @@ export default function FloatWindow() {
                            s.category === 'objection' ? 'Objection' :
                            s.category === 'talking_point' ? 'Talking Point' : 'Listen For'}
                         </p>
-                        <p className="text-[10.5px] text-[rgba(255,255,255,0.8)] leading-relaxed">{s.text}</p>
+                        <p className="text-[10.5px] leading-relaxed" style={{ color: '#ffffff', ...crispText }}>{s.text}</p>
                       </div>
                     );
                   })
@@ -319,7 +325,7 @@ export default function FloatWindow() {
           className="flex items-center justify-between px-4 py-3 shrink-0 border-t"
           style={{ borderColor: 'rgba(167,139,250,0.12)', background: surface(26, 26, 30) }}
         >
-          <div className="text-[11px] text-[rgba(255,255,255,0.45)]">
+          <div className="text-[11px] text-white/60" style={crispText}>
             {state.creditInfo ? (
               <span>
                 <span className="text-white font-medium">{state.creditInfo.creditsRemaining}</span> credits left
