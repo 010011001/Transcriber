@@ -223,13 +223,17 @@ def simulate_processing_delay(task_id: str, video_url: str, cached_data: dict, u
 
         try:
             updated_profile, cost = consume_transcription_credit(user_id, duration_minutes=duration_minutes)
+            # 2026-07-16 pool model — the cached-URL fast path still read the
+            # retired basic/pro pools, so it always reported a 0 balance.
             updated_balance = {
                 "free_credits": float(updated_profile.get("free_credits", 0)),
-                "basic_credits": float(updated_profile.get("basic_credits", 0)),
-                "pro_credits": float(updated_profile.get("pro_credits", 0)),
+                "trial_credits": float(updated_profile.get("trial_credits", 0)),
+                "sub_credits": float(updated_profile.get("sub_credits", 0)),
+                "addon_credits": float(updated_profile.get("addon_credits", 0)),
                 "total_credits": float(updated_profile.get("free_credits", 0)) +
-                                 float(updated_profile.get("basic_credits", 0)) +
-                                 float(updated_profile.get("pro_credits", 0))
+                                 float(updated_profile.get("trial_credits", 0)) +
+                                 float(updated_profile.get("sub_credits", 0)) +
+                                 float(updated_profile.get("addon_credits", 0)),
             }
         except ValueError as e:
             # Insufficient credits — fail the task

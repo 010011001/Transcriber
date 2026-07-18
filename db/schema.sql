@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict STFw13gKji1XP9Xt1hQYtUcM57kuDRYTlUkB6ySPIneSmjB0kX5x7rW5T2qAuH9
+\restrict kj6SdnOnsBvwsNL7TbFvTcK1BL5ZdG67yrcBNv1aHrRwuuXh7O7Fde4JQUWm66s
 
 -- Dumped from database version 17.6
 -- Dumped by pg_dump version 17.10
@@ -242,6 +242,22 @@ $$;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: _backup_grandfather_20260718; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public._backup_grandfather_20260718 (
+    id uuid,
+    subscription_tier character varying(50),
+    sub_status text,
+    sub_credits double precision,
+    addon_credits double precision,
+    trial_credits double precision,
+    sub_renews_at timestamp with time zone,
+    backed_up_at timestamp with time zone
+);
+
 
 --
 -- Name: admin_audit_log; Type: TABLE; Schema: public; Owner: -
@@ -560,7 +576,18 @@ CREATE TABLE public.profiles (
     welcome_email_sent boolean DEFAULT false,
     signup_credits_granted boolean DEFAULT true,
     terms_accepted boolean DEFAULT false,
-    profile_completed boolean DEFAULT false
+    profile_completed boolean DEFAULT false,
+    sub_credits double precision DEFAULT 0 NOT NULL,
+    addon_credits double precision DEFAULT 0 NOT NULL,
+    trial_credits double precision DEFAULT 0 NOT NULL,
+    sub_status text DEFAULT 'none'::text NOT NULL,
+    sub_renews_at timestamp with time zone,
+    dodo_subscription_id text,
+    coach_previews_used integer DEFAULT 0 NOT NULL,
+    coach_previews_week text,
+    max_free_credits double precision DEFAULT 6 NOT NULL,
+    CONSTRAINT profiles_sub_status_check CHECK ((sub_status = ANY (ARRAY['none'::text, 'active'::text, 'cancelled'::text, 'past_due'::text, 'grandfathered'::text, 'expired'::text]))),
+    CONSTRAINT profiles_subscription_tier_check CHECK (((subscription_tier)::text = ANY ((ARRAY['free'::character varying, 'starter'::character varying, 'creator'::character varying, 'pro'::character varying])::text[])))
 );
 
 
@@ -1143,6 +1170,13 @@ CREATE INDEX payments_user_id_idx ON public.payments USING btree (user_id);
 
 
 --
+-- Name: profiles_dodo_subscription_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX profiles_dodo_subscription_id_idx ON public.profiles USING btree (dodo_subscription_id) WHERE (dodo_subscription_id IS NOT NULL);
+
+
+--
 -- Name: transcriptions_search_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1380,6 +1414,12 @@ CREATE POLICY "Users can view own paid translations" ON public.user_paid_transla
 
 
 --
+-- Name: _backup_grandfather_20260718; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public._backup_grandfather_20260718 ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: admin_audit_log; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -1599,5 +1639,5 @@ CREATE POLICY user_webhooks_service_only ON public.user_webhooks TO service_role
 -- PostgreSQL database dump complete
 --
 
-\unrestrict STFw13gKji1XP9Xt1hQYtUcM57kuDRYTlUkB6ySPIneSmjB0kX5x7rW5T2qAuH9
+\unrestrict kj6SdnOnsBvwsNL7TbFvTcK1BL5ZdG67yrcBNv1aHrRwuuXh7O7Fde4JQUWm66s
 
