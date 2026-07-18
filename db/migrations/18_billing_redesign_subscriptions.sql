@@ -43,8 +43,10 @@ WHERE subscription_tier = 'free'
   AND trial_credits = 0;
 
 -- ── 5. Daily free pool: 6/day for ALL tiers (was 5, free tier only) ──
-UPDATE public.profiles SET max_free_credits = 6 WHERE COALESCE(max_free_credits, 5) <> 6;
-ALTER TABLE public.profiles ALTER COLUMN max_free_credits SET DEFAULT 6;
+-- max_free_credits did NOT exist in the live schema (2026-07-17 introspection:
+-- the code always read it defensively with a default) — create it here.
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS max_free_credits double precision NOT NULL DEFAULT 6;
+UPDATE public.profiles SET max_free_credits = 6 WHERE max_free_credits <> 6;
 -- Top everyone up once at migration time; the daily noon-UTC reset owns it after.
 UPDATE public.profiles SET free_credits = 6 WHERE COALESCE(free_credits, 0) < 6;
 
