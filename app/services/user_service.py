@@ -499,6 +499,12 @@ def apply_subscription_activation(
         "sub_credits": sub_credits_for_tier(tier),
         "sub_renews_at": renews_at,
         "dodo_subscription_id": subscription_id,
+        # Subscribing ENDS the free trial: clear any leftover trial credits and
+        # close the trial window (operator decision 2026-07-18). Trial credits
+        # are already inert for a paid tier — this also stops them resurrecting
+        # if the user later cancels back to free inside the old trial window.
+        "trial_credits": 0.0,
+        "trial_ends_at": None,
     }
     updated = update_user_profile(user_id, update)
     try:

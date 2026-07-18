@@ -137,6 +137,20 @@ def test_subscription_active_sets_tier_and_full_pool(profile_store, capture_inse
     assert no_dodo_cancel == []  # no prior subscription to replace
 
 
+def test_subscription_active_clears_leftover_trial(profile_store, capture_inserts, no_dodo_cancel):
+    # A user who still had trial credits subscribes — the trial must end so the
+    # credits can't linger (or resurrect if they later cancel back to free).
+    profile_store["profile"].update({
+        "trial_credits": 30.0, "trial_ends_at": "2026-07-25T00:00:00Z",
+    })
+    s = _subscription({"user_id": "u1", "plan": "creator"})
+    run(pay._handle_subscription_event("subscription.active", s, "evt_sub_trial"))
+    prof = profile_store["profile"]
+    assert prof["subscription_tier"] == "creator"
+    assert prof["trial_credits"] == 0.0
+    assert prof["trial_ends_at"] is None
+
+
 def test_subscription_active_replaces_old_subscription(profile_store, capture_inserts, no_dodo_cancel):
     profile_store["profile"].update({
         "subscription_tier": "starter", "sub_status": "active",
