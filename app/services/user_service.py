@@ -3,7 +3,11 @@ import logging
 import os
 import time
 import redis
-from datetime import datetime, timezone
+# NOTE: timedelta must be imported HERE, not inside functions — a local
+# `from datetime import datetime` anywhere in a function shadows the module
+# `datetime` for the WHOLE function scope (caused the 2026-07-18 prod bug:
+# UnboundLocalError in get_user_profile's lazy-expiry for every paid tier).
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional
 
@@ -86,7 +90,6 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
             # free. Webhooks are the primary driver; this catches missed ones.
             if stored_tier in PAID_TIERS:
                 from app.config import settings
-                from datetime import timedelta
                 renews_at = _parse_iso_dt(profile.get("sub_renews_at"))
                 grace = timedelta(days=settings.SUB_EXPIRY_GRACE_DAYS)
                 if renews_at and datetime.now(timezone.utc) > renews_at + grace:
@@ -124,7 +127,6 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
         except Exception as auth_err:
             logger.warning(f"supabase auth fetch error: {auth_err}")
 
-        from datetime import datetime, timezone, timedelta
         from app.config import settings
         now = datetime.now(timezone.utc)
         insert_payload = {
@@ -169,7 +171,6 @@ def get_paid_credits(user_id: str) -> float:
 def get_available_credits(user_id: str) -> float:
     """Returns the total number of credits a user currently has available
     (daily + trial + subscription + add-on)."""
-    from datetime import datetime, timezone
     from app.config import settings
     profile = get_user_profile(user_id)
 
@@ -330,7 +331,6 @@ def consume_credits(
     Returns (updated_profile, breakdown) where breakdown maps pool → amount
     drained, e.g. {"daily": 2.0, "sub": 3.0}.
     """
-    from datetime import datetime, timezone
     from app.config import settings
     from app.services.redis_service import redis_lock
 
@@ -608,7 +608,6 @@ AI_CARD_DAILY_ALLOWANCE = {
 
 def _ai_cards_used_after_reset(profile: dict) -> int:
     """Card count for today, honoring the noon-UTC reset boundary (read-only)."""
-    from datetime import datetime, timezone
     ai_cards_used_today = int(profile.get("ai_cards_used_today", 0) or 0)
     reset_dt = _parse_iso_dt(profile.get("ai_cards_reset_date"))
     if reset_dt is None:
@@ -669,7 +668,6 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
     Returns updated profile dict.
     Raises ValueError if insufficient credits.
     """
-    from datetime import datetime, timezone
     from app.config import settings
     from app.services.redis_service import redis_lock
 

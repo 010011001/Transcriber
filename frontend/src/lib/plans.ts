@@ -60,14 +60,17 @@ export interface AddonInfo {
   name: string;
   credits: number;
   price: string;
+  fileHours: number;  // credits × 10 min
+  liveHours: number;  // credits × 5 min
 }
 
-/** One-time add-on packs — subscriber-only, credits never expire. */
+/** One-time add-on packs — subscriber-only, credits never expire.
+ * Copy mirrors the Dodo checkout descriptions. */
 export const ADDONS: AddonInfo[] = [
-  { id: 'boost',    name: 'Boost',    credits: 150,  price: '$3' },
-  { id: 'standard', name: 'Standard', credits: 360,  price: '$6' },
-  { id: 'plus',     name: 'Plus',     credits: 600,  price: '$10' },
-  { id: 'mega',     name: 'Mega',     credits: 3000, price: '$45' },
+  { id: 'boost',    name: 'Boost',    credits: 150,  price: '$3',  fileHours: 25,  liveHours: 12.5 },
+  { id: 'standard', name: 'Standard', credits: 360,  price: '$6',  fileHours: 60,  liveHours: 30 },
+  { id: 'plus',     name: 'Plus',     credits: 600,  price: '$10', fileHours: 100, liveHours: 50 },
+  { id: 'mega',     name: 'Mega',     credits: 3000, price: '$45', fileHours: 500, liveHours: 250 },
 ];
 
 /** Daily Studio AI card allowance for any tier value. */

@@ -317,6 +317,8 @@ export default function Pricing() {
                   <p className="font-bold text-gray-900">{addon.name}</p>
                   <p className="text-2xl font-bold text-primary mt-1">{addon.price}</p>
                   <p className="text-sm text-gray-500 mt-1">{addon.credits.toLocaleString()} credits</p>
+                  <p className="text-xs text-gray-400 mt-1">{addon.fileHours} hrs file · {addon.liveHours} hrs live</p>
+                  <p className="text-[11px] font-medium text-primary/80 mt-1">Never expires</p>
                   {canBuyAddons ? (
                     <button
                       className="mt-3 w-full py-1.5 border border-primary text-primary rounded-lg text-sm font-semibold hover:bg-primary hover:text-white transition-all"
