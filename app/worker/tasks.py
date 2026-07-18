@@ -512,6 +512,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
+                    dedup_key=task_id,
                 )
             except Exception:
                 pass
@@ -545,6 +546,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message=f"Could not process your file. {str(e)[:120]}",
                     link="/transcripts",
+                    dedup_key=task_id,
                 )
             except Exception:
                 pass
@@ -581,6 +583,7 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
                         title="Transcription failed",
                         message="Something went wrong processing your file. Please try again.",
                         link="/transcripts",
+                        dedup_key=task_id,
                     )
                 except Exception:
                     pass
@@ -921,6 +924,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                     title="Transcription failed",
                     message="Not enough credits. Please purchase more to continue.",
                     link="/pricing",
+                    dedup_key=task_id,
                 )
             except Exception:
                 pass
@@ -957,6 +961,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                         title="Transcription failed",
                         message=f"Could not process \"{source_name or 'your video'}\". {str(e)[:120]}",
                         link="/transcripts",
+                        dedup_key=task_id,
                     )
                 except Exception:
                     pass
@@ -993,6 +998,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                         title="Transcription failed",
                         message=f"Something went wrong with \"{source_name or 'your video'}\". Please try again.",
                         link="/transcripts",
+                        dedup_key=task_id,
                     )
                 except Exception:
                     pass
@@ -1055,6 +1061,26 @@ class DownloadAndProcessR2FileTask(TranscriptionTask):
         filename = object_key.split("_", 1)[-1] if "_" in object_key else "upload.tmp"
         local_path = settings.UPLOAD_DIR / f"{task_id}_{filename}"
         
+        def _notify_upload_failed(exc: Exception, message: str):
+            """One accurate failure notification for the user (this task used to
+            fail SILENTLY — status flipped to 'failed' but no toast, unlike the
+            file/URL paths). Gated to the final attempt (autoretry re-runs this
+            body) and dedup'd on task_id so it can never double-fire."""
+            if self._will_retry(exc):
+                return
+            try:
+                from app.services.notification_service import create_notification
+                create_notification(
+                    user_id=user_id,
+                    type="transcription",
+                    title="Transcription failed",
+                    message=message,
+                    link="/transcripts",
+                    dedup_key=task_id,
+                )
+            except Exception:
+                pass
+
         # Block 1: Download only
         try:
             logger.info(f"Downloading R2 object {object_key} to {local_path}")
@@ -1063,8 +1089,13 @@ class DownloadAndProcessR2FileTask(TranscriptionTask):
         except Exception as e:
             logger.error(f"Failed to download from R2 for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=f"Failed to download file from storage: {e}")
+            _notify_upload_failed(
+                e,
+                f"Could not process \"{source_name or 'your upload'}\". "
+                "We couldn't retrieve your uploaded file (system issue). Please try again."
+            )
             raise
-            
+
         # Block 2: Delete from R2 — failure here is non-fatal, file is already on disk
         try:
             delete_from_r2(object_key)
@@ -1072,14 +1103,19 @@ class DownloadAndProcessR2FileTask(TranscriptionTask):
         except Exception as e:
             logger.warning(f"Failed to delete {object_key} from R2 (non-fatal, file already on disk): {e}")
             # Do NOT raise — local file is ready, processing must continue
-            
+
         try:
             process_file_task.apply_async(args=[task_id, str(local_path), source_name, client_ip, user_id])
         except Exception as e:
             logger.error(f"Failed to enqueue process_file_task for {task_id}: {e}")
             update_task_status(task_id, "failed", error="Failed to queue transcription job. Please try again.")
+            _notify_upload_failed(
+                e,
+                f"Could not process \"{source_name or 'your upload'}\". "
+                "We couldn't queue your transcription (system issue). Please try again."
+            )
             raise
-            
+
         return {"status": "downloaded_and_queued"}
 
 # Create Celery tasks using proper task classes
