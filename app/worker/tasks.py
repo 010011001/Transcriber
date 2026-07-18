@@ -201,6 +201,24 @@ class TranscriptionTask(Task):
         logger.error(f"Task {task_id} failed: {exc}")
         update_task_status(task_id, "failed", error=str(exc))
 
+    def _will_retry(self, exc) -> bool:
+        """True if Celery autoretry will re-run this task for `exc`.
+
+        Used to gate USER-FACING failure signals (in-app notification + the
+        transcription.failed webhook) so they fire ONCE, on the final attempt —
+        not on every retry. autoretry re-runs the whole task body, so notifying
+        inside the except blocks spammed a duplicate "Transcription failed" per
+        retry (up to max_retries+1 for one failed URL). Fail-safe = False
+        (notify) if the request state is unavailable — better one than none.
+        """
+        try:
+            autoretry = getattr(self, "autoretry_for", ()) or ()
+            if not autoretry or not isinstance(exc, autoretry):
+                return False  # not a retryable exception → this attempt is final
+            return self.request.retries < (self.max_retries or 0)
+        except Exception:
+            return False
+
     def before_start(self, task_id, args, kwargs):
         """Called before task starts.
 
@@ -551,34 +569,37 @@ class ProcessFileTranscriptionTask(TranscriptionTask):
         except Exception as e:
             logger.error(f"Unexpected error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
-            # Send error notification to user
-            try:
-                from app.services.notification_service import create_notification
-                create_notification(
-                    user_id=user_id,
-                    type="transcription",
-                    title="Transcription failed",
-                    message="Something went wrong processing your file. Please try again.",
-                    link="/transcripts",
-                )
-            except Exception:
-                pass
+            # Only signal the user on the FINAL attempt — retryable exceptions
+            # (autoretry_for) re-run this body, so notifying/webhooking every
+            # retry duplicated the "Transcription failed" (fixed 2026-07-18).
+            if not self._will_retry(e):
+                try:
+                    from app.services.notification_service import create_notification
+                    create_notification(
+                        user_id=user_id,
+                        type="transcription",
+                        title="Transcription failed",
+                        message="Something went wrong processing your file. Please try again.",
+                        link="/transcripts",
+                    )
+                except Exception:
+                    pass
 
-            # Deliver webhook if configured
-            try:
-                from app.services.webhook_service import deliver_webhook
-                deliver_webhook(
-                    user_id=user_id,
-                    event="transcription.failed",
-                    payload={
-                        "task_id": task_id,
-                        "source_name": source_name,
-                        "error": str(e),
-                        "error_type": type(e).__name__,
-                    },
-                )
-            except Exception:
-                pass
+                # Deliver webhook if configured
+                try:
+                    from app.services.webhook_service import deliver_webhook
+                    deliver_webhook(
+                        user_id=user_id,
+                        event="transcription.failed",
+                        payload={
+                            "task_id": task_id,
+                            "source_name": source_name,
+                            "error": str(e),
+                            "error_type": type(e).__name__,
+                        },
+                    )
+                except Exception:
+                    pass
             raise
 
         finally:
@@ -924,69 +945,74 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
         except (DownloaderError, GroqWhisperError) as e:
             logger.error(f"Processing error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
-            # Send error notification to user
-            try:
-                from app.services.notification_service import create_notification
-                create_notification(
-                    user_id=user_id,
-                    type="transcription",
-                    title="Transcription failed",
-                    message=f"Could not process \"{source_name or 'your video'}\". {str(e)[:120]}",
-                    link="/transcripts",
-                )
-            except Exception:
-                pass
+            # Only signal the user on the FINAL attempt — autoretry re-runs this
+            # whole body, so notifying/webhooking on every retry duplicated the
+            # "Transcription failed" notification (fixed 2026-07-18).
+            if not self._will_retry(e):
+                try:
+                    from app.services.notification_service import create_notification
+                    create_notification(
+                        user_id=user_id,
+                        type="transcription",
+                        title="Transcription failed",
+                        message=f"Could not process \"{source_name or 'your video'}\". {str(e)[:120]}",
+                        link="/transcripts",
+                    )
+                except Exception:
+                    pass
 
-            # Deliver webhook if configured
-            try:
-                from app.services.webhook_service import deliver_webhook
-                deliver_webhook(
-                    user_id=user_id,
-                    event="transcription.failed",
-                    payload={
-                        "task_id": task_id,
-                        "source_name": source_name,
-                        "source_url": video_url,
-                        "error": str(e),
-                        "error_type": type(e).__name__,
-                    },
-                )
-            except Exception:
-                pass
+                # Deliver webhook if configured
+                try:
+                    from app.services.webhook_service import deliver_webhook
+                    deliver_webhook(
+                        user_id=user_id,
+                        event="transcription.failed",
+                        payload={
+                            "task_id": task_id,
+                            "source_name": source_name,
+                            "source_url": video_url,
+                            "error": str(e),
+                            "error_type": type(e).__name__,
+                        },
+                    )
+                except Exception:
+                    pass
             raise
 
         except Exception as e:
             logger.error(f"Unexpected error for task {task_id}: {e}")
             update_task_status(task_id, "failed", error=str(e))
-            # Send error notification to user
-            try:
-                from app.services.notification_service import create_notification
-                create_notification(
-                    user_id=user_id,
-                    type="transcription",
-                    title="Transcription failed",
-                    message=f"Something went wrong with \"{source_name or 'your video'}\". Please try again.",
-                    link="/transcripts",
-                )
-            except Exception:
-                pass
+            # Final-attempt-only (see note above) — retryable exceptions in
+            # autoretry_for land here too.
+            if not self._will_retry(e):
+                try:
+                    from app.services.notification_service import create_notification
+                    create_notification(
+                        user_id=user_id,
+                        type="transcription",
+                        title="Transcription failed",
+                        message=f"Something went wrong with \"{source_name or 'your video'}\". Please try again.",
+                        link="/transcripts",
+                    )
+                except Exception:
+                    pass
 
-            # Deliver webhook if configured
-            try:
-                from app.services.webhook_service import deliver_webhook
-                deliver_webhook(
-                    user_id=user_id,
-                    event="transcription.failed",
-                    payload={
-                        "task_id": task_id,
-                        "source_name": source_name,
-                        "source_url": video_url,
-                        "error": str(e),
-                        "error_type": type(e).__name__,
-                    },
-                )
-            except Exception:
-                pass
+                # Deliver webhook if configured
+                try:
+                    from app.services.webhook_service import deliver_webhook
+                    deliver_webhook(
+                        user_id=user_id,
+                        event="transcription.failed",
+                        payload={
+                            "task_id": task_id,
+                            "source_name": source_name,
+                            "source_url": video_url,
+                            "error": str(e),
+                            "error_type": type(e).__name__,
+                        },
+                    )
+                except Exception:
+                    pass
             raise
 
         finally:
