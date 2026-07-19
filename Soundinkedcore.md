@@ -235,6 +235,16 @@ Full live introspection via psycopg2 (report: `db/schema_introspection.txt` — 
 
 ---
 
+### Per-tier UI gating fix: Voice AI + TTS Translator (2026-07-19) — DEPLOYED (`4a8cb55`)
+
+Frontend-only UX gate fix (the backend already hard-denies, so this was never an access leak — just an ugly error instead of a clean lock). **Voice AI** (`frontend/src/pages/VoiceAgent.tsx`) gated on `access_summary.live_coach`, which `access_control.SERVICE_POLICY` grants to ALL paid tiers — but `/ws/voice-agent` enforces `Service.VOICE_AGENT` = **Pro-only** (+trial). So Starter/Creator passed the UI gate, saw the live mic UI, pressed Start, and the socket closed `4003` → the generic error the operator reported. Fix: gate on `access_summary.voice_agent`; the existing "Voice AI is a Pro feature" lock screen (Upgrade → /pricing) now actually renders for locked tiers. **TTS Translator** (`Service.TTS_TRANSLATOR`, Creator/Pro+trial) had **no frontend gate at all** — a Starter/free user could tap Record and hit the same silent backend error; added a matching lock screen ("TTS Translator is a Creator & Pro feature", Upgrade → /pricing).
+
+⚠️ **Same signature as the 2026-07-18 stale-consumer bugs:** the Voice-AI hint test in `onboarding_hints.spec.ts` had ENCODED the wrong key (`access_summary.live_coach = true` to force the panel open), so a green suite masked the mis-gate → fixed to `voice_agent: true`. New regression spec **`frontend/tests/tier_gating.spec.ts`** (5 tests) drives the REAL page components with a stubbed `/auth/me` per tier (Starter+Creator locked out of Voice AI, Pro live; Starter locked out of TTS, Creator live; Upgrade buttons → /pricing) and passes with **no backend**. `types/user.ts` `access_summary` doc corrected (each feature gates on its OWN key; `live_coach ≠ voice_agent ≠ tts_translator`). Smoke: `vite build` + `eslint` clean; `tsc --noEmit` clean on all touched files (also dropped a pre-existing unused `useRef` import in TtsTranslator).
+
+**Verified deployed:** push → CI green → auto-deploy ran; EC2 `/opt/soundinked/app` HEAD=`4a8cb55` and the freshly-rebuilt `static/assets/index-CTAwMfYR.js` contains the new TTS lock copy (proves the frontend rebuild, not just the git reset). Audit of all 7 nav gates: Transcripts / Live Transcript / AI Assistant / Integration(API) / Profile were already correct — only Voice AI + TTS Translator were broken. **Comment debt (left as-is):** `Assistant.tsx` / `LiveTranscription.tsx` comments say "Live Coach is Pro-only" — the behavior is correct (all paid tiers via `live_coach`), only the wording is stale.
+
+---
+
 ## Architecture
 
 ```
