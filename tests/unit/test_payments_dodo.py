@@ -153,6 +153,59 @@ def test_subscription_active_clears_leftover_trial(profile_store, capture_insert
     assert prof["trial_ends_at"] is None
 
 
+def test_subscription_active_notifies_and_emails(profile_store, capture_inserts,
+                                                 no_dodo_cancel, monkeypatch):
+    # Subscribing should tell the user: in-app notification + a confirmation email.
+    profile_store["profile"]["email"] = "u1@example.com"
+    profile_store["profile"]["full_name"] = "Rey Test"
+    notifs = []
+    monkeypatch.setattr("app.services.notification_service.create_notification",
+                        lambda *a, **k: notifs.append((a, k)) or True)
+
+    class BT:
+        def __init__(self):
+            self.tasks = []
+
+        def add_task(self, fn, *a, **k):
+            self.tasks.append((fn, a, k))
+
+    bt = BT()
+    s = _subscription({"user_id": "u1", "plan": "creator"})
+    run(pay._handle_subscription_event("subscription.active", s, "evt_notif", bt))
+
+    assert len(notifs) == 1
+    n_args, _ = notifs[0]
+    assert n_args[0] == "u1" and n_args[1] == "subscription"
+    assert len(bt.tasks) == 1          # email scheduled, not blocking the webhook
+    _, email_args, _ = bt.tasks[0]
+    assert email_args[0] == "u1@example.com"
+    assert email_args[2] == "Creator Plan"
+    assert email_args[5] is False      # renewed=False on activation
+
+
+def test_subscription_renewed_notifies_and_emails(profile_store, capture_inserts, monkeypatch):
+    profile_store["profile"].update({"email": "u1@example.com", "full_name": "Rey",
+                                     "subscription_tier": "pro", "sub_status": "active"})
+    notifs = []
+    monkeypatch.setattr("app.services.notification_service.create_notification",
+                        lambda *a, **k: notifs.append((a, k)) or True)
+
+    class BT:
+        def __init__(self):
+            self.tasks = []
+
+        def add_task(self, fn, *a, **k):
+            self.tasks.append((fn, a, k))
+
+    bt = BT()
+    s = _subscription({"user_id": "u1", "plan": "pro"})
+    run(pay._handle_subscription_event("subscription.renewed", s, "evt_renew_notif", bt))
+    assert len(notifs) == 1
+    assert len(bt.tasks) == 1
+    _, email_args, _ = bt.tasks[0]
+    assert email_args[5] is True       # renewed=True on renewal
+
+
 def test_subscription_active_replaces_old_subscription(profile_store, capture_inserts, no_dodo_cancel):
     profile_store["profile"].update({
         "subscription_tier": "starter", "sub_status": "active",

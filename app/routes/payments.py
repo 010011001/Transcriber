@@ -12,7 +12,7 @@ The `payments` table uses provider-neutral columns: `payment_provider`
 `provider_event_id` (webhook-id).
 """
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 from dodopayments import DodoPayments
 
@@ -232,7 +232,7 @@ async def create_bundle_checkout(
 
 
 @router.post("/webhook")
-async def dodo_webhook(request: Request):
+async def dodo_webhook(request: Request, background_tasks: BackgroundTasks):
     """
     Dodo Payments webhook.
 
@@ -278,7 +278,7 @@ async def dodo_webhook(request: Request):
     event_type = str(getattr(event, "type", "") or "")
 
     if event_type.startswith("subscription."):
-        await _handle_subscription_event(event_type, event.data, event_id)
+        await _handle_subscription_event(event_type, event.data, event_id, background_tasks)
     elif event_type == "payment.succeeded":
         await _handle_successful_payment(event.data, event_id)
     elif event_type == "payment.failed":
@@ -357,7 +357,39 @@ def _subscription_fields(sub) -> dict:
     }
 
 
-async def _handle_subscription_event(event_type: str, sub, event_id: str):
+def _notify_subscription(background_tasks, profile, plan, renews_at, event_id, renewed):
+    """Tell the subscriber their plan is active/renewed: in-app notification
+    (fast, inline) + a confirmation email (scheduled, non-blocking). Both are
+    best-effort — a failure here must never fail the webhook."""
+    if not profile:
+        return
+    user_id = profile.get("id")
+    email = profile.get("email")
+    name = profile.get("full_name") or ""
+    label = plan["label"]
+    credits = plan["monthly_credits"]
+    try:
+        from app.services.notification_service import create_notification
+        if renewed:
+            title = "Plan renewed ✓"
+            msg = f"Your {label} renewed — {credits:.0f} credits refreshed."
+        else:
+            title = "Subscription active 🎉"
+            msg = f"You're on the {label} — {credits:.0f} credits added to your account."
+        create_notification(user_id, "subscription", title, msg,
+                            link="/profile", dedup_key=event_id)
+    except Exception as e:
+        logger.warning(f"Subscription notification failed for {user_id}: {e}")
+    if email and background_tasks is not None:
+        try:
+            from app.services.email_service import send_subscription_email
+            background_tasks.add_task(
+                send_subscription_email, email, name, label, credits, renews_at, renewed)
+        except Exception as e:
+            logger.warning(f"Subscription email scheduling failed for {user_id}: {e}")
+
+
+async def _handle_subscription_event(event_type: str, sub, event_id: str, background_tasks=None):
     """Drive tier + monthly credit pool from the Dodo subscription lifecycle."""
     from app.services.user_service import (
         apply_subscription_activation,
@@ -394,9 +426,11 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str):
             except Exception:
                 pass
 
-            apply_subscription_activation(
+            updated = apply_subscription_activation(
                 user_id, plan_key, fields["next_billing_date"], sub_id
             )
+            _notify_subscription(background_tasks, updated, plan,
+                                 fields["next_billing_date"], event_id, renewed=False)
             # NOTE: do NOT write a payment-history row here. Dodo fires a
             # separate payment.succeeded for the charge, which _handle_
             # successful_payment records — writing one here too produced a
@@ -408,7 +442,9 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str):
             logger.info(f"Subscription ACTIVE: user={user_id} plan={plan_key} sub={sub_id}")
 
         elif event_type == "subscription.renewed":
-            apply_subscription_renewal(user_id, plan_key, fields["next_billing_date"])
+            updated = apply_subscription_renewal(user_id, plan_key, fields["next_billing_date"])
+            _notify_subscription(background_tasks, updated, plan,
+                                 fields["next_billing_date"], event_id, renewed=True)
             logger.info(f"Subscription RENEWED: user={user_id} plan={plan_key} "
                         f"pool reset to {plan['monthly_credits']}")
 

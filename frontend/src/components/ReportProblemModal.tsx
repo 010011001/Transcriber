@@ -3,6 +3,13 @@ import { reportBug } from '../lib/api';
 import { getRecentErrors } from '../lib/consoleBuffer';
 
 const CATEGORIES = ['transcription', 'billing', 'live', 'ui', 'other'];
+const CATEGORY_LABELS: Record<string, string> = {
+  transcription: 'Transcription',
+  billing: 'Billing & plans',
+  live: 'Live transcription',
+  ui: 'App / UI',
+  other: 'General / suggestion',
+};
 
 export default function ReportProblemModal({ onClose }: { onClose: () => void }) {
   const [category, setCategory] = useState('transcription');
@@ -15,7 +22,7 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
 
   const submit = async () => {
     if (!whatDoing.trim() || !whatWrong.trim()) {
-      setError('Please fill in what you were doing and what went wrong.');
+      setError('Please add a short summary and your message.');
       return;
     }
     setStatus('sending');
@@ -54,7 +61,7 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
         {status === 'done' ? (
           <div className="text-center">
             <p className="text-lg font-semibold text-on-surface">
-              Thanks — Hermes is looking into it.
+              Thanks — we've got your message and will take a look.
             </p>
             <button
               className="mt-4 rounded-full bg-primary px-5 py-2 text-on-primary font-semibold"
@@ -65,8 +72,11 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
           </div>
         ) : (
           <>
-            <h2 className="mb-4 text-lg font-bold text-on-surface">Report a problem</h2>
-            <label className="mb-1 block text-sm text-on-surface-variant">Category</label>
+            <h2 className="mb-1 text-lg font-bold text-on-surface">Have an issue or feedback?</h2>
+            <p className="mb-4 text-[13px] text-on-surface-variant">
+              Questions, suggestions, or something not working — tell us and we'll take a look.
+            </p>
+            <label className="mb-1 block text-sm text-on-surface-variant">Topic</label>
             <select
               className="mb-3 w-full rounded-lg border border-outline bg-surface p-2 text-on-surface"
               value={category}
@@ -74,26 +84,28 @@ export default function ReportProblemModal({ onClose }: { onClose: () => void })
             >
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {CATEGORY_LABELS[c] ?? c}
                 </option>
               ))}
             </select>
-            <label className="mb-1 block text-sm text-on-surface-variant">What were you doing?</label>
+            <label className="mb-1 block text-sm text-on-surface-variant">What's this about?</label>
             <textarea
               className="mb-3 w-full rounded-lg border border-outline bg-surface p-2 text-on-surface"
               rows={2}
+              placeholder="A short summary"
               value={whatDoing}
               onChange={(e) => setWhatDoing(e.target.value)}
             />
-            <label className="mb-1 block text-sm text-on-surface-variant">What went wrong?</label>
+            <label className="mb-1 block text-sm text-on-surface-variant">Tell us more</label>
             <textarea
               className="mb-3 w-full rounded-lg border border-outline bg-surface p-2 text-on-surface"
-              rows={2}
+              rows={3}
+              placeholder="Your feedback, question, or what went wrong"
               value={whatWrong}
               onChange={(e) => setWhatWrong(e.target.value)}
             />
             <label className="mb-1 block text-sm text-on-surface-variant">
-              What did you expect? (optional)
+              Anything you'd like to see? (optional)
             </label>
             <textarea
               className="mb-3 w-full rounded-lg border border-outline bg-surface p-2 text-on-surface"

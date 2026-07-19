@@ -164,3 +164,88 @@ async def send_bug_reply_email(to_email: str, reply_text: str) -> bool:
     except Exception as e:
         logger.error(f"[email] Failed to send bug reply email to {to_email}: {e}")
         return False
+
+
+async def send_subscription_email(
+    to_email: str,
+    full_name: str,
+    plan_label: str,
+    credits,
+    renews_at=None,
+    renewed: bool = False,
+) -> bool:
+    """Confirm a subscription ACTIVATION or RENEWAL to the subscriber via Resend."""
+    first_name = full_name.split()[0] if full_name else "there"
+    try:
+        credits_txt = f"{float(credits):,.0f}"
+    except Exception:
+        credits_txt = str(credits)
+    # Format the renewal date without platform-specific strftime codes.
+    renews_txt = ""
+    if renews_at:
+        try:
+            from datetime import datetime
+            dt = datetime.fromisoformat(str(renews_at).replace("Z", "+00:00"))
+            renews_txt = f"{dt:%B} {dt.day}, {dt.year}"
+        except Exception:
+            renews_txt = str(renews_at)
+
+    if renewed:
+        subject = f"Your SoundInked {plan_label} renewed — credits refreshed"
+        heading = "Your plan just renewed"
+        lead = (f"Your <strong>{plan_label}</strong> renewed and your "
+                f"<strong>{credits_txt}</strong> monthly credits have been "
+                f"refreshed to full.")
+    else:
+        subject = f"You're on {plan_label} — subscription active ✨"
+        heading = f"Welcome to {plan_label}"
+        lead = (f"Your subscription is active and "
+                f"<strong>{credits_txt}</strong> credits are in your account "
+                f"now. Thanks for subscribing!")
+    renew_line = (f"<p style=\"margin:0 0 20px;color:#475569;font-size:14px;\">"
+                  f"Next renewal: <strong>{renews_txt}</strong>. Your monthly "
+                  f"credits reset to full each renewal — you can cancel "
+                  f"auto-renew anytime from your profile.</p>"
+                  if renews_txt else "")
+    html = f"""
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
+<body style="margin:0;padding:0;background:#f8fafc;font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;padding:48px 16px;">
+    <tr><td align="center">
+      <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;max-width:560px;width:100%;">
+        <tr><td style="background:#f97316;padding:32px 40px;text-align:center;">
+          <h1 style="margin:0;color:#ffffff;font-size:22px;font-weight:700;">{heading}</h1>
+        </td></tr>
+        <tr><td style="padding:32px 40px;">
+          <p style="margin:0 0 16px;color:#0f172a;font-size:16px;font-weight:600;">Hey {first_name} 👋</p>
+          <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.7;">{lead}</p>
+          {renew_line}
+          <p style="margin:24px 0 0;color:#94a3b8;font-size:13px;">— The SoundInked team</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
+"""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                RESEND_API_URL,
+                headers={
+                    "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": f"SoundInked <{settings.RESEND_FROM_EMAIL}>",
+                    "to": [to_email],
+                    "subject": subject,
+                    "html": html,
+                },
+            )
+            return resp.status_code in (200, 201)
+    except Exception as e:
+        logger.error(f"[email] Failed to send subscription email to {to_email}: {e}")
+        return False
