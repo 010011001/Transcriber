@@ -27,9 +27,16 @@ export interface User {
   ai_cards_reset_date?: string | null;
   /**
    * Per-service access booleans, populated by /auth/me and /profile/me from
-   * `app/services/access_control.py`. Drives frontend upgrade prompts and
-   * hidden/disabled buttons for gated features (e.g. Live Coach for Pro).
-   * Keys: studio_ai_cards | live_transcription | api_access | credit_bundles | live_coach.
+   * `app/services/access_control.py` (user_access_summary — one key per Service).
+   * Drives frontend upgrade prompts and hidden/disabled buttons for gated
+   * features. Note the tiers differ per key — gate each feature on ITS OWN key:
+   *   studio_ai_cards   — every tier (daily allowance)
+   *   live_transcription — starter/creator/pro + trial
+   *   live_coach        — starter/creator/pro + trial (AI assistant CRUD)
+   *   credit_bundles    — starter/creator/pro (no trial)
+   *   api_access        — creator/pro + trial
+   *   tts_translator    — creator/pro + trial
+   *   voice_agent       — pro + trial
    */
   access_summary?: Record<string, boolean>;
 }

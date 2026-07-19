@@ -1,5 +1,7 @@
-﻿import { useEffect, useRef, useState } from 'react';
-import { Mic, Square, Volume2, Loader2, Languages } from 'lucide-react';
+﻿import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Mic, Square, Volume2, Loader2, Languages, Lock } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { canSpeak, languageByCode, ORPHEUS_VOICES, DEFAULT_ORPHEUS_VOICE } from '../lib/languages';
 import LanguageSelect from '../components/common/LanguageSelect';
@@ -16,6 +18,12 @@ type Phase = 'idle' | 'recording' | 'processing' | 'done';
 export default function TtsTranslator() {
   const { showError } = useToast();
   const { status: sttStatus, liveText, error: sttError, start: startStt, stop: stopStt } = useTtsLiveTranscribe();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  // TTS Translator is Creator/Pro (or active trial) — mirror the backend
+  // access_control Service.TTS_TRANSLATOR gate so Starter/free users get a
+  // clear lock instead of tapping Record and hitting a WS close / 403.
+  const canAccess = user?.access_summary?.tts_translator ?? false;
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [sourceLang, setSourceLang] = useState('es'); // what you'll speak
@@ -110,6 +118,29 @@ export default function TtsTranslator() {
       setSpeaking(false);
     }
   };
+
+  if (!canAccess) {
+    return (
+      <div className="max-w-2xl mx-auto p-6">
+        <div className="bg-surface-container rounded-xl p-8 border border-outline/10 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mx-auto">
+            <Lock size={22} className="text-primary" />
+          </div>
+          <h1 className="text-[20px] font-bold text-on-surface">TTS Translator is a Creator &amp; Pro feature</h1>
+          <p className="text-[14px] text-on-surface-variant">
+            Speak in one language and hear it back translated aloud. Available on the
+            Creator and Pro plans.
+          </p>
+          <button
+            onClick={() => navigate('/pricing')}
+            className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
+          >
+            Upgrade to unlock
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-6">

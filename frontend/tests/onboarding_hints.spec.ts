@@ -209,11 +209,12 @@ test.describe('first-time-user hints', () => {
     await login(page);
 
     // Force the Pro gate open and give the page an empty profile list so the
-    // panel renders regardless of the test account's tier.
+    // panel renders regardless of the test account's tier. Voice AI gates on
+    // access_summary.voice_agent (Service.VOICE_AGENT), NOT live_coach.
     await page.route('**/auth/me', async (route) => {
       const response = await route.fetch();
       const body = await response.json();
-      body.access_summary = { ...(body.access_summary || {}), live_coach: true };
+      body.access_summary = { ...(body.access_summary || {}), voice_agent: true };
       await route.fulfill({ response, json: body });
     });
     await page.route('**/api/assistant/profiles', (route) =>
