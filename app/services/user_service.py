@@ -46,6 +46,26 @@ def trial_credits_available(profile: dict) -> float:
     return max(0.0, float(profile.get("trial_credits", 0.0)))
 
 
+def expire_stale_trial_credits(profile: dict, user_id: str, client=None) -> dict:
+    """Zero the stored trial_credits once the 7-day window has closed.
+
+    trial_credits_available() and consume_credits() already treat expired trial
+    credits as unspendable (both gate on has_active_trial), so this is NOT a
+    credit leak — but the raw column lingered and inflated the DISPLAYED balance
+    (/auth/me returns it verbatim), so an expired-trial account showed "30 Trial
+    credits" it could never spend. Write-on-read, idempotent, no cron — mirrors
+    the lazy subscription-expiry in get_user_profile. Mutates + returns profile.
+    """
+    if float(profile.get("trial_credits", 0.0) or 0.0) > 0 and not has_active_trial(profile):
+        client = client or get_supabase_client()
+        try:
+            client.from_("profiles").update({"trial_credits": 0.0}).eq("id", user_id).execute()
+        except Exception:
+            pass  # Non-blocking — the returned profile is corrected regardless
+        profile["trial_credits"] = 0.0
+    return profile
+
+
 def is_premium_or_trial(profile: dict) -> bool:
     """Return True if user has access to premium features.
 
@@ -103,6 +123,11 @@ def get_user_profile(user_id: str) -> Dict[str, Any]:
                     except Exception:
                         pass  # Non-blocking — returned profile is corrected anyway
                     profile.update(downgrade)
+            # Lazy trial expiry (mirror of the sub-expiry above): zero the
+            # welcome-pass credits once trial_ends_at has passed, so the stored
+            # and displayed balance agrees with what trial_credits_available()
+            # treats as spendable (0).
+            expire_stale_trial_credits(profile, user_id, client)
             return profile
     except Exception as e:
         logger.warning(f"get_user_profile exception for {user_id}: {e}")

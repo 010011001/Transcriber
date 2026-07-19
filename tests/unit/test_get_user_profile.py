@@ -126,3 +126,29 @@ def test_free_tier_returns_without_expiry_logic(monkeypatch):
     got = us.get_user_profile("u1")
     assert got["subscription_tier"] == "free"
     assert store["updates"] == []
+
+
+def test_expired_trial_zeroes_stale_trial_credits(monkeypatch):
+    """A free account whose 7-day trial has ended must not keep DISPLAYING the
+    welcome-pass credits it can no longer spend — get_user_profile zeroes them
+    on read (and persists the zero)."""
+    past = _iso(datetime.now(timezone.utc) - timedelta(days=1))
+    store = _wire(monkeypatch, {
+        "id": "u1", "subscription_tier": "free",
+        "trial_ends_at": past, "trial_credits": 30.0,
+    })
+    got = us.get_user_profile("u1")
+    assert got["trial_credits"] == 0.0
+    assert {"trial_credits": 0.0} in store["updates"]
+
+
+def test_active_trial_keeps_trial_credits(monkeypatch):
+    """Inside the window the welcome-pass credits are untouched."""
+    future = _iso(datetime.now(timezone.utc) + timedelta(days=3))
+    store = _wire(monkeypatch, {
+        "id": "u1", "subscription_tier": "free",
+        "trial_ends_at": future, "trial_credits": 30.0,
+    })
+    got = us.get_user_profile("u1")
+    assert got["trial_credits"] == 30.0
+    assert store["updates"] == []

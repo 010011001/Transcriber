@@ -810,6 +810,15 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
                         logger.warning(f"[auth] Failed to mark welcome_email_sent: {e}")
             background_tasks.add_task(_send_and_mark)
 
+    # Lazy trial expiry: /auth/me reads the profiles row directly (not via
+    # get_user_profile), so zero any stale trial_credits here too — otherwise an
+    # expired-trial account keeps DISPLAYING welcome-pass credits it can't spend.
+    try:
+        from app.services.user_service import expire_stale_trial_credits
+        expire_stale_trial_credits(profile, user_id)
+    except Exception as e:
+        logger.warning(f"[auth] trial-credit expiry failed: {e}")
+
     # Populate the access summary so the frontend can render upgrade prompts
     # without making one request per gated service. Pure-function, no I/O.
     try:
