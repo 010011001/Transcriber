@@ -397,18 +397,12 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str):
             apply_subscription_activation(
                 user_id, plan_key, fields["next_billing_date"], sub_id
             )
-            _insert_payment_record(
-                user_id=user_id,
-                session_id=sub_id or f"sub_{event_id}",
-                event_id=event_id,
-                pack_key=plan_key,
-                pack={"label": plan["label"], "is_plan": True},
-                credits_added=plan["monthly_credits"],
-                credit_column="sub_credits",
-                status="succeeded",
-                record_type="subscription",
-                amount_usd=plan["amount_usd"],
-            )
+            # NOTE: do NOT write a payment-history row here. Dodo fires a
+            # separate payment.succeeded for the charge, which _handle_
+            # successful_payment records — writing one here too produced a
+            # DUPLICATE $-row per subscription (one from activation, one from
+            # the charge) even though the user is billed once. The charge event
+            # is the single source of the money row (initial AND renewals).
             if old_sub_id and sub_id and old_sub_id != sub_id:
                 _cancel_dodo_subscription(old_sub_id)
             logger.info(f"Subscription ACTIVE: user={user_id} plan={plan_key} sub={sub_id}")
@@ -506,16 +500,28 @@ async def _handle_successful_payment(payment, event_id: str = ""):
         return
 
     try:
-        # ── Subscription-cycle charge: record only ────────────────────
+        # ── Subscription-cycle charge: the SINGLE money row for a sub ──
+        # (initial charge AND every renewal). subscription.active/renewed set
+        # the credit pool; THIS records the charge. credits_added here is
+        # display-only — _insert_payment_record never mutates the balance — so
+        # the payment history shows "$X · +N credits" for each cycle.
         if plan_key in PLANS or subscription_id:
             plan = PLANS.get(plan_key)
+            if plan is None and subscription_id:
+                # Renewal charge whose metadata lacks `plan` — fall back to the
+                # user's current tier so the row still shows plan + amount.
+                try:
+                    tier = get_user_profile(user_id).get("subscription_tier", "")
+                    plan = PLANS.get(tier)
+                except Exception:
+                    plan = None
             _insert_payment_record(
                 user_id=user_id,
                 session_id=session_id,
                 event_id=event_id,
                 pack_key=plan_key or "subscription",
                 pack={"label": (plan or {}).get("label", "Subscription charge"), "is_plan": True},
-                credits_added=0,
+                credits_added=(plan or {}).get("monthly_credits", 0),
                 credit_column="sub_credits",
                 status="succeeded",
                 record_type="subscription",

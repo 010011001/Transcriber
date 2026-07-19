@@ -277,21 +277,38 @@ export default function Profile() {
             </div>
 
             {user?.sub_status === 'active' && user?.subscription_tier !== 'free' && (
-              <button
-                onClick={async () => {
-                  if (!window.confirm('Turn off auto-renew? Your plan stays active until the end of the current period, and add-on credits are yours forever.')) return;
-                  try {
-                    await api.post('/api/payments/subscription/cancel', {});
-                    await refreshUser();
-                    showToast({ type: 'success', message: 'Auto-renew is off. Your plan stays active until the period ends.' });
-                  } catch {
-                    showToast({ type: 'error', message: 'Could not cancel the subscription. Please try again.' });
-                  }
-                }}
-                className="text-[11px] text-on-surface-variant hover:text-error transition-colors self-start"
-              >
-                Cancel auto-renew
-              </button>
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-outline/40 bg-surface-container/40 px-3 py-2.5">
+                <div>
+                  <p className="text-[12px] font-semibold text-on-surface">Auto-renew is on</p>
+                  <p className="text-[11px] text-on-surface-variant/70 mt-0.5 leading-snug">
+                    Cancel anytime — you keep your plan until the period you paid for ends, then move to Free. Add-on credits stay yours forever.
+                  </p>
+                </div>
+                <button
+                  onClick={async () => {
+                    if (!window.confirm('Turn off auto-renew? Your plan stays active until the end of the current period, and add-on credits are yours forever.')) return;
+                    try {
+                      await api.post('/api/payments/subscription/cancel', {});
+                      await refreshUser();
+                      showToast({ type: 'success', message: 'Auto-renew is off. Your plan stays active until the period ends.' });
+                    } catch {
+                      showToast({ type: 'error', message: 'Could not cancel the subscription. Please try again.' });
+                    }
+                  }}
+                  className="shrink-0 px-3 py-1.5 border border-red-500/30 hover:bg-red-500/10 hover:border-red-500/60 text-red-500/80 hover:text-red-500 text-[12px] font-semibold rounded-lg transition-all"
+                >
+                  Cancel auto-renew
+                </button>
+              </div>
+            )}
+
+            {user?.sub_status === 'cancelled' && user?.subscription_tier !== 'free' && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
+                <p className="text-[12px] font-semibold text-on-surface">Auto-renew is off</p>
+                <p className="text-[11px] text-on-surface-variant/70 mt-0.5 leading-snug">
+                  Your plan stays active until the current period ends, then switches to Free. Want to keep it? Use “Change plan” to resubscribe.
+                </p>
+              </div>
             )}
             
             <hr className="border-outline/30 my-1" />

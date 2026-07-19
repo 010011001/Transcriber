@@ -133,7 +133,9 @@ def test_subscription_active_sets_tier_and_full_pool(profile_store, capture_inse
     assert prof["sub_status"] == "active"
     assert prof["sub_credits"] == 1300.0
     assert prof["dodo_subscription_id"] == "sub_123"
-    assert capture_inserts[0]["type"] == "subscription"
+    # Activation grants credits/tier only — it must NOT write a payment-history
+    # row (the separate payment.succeeded charge is the single money record).
+    assert capture_inserts == []
     assert no_dodo_cancel == []  # no prior subscription to replace
 
 
@@ -233,14 +235,16 @@ def test_legacy_pack_credits_addons_at_6x(profile_store, capture_inserts):
 
 def test_subscription_cycle_charge_records_but_does_not_credit(profile_store, capture_inserts):
     # Monthly renewal charge: payment.succeeded with plan metadata — the pool
-    # reset happens on subscription.renewed, NOT here.
+    # reset happens on subscription.renewed, NOT here. This event writes the ONE
+    # money row for the cycle; credits_added is display-only (the balance is
+    # untouched here — see sub_credits stays 0).
     p = _payment({"user_id": "u1", "plan": "pro"}, subscription_id="sub_123")
     run(pay._handle_successful_payment(p, event_id="evt_cycle"))
     prof = profile_store["profile"]
-    assert prof["sub_credits"] == 0.0
+    assert prof["sub_credits"] == 0.0     # balance NOT changed by the charge row
     assert prof["addon_credits"] == 0.0
     assert capture_inserts[0]["type"] == "subscription"
-    assert capture_inserts[0]["credits_added"] == 0
+    assert capture_inserts[0]["credits_added"] == 2000  # Pro monthly (display only)
 
 
 # ── idempotency: the insert gate blocks double-crediting ────────────
