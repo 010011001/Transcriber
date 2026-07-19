@@ -363,7 +363,7 @@ export default function Pricing() {
               ["Live Translator", "regular live rate — no surcharge"],
               ["TTS Translator", "1 credit per capture — voice playback included"],
               ["Voice AI (API, Pro)", "2 credits per 5 minutes"],
-              ["Studio AI cards", "free daily allowance (3 / 20 / 50 / 100 by plan), then 2 credits per card"],
+              ["Studio AI cards", "free daily allowance (3 / 20 / 50 / 100 by plan), then 1 credit per card"],
               ["Transcript translation", "3 credits under 30 min · 6 credits above"],
             ].map(([feature, rate]) => (
               <div key={feature} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-5 py-3 border-b border-gray-100 last:border-b-0">

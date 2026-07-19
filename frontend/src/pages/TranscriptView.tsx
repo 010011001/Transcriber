@@ -1031,7 +1031,7 @@ export default function TranscriptView() {
                 {`${Math.max(0, cardsPerDay(user.subscription_tier) - (user.ai_cards_used_today || 0))} free AI cards left today`}
                 {' · '}
                 <span className="text-on-surface-variant/60">
-                  then 2 credits each
+                  then 1 credit each
                 </span>
               </span>
             </div>
