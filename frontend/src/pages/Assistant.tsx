@@ -36,12 +36,14 @@ export default function Assistant() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  // Live Coach is Pro-only per Pricing.tsx (AI assistance — Interview, Sales &
-  // Discovery). Mirror the backend access_control.SERVICE_POLICY live_coach
-  // row so the UI doesn't show a button that would 403 on click.
+  // AI Assistant (Live Coach) profile CRUD is available on ANY paid plan
+  // (Starter/Creator/Pro) + active trial — the access_control.SERVICE_POLICY
+  // live_coach row. (Live-session USAGE is full on Creator/Pro and 5
+  // previews/week on Starter — enforced in the live WS, not here.) Mirror that
+  // gate so the UI doesn't show a button that would 403 on click.
   const canAccessCoach = user?.access_summary?.live_coach ?? false;
   const lockedReason =
-    'AI Assistant (Live Coach) is available on the Pro plan. Upgrade to unlock.';
+    'The AI Assistant is available on any paid plan (Starter, Creator, or Pro). Upgrade to unlock.';
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loadingProfiles, setLoadingProfiles] = useState(true);
@@ -130,9 +132,9 @@ export default function Assistant() {
   // ── Profile CRUD ──────────────────────────────────────────────
 
   const handleCreateProfile = async (mode: ProfileMode) => {
-    // Gate: Live Coach is Pro-only. Block client-side so the user gets a clear
-    // upgrade prompt instead of a 403. The backend enforces the same policy;
-    // this is purely a UX shortcut.
+    // Gate: profile CRUD needs any paid plan (live_coach = all paid tiers +
+    // trial). Block client-side so the user gets a clear upgrade prompt instead
+    // of a 403. The backend enforces the same policy; this is purely a UX shortcut.
     if (!canAccessCoach) {
       showError(lockedReason);
       return;
@@ -783,8 +785,8 @@ function ProfileGroup({
           ))
         )}
         {/* One profile per mode: only offer "New" when this mode has none.
-            For non-Pro users, show a locked CTA that links to /pricing instead
-            of a button that would 403 on the backend. */}
+            For free (non-paid) users, show a locked CTA that links to /pricing
+            instead of a button that would 403 on the backend. */}
         {profiles.length === 0 && (
           canAccessCoach ? (
             <button
@@ -801,7 +803,7 @@ function ProfileGroup({
               className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant/70 hover:text-primary transition-colors flex items-center gap-1"
             >
               <Lock size={10} className="inline shrink-0" />
-              <span className="truncate">Pro plan required</span>
+              <span className="truncate">Paid plan required</span>
             </button>
           )
         )}
@@ -878,7 +880,7 @@ function EmptyState({
       <p className="text-[13px] text-on-surface-variant mb-5">
         {canAccessCoach
           ? 'Create a profile to start building a knowledge base for the AI coach.'
-          : 'AI Assistant is available on the Pro plan. Upgrade to build interview, sales, and discovery profiles.'}
+          : 'The AI Assistant is available on any paid plan. Upgrade to build interview, sales, and discovery profiles.'}
       </p>
       {canAccessCoach ? (
         <button
@@ -895,7 +897,7 @@ function EmptyState({
           className="px-4 py-2 text-[13px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors inline-flex items-center gap-1.5"
         >
           <Lock size={13} />
-          Upgrade to Pro
+          Upgrade
         </button>
       )}
     </div>

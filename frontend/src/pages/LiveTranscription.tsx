@@ -41,9 +41,11 @@ export default function LiveTranscription() {
     stopOrphaned,
   } = useLiveTranscription();
 
-  // Live Coach (AI Assistant in this page) is Pro-only. Disable the mode
-  // selector buttons client-side so non-Pro users see the gate in the UI
-  // rather than having to start a session and get a 403 from the server.
+  // Live Coach (AI Assistant in this page) needs any paid plan (live_coach =
+  // all paid tiers + trial). Disable the mode selector buttons client-side so
+  // free users see the gate in the UI rather than starting a session and
+  // getting a 403. (Live USAGE is full on Creator/Pro; Starter gets 5 preview
+  // sessions/week — the live WS enforces that admission separately.)
   const { user } = useAuth();
   const canAccessCoach = user?.access_summary?.live_coach ?? false;
 
@@ -579,9 +581,10 @@ export default function LiveTranscription() {
                   </p>
 
                   {/* Mode selector: Off / Interview / Sales / Discovery.
-                      Interview/Sales/Discovery are Pro-only (Live Coach gate);
-                      they render disabled with a lock tooltip when the user
-                      can't access the coach. */}
+                      Interview/Sales/Discovery need a paid plan (Live Coach
+                      gate = all paid tiers + trial; Starter is capped at 5
+                      preview sessions/week, full on Creator & Pro). They render
+                      disabled with a lock tooltip for free users. */}
                   <div className="flex flex-wrap gap-1 p-1 bg-surface-container-highest rounded-lg mb-3">
                     {(['off', 'interview', 'sales', 'discovery', 'translator'] as AssistantMode[]).map((m) => {
                       const locked = m !== 'off' && !canAccessCoach;
@@ -602,7 +605,7 @@ export default function LiveTranscription() {
                             }
                             setAssistantMode(m);
                           }}
-                          title={locked ? 'AI Assistant is available on the Pro plan — click to upgrade' : undefined}
+                          title={locked ? 'AI Assistant needs a paid plan — 5 preview sessions/week on Starter, unlimited on Creator & Pro. Click to upgrade.' : undefined}
                           aria-disabled={locked}
                           className={`flex-1 px-2 py-1.5 text-[12px] font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
                             locked

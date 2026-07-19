@@ -715,7 +715,7 @@ export default function Home() {
               </p>
               <div className="mt-auto pt-4">
                 <span className="inline-block text-[11px] font-semibold text-[#2563eb] bg-[#eff6ff] px-3 py-1 rounded-full">
-                  Pro plan
+                  Creator &amp; Pro
                 </span>
               </div>
             </div>
