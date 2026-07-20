@@ -459,8 +459,15 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str, backgr
             logger.info(f"Subscription CANCELLED (runs to period end): user={user_id}")
 
         elif event_type in ("subscription.expired", "subscription.failed"):
-            apply_subscription_end(user_id, status="expired")
-            logger.info(f"Subscription ENDED: user={user_id} — downgraded to free")
+            updated = apply_subscription_end(user_id, status="expired")
+            # Tell the subscriber their plan ended + they're on Free. A failed
+            # renewal charge reads differently from a cancel that ran to term.
+            reason = "payment_failed" if event_type == "subscription.failed" else "cancelled"
+            from app.services.user_service import emit_subscription_ended_notice
+            emit_subscription_ended_notice(
+                user_id, (updated or {}).get("email"), (updated or {}).get("full_name"),
+                plan["label"], reason)
+            logger.info(f"Subscription ENDED ({reason}): user={user_id} — downgraded to free")
 
         else:
             logger.info(f"Unhandled subscription event {event_type} for user {user_id}")

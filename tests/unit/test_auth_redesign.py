@@ -223,7 +223,7 @@ def _seed_profile(ctx, uid="user-1", email="u@example.com", **kw):
     row = {
         "id": uid, "email": email, "full_name": "Existing User",
         "birthdate": "1990-01-01", "subscription_tier": "free",
-        "free_credits": 5.0, "basic_credits": 0.0, "pro_credits": 0.0,
+        "free_credits": 5.0, "sub_credits": 0.0, "addon_credits": 0.0, "trial_credits": 0.0,
         "signup_credits_granted": True, "welcome_email_sent": True,
         "terms_accepted": True, "profile_completed": True,
         "terms_accepted_at": "2026-01-01T00:00:00+00:00",

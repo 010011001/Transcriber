@@ -10,7 +10,7 @@ export interface TtsProcessResult {
 }
 
 // Send a recorded/uploaded audio clip. Returns transcript + translation.
-// Bills TTS_CAPTURE_CREDIT_COST (0.5) on success; 402 if no usable credits.
+// Bills TTS_CAPTURE_CREDIT_COST (1) on success; 402 if no usable credits.
 export async function processClip(
   blob: Blob,
   targetLanguageName: string,
@@ -24,7 +24,7 @@ export async function processClip(
 }
 
 // Translate already-transcribed text (from the live WS) to the target language.
-// Completes the capture — bills TTS_CAPTURE_CREDIT_COST (0.5) on success.
+// Completes the capture — bills TTS_CAPTURE_CREDIT_COST (1) on success.
 export async function translateText(text: string, targetLanguageName: string): Promise<string> {
   const res = await api.post<{ translated_text: string }>(
     '/api/tts-translator/translate-text',

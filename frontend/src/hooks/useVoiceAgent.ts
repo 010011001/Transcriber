@@ -184,6 +184,14 @@ export function useVoiceAgent(): UseVoiceAgentResult {
           }
         };
         ws.onerror = () => { clearTimeout(to); resolve(false); };
+        // A server close BEFORE `ready` (e.g. 4003 "No credits available" or the
+        // Pro gate) arrives here, not via onmessage — surface its reason instead
+        // of the generic "Could not start" text below.
+        ws.onclose = (ev) => {
+          clearTimeout(to);
+          if (ev.code >= 4000 && ev.reason) setError(ev.reason);
+          resolve(false);
+        };
       });
 
       if (!ready) {
@@ -217,10 +225,15 @@ export function useVoiceAgent(): UseVoiceAgentResult {
             break;
         }
       };
-      ws.onclose = () => {
-        if (status === 'active') {
-          setStatus('idle');
-        }
+      // Server-initiated drop mid-session: tear down the mic/audio and return to
+      // idle. The previous check read a STALE `status` from this callback's
+      // closure (captured at start(), when it was still 'connecting'), so it
+      // never reset AND never called cleanup() — leaving the mic open until the
+      // user pressed End. Always clean up; surface an app-level close reason.
+      ws.onclose = (ev) => {
+        cleanup();
+        setStatus((prev) => (prev === 'active' || prev === 'connecting' ? 'idle' : prev));
+        if (ev.code >= 4000 && ev.reason) setError(ev.reason);
       };
 
       // Mic -> PCM16 worklet -> WS.

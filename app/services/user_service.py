@@ -87,48 +87,114 @@ def sub_credits_for_tier(tier: str) -> float:
     }.get(tier, 0.0)
 
 
+def emit_subscription_ended_notice(user_id: str, email, name, plan_label: str, reason: str) -> None:
+    """Best-effort: tell a user their paid plan ended (in-app + email), ONCE.
+
+    reason: 'payment_failed' | 'cancelled' | 'grandfathered'. Fires from BOTH the
+    Dodo expired/failed webhook and the lazy-expiry in normalize_profile_row; a
+    Redis SETNX guard (`sub_ended_notified:{user_id}`, 14d) makes it at-most-once
+    per lapse so the two paths — or concurrent reads at the exact expiry moment —
+    never double-send. Every step is wrapped: a notice failure must never break a
+    profile read or a webhook.
+    """
+    try:
+        r = get_redis_client()
+        if r is not None and not r.set(f"sub_ended_notified:{user_id}", reason, nx=True, ex=1209600):
+            return  # already notified within the guard window
+    except Exception:
+        pass  # Redis down — fall through; create_notification's dedup_key still guards in-app dupes
+
+    label = plan_label or "your plan"
+    if reason == "payment_failed":
+        title = "Subscription ended — payment failed"
+        msg = f"We couldn't renew {label}, so your account is now on the Free plan. Add-on credits are kept."
+    elif reason == "grandfathered":
+        title = "Complimentary Pro access ended"
+        msg = "Your free Pro pass ended — your account is now on the Free plan. Add-on credits are kept."
+    else:  # cancelled (ran to period end)
+        title = "Subscription ended"
+        msg = f"{label} has ended and your account is now on the Free plan. Add-on credits are kept."
+    try:
+        from app.services.notification_service import create_notification
+        create_notification(user_id, "subscription", title, msg,
+                            link="/pricing", dedup_key=f"sub_ended:{user_id}")
+    except Exception as e:
+        logger.warning(f"[billing] subscription-ended notification failed for {user_id}: {e}")
+    if email:
+        try:
+            from app.worker.tasks import send_subscription_ended_email as _task
+            _task.apply_async(args=[email, name or "", label, reason], queue="hermes")
+        except Exception as e:
+            logger.warning(f"[billing] subscription-ended email enqueue failed for {user_id}: {e}")
+
+
+def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) -> Dict[str, Any]:
+    """Bring a freshly-read profiles row up to date ON READ (no cron):
+      1. map legacy tier values (basic → starter)
+      2. lazily expire a lapsed paid subscription (past sub_renews_at + grace)
+         → free, and fire the one-time 'subscription ended' notice
+      3. zero welcome-pass trial_credits once the 7-day trial window closes
+
+    Idempotent + best-effort. THE single source of read-time truth — shared by
+    get_user_profile AND the /auth/me handler (which reads the row directly), so
+    the two readers can never diverge on tier / credits (the /auth/me drift the
+    audit flagged). Mutates and returns `profile`.
+    """
+    client = client or get_supabase_client()
+
+    # 1. Legacy tier rename (basic → starter).
+    stored_tier = profile.get("subscription_tier", "free")
+    if stored_tier in _LEGACY_TIER_MAP:
+        stored_tier = _LEGACY_TIER_MAP[stored_tier]
+        profile["subscription_tier"] = stored_tier
+        try:
+            client.from_("profiles").update(
+                {"subscription_tier": stored_tier}
+            ).eq("id", user_id).execute()
+        except Exception:
+            pass
+
+    # 2. Lazy subscription expiry (belt-and-braces behind the Dodo webhooks):
+    #    a paid tier whose renewal date is > grace days past due drops to free.
+    if stored_tier in PAID_TIERS:
+        from app.config import settings
+        renews_at = _parse_iso_dt(profile.get("sub_renews_at"))
+        grace = timedelta(days=settings.SUB_EXPIRY_GRACE_DAYS)
+        if renews_at and datetime.now(timezone.utc) > renews_at + grace:
+            prior_status = profile.get("sub_status")
+            downgrade = {
+                "subscription_tier": "free",
+                "sub_status": "expired",
+                "sub_credits": 0.0,
+            }
+            try:
+                client.from_("profiles").update(downgrade).eq("id", user_id).execute()
+            except Exception:
+                pass  # Non-blocking — returned profile is corrected anyway
+            profile.update(downgrade)
+            # Tell the user their plan lapsed (once). A grandfathered pass, a
+            # cancelled sub that ran out, and a past-due lapse read differently.
+            reason = ("grandfathered" if prior_status == "grandfathered"
+                      else "cancelled" if prior_status == "cancelled"
+                      else "payment_failed")
+            emit_subscription_ended_notice(
+                user_id, profile.get("email"), profile.get("full_name"),
+                f"{stored_tier.capitalize()} plan", reason)
+
+    # 3. Lazy trial expiry: zero welcome-pass credits once trial_ends_at passes,
+    #    so the stored/displayed balance agrees with trial_credits_available (0).
+    expire_stale_trial_credits(profile, user_id, client)
+    return profile
+
+
 def get_user_profile(user_id: str) -> Dict[str, Any]:
-    """Get user profile from Supabase."""
+    """Get user profile from Supabase, normalized on read (legacy tier, lazy
+    subscription + trial expiry — see normalize_profile_row)."""
     client = get_supabase_client()
     try:
         result = client.from_("profiles").select("*").eq("id", user_id).execute()
         if result.data:
-            profile = result.data[0]
-            # Map any pre-migration legacy tier value to its new name.
-            stored_tier = profile.get("subscription_tier", "free")
-            if stored_tier in _LEGACY_TIER_MAP:
-                stored_tier = _LEGACY_TIER_MAP[stored_tier]
-                profile["subscription_tier"] = stored_tier
-                try:
-                    client.from_("profiles").update(
-                        {"subscription_tier": stored_tier}
-                    ).eq("id", user_id).execute()
-                except Exception:
-                    pass
-            # Lazy subscription expiry (belt-and-braces behind Dodo webhooks):
-            # a paid tier whose renewal date is > grace days past due drops to
-            # free. Webhooks are the primary driver; this catches missed ones.
-            if stored_tier in PAID_TIERS:
-                from app.config import settings
-                renews_at = _parse_iso_dt(profile.get("sub_renews_at"))
-                grace = timedelta(days=settings.SUB_EXPIRY_GRACE_DAYS)
-                if renews_at and datetime.now(timezone.utc) > renews_at + grace:
-                    downgrade = {
-                        "subscription_tier": "free",
-                        "sub_status": "expired",
-                        "sub_credits": 0.0,
-                    }
-                    try:
-                        client.from_("profiles").update(downgrade).eq("id", user_id).execute()
-                    except Exception:
-                        pass  # Non-blocking — returned profile is corrected anyway
-                    profile.update(downgrade)
-            # Lazy trial expiry (mirror of the sub-expiry above): zero the
-            # welcome-pass credits once trial_ends_at has passed, so the stored
-            # and displayed balance agrees with what trial_credits_available()
-            # treats as spendable (0).
-            expire_stale_trial_credits(profile, user_id, client)
-            return profile
+            return normalize_profile_row(result.data[0], user_id, client)
     except Exception as e:
         logger.warning(f"get_user_profile exception for {user_id}: {e}")
 
@@ -536,6 +602,13 @@ def apply_subscription_activation(
         from app.services.credit_ledger_service import record_transaction
         record_transaction(user_id, sub_credits_for_tier(tier), "subscription_activation",
                            metadata={"tier": tier, "subscription_id": subscription_id})
+    except Exception:
+        pass
+    # Clear the 'ended' de-dupe guard so a LATER lapse of this new subscription
+    # notifies again (matters for the 1-day renewal test accounts that lapse and
+    # re-subscribe repeatedly within the 14-day guard window).
+    try:
+        get_redis_client().delete(f"sub_ended_notified:{user_id}")
     except Exception:
         pass
     return updated
@@ -1016,7 +1089,14 @@ def _total_output_size(output_dir: Path) -> int:
 def reset_all_free_credits() -> int:
     """Reset free_credits to DAILY_FREE_CREDITS (6) for ALL users and reset
     ai_cards_used_today for ALL tiers (every tier has a daily card allowance
-    as of 2026-07-16) daily at 12:00 PM UTC."""
+    as of 2026-07-16) daily at 12:00 PM UTC.
+
+    KNOWN LIMITATION: this bulk reset writes the flat default (6); it does NOT
+    honor a per-row `max_free_credits` (the lazy reset in consume_credits does).
+    No divergence today — every row's max_free_credits == 6 and nothing sets a
+    custom value. If a custom daily allowance is ever introduced, switch this to
+    a raw `UPDATE ... SET free_credits = max_free_credits` (the supabase client
+    can't do a column-to-column update) so the nightly job stops clobbering it."""
     import logging
     from app.config import settings
     logger = logging.getLogger(__name__)

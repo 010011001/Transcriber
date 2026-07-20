@@ -87,17 +87,56 @@ def test_paid_tier_with_future_renewal_returns_profile(monkeypatch):
     assert store["updates"] == []       # no downgrade written
 
 
+def _capture_notices(monkeypatch):
+    """Stub emit_subscription_ended_notice (avoids Redis/Celery in tests) and
+    return the list it records into."""
+    calls = []
+    monkeypatch.setattr(us, "emit_subscription_ended_notice",
+                        lambda *a, **k: calls.append((a, k)))
+    return calls
+
+
 def test_paid_tier_past_grace_lazily_downgrades(monkeypatch):
+    notices = _capture_notices(monkeypatch)
     past = _iso(datetime.now(timezone.utc) - timedelta(days=10))
     store = _wire(monkeypatch, {
         "id": "u1", "subscription_tier": "creator", "sub_status": "cancelled",
-        "sub_renews_at": past, "sub_credits": 500.0,
+        "sub_renews_at": past, "sub_credits": 500.0, "email": "c@example.com",
     })
     got = us.get_user_profile("u1")
     assert got["subscription_tier"] == "free"
     assert got["sub_status"] == "expired"
     assert got["sub_credits"] == 0.0
     assert any("subscription_tier" in u for u in store["updates"])
+    # The user must be told their plan ended, with the cancelled reason.
+    assert len(notices) == 1
+    assert notices[0][0][4] == "cancelled"   # reason arg
+
+
+def test_grandfathered_lapse_notifies_with_grandfathered_reason(monkeypatch):
+    notices = _capture_notices(monkeypatch)
+    past = _iso(datetime.now(timezone.utc) - timedelta(days=10))
+    _wire(monkeypatch, {
+        "id": "u1", "subscription_tier": "pro", "sub_status": "grandfathered",
+        "sub_renews_at": past, "sub_credits": 2000.0, "email": "g@example.com",
+    })
+    got = us.get_user_profile("u1")
+    assert got["subscription_tier"] == "free"
+    assert len(notices) == 1
+    assert notices[0][0][4] == "grandfathered"
+
+
+def test_active_sub_within_period_no_downgrade_no_notice(monkeypatch):
+    notices = _capture_notices(monkeypatch)
+    future = _iso(datetime.now(timezone.utc) + timedelta(days=10))
+    store = _wire(monkeypatch, {
+        "id": "u1", "subscription_tier": "starter", "sub_status": "active",
+        "sub_renews_at": future, "sub_credits": 600.0,
+    })
+    got = us.get_user_profile("u1")
+    assert got["subscription_tier"] == "starter"
+    assert store["updates"] == []
+    assert notices == []
 
 
 def test_paid_tier_without_renewal_date_is_left_alone(monkeypatch):

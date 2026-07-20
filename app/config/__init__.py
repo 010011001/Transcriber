@@ -226,6 +226,10 @@ class Settings:
     # Credits per Studio AI card beyond the daily tier allowance.
     AI_CARD_OVERFLOW_COST: float = float(os.getenv("AI_CARD_OVERFLOW_COST", "2"))
     # Credits per standalone text translation.
+    # VESTIGIAL: transcript translation is billed with a tiered price (3 cr under
+    # 30 min / 6 cr over) computed inline in routes/generate.py — this flat knob
+    # is NOT read anywhere. Kept only to avoid breaking any .env that still sets
+    # it; do not wire new code to it (the tiered price is the source of truth).
     TEXT_TRANSLATION_CREDIT_COST: float = float(os.getenv("TEXT_TRANSLATION_CREDIT_COST", "1"))
     # Grace days past sub_renews_at before a lazy downgrade to free (covers
     # Dodo's payment-retry window and webhook delivery delays).

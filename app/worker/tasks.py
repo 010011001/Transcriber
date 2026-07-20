@@ -1301,6 +1301,22 @@ def sweep_stale_voice_api_sessions():
     return _sweep()
 
 
+@celery_app.task(name="app.worker.tasks.send_subscription_ended_email")
+def send_subscription_ended_email(email: str, name: str, plan_label: str, reason: str):
+    """Send the 'your plan ended — you're on Free' email off the request path.
+
+    Enqueued by user_service.emit_subscription_ended_notice from the Dodo
+    expired/failed webhook AND the lazy-expiry, so a lapse that never hits a
+    webhook (e.g. a grandfathered pass expiring) still notifies the user.
+    """
+    try:
+        import asyncio
+        from app.services.email_service import send_subscription_ended_email as _send
+        asyncio.run(_send(email, name, plan_label, reason))
+    except Exception as e:
+        logger.error(f"[billing] subscription-ended email failed for {email}: {e}")
+
+
 @celery_app.task(name="app.worker.tasks.send_password_reset_email")
 def send_password_reset_email(email: str, redirect_to: str):
     """F-5: send a Supabase password-reset email, off the request path.
