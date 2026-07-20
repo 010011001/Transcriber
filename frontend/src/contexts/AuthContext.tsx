@@ -71,6 +71,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         profile_completed: userData.profile_completed ?? true,
         terms_accepted: userData.terms_accepted ?? true,
         provider: userData.provider || 'email',
+        providers: userData.providers || (userData.provider ? [userData.provider] : []),
+        created_at: userData.created_at || undefined,
       });
     } catch (error: any) {
       const status = error?.response?.status;

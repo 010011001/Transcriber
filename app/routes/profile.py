@@ -81,6 +81,14 @@ async def get_profile(payload: dict = Depends(require_auth)):
             profile_data["access_summary"] = user_access_summary(profile_data)
         except Exception:
             profile_data["access_summary"] = None
+        # Provider list from the JWT (matches /auth/me — keeps the shared
+        # ProfileResponse from drifting). created_at rides along from the row.
+        try:
+            from app.routes.auth import _jwt_provider, _jwt_providers
+            profile_data["provider"] = _jwt_provider(payload)
+            profile_data["providers"] = _jwt_providers(payload)
+        except Exception:
+            pass
         return ProfileResponse(**profile_data)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))

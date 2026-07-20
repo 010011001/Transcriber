@@ -11,7 +11,9 @@ export interface User {
   /** Auth redesign: drives the RequireOnboarding guard + Linked accounts. */
   profile_completed?: boolean;
   terms_accepted?: boolean;
-  provider?: string; // "email" | "google"
+  provider?: string; // PRIMARY provider: "email" | "google"
+  providers?: string[]; // ALL linked providers, e.g. ["email","google"] — use this for "is Google linked"
+  created_at?: string;  // account creation timestamp — drives "Member since"
   subscription_tier?: string;
   free_credits?: number;
   /** 2026-07-16 pool model: monthly subscription / never-expiring add-on /

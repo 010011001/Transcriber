@@ -295,6 +295,22 @@ def _jwt_provider(payload: dict) -> str:
     return (payload.get("app_metadata") or {}).get("provider", "email")
 
 
+def _jwt_providers(payload: dict) -> list[str]:
+    """ALL linked auth providers from the JWT app_metadata.providers (no I/O).
+
+    A user who signs up with email and later links Google keeps provider=="email"
+    but gains "google" in providers — so linked-account UI must read THIS, not the
+    singular provider. Falls back to [provider] for tokens minted before the
+    providers claim existed. Snapshot-fresh: a just-linked provider appears after
+    the next token refresh (<=20 min), which is fine for a profile display.
+    """
+    app_meta = payload.get("app_metadata") or {}
+    providers = app_meta.get("providers")
+    if isinstance(providers, list) and providers:
+        return [str(p) for p in providers]
+    return [app_meta.get("provider", "email")]
+
+
 def _admin_user_status(user_id: str) -> tuple[list[str], bool]:
     """(identity providers, email confirmed?) for a user, via the GoTrue admin
     API — the same established pattern as change_password/delete_account.
@@ -829,9 +845,10 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
         logger.warning(f"[auth] access_summary failed: {e}")
         profile["access_summary"] = None
 
-    # Auth redesign: provider comes from the JWT app_metadata (no extra I/O);
-    # terms_accepted / profile_completed ride along from the profiles row.
+    # Auth redesign: provider(s) come from the JWT app_metadata (no extra I/O);
+    # terms_accepted / profile_completed / created_at ride along from the row.
     profile["provider"] = _jwt_provider(payload)
+    profile["providers"] = _jwt_providers(payload)
 
     return ProfileResponse(**profile)
 

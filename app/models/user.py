@@ -32,7 +32,12 @@ class ProfileResponse(BaseModel):
     terms_accepted_at: str | None = None
     terms_accepted: bool | None = None
     profile_completed: bool | None = None
-    provider: str | None = None  # "email" | "google" — from the JWT app_metadata
+    provider: str | None = None  # PRIMARY provider ("email" | "google") — JWT app_metadata
+    # ALL linked auth providers (e.g. ["email","google"]) from the JWT app_metadata.
+    # "Google linked" is providers-contains-google, NOT provider==google — a user can
+    # sign up with email and later link Google (primary stays "email").
+    providers: list[str] | None = None
+    created_at: str | None = None  # account creation timestamp (drives "Member since")
     # {service_name: bool} for every gated service — populated by /auth/me
     # and /profile/me so the frontend can render upgrade prompts without
     # making one request per service. See app.services.access_control.

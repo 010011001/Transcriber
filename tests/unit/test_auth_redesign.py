@@ -566,6 +566,21 @@ def test_auth_me_includes_profile_completed_and_provider(ctx):
     assert "gender" not in body
 
 
+def test_auth_me_exposes_providers_list_and_created_at(ctx):
+    """An email-signup user who later linked Google keeps provider=='email' but
+    gains 'google' in providers — the linked-account UI reads providers, so /me
+    must expose the full list. created_at drives 'Member since'."""
+    ctx.jwt.update({"app_metadata": {"provider": "email", "providers": ["email", "google"]}})
+    _seed_profile(ctx, created_at="2026-04-18T13:09:03+00:00")
+    ctx.client.cookies.set(ACCESS_TOKEN_COOKIE, "tok")
+    r = ctx.client.get("/auth/me")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["provider"] == "email"
+    assert body["providers"] == ["email", "google"]
+    assert body["created_at"] == "2026-04-18T13:09:03+00:00"
+
+
 # ── Legacy route redirects (1 release) ─────────────────────────────────────────
 
 def test_register_redirects_to_signup_email_start(ctx):

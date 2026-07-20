@@ -256,9 +256,11 @@ export default function Profile() {
             <div className="mt-3 bg-primary/10 text-primary border border-primary/20 rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1">
               {getPlanBadge()}
             </div>
-            <p className="text-[11px] text-on-surface-variant mt-3">
-              Member since March 2025
-            </p>
+            {user?.created_at && (
+              <p className="text-[11px] text-on-surface-variant mt-3">
+                Member since {new Date(user.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+              </p>
+            )}
           </SaaSCard>
 
           {/* Plan & Credits Card */}

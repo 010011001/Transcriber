@@ -11,7 +11,10 @@ export default function LinkGoogleAccountButton() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const isGoogleLinked = user?.provider === 'google';
+  // "Linked" means a Google identity is attached — read the providers list, not
+  // the singular PRIMARY provider (an email-signup user can link Google and keep
+  // provider==="email"). Fall back to the primary for older cached responses.
+  const isGoogleLinked = user?.providers?.includes('google') ?? (user?.provider === 'google');
 
   const handleLink = async () => {
     setIsLoading(true);
@@ -33,7 +36,7 @@ export default function LinkGoogleAccountButton() {
         <div className="text-sm">
           <div className="font-semibold text-on-surface">Google</div>
           <div className="text-on-surface-variant text-[13px]">
-            {isGoogleLinked ? 'Connected — you sign in with Google' : 'Not connected'}
+            {isGoogleLinked ? 'Connected — you can sign in with Google' : 'Not connected'}
           </div>
         </div>
         {!isGoogleLinked && (
