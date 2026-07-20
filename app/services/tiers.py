@@ -20,7 +20,10 @@ PAID_TIERS = ("starter", "creator", "pro")
 # here and booleans there.
 TIER_MATRIX = {
     #            concurrent  priority  live_fraction  cards/day  api_rpm  api_rpd
-    "free":    {"concurrent": 1, "priority": 1, "live_fraction": 0.5, "cards_per_day": 3,   "api_rpm": 5,  "api_rpd": 50},
+    # free gets NO complimentary Studio AI cards (2026-07-20 operator decision).
+    # An ACTIVE 7-day trial still gets a daily allowance — see
+    # user_service.card_daily_allowance / settings.TRIAL_CARDS_PER_DAY.
+    "free":    {"concurrent": 1, "priority": 1, "live_fraction": 0.5, "cards_per_day": 0,   "api_rpm": 5,  "api_rpd": 50},
     "starter": {"concurrent": 2, "priority": 3, "live_fraction": 0.6, "cards_per_day": 20,  "api_rpm": 5,  "api_rpd": 50},
     "creator": {"concurrent": 3, "priority": 6, "live_fraction": 0.8, "cards_per_day": 50,  "api_rpm": 10, "api_rpd": 100},
     "pro":     {"concurrent": 7, "priority": 9, "live_fraction": 1.0, "cards_per_day": 100, "api_rpm": 20, "api_rpd": 200},

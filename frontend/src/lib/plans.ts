@@ -46,13 +46,14 @@ export const PLANS: Record<PaidTier, PlanInfo> = {
 export const FREE_TIER = {
   dailyCredits: 6,       // file/URL only, resets daily at noon UTC
   dailyFileMinutes: 60,  // 6 credits × 10 min
-  cardsPerDay: 3,
+  cardsPerDay: 0,        // 2026-07-20: free gets NO complimentary Studio AI cards
   concurrent: 1,
 };
 
 export const TRIAL = {
   days: 7,
   credits: 30,           // welcome pass, all services
+  cardsPerDay: 3,        // an ACTIVE trial keeps a daily Studio AI allowance
 };
 
 export interface AddonInfo {
@@ -73,12 +74,21 @@ export const ADDONS: AddonInfo[] = [
   { id: 'mega',     name: 'Mega',     credits: 3000, price: '$45', fileHours: 500, liveHours: 250 },
 ];
 
-/** Daily Studio AI card allowance for any tier value. */
-export function cardsPerDay(tier: string | undefined): number {
+/** Daily Studio AI card allowance for any tier value.
+ *  Free is 0 — pass `hasActiveTrial` so a trial account still shows its
+ *  allowance (mirrors user_service.card_daily_allowance on the backend). */
+export function cardsPerDay(tier: string | undefined, hasActiveTrial = false): number {
   if (tier === 'starter' || tier === 'creator' || tier === 'pro') {
     return PLANS[tier].cardsPerDay;
   }
-  return FREE_TIER.cardsPerDay;
+  return hasActiveTrial ? TRIAL.cardsPerDay : FREE_TIER.cardsPerDay;
+}
+
+/** True while a free account's 7-day welcome trial is still running. */
+export function isTrialActive(user: { subscription_tier?: string; trial_ends_at?: string | null } | null | undefined): boolean {
+  if (!user || user.subscription_tier !== 'free') return false;
+  if (!user.trial_ends_at) return false;
+  return new Date(user.trial_ends_at) > new Date();
 }
 
 /** Monthly plan credits for any tier value (0 for free/unknown). */

@@ -153,7 +153,7 @@ export default function Pricing() {
                 <span className="text-primary text-xs">✓</span> File &amp; URL transcription — 1 hour every day
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> 3 free Studio AI cards per day
+                <span className="text-primary text-xs">✓</span> Studio AI cards during your 7-day trial
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> TXT export
@@ -363,7 +363,7 @@ export default function Pricing() {
               ["Live Translator", "regular live rate — no surcharge"],
               ["TTS Translator", "1 credit per capture — voice playback included"],
               ["Voice AI (API, Pro)", "2 credits per 5 minutes"],
-              ["Studio AI cards", "free daily allowance (3 / 20 / 50 / 100 by plan), then 1 credit per card"],
+              ["Studio AI cards", "free daily allowance (20 / 50 / 100 by plan · 3/day on the free trial · none on Free), then 1 credit per card"],
               ["Transcript translation", "3 credits under 30 min · 6 credits above"],
             ].map(([feature, rate]) => (
               <div key={feature} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-5 py-3 border-b border-gray-100 last:border-b-0">

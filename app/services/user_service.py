@@ -159,9 +159,15 @@ def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) ->
     if stored_tier in PAID_TIERS:
         from app.config import settings
         renews_at = _parse_iso_dt(profile.get("sub_renews_at"))
-        grace = timedelta(days=settings.SUB_EXPIRY_GRACE_DAYS)
-        if renews_at and datetime.now(timezone.utc) > renews_at + grace:
-            prior_status = profile.get("sub_status")
+        prior_status = profile.get("sub_status")
+        # NO GRACE for a KNOWN-ending plan (operator decision 2026-07-20):
+        # cancelled auto-renew, a declined/past-due payment, an already-expired
+        # sub, or a complimentary grandfathered pass all revert to free the
+        # moment the current period ends. The configurable buffer now applies
+        # ONLY to 'active' subs — purely to absorb a briefly-late renewal webhook
+        # so a paying customer is never flapped to free mid-cycle.
+        grace_days = settings.SUB_EXPIRY_GRACE_DAYS if prior_status == "active" else 0
+        if renews_at and datetime.now(timezone.utc) > renews_at + timedelta(days=grace_days):
             downgrade = {
                 "subscription_tier": "free",
                 "sub_status": "expired",
@@ -710,6 +716,30 @@ AI_CARD_DAILY_ALLOWANCE = {
 }
 
 
+def card_daily_allowance(profile: dict) -> int:
+    """Complimentary Studio AI cards per day for THIS user.
+
+    Free gets 0 (2026-07-20: the old 3/day freebie was removed) — but a free
+    account with an ACTIVE 7-day trial keeps TRIAL_CARDS_PER_DAY so the trial
+    still showcases Studio AI. Paid tiers use their tier-matrix allowance.
+    Beyond the allowance, cards cost AI_CARD_OVERFLOW_COST from trial → sub →
+    addon (never the daily file/URL pool).
+    """
+    from app.config import settings
+    tier = profile.get("subscription_tier", "free")
+    if tier == "free":
+        return int(settings.TRIAL_CARDS_PER_DAY) if has_active_trial(profile) else 0
+    return int(AI_CARD_DAILY_ALLOWANCE.get(tier, 0))
+
+
+def _no_card_allowance_message(spendable: float, cost: float) -> str:
+    """Copy for a user who gets NO complimentary cards and can't pay for one."""
+    return (
+        "Studio AI cards are available on a paid plan, or during your free trial. "
+        f"You can also use credits ({cost:g} per card) — you have {spendable:g}."
+    )
+
+
 def _ai_cards_used_after_reset(profile: dict) -> int:
     """Card count for today, honoring the noon-UTC reset boundary (read-only)."""
     ai_cards_used_today = int(profile.get("ai_cards_used_today", 0) or 0)
@@ -731,7 +761,7 @@ def check_ai_card_limit(user_id: str) -> None:
     from app.config import settings
     profile = get_user_profile(user_id)
     tier = profile.get("subscription_tier", "free")
-    allowance = AI_CARD_DAILY_ALLOWANCE.get(tier, AI_CARD_DAILY_ALLOWANCE["free"])
+    allowance = card_daily_allowance(profile)
     used_today = _ai_cards_used_after_reset(profile)
 
     if used_today < allowance:
@@ -745,6 +775,8 @@ def check_ai_card_limit(user_id: str) -> None:
         + float(profile.get("addon_credits", 0.0))
     )
     if spendable < cost:
+        if allowance == 0:
+            raise ValueError(_no_card_allowance_message(spendable, cost))
         if tier == "free":
             raise ValueError(
                 f"You've used your {allowance} free Studio AI cards today. "
@@ -761,11 +793,11 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
     """
     Handles AI card generation cost per user tier (2026-07-16 redesign).
 
-    Every tier gets a free daily allowance (AI_CARD_DAILY_ALLOWANCE:
-    free 3 / starter 20 / creator 50 / pro 100). Beyond the allowance a card
-    costs AI_CARD_OVERFLOW_COST credits from trial -> sub -> addon (never the
-    daily file/URL pool). Free tier without spendable pools is blocked at
-    the allowance.
+    Complimentary daily allowance per user (card_daily_allowance): free 0 /
+    active trial TRIAL_CARDS_PER_DAY / starter 20 / creator 50 / pro 100.
+    Beyond the allowance a card costs AI_CARD_OVERFLOW_COST credits from
+    trial -> sub -> addon (never the daily file/URL pool). A free account with
+    no spendable pools therefore gets no Studio AI cards at all (2026-07-20).
 
     Resets daily at 12:00 PM UTC (same as free credits).
     Unused free cards do NOT carry over.
@@ -784,7 +816,7 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
         # Re-fetch inside lock
         profile = get_user_profile(user_id)
         tier = profile.get("subscription_tier", "free")
-        allowance = AI_CARD_DAILY_ALLOWANCE.get(tier, AI_CARD_DAILY_ALLOWANCE["free"])
+        allowance = card_daily_allowance(profile)
 
         now_utc = datetime.now(timezone.utc)
         update_data: Dict[str, Any] = {}
@@ -809,6 +841,8 @@ def consume_ai_card(user_id: str) -> Dict[str, Any]:
             + float(profile.get("addon_credits", 0.0))
         )
         if spendable < cost:
+            if allowance == 0:
+                raise ValueError(_no_card_allowance_message(spendable, cost))
             if tier == "free":
                 raise ValueError(
                     f"You've used your {allowance} free Studio AI cards today. "

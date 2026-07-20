@@ -223,8 +223,15 @@ class Settings:
     SUB_CREDITS_STARTER: float = float(os.getenv("SUB_CREDITS_STARTER", "600"))
     SUB_CREDITS_CREATOR: float = float(os.getenv("SUB_CREDITS_CREATOR", "1300"))
     SUB_CREDITS_PRO: float = float(os.getenv("SUB_CREDITS_PRO", "2000"))
-    # Credits per Studio AI card beyond the daily tier allowance.
-    AI_CARD_OVERFLOW_COST: float = float(os.getenv("AI_CARD_OVERFLOW_COST", "2"))
+    # Credits per Studio AI card beyond the daily tier allowance (lowered 2 → 1
+    # on 2026-07-20; the live EC2 .env already sets 1 — this keeps the code
+    # default in sync so a fresh environment bills the same).
+    AI_CARD_OVERFLOW_COST: float = float(os.getenv("AI_CARD_OVERFLOW_COST", "1"))
+
+    # Free tier gets 0 complimentary Studio AI cards (see tiers.TIER_MATRIX);
+    # an ACTIVE 7-day trial keeps this daily allowance so the trial still
+    # showcases Studio AI instead of burning the 30 welcome credits.
+    TRIAL_CARDS_PER_DAY: int = int(os.getenv("TRIAL_CARDS_PER_DAY", "3"))
     # Credits per standalone text translation.
     # VESTIGIAL: transcript translation is billed with a tiered price (3 cr under
     # 30 min / 6 cr over) computed inline in routes/generate.py — this flat knob

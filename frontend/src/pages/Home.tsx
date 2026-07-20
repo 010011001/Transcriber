@@ -844,7 +844,7 @@ export default function Home() {
           </div>
         </div>
         <p className="text-center text-xs text-gray-400 mt-6">
-          Free tier included: 6 credits (1 hour) of file &amp; URL transcription daily + 3 Studio AI cards, forever.
+          Free tier included: 6 credits (1 hour) of file &amp; URL transcription daily, forever. Studio AI cards come with your 7-day trial and every paid plan.
         </p>
       </section>}
       </div>

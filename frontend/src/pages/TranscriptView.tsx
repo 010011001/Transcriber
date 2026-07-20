@@ -8,7 +8,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../lib/api';
-import { cardsPerDay } from '../lib/plans';
+import { cardsPerDay, isTrialActive } from '../lib/plans';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { parseApiError } from '../utils/errorMessages';
@@ -122,11 +122,23 @@ export default function TranscriptView() {
     return /^\[\d{1,2}:\d{2}(?::\d{2})?\]\s+\S/m.test(raw.trim());
   }, [task?.source_type, task?.transcript]);
 
-  // 2026-07-16: Studio AI cards are available on EVERY tier (daily allowance
-  // 3/20/50/100 by plan — the backend enforces it). Only forceLocked locks.
+  // Studio AI allowance for THIS user (mirrors user_service.card_daily_allowance):
+  // free 0 / active trial 3 / starter 20 / creator 50 / pro 100. Beyond it a card
+  // costs credits from trial → sub → addon (never the daily file/URL pool).
+  const cardAllowance = useMemo(
+    () => cardsPerDay(user?.subscription_tier, isTrialActive(user)),
+    [user],
+  );
+  const spendableCredits = useMemo(
+    () => (user?.trial_credits || 0) + (user?.sub_credits || 0) + (user?.addon_credits || 0),
+    [user],
+  );
+  // 2026-07-20: free (non-trial) gets NO complimentary cards, so a free account
+  // with nothing spendable can't generate at all — show the locked panel instead
+  // of a "0 cards left" counter that would only 402 on click.
   const isLocked = useMemo(() => {
-    return forceLocked;
-  }, [forceLocked]);
+    return forceLocked || (!!user && cardAllowance === 0 && spendableCredits <= 0);
+  }, [forceLocked, user, cardAllowance, spendableCredits]);
 
   // ── HELPER: shuffle array ──────────────────────────
   const shuffleArray = <T,>(arr: T[]): T[] => {
@@ -1023,16 +1035,21 @@ export default function TranscriptView() {
             <p className="text-sm text-on-surface-variant mt-1">Run AI cards on this transcript</p>
           )}
 
-          {/* AI Cards remaining indicator — daily allowance by tier (2026-07-16) */}
-          {user && (
+          {/* AI Cards indicator. Free (non-trial) has no complimentary allowance,
+              so show the per-card credit price instead of a "0 left" counter. */}
+          {user && !isLocked && (
             <div className="flex items-center gap-1 text-xs text-on-surface-variant mt-1">
               <Sparkles size={11} />
               <span>
-                {`${Math.max(0, cardsPerDay(user.subscription_tier) - (user.ai_cards_used_today || 0))} free AI cards left today`}
-                {' · '}
-                <span className="text-on-surface-variant/60">
-                  then 1 credit each
-                </span>
+                {cardAllowance > 0 ? (
+                  <>
+                    {`${Math.max(0, cardAllowance - (user.ai_cards_used_today || 0))} free AI cards left today`}
+                    {' · '}
+                    <span className="text-on-surface-variant/60">then 1 credit each</span>
+                  </>
+                ) : (
+                  <>1 credit per AI card</>
+                )}
               </span>
             </div>
           )}
@@ -1046,7 +1063,8 @@ export default function TranscriptView() {
             <div>
               <p className="font-bold text-on-surface">Studio AI Locked</p>
               <p className="text-sm text-on-surface-variant mt-1">
-                Subscribe to a plan to unlock summarization, action items, and Q&A.
+                Studio AI is included on every paid plan (and during your free trial).
+                Subscribe to unlock summaries, action items, and Q&A.
               </p>
             </div>
             <button onClick={() => navigate('/pricing')} className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all">

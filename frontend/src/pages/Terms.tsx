@@ -64,7 +64,7 @@ export default function Terms() {
                   <p className="font-semibold text-on-surface mb-1">Free</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>6 free credits per day (1 hour of file/URL transcription), resetting daily at 12:00 PM UTC</li>
-                    <li>3 free Studio AI cards per day</li>
+                    <li>Studio AI cards are not included on Free (3 per day during the 7-day trial; on paid plans they carry a daily allowance) — outside an allowance each card costs 1 credit</li>
                     <li>Premium features (Live Transcription, AI assistant, TTS Translator, Voice AI, API) are not included, but all are unlocked during the 7-day free trial for new accounts (30 trial credits)</li>
                   </ul>
                 </div>
