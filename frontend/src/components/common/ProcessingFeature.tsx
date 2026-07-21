@@ -62,22 +62,22 @@ export default function ProcessingFeature() {
         
         <p className="text-sm text-on-surface-variant mb-12">No credit card required. 5 free credits daily.</p>
 
-        {/* Trusted By Strip */}
+        {/* Powered-by strip — infrastructure/vendors, not customer endorsements */}
         <div className="w-full border-t border-outline/30 pt-8">
           <p className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest mb-5">
-            Trusted by modern teams
+            Powered by
           </p>
           <div className="flex flex-wrap items-center gap-8 opacity-60 grayscale hover:grayscale-0 transition-all duration-500">
-            {/* Vercel Placeholder */}
+            {/* AWS — EC2 hosts the API and workers */}
             <div className="flex items-center gap-2 font-bold text-lg font-display">
-              <svg width="24" height="24" viewBox="0 0 76 65" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M37.5274 0L75.0548 65H0L37.5274 0Z"/></svg>
-              <span>Vercel</span>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" xmlns="http://www.w3.org/2000/svg"><path d="M3 15c4 2.5 14 2.5 18 0"/><path d="M5 18.5c3.5 1.8 10.5 1.8 14 0"/></svg>
+              <span>AWS</span>
             </div>
-            {/* Dodo Payments Placeholder */}
+            {/* Dodo Payments — billing */}
             <div className="flex items-center gap-1.5 font-bold text-lg font-display tracking-tighter">
               <span className="text-xl">Dodo</span> Payments
             </div>
-            {/* Supabase Placeholder */}
+            {/* Supabase — Postgres + auth */}
             <div className="flex items-center gap-2 font-bold text-lg font-display">
               <div className="w-5 h-5 rounded-full bg-current"></div>
               <span>Supabase</span>

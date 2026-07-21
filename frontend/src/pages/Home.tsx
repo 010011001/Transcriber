@@ -485,103 +485,6 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="w-full max-w-[1200px] mx-auto px-6 flex flex-col items-center">
-
-      {/* Testimonials Section */}
-      <section className="w-full max-w-5xl py-20 text-center">
-        <p className="text-[10px] font-bold text-[#818cf8] uppercase tracking-widest mb-4">
-          Real results
-        </p>
-        <h2 className="text-3xl sm:text-4xl font-extrabold text-[#111827] font-display mb-3 tracking-tight">
-          People who stopped re-listening
-        </h2>
-        <p className="text-[15px] text-[#4b5563] mb-12">
-          From solo researchers to startup teams — here's what they say.
-        </p>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left relative">
-          {/* Subtle background glow for the whole section */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-3/4 h-3/4 bg-primary/5 rounded-full blur-[100px] pointer-events-none -z-10"></div>
-
-          {/* Card 1 */}
-          <div className="relative group bg-surface/60 backdrop-blur-xl border border-outline/30 rounded-3xl p-8 flex flex-col gap-6 shadow-ambient transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl hover:border-primary/50 overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
-            <div className="flex gap-1 text-primary text-sm relative z-10">
-              ★★★★★
-            </div>
-            <p className="text-[15px] text-on-surface-variant leading-relaxed italic font-medium flex-1 relative z-10">
-              "I record every client call. SoundInked turns them into CRM notes in under a minute. I've saved at least 5 hours a week since switching."
-            </p>
-            <div className="flex items-center gap-4 relative z-10">
-              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-primary to-primary-fixed text-on-primary flex items-center justify-center font-extrabold text-sm shadow-md">
-                JK
-              </div>
-              <div className="flex flex-col">
-                <span className="text-[14px] font-bold text-on-surface">Jordan Kim</span>
-                <span className="text-[12px] text-on-surface-variant">Sales Lead, Vercel</span>
-              </div>
-            </div>
-            <div className="mt-2 relative z-10">
-              <span className="inline-block text-[11px] font-bold text-primary bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-full shadow-sm">
-                Saves 5 hrs/week
-              </span>
-            </div>
-          </div>
-
-          {/* Card 2 */}
-          <div className="relative group bg-surface/60 backdrop-blur-xl border border-outline/30 rounded-3xl p-8 flex flex-col gap-6 shadow-ambient transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl hover:border-primary/50 overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
-            <div className="flex gap-1 text-primary text-sm relative z-10">
-              ★★★★★
-            </div>
-            <p className="text-[15px] text-on-surface-variant leading-relaxed italic font-medium flex-1 relative z-10">
-              "We process 30+ podcast episodes a month. The speaker labels alone are worth the price — I used to spend hours on that manually."
-            </p>
-            <div className="flex items-center gap-4 relative z-10">
-              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#0ea5e9] to-[#38bdf8] text-white flex items-center justify-center font-extrabold text-sm shadow-md">
-                MR
-              </div>
-              <div className="flex flex-col">
-                <span className="text-[14px] font-bold text-on-surface">Maya Reyes</span>
-                <span className="text-[12px] text-on-surface-variant">Podcast Producer</span>
-              </div>
-            </div>
-            <div className="mt-2 relative z-10">
-              <span className="inline-block text-[11px] font-bold text-[#0ea5e9] bg-[#0ea5e9]/10 border border-[#0ea5e9]/20 px-3 py-1.5 rounded-full shadow-sm">
-                30+ eps/month processed
-              </span>
-            </div>
-          </div>
-
-          {/* Card 3 */}
-          <div className="relative group bg-surface/60 backdrop-blur-xl border border-outline/30 rounded-3xl p-8 flex flex-col gap-6 shadow-ambient transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl hover:border-primary/50 overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
-            <div className="flex gap-1 text-primary text-sm relative z-10">
-              ★★★★★
-            </div>
-            <p className="text-[15px] text-on-surface-variant leading-relaxed italic font-medium flex-1 relative z-10">
-              "My PhD interviews used to take days to transcribe and code. SoundInked does it in minutes with accuracy better than anything I've tried."
-            </p>
-            <div className="flex items-center gap-4 relative z-10">
-              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#8b5cf6] to-[#a78bfa] text-white flex items-center justify-center font-extrabold text-sm shadow-md">
-                AT
-              </div>
-              <div className="flex flex-col">
-                <span className="text-[14px] font-bold text-on-surface">Alex Torres</span>
-                <span className="text-[12px] text-on-surface-variant">PhD Researcher, UCL</span>
-              </div>
-            </div>
-            <div className="mt-2 relative z-10">
-              <span className="inline-block text-[11px] font-bold text-[#8b5cf6] bg-[#8b5cf6]/10 border border-[#8b5cf6]/20 px-3 py-1.5 rounded-full shadow-sm">
-                Days &rarr; minutes
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      </div>
-      
       {/* Full width Features Section */}
       <section className="w-full bg-[#f5f3ff] py-24 px-6 flex flex-col items-center">
         <div className="w-full max-w-[1000px]">
@@ -854,12 +757,11 @@ export default function Home() {
         <h2 className="text-3xl sm:text-4xl font-extrabold font-display tracking-tight mb-4 text-white">
           Stop re-listening. Start working.
         </h2>
-        <p className="text-[15px] text-white/90 max-w-xl mx-auto leading-relaxed mb-3">
-          Join 50,000+ researchers, consultants, and creators who've reclaimed hours every week.
+        <p className="text-[15px] text-white/90 max-w-xl mx-auto leading-relaxed mb-8">
+          Turn hours of audio into decisions in minutes — not another app to babysit.
         </p>
         <div className="flex items-center justify-center gap-1 mb-8 text-xs text-[#c7d2fe]">
-          <span className="text-[#fbbf24]">★★★★★</span>
-          <span>4.9 rating - No credit card required - Results in under 60 seconds</span>
+          <span>No credit card required · Results in under 60 seconds</span>
         </div>
         <button
           onClick={() => navigate(user ? '/' : '/signup')}
