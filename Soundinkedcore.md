@@ -265,6 +265,16 @@ Frontend-only UX gate fix (the backend already hard-denies, so this was never an
 
 **Example profiles (`2f1124e`)** — new `lib/assistantTemplates.ts` + a "Use example" action on each AI-Assistant mode column, creating a pre-filled profile (worked Interview/Sales/Discovery/Voice content) in one click. A blank knowledge base is why the assistant sounds generic; this gives people something concrete to edit. Sections stay within `SECTIONS_BY_MODE` or the backend rejects them. Verified end-to-end with stubbed endpoints: posts exactly the right sections in order, profile lands selected with content rendered.
 
+### Privacy-policy repair + data-portability export (`7d5ae37`, 2026-07-21) — DEPLOYED
+
+Legal/compliance review found the Privacy Policy **contradicted itself and promised a feature that didn't exist**. Sections 13–16 had been appended without merging, leaving TWO "Your Rights" sections naming DIFFERENT contact addresses (`support@` vs `privacy@` — the latter used nowhere else in the product, so a statutory request there would silently expire) and TWO processor lists where the later was a strictly worse subset that dropped Cloudflare. §15 also promised users could "access, correct, **export**, or delete your personal data at any time" — no export existed.
+
+Fixed: merged the duplicate sections, standardised on `support@` (12 uses across the legal pages vs 2), and completed the processor table — added **Resend** (handles user emails/names, was in NEITHER list), **AWS** (EC2 hosting), and widened **Cloudflare** to cover **R2 storage of large uploads** (`r2_service` actively uses presigned R2 uploads). Every processor now links its own policy.
+
+Built the promise: new **`GET /auth/me/export`** returns the account's full personal-data bundle as JSON (profile, transcripts, assistant profiles + knowledge, credit ledger, payments, notifications, consent logs, webhook settings, API key metadata) behind a **"Download my data"** button on Profile. ⚠️ Design constraints, all tested: strictly own-data (every query filters by the `user_id` from the verified JWT — no id parameter to tamper with); **API key HASHES never leave the server** (prefix + timestamps only); transcripts use an EXPLICIT column list so internal machinery (`search_vector`, engine bookkeeping) stays out of a user-facing file. `tests/unit/test_data_export.py` asserts another user's rows never appear and the key hash is absent from the response body. Full suite **603 green**; deployed + verified (endpoint present, **anonymous request → 401**, api healthy, privacy page 200).
+
+**Still requires actual counsel (NOT addressed here):** whether GDPR applies (lawful basis per purpose + an **Art. 27 EU representative** for a non-EU controller); the EU 13-vs-16 consent age (the code gate is 13, correct for PH/COPPA, possibly short for some member states); the EU 14-day withdrawal waiver at checkout (confirm whether Dodo captures it as MoR); and a DPA template for B2B buyers. Assets worth preserving: the jurisdiction-by-jurisdiction Recording Consent guide, and **zero tracking/analytics** — which is why no cookie-consent banner is legally required. Don't add analytics casually; it would inherit that requirement.
+
 ---
 
 ## Architecture
