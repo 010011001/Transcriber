@@ -12,6 +12,7 @@ import type {
 } from '../types/assistant';
 import { SECTION_LABELS, SECTIONS_BY_MODE, MODE_LABELS } from '../types/assistant';
 import type { ProfileMode } from '../types/assistant';
+import { ASSISTANT_TEMPLATES } from '../lib/assistantTemplates';
 
 // ── Helpers ───────────────────────────────────────────────────────
 
@@ -55,6 +56,7 @@ export default function Assistant() {
     is_active: false,
   });
   const [showAddSectionMenu, setShowAddSectionMenu] = useState(false);
+  const [creatingTemplate, setCreatingTemplate] = useState<ProfileMode | null>(null);
   const sectionDrafts = useRef<Record<string, string>>({});
 
   // ── CV Upload state ────────────────────────────────────────────
@@ -155,6 +157,51 @@ export default function Assistant() {
       // this guards races / stale state). Surface the backend message.
       const detail = e?.response?.data?.detail;
       showError(e?.response?.status === 409 && detail ? detail : 'Failed to create profile.');
+    }
+  };
+
+  /** Create a profile pre-filled from a worked example.
+   *
+   * A blank knowledge base is why the assistant gives generic advice, so give
+   * people something concrete to edit rather than an empty textarea. Sections
+   * are created sequentially to keep sort_order stable; a partial failure still
+   * leaves a usable profile, so we surface it rather than rolling back. */
+  const handleCreateFromTemplate = async (mode: ProfileMode) => {
+    if (!canAccessCoach) {
+      showError(lockedReason);
+      return;
+    }
+    const tpl = ASSISTANT_TEMPLATES[mode];
+    setCreatingTemplate(mode);
+    try {
+      const created = await assistantApi.createProfile({ mode, name: tpl.name });
+      let failed = 0;
+      for (let i = 0; i < tpl.sections.length; i++) {
+        const s = tpl.sections[i];
+        try {
+          await assistantApi.createKnowledge(created.id, {
+            section: s.section,
+            content: s.content,
+            sort_order: i,
+          });
+        } catch {
+          failed++;
+        }
+      }
+      setProfiles((prev) => [...prev, created]);
+      // Selecting it triggers the knowledge-loading effect, which picks up the
+      // sections we just created — no explicit refetch needed here.
+      setSelectedProfileId(created.id);
+      if (failed > 0) {
+        showError(`Example added, but ${failed} section(s) didn't save. You can add them by hand.`);
+      } else {
+        showSuccess(`${MODE_LABELS[mode]} example added — edit it to make it yours.`);
+      }
+    } catch (e: any) {
+      const detail = e?.response?.data?.detail;
+      showError(e?.response?.status === 409 && detail ? detail : 'Failed to add the example.');
+    } finally {
+      setCreatingTemplate(null);
     }
   };
 
@@ -386,6 +433,9 @@ export default function Assistant() {
               onCreate={() => handleCreateProfile('interview')}
               canAccessCoach={canAccessCoach}
               onUpgrade={() => navigate('/pricing')}
+              onUseExample={() => handleCreateFromTemplate('interview')}
+              creatingTemplate={creatingTemplate === 'interview'}
+              exampleBlurb={ASSISTANT_TEMPLATES.interview.blurb}
             />
             <ProfileGroup
               title="SALES"
@@ -395,6 +445,9 @@ export default function Assistant() {
               onCreate={() => handleCreateProfile('sales')}
               canAccessCoach={canAccessCoach}
               onUpgrade={() => navigate('/pricing')}
+              onUseExample={() => handleCreateFromTemplate('sales')}
+              creatingTemplate={creatingTemplate === 'sales'}
+              exampleBlurb={ASSISTANT_TEMPLATES.sales.blurb}
             />
             <ProfileGroup
               title="DISCOVERY"
@@ -404,6 +457,9 @@ export default function Assistant() {
               onCreate={() => handleCreateProfile('discovery')}
               canAccessCoach={canAccessCoach}
               onUpgrade={() => navigate('/pricing')}
+              onUseExample={() => handleCreateFromTemplate('discovery')}
+              creatingTemplate={creatingTemplate === 'discovery'}
+              exampleBlurb={ASSISTANT_TEMPLATES.discovery.blurb}
             />
             <ProfileGroup
               title="VOICE AI"
@@ -413,6 +469,9 @@ export default function Assistant() {
               onCreate={() => handleCreateProfile('voice')}
               canAccessCoach={canAccessCoach}
               onUpgrade={() => navigate('/pricing')}
+              onUseExample={() => handleCreateFromTemplate('voice')}
+              creatingTemplate={creatingTemplate === 'voice'}
+              exampleBlurb={ASSISTANT_TEMPLATES.voice.blurb}
             />
           </aside>
 
@@ -740,6 +799,9 @@ function ProfileGroup({
   onCreate,
   canAccessCoach,
   onUpgrade,
+  onUseExample,
+  creatingTemplate,
+  exampleBlurb,
 }: {
   title: string;
   profiles: Profile[];
@@ -748,6 +810,9 @@ function ProfileGroup({
   onCreate: () => void;
   canAccessCoach: boolean;
   onUpgrade: () => void;
+  onUseExample: () => void;
+  creatingTemplate: boolean;
+  exampleBlurb: string;
 }) {
   return (
     <div>
@@ -789,13 +854,30 @@ function ProfileGroup({
             instead of a button that would 403 on the backend. */}
         {profiles.length === 0 && (
           canAccessCoach ? (
-            <button
-              type="button"
-              onClick={onCreate}
-              className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors"
-            >
-              <Plus size={11} className="inline mr-1" /> New
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onCreate}
+                className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors"
+              >
+                <Plus size={11} className="inline mr-1" /> New
+              </button>
+              {/* A blank knowledge base is why the assistant sounds generic —
+                  offer something concrete to edit instead. */}
+              <button
+                type="button"
+                onClick={onUseExample}
+                disabled={creatingTemplate}
+                className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                title={exampleBlurb}
+              >
+                {creatingTemplate ? (
+                  <><Loader2 size={11} className="inline mr-1 animate-spin" /> Adding…</>
+                ) : (
+                  <><FileText size={11} className="inline mr-1" /> Use example</>
+                )}
+              </button>
+            </>
           ) : (
             <button
               type="button"
