@@ -1,0 +1,413 @@
+import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { PLANS, FREE_TIER, TRIAL, ADDONS, RATES, LIMITS } from '../lib/plans';
+
+/**
+ * Public help centre (/help).
+ *
+ * EVERY number here is derived from lib/plans.ts — never typed inline. That is
+ * deliberate: a docs page is dozens of figures in one file, and hardcoding them
+ * is how "2 credits per card" and "PDF, TXT, SRT export" ended up on a live page
+ * that no longer matched the product. If a rate changes, change plans.ts (and
+ * the backend config it mirrors) and this page follows.
+ */
+
+const RESET = `${LIMITS.dailyResetUtcHour}:00 UTC`;
+
+function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-24">
+      <h2 className="text-lg font-bold text-on-surface mb-3">{title}</h2>
+      <div className="space-y-3">{children}</div>
+    </section>
+  );
+}
+
+function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm border border-outline/20 rounded-lg overflow-hidden">
+        <thead>
+          <tr className="bg-surface-container">
+            {head.map((h) => (
+              <th key={h} className="text-left font-semibold text-on-surface px-3 py-2 whitespace-nowrap">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-t border-outline/20">
+              {r.map((cell, j) => (
+                <td key={j} className="px-3 py-2 align-top">{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const yes = <span className="text-green font-semibold">Yes</span>;
+const no = <span className="text-on-surface-variant">—</span>;
+
+export default function Help() {
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
+  const tiers = [PLANS.starter, PLANS.creator, PLANS.pro];
+
+  return (
+    <div className="w-full pt-8 pb-16 px-6">
+      <div className="max-w-3xl mx-auto">
+        <div className="mb-10">
+          <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Help centre</p>
+          <h1 className="text-4xl font-extrabold text-on-surface mb-2">How to use SoundInked</h1>
+          <p className="text-sm text-on-surface-variant">
+            Turn any recording, link, or live conversation into text you can search, summarise and act on.
+          </p>
+        </div>
+
+        {/* Contents */}
+        <nav className="mb-10 grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {[
+            ['start', 'Getting started'],
+            ['credits', 'How credits work'],
+            ['plans', 'Plans'],
+            ['tools', 'The tools'],
+            ['results', 'Better results'],
+            ['account', 'Your account'],
+            ['trouble', 'Troubleshooting'],
+            ['limits', 'Limits'],
+          ].map(([id, label]) => (
+            <a
+              key={id}
+              href={`#${id}`}
+              className="text-sm px-3 py-2 rounded-lg border border-outline/30 text-on-surface-variant hover:text-primary hover:border-primary/50 transition-colors"
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+
+        <div className="space-y-10 text-on-surface-variant leading-relaxed">
+          <Section id="start" title="Getting started">
+            <ol className="list-decimal pl-5 space-y-2">
+              <li>
+                <span className="font-semibold text-on-surface">Add something to transcribe.</span>{' '}
+                On the Transcripts page, paste a link or upload an audio or video file. Or open Live
+                Transcript to capture a conversation as it happens.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Wait for it to finish.</span>{' '}
+                You can leave the page — it keeps working, and you'll get a notification when it's ready.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Read, copy or export.</span>{' '}
+                Open the transcript to read it with timestamps, copy it, or download it as a .txt file.
+                On a paid plan, Studio AI can summarise it for you.
+              </li>
+            </ol>
+          </Section>
+
+          <Section id="credits" title="How credits work">
+            <p>
+              Everything runs on one shared credit balance — you don't buy minutes for each tool
+              separately. These are the rates:
+            </p>
+            <Table
+              head={['What you\'re doing', 'What it costs']}
+              rows={[
+                ['Transcribing a file or link', `1 credit per ${RATES.fileMinutesPerCredit} minutes of audio`],
+                ['Live Transcript', `1 credit per ${RATES.liveMinutesPerCredit} minutes`],
+                ['AI Assistant during a live session', <span className="text-green font-semibold">Included</span>],
+                ['Studio AI card', `Free within your daily allowance, then ${RATES.cardOverflow} credit each`],
+                ['TTS Translator capture', `${RATES.ttsCapture} credit per capture — playback included`],
+                ['Voice AI conversation', `${RATES.voiceCreditsPerBlock} credits per ${RATES.voiceBlockMinutes} minutes started`],
+                [
+                  'Translating a transcript',
+                  `${RATES.translateShort} credits under ${RATES.translateThresholdMinutes} min · ${RATES.translateLong} credits over`,
+                ],
+              ]}
+            />
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Which credits get used first</h3>
+            <p>
+              You may hold more than one kind at once. They're always spent in this order, so whatever
+              expires soonest goes first:
+            </p>
+            <ol className="list-decimal pl-5 space-y-2">
+              <li>
+                <span className="font-semibold text-on-surface">Daily free credits</span> — {FREE_TIER.dailyCredits} a
+                day, and they only work on file and link transcription. They reset at {RESET} and don't roll over.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Trial credits</span> — the {TRIAL.credits} credits
+                from your {TRIAL.days}-day trial. They work on everything, and they end when the trial does.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Plan credits</span> — your monthly allowance.
+                These reset to full on your renewal date; unused ones don't carry over.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Add-on credits</span> — bought in a pack.
+                These never expire, which is why they're spent last.
+              </li>
+            </ol>
+            <p className="bg-surface-container border-l-2 border-primary rounded-lg px-4 py-3">
+              <span className="font-semibold text-on-surface">Your balance is the total of all four.</span>{' '}
+              Open <Link to="/profile" className="text-primary font-medium">Profile</Link> to see the
+              breakdown. A balance that looks stuck is usually daily credits, which can only be spent on
+              file and link transcription.
+            </p>
+          </Section>
+
+          <Section id="plans" title="Plans">
+            <Table
+              head={['', 'Free', ...tiers.map((t) => t.name)]}
+              rows={[
+                ['Price', '$0', ...tiers.map((t) => `${t.price}/mo`)],
+                [
+                  'Credits',
+                  `${FREE_TIER.dailyCredits}/day`,
+                  ...tiers.map((t) => `${t.monthlyCredits.toLocaleString()}/mo`),
+                ],
+                ['File & link transcription', yes, ...tiers.map(() => yes)],
+                ['Live Transcript', no, ...tiers.map(() => yes)],
+                [
+                  'AI Assistant (live)',
+                  no,
+                  `${LIMITS.starterCoachPreviews} sessions/week`,
+                  'Unlimited',
+                  'Unlimited',
+                ],
+                [
+                  'Studio AI cards/day',
+                  FREE_TIER.cardsPerDay === 0 ? no : String(FREE_TIER.cardsPerDay),
+                  ...tiers.map((t) => String(t.cardsPerDay)),
+                ],
+                ['TTS Translator', no, no, yes, yes],
+                ['Voice AI', no, no, no, yes],
+                ['API & webhooks', no, no, yes, yes],
+                ['Jobs at once', String(FREE_TIER.concurrent), ...tiers.map((t) => String(t.concurrent))],
+              ]}
+            />
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Your free trial</h3>
+            <p>
+              New accounts get <span className="font-semibold text-on-surface">{TRIAL.days} days with
+              everything unlocked</span> and {TRIAL.credits} trial credits — including Live Transcript,
+              the AI Assistant, TTS Translator and Voice AI, plus {TRIAL.cardsPerDay} Studio AI cards a
+              day. The only thing a trial can't do is buy add-on credit packs.
+            </p>
+            <p>
+              When the trial ends your account moves to Free, and any unused trial credits go with it.
+              Subscribing during the trial replaces it with your plan straight away.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Add-on credit packs</h3>
+            <p>
+              If you run out mid-month, subscribers can buy a one-off pack. These credits{' '}
+              <span className="font-semibold text-on-surface">never expire</span> and stack on top of your
+              monthly allowance.
+            </p>
+            <Table
+              head={['Pack', 'Credits', 'Price', 'Roughly']}
+              rows={ADDONS.map((a) => [
+                a.name,
+                a.credits.toLocaleString(),
+                a.price,
+                `${a.fileHours} hrs of file audio`,
+              ])}
+            />
+          </Section>
+
+          <Section id="tools" title="The tools">
+            <h3 className="text-base font-bold text-on-surface">Transcribe a file or link</h3>
+            <p>
+              Paste a link or upload a recording from the Transcripts page. Files can be up to{' '}
+              <span className="font-semibold text-on-surface">{LIMITS.maxUploadMB} MB</span> — most common
+              audio and video formats work, including MP3, M4A, WAV, FLAC, OGG, OPUS, AAC, MP4, MOV, MKV,
+              WEBM and AVI. Video is fine; only the audio is used. You can close the tab and come back.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Live Transcript</h3>
+            <p>
+              Transcribes a conversation in real time, in 100+ languages. A session can run up to{' '}
+              <span className="font-semibold text-on-surface">{LIMITS.liveMaxHours} hours</span>. Use the
+              float window to pop the transcript out while you work elsewhere, and turn on the AI Assistant
+              before you start if you want live suggestions. Credits are taken as the session runs, so
+              ending it when you're done is the cheapest habit.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">AI Assistant</h3>
+            <p>
+              During a live session the assistant listens and suggests what to say next, working from a
+              knowledge base you write in advance. There are three kinds — <span className="font-medium text-on-surface">Interview</span>{' '}
+              (your background), <span className="font-medium text-on-surface">Sales</span> (your product,
+              pricing and objections) and <span className="font-medium text-on-surface">Discovery</span>{' '}
+              (your track record and the questions you need answered).
+            </p>
+            <p>
+              Build these on the AI Assistant page: create a profile, add sections, and star the one you
+              want live sessions to use. Each section holds up to {LIMITS.knowledgeChars.toLocaleString()}{' '}
+              characters. For an interview profile you can upload a CV (.pdf or .docx, up to {LIMITS.cvMaxMB} MB)
+              and it will fill the sections for you to review.
+            </p>
+            <p className="bg-surface-container border-l-2 border-primary rounded-lg px-4 py-3">
+              On <span className="font-semibold text-on-surface">{PLANS.starter.name}</span>, you get{' '}
+              {LIMITS.starterCoachPreviews} assistant-powered live sessions a week, resetting Monday.{' '}
+              {PLANS.creator.name} and {PLANS.pro.name} are unlimited. Building and editing profiles is
+              unlimited on every paid plan.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Studio AI</h3>
+            <p>
+              Open any finished transcript and Studio AI turns it into summaries, action items and other
+              cards, or answers questions in Ask anything. Your daily allowance is{' '}
+              {tiers.map((t) => `${t.cardsPerDay} on ${t.name}`).join(', ')} — it resets at {RESET}. Past
+              the allowance, each extra card costs {RATES.cardOverflow} credit. If it guessed the content
+              type wrong, hit Redetect.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">TTS Translator</h3>
+            <p>
+              Speak in one language, see it transcribed live, then get it translated and played back
+              aloud. Built for quick face-to-face translation. Playback is available when the target
+              language is English, and it's included in the {RATES.ttsCapture}-credit capture cost.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Voice AI</h3>
+            <p>
+              A spoken back-and-forth with an AI you've given a personality to. Shape it first with a
+              Voice AI profile on the AI Assistant page — its role, instructions, knowledge, greeting and
+              limits. It takes turns, so let it finish speaking before you reply. Billing counts from
+              start to end in {RATES.voiceBlockMinutes}-minute blocks, so close the session when you're
+              finished. Each conversation is saved to your Transcripts.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">API &amp; webhooks</h3>
+            <p>
+              Send work to SoundInked from your own tools and get told automatically when it's done.
+              Generate a key, read the endpoint reference and configure webhooks on the{' '}
+              <Link to="/developer" className="text-primary font-medium">Integration</Link> page — it has
+              live examples for every endpoint, the webhook payloads and a signature-verification snippet.
+              Rate limits are {LIMITS.apiPerMinute.creator} requests a minute on {PLANS.creator.name} and{' '}
+              {LIMITS.apiPerMinute.pro} on {PLANS.pro.name}. Voice AI endpoints are {PLANS.pro.name} only.
+            </p>
+          </Section>
+
+          <Section id="results" title="Getting better results">
+            <ul className="list-disc pl-5 space-y-2">
+              <li>
+                <span className="font-semibold text-on-surface">Audio quality matters more than anything else.</span>{' '}
+                A close microphone in a quiet room beats everything. A phone on the table in a group is the
+                hardest case.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">One speaker per microphone</span> where you
+                can — overlapping voices are the usual reason a line comes out garbled.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Set the language before a live session</span>{' '}
+                rather than letting it guess mid-sentence.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Fill the assistant's knowledge base properly.</span>{' '}
+                Three lines gives generic advice; real numbers, names and objections give usable advice.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Split very long recordings.</span> A 3-hour
+                file works, but a mistake costs the whole job.
+              </li>
+            </ul>
+          </Section>
+
+          <Section id="account" title="Your account">
+            <h3 className="text-base font-bold text-on-surface">Seeing what you've used</h3>
+            <p>
+              <Link to="/profile" className="text-primary font-medium">Profile</Link> shows your plan, your
+              balance broken down by credit type, and your payment history.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Changing or cancelling</h3>
+            <p>
+              Use Change plan on your Profile. Upgrades apply immediately with the new plan's full credit
+              allowance. If you cancel, you keep your plan and its credits until the end of the period
+              you've already paid for — then the account moves to Free. Your plan credits end, but{' '}
+              <span className="font-semibold text-on-surface">any add-on credits you bought stay yours</span>,
+              and your transcripts and profiles are untouched. We'll email you when it happens.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Signing in</h3>
+            <p>
+              You can sign in with an email and password or with Google. If you signed up with email, you
+              can link Google later from your Profile so either method works.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Recording other people</h3>
+            <p>
+              You're responsible for having the right to record and transcribe a conversation. Laws differ
+              by country and some require everyone's consent — see the{' '}
+              <Link to="/legal/recording-consent" className="text-primary font-medium">recording consent guide</Link>.
+            </p>
+          </Section>
+
+          <Section id="trouble" title="If something goes wrong">
+            <dl className="space-y-4">
+              {[
+                ['"Not enough credits"', `Check the breakdown on your Profile. The most common cause is holding only daily free credits, which work on file and link transcription but nothing else. Subscribers can buy an add-on pack for an instant top-up.`],
+                ['A feature shows a padlock', `It isn't on your plan. The screen names the plan that includes it. If you're mid-trial and still see a lock, your ${TRIAL.days} days have finished.`],
+                ['The transcript has the wrong words', 'Almost always audio quality — distance from the microphone, background noise, or people talking over each other. Names, acronyms and technical terms suffer first.'],
+                ['A live session stopped on its own', `Sessions end at ${LIMITS.liveMaxHours} hours, and they also end if you run out of credits mid-session. Whatever was captured is saved.`],
+                ['My daily credits haven\'t come back', `They refresh at ${RESET}, not at midnight in your timezone.`],
+                ['My Studio AI cards ran out', `The daily allowance resets at ${RESET}. Until then you can keep generating cards for ${RATES.cardOverflow} credit each.`],
+                ['A job failed', 'Nothing is charged for a failed transcription. Check the file opens and plays normally, then try again.'],
+              ].map(([q, a]) => (
+                <div key={q}>
+                  <dt className="font-semibold text-on-surface">{q}</dt>
+                  <dd className="mt-1">{a}</dd>
+                </div>
+              ))}
+            </dl>
+            <p>
+              Anything else — use <span className="font-semibold text-on-surface">Share feedback</span> at
+              the bottom of the app. Include the transcript name or roughly when it happened and it's much
+              faster to look into.
+            </p>
+          </Section>
+
+          <Section id="limits" title="Limits at a glance">
+            <Table
+              head={['Thing', 'Limit']}
+              rows={[
+                ['Upload size', `${LIMITS.maxUploadMB} MB per file`],
+                ['Live session length', `${LIMITS.liveMaxHours} hours`],
+                ['Daily free credits', `${FREE_TIER.dailyCredits}, reset ${RESET} (file & link only)`],
+                ['Studio AI cards', `Daily by plan, reset ${RESET}`],
+                [`AI Assistant on ${PLANS.starter.name}`, `${LIMITS.starterCoachPreviews} live sessions per week`],
+                ['Assistant knowledge section', `${LIMITS.knowledgeChars.toLocaleString()} characters`],
+                ['CV upload', `${LIMITS.cvMaxMB} MB, .pdf or .docx`],
+                [
+                  'Jobs at once',
+                  `${FREE_TIER.concurrent} / ${tiers.map((t) => t.concurrent).join(' / ')} by plan`,
+                ],
+                [
+                  'API rate limit',
+                  `${LIMITS.apiPerMinute.creator}/min (${PLANS.creator.name}) · ${LIMITS.apiPerMinute.pro}/min (${PLANS.pro.name})`,
+                ],
+                ['Export', 'Copy to clipboard, or download as a .txt file'],
+              ]}
+            />
+          </Section>
+
+          <p className="pt-4 border-t border-outline/30 text-sm">
+            Looking for pricing? See <Link to="/pricing" className="text-primary font-medium">Plans &amp; pricing</Link>.
+            Building an integration? See <Link to="/developer" className="text-primary font-medium">Integration</Link>.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

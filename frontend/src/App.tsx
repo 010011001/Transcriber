@@ -24,6 +24,7 @@ import PaymentSuccess from './pages/PaymentSuccess';
 import Privacy from './pages/Privacy';
 import Terms from './pages/Terms';
 import Cookies from './pages/Cookies';
+import Help from './pages/Help';
 import RecordingConsent from './pages/RecordingConsent';
 import Assistant from './pages/Assistant';
 import ForgotPassword from './pages/ForgotPassword';
@@ -127,6 +128,9 @@ const router = createBrowserRouter([
       { path: 'legal/privacy', element: <Layout><Privacy /></Layout> },
       { path: 'legal/terms', element: <Layout><Terms /></Layout> },
       { path: 'cookies', element: <Layout><Cookies /></Layout> },
+      // Public help centre — readable before signup (it explains what each plan
+      // unlocks), and reachable from the footer + in-app links.
+      { path: 'help', element: <Layout><Help /></Layout> },
       { path: 'legal/recording-consent', element: <Layout><RecordingConsent /></Layout> },
       {
         path: 'transcripts',

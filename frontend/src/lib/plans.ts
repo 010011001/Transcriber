@@ -56,6 +56,41 @@ export const TRIAL = {
   cardsPerDay: 3,        // an ACTIVE trial keeps a daily Studio AI allowance
 };
 
+/**
+ * What each action costs, in credits. Mirrors the backend config — change BOTH
+ * (app/config/__init__.py) or the Help page starts lying to users, which is the
+ * exact drift that produced the "2 credits per card" and "PDF/SRT export" bugs.
+ *   fileMinutesPerCredit  -> FILE_CREDIT_UNIT_MINUTES
+ *   liveMinutesPerCredit  -> CREDIT_UNIT_MINUTES
+ *   voice*                -> VOICE_AGENT_CREDITS_PER_BLOCK / _BLOCK_MINUTES
+ *   ttsCapture            -> TTS_CAPTURE_CREDIT_COST
+ *   cardOverflow          -> AI_CARD_OVERFLOW_COST
+ *   translate*            -> tiered price in routes/generate.py
+ */
+export const RATES = {
+  fileMinutesPerCredit: 10,
+  liveMinutesPerCredit: 5,
+  voiceCreditsPerBlock: 2,
+  voiceBlockMinutes: 5,
+  ttsCapture: 1,
+  cardOverflow: 1,
+  translateShort: 3,
+  translateLong: 6,
+  translateThresholdMinutes: 30,
+};
+
+/** Hard limits users actually run into. Mirrors backend config + UI guards. */
+export const LIMITS = {
+  maxUploadMB: 500,          // MAX_FILE_SIZE_MB
+  liveMaxHours: 2,           // LIVE_MAX_DURATION_SEC (7200)
+  knowledgeChars: 8000,      // SECTION_CONTENT_MAX (Assistant.tsx)
+  cvMaxMB: 5,                // CV upload guard
+  starterCoachPreviews: 5,   // STARTER_COACH_PREVIEWS_PER_WEEK (per ISO week)
+  dailyResetUtcHour: 12,     // free credits + Studio AI cards reset at noon UTC
+  apiPerMinute: { creator: 10, pro: 20 },   // tiers.TIER_MATRIX api_rpm
+  apiPerDay: { creator: 100, pro: 200 },    // tiers.TIER_MATRIX api_rpd
+};
+
 export interface AddonInfo {
   id: string;
   name: string;
