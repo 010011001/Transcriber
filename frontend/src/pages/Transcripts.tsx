@@ -11,6 +11,7 @@ import { Hint } from '../components';
 import { markHintSeen } from '../lib/hints';
 import FirstRunBanner from '../components/common/FirstRunBanner';
 import { setHasTranscriptsMarker } from '../lib/firstRun';
+import { LIMITS } from '../lib/plans';
 import { useNotificationContext } from '../contexts/NotificationContext';
 
 export default function Transcripts() {
@@ -102,10 +103,12 @@ export default function Transcripts() {
   const processFile = async (file: File) => {
     if (!file) return;
 
-    const MAX_FILE_SIZE_MB = 20000; // 20GB Limit
+    // Ceiling lives in lib/plans.ts so the guard, the dropzone label and the
+    // Help page can't drift apart.
+    const maxFileSizeMB = LIMITS.webUploadGB * 1000;
     const fileSizeMB = file.size / (1024 * 1024);
 
-    if (fileSizeMB > MAX_FILE_SIZE_MB) {
+    if (fileSizeMB > maxFileSizeMB) {
       const isVideo = file.type.startsWith('video/') ||
         ['.mp4', '.mov', '.avi', '.mkv', '.webm'].some(ext =>
           file.name.toLowerCase().endsWith(ext)
@@ -114,8 +117,8 @@ export default function Transcripts() {
       showToast({
         type: 'error',
         message: isVideo
-          ? `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is 20GB.`
-          : `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is 20GB. Try compressing your audio file first.`
+          ? `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is ${LIMITS.webUploadGB}GB.`
+          : `File too large (${Math.round(fileSizeMB)}MB). Maximum file size is ${LIMITS.webUploadGB}GB. Try compressing your audio file first.`
       });
       return;
     }
@@ -304,7 +307,7 @@ export default function Transcripts() {
           </div>
           <div className="flex flex-col">
             <span className="text-[14px] font-bold text-on-surface leading-snug">Drop audio or video here</span>
-            <span className="text-[11px] font-medium text-on-surface-variant mt-0.5 leading-snug">MP3, WAV, MP4, MOV — up to 20GB<br/><span style={{color: 'var(--color-on-surface-variant)', opacity: 0.7}}>Large video? Chunked upload is supported automatically</span></span>
+            <span className="text-[11px] font-medium text-on-surface-variant mt-0.5 leading-snug">MP3, WAV, MP4, MOV — up to {LIMITS.webUploadGB}GB<br/><span style={{color: 'var(--color-on-surface-variant)', opacity: 0.7}}>Large video? Chunked upload is supported automatically</span></span>
           </div>
         </div>
 

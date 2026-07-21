@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { PLANS, FREE_TIER, TRIAL, ADDONS, RATES, LIMITS } from '../lib/plans';
 
 /**
@@ -52,9 +52,23 @@ const yes = <span className="text-green font-semibold">Yes</span>;
 const no = <span className="text-on-surface-variant">—</span>;
 
 export default function Help() {
+  const { hash } = useLocation();
+
+  // Deep links land here from in-app entry points (credits widget -> #credits,
+  // lock screens -> #plans). React Router does NOT scroll to a hash on its own,
+  // and scrolling to top unconditionally would swallow those links — so honour
+  // the hash when there is one, and only reset to top when there isn't.
   useEffect(() => {
+    const id = hash.replace('#', '');
+    if (id) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
     window.scrollTo(0, 0);
-  }, []);
+  }, [hash]);
 
   const tiers = [PLANS.starter, PLANS.creator, PLANS.pro];
 
@@ -227,9 +241,10 @@ export default function Help() {
             <h3 className="text-base font-bold text-on-surface">Transcribe a file or link</h3>
             <p>
               Paste a link or upload a recording from the Transcripts page. Files can be up to{' '}
-              <span className="font-semibold text-on-surface">{LIMITS.maxUploadMB} MB</span> — most common
-              audio and video formats work, including MP3, M4A, WAV, FLAC, OGG, OPUS, AAC, MP4, MOV, MKV,
-              WEBM and AVI. Video is fine; only the audio is used. You can close the tab and come back.
+              <span className="font-semibold text-on-surface">{LIMITS.webUploadGB} GB</span> — large ones
+              upload in chunks automatically. Most common audio and video formats work, including MP3,
+              M4A, WAV, FLAC, OGG, OPUS, AAC, MP4, MOV, MKV, WEBM and AVI. Video is fine; only the audio
+              is used. You can close the tab and come back.
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">Live Transcript</h3>
@@ -382,7 +397,7 @@ export default function Help() {
             <Table
               head={['Thing', 'Limit']}
               rows={[
-                ['Upload size', `${LIMITS.maxUploadMB} MB per file`],
+                ['Upload size', `${LIMITS.webUploadGB} GB in the app · ${LIMITS.apiUploadMB} MB via the API`],
                 ['Live session length', `${LIMITS.liveMaxHours} hours`],
                 ['Daily free credits', `${FREE_TIER.dailyCredits}, reset ${RESET} (file & link only)`],
                 ['Studio AI cards', `Daily by plan, reset ${RESET}`],

@@ -50,12 +50,20 @@ export default function VoiceAgent() {
           <p className="text-[14px] text-on-surface-variant">
             Have a real spoken conversation with an AI shaped by your Voice profile.
           </p>
-          <button
-            onClick={() => navigate('/pricing')}
-            className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
-          >
-            Upgrade to Pro
-          </button>
+          <div className="flex items-center justify-center gap-4">
+            <button
+              onClick={() => navigate('/pricing')}
+              className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
+            >
+              Upgrade to Pro
+            </button>
+            <button
+              onClick={() => navigate('/help#plans')}
+              className="text-[13px] font-semibold text-on-surface-variant hover:text-primary transition-colors"
+            >
+              Learn more
+            </button>
+          </div>
         </div>
       </div>
     );

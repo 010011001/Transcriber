@@ -81,7 +81,9 @@ export const RATES = {
 
 /** Hard limits users actually run into. Mirrors backend config + UI guards. */
 export const LIMITS = {
-  maxUploadMB: 500,          // MAX_FILE_SIZE_MB
+  // Two DIFFERENT ceilings — don't conflate them:
+  webUploadGB: 20,           // in-app upload; large files chunk automatically (Transcripts.tsx)
+  apiUploadMB: 500,          // direct POST /api/v1/transcribe/file (MAX_FILE_SIZE_MB)
   liveMaxHours: 2,           // LIVE_MAX_DURATION_SEC (7200)
   knowledgeChars: 8000,      // SECTION_CONTENT_MAX (Assistant.tsx)
   cvMaxMB: 5,                // CV upload guard

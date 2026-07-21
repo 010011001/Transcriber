@@ -131,12 +131,20 @@ export default function TtsTranslator() {
             Speak in one language and hear it back translated aloud. Available on the
             Creator and Pro plans.
           </p>
-          <button
-            onClick={() => navigate('/pricing')}
-            className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
-          >
-            Upgrade to unlock
-          </button>
+          <div className="flex items-center justify-center gap-4">
+            <button
+              onClick={() => navigate('/pricing')}
+              className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
+            >
+              Upgrade to unlock
+            </button>
+            <button
+              onClick={() => navigate('/help#plans')}
+              className="text-[13px] font-semibold text-on-surface-variant hover:text-primary transition-colors"
+            >
+              Learn more
+            </button>
+          </div>
         </div>
       </div>
     );

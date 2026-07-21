@@ -4,6 +4,7 @@ import { SaaSCard } from '../components';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
+import { RATES, LIMITS, PLANS } from '../lib/plans';
 
 export default function Developer() {
   const { user, loading } = useAuth();
@@ -40,6 +41,7 @@ export default function Developer() {
   const [expandStatus, setExpandStatus] = useState(false);
   const [expandFailedWebhook, setExpandFailedWebhook] = useState(false);
   const [expandVoiceAi, setExpandVoiceAi] = useState(false);
+  const [expandN8n, setExpandN8n] = useState(false);
 
   useEffect(() => {
     if (loading) return;        // auth not resolved yet
@@ -387,7 +389,8 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                     <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/voice-ai/sessions \\
   -H "X-API-Key: sk_live_YOUR_KEY"
 
-// → { "session_id": "…", "idle_timeout_seconds": 600, "minutes_per_credit": 15 }`}</pre>
+// → { "session_id": "…", "idle_timeout_seconds": 600,
+//     "block_minutes": ${RATES.voiceBlockMinutes}, "credits_per_block": ${RATES.voiceCreditsPerBlock} }`}</pre>
                     <p className="text-[11px] font-medium text-on-surface-variant mt-1">2 · Send turns (audio file or text)</p>
                     <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/voice-ai/sessions/SESSION_ID/turn \\
   -H "X-API-Key: sk_live_YOUR_KEY" \\
@@ -412,15 +415,82 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                     <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/voice-ai/sessions/SESSION_ID/end \\
   -H "X-API-Key: sk_live_YOUR_KEY"
 
-// → { "duration_seconds": 312.4, "credits_used": 1, "turn_count": 5, "transcript_saved": true }`}</pre>
+// → { "duration_seconds": 312.4, "credits_used": 4, "turn_count": 5, "transcript_saved": true }
+//    (312.4s = 5.2 min -> 2 started ${RATES.voiceBlockMinutes}-min blocks x ${RATES.voiceCreditsPerBlock} credits)`}</pre>
                     <p className="text-[11px] font-medium text-on-surface-variant mt-1">Billing — how it actually works</p>
                     <ul className="text-[11px] text-on-surface-variant list-disc pl-4 space-y-1">
-                      <li><span className="font-medium text-on-surface">Rate:</span> 1 credit per 15 minutes of elapsed session time (wall clock from start to end, rounded up) — identical to the in-app Voice AI. Turns are not billed individually.</li>
+                      <li><span className="font-medium text-on-surface">Rate:</span> {RATES.voiceCreditsPerBlock} credits per <em>started</em> {RATES.voiceBlockMinutes}-minute block of elapsed session time (wall clock from start to end) — identical to the in-app Voice AI. Turns are not billed individually, so a session left open costs the same as one being used.</li>
                       <li><span className="font-medium text-on-surface">If your app crashes or you forget to call end:</span> a session with no activity for 10 minutes is ended automatically, billed up to your <em>last activity</em> (not the idle time), and its transcript saved — exactly as if you had called <code className="text-primary">/end</code> then.</li>
                       <li><span className="font-medium text-on-surface">Testing is free:</span> a session ended with zero user turns is discarded — no charge, no transcript.</li>
                       <li>Every real conversation appears on the account's Transcripts page under the <span className="font-medium">Voice AI</span> tab, same as browser sessions.</li>
                     </ul>
                     <p className="text-[11px] text-on-surface-variant">Requires a <span className="font-medium">Pro</span> plan (same gate as the in-app Voice AI) plus API access, and at least 1 credit to start a session.</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Voice AI from n8n — a worked recipe for the most common ask:
+                  bridging the session API to an external chat channel. */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandN8n(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-on-surface-variant bg-surface-container-high px-1.5 py-0.5 rounded">RECIPE</span>
+                    <span className="text-[12px] font-mono text-on-surface">Voice AI from n8n</span>
+                  </div>
+                  {expandN8n ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandN8n && (
+                  <div className="bg-surface p-3 space-y-2">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Connect the session API above to any chatbot that can send you a message and accept one back (Telegram, Slack, a website widget). n8n holds the session and does the format conversion.
+                    </p>
+
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">1 · Store the key as a credential</p>
+                    <p className="text-[11px] text-on-surface-variant">
+                      <span className="font-medium text-on-surface">Credentials → New → Header Auth.</span> Name <code className="text-primary">X-API-Key</code>, value your key. Every HTTP Request node below uses <span className="font-medium">Generic Credential Type → Header Auth</span>, so the key never sits in a node body.
+                    </p>
+
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">2 · Open a session, once per conversation</p>
+                    <p className="text-[11px] text-on-surface-variant">
+                      Sessions hold the conversation history, so reuse one per chat rather than one per message. Save <code className="text-primary">session_id</code> against the chat ID (workflow static data for a prototype, Redis or a table for production). Treat a stored ID older than <code className="text-primary">idle_timeout_seconds</code> as stale and open a new one.
+                    </p>
+
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">3 · Send the turn</p>
+                    <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`HTTP Request · POST
+https://soundinked.com/api/v1/voice-ai/sessions/{{ $json.session_id }}/turn
+
+Body Content Type:  Form-Data (multipart)     <- not JSON
+  text              = {{ $json.message }}      # or a File field named "audio"
+  synthesize_audio  = true                     # false for text-only, much faster`}</pre>
+                    <div className="rounded border border-amber-300/50 bg-amber-500/10 px-3 py-2">
+                      <p className="text-[11px] text-on-surface leading-relaxed">
+                        <span className="font-semibold">Raise this node's timeout to 60000 ms.</span> A turn runs speech-to-text → model → voice synthesis, so several seconds is normal and n8n's default will abort a perfectly healthy request.
+                      </p>
+                    </div>
+
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">4 · Convert the reply and send it back</p>
+                    <p className="text-[11px] text-on-surface-variant">
+                      <code className="text-primary">reply_text</code> can go straight back. For voice, add <span className="font-medium text-on-surface">Convert to File → Base64 to File</span> with source property <code className="text-primary">reply_audio_b64</code>. Synthesis is best-effort, so handle <code className="text-primary">reply_audio_b64</code> being <code className="text-primary">null</code> by falling back to the text instead of failing the run.
+                    </p>
+
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">5 · Close the session</p>
+                    <p className="text-[11px] text-on-surface-variant">
+                      Billing and the saved transcript both happen at <code className="text-primary">/end</code>, so close on a "bye" intent, on widget close, or via a scheduled sweep — then clear the stored ID. Skipping it isn't a leak (the idle timeout closes and bills it for you), you just lose control of when.
+                    </p>
+
+                    <p className="text-[11px] font-medium text-on-surface-variant mt-1">Watch out for</p>
+                    <ul className="text-[11px] text-on-surface-variant list-disc pl-4 space-y-1">
+                      <li><span className="font-medium text-on-surface">Wall-clock billing.</span> A session left open across a slow chat costs the same as one in active use — close on idle rather than holding one open per user all day.</li>
+                      <li><span className="font-medium text-on-surface">Rate limits.</span> {LIMITS.apiPerMinute.pro}/min and {LIMITS.apiPerDay.pro}/day on {PLANS.pro.name} cover every endpoint together, and each turn counts — a busy bot hits the daily ceiling before the credit ceiling.</li>
+                      <li><span className="font-medium text-on-surface">403 on a Creator key.</span> API access is {PLANS.creator.name}+, but the Voice AI endpoints are {PLANS.pro.name} only.</li>
+                      <li><span className="font-medium text-on-surface">404 mid-conversation.</span> Your stored session went stale or was already ended — open a new one.</li>
+                    </ul>
+                    <p className="text-[11px] text-on-surface-variant">
+                      Note: there is no standalone text-to-speech endpoint — synthesis is only available inside a Voice AI turn. If you want an external bot to be the brain and SoundInked to be only the voice, that isn't supported yet.
+                    </p>
                   </div>
                 )}
               </div>

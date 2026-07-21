@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FileText, User, Zap, LogOut, Radio, Code2, Brain, Languages, AudioLines, MoreHorizontal } from 'lucide-react';
+import { FileText, User, Zap, LogOut, Radio, Code2, Brain, Languages, AudioLines, MoreHorizontal, HelpCircle } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
@@ -33,6 +33,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: 'Integration', path: '/developer', icon: <Code2 size={18} /> },
     { name: 'Profile', path: '/profile', icon: <User size={18} /> },
   ];
+
+  // Secondary — not a tool, so it sits below the nav rather than in it. Still
+  // surfaced on mobile via the "More" sheet (see moreItems below).
+  const helpItem = { name: 'Help & guides', path: '/help', icon: <HelpCircle size={18} /> };
 
   const getPlanBadge = () => {
     if (user?.subscription_tier === 'pro') return '★ PRO';
@@ -102,6 +106,21 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               </Link>
             );
           })}
+
+          {/* Help sits under a divider — it's support, not one of the tools. */}
+          <div className="mt-2 pt-2 border-t border-outline/30">
+            <Link
+              to={helpItem.path}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${
+                location.pathname === helpItem.path
+                  ? 'bg-primary/10 text-primary'
+                  : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'
+              }`}
+            >
+              {helpItem.icon}
+              {helpItem.name}
+            </Link>
+          </div>
         </nav>
 
         {/* Credits Widget */}
@@ -152,6 +171,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             >
               {user?.subscription_tier === 'free' ? 'Upgrade plan' : 'Buy credits'}
             </button>
+            {/* The credit model is the single biggest source of confusion, so
+                link straight to the section that explains it. */}
+            <Link
+              to="/help#credits"
+              className="block mt-2 text-[11px] font-medium text-on-surface-variant hover:text-primary transition-colors"
+            >
+              How credits work
+            </Link>
           </div>
         </div>
       </aside>
@@ -212,9 +239,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           bottom bar. Rendered above the bar; backdrop dismisses on outside tap. */}
       {moreOpen && (() => {
         // Everything except the two always-visible bottom-bar tabs (Files, Live).
-        const moreItems = navItems.filter(
-          (i) => i.path !== '/transcripts' && i.path !== '/live'
-        );
+        const moreItems = [
+          ...navItems.filter((i) => i.path !== '/transcripts' && i.path !== '/live'),
+          helpItem,
+        ];
         return (
           <div className="md:hidden">
             {/* Backdrop (idiom mirrors ReportProblemModal) */}
@@ -265,7 +293,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           onClick={() => setMoreOpen((v) => !v)}
           aria-label="More services"
           className={`flex flex-col items-center gap-1 p-2 ${
-            moreOpen || ['/assistant', '/tts-translator', '/voice-agent', '/developer', '/profile'].includes(location.pathname)
+            moreOpen || ['/assistant', '/tts-translator', '/voice-agent', '/developer', '/profile', '/help'].includes(location.pathname)
               ? 'text-primary'
               : 'text-on-surface-variant'
           }`}

@@ -1067,9 +1067,14 @@ export default function TranscriptView() {
                 Subscribe to unlock summaries, action items, and Q&A.
               </p>
             </div>
-            <button onClick={() => navigate('/pricing')} className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all">
-              View Plans
-            </button>
+            <div className="flex items-center gap-3">
+              <button onClick={() => navigate('/pricing')} className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all">
+                View Plans
+              </button>
+              <button onClick={() => navigate('/help#plans')} className="text-sm font-semibold text-on-surface-variant hover:text-primary transition-colors">
+                Learn more
+              </button>
+            </div>
           </div>
         ) : (
           <>
