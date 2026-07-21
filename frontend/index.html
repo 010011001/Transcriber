@@ -4,7 +4,12 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SoundInked</title>
+    <title>SoundInked — AI Transcription & Voice Tools</title>
+    <meta name="description" content="SoundInked turns audio into accurate, searchable text — upload files or transcribe live, translate with natural text-to-speech, and work with AI voice tools." />
+    <meta property="og:title" content="SoundInked — AI Transcription & Voice Tools" />
+    <meta property="og:description" content="Turn audio into accurate, searchable text. File and live transcription, text-to-speech translation, and AI voice tools." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://soundinked.com/" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#a78bfa" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -14,7 +19,30 @@
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Static fallback. createRoot() clears #root on mount, so users never see
+         this — but crawlers and Google's OAuth brand reviewer, which do not run
+         JS, would otherwise get an empty page and report the site as "behind a
+         login page". Inline styles are required: index.css loads via main.tsx. -->
+    <div id="root">
+      <main style="max-width:42rem;margin:0 auto;padding:4rem 1.5rem;font-family:Inter,system-ui,-apple-system,sans-serif;color:#0f172a;background:#f8fafc;">
+        <h1 style="font-size:2rem;font-weight:700;margin:0 0 1rem;">SoundInked</h1>
+        <p style="font-size:1.125rem;line-height:1.6;color:#334155;margin:0 0 1.5rem;">
+          SoundInked turns audio into accurate, searchable text. Upload a recording
+          or transcribe live, then edit, search, and export the results.
+        </p>
+        <ul style="line-height:1.9;color:#334155;margin:0 0 1.5rem;padding-left:1.25rem;">
+          <li>Audio and video file transcription</li>
+          <li>Live real-time transcription</li>
+          <li>Text-to-speech translation</li>
+          <li>AI voice assistant for your transcripts</li>
+        </ul>
+        <p style="color:#64748b;margin:0;">
+          <a href="/pricing" style="color:#4f46e5;">Pricing</a> &middot;
+          <a href="/legal/privacy" style="color:#4f46e5;">Privacy Policy</a> &middot;
+          <a href="/legal/terms" style="color:#4f46e5;">Terms of Service</a>
+        </p>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
