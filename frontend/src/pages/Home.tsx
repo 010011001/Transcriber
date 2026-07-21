@@ -616,11 +616,11 @@ export default function Home() {
               </div>
               <h4 className="text-base font-bold text-[#111827]">Export anywhere</h4>
               <p className="text-[14px] text-[#4b5563] leading-relaxed">
-                PDF, TXT, SRT, or copy directly to Notion, Docs, or Slack. Your workflow, your format.
+                Download the full transcript as a .txt file, or copy it straight into Notion, Docs, or Slack.
               </p>
               <div className="mt-auto pt-4">
                 <span className="inline-block text-[11px] font-semibold text-[#16a34a] bg-[#ecfdf5] px-3 py-1 rounded-full">
-                  All formats on paid plans
+                  Included on every plan
                 </span>
               </div>
             </div>
