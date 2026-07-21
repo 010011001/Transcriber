@@ -921,6 +921,78 @@ async def change_password(body: ChangePasswordRequest, payload: dict = Depends(r
     return MessageResponse(message="Password updated successfully")
 
 
+@router.get("/me/export")
+async def export_my_data(payload: dict = Depends(require_auth)):
+    """Download everything we hold about this account, as structured JSON.
+
+    Satisfies the access + portability rights promised in the Privacy Policy
+    ("Profile -> Download my data"). Strictly own-data: every query is filtered
+    by the caller's user_id from the verified JWT — there is no id parameter to
+    tamper with.
+
+    Deliberately EXCLUDES secrets that are ours rather than the user's: API key
+    hashes and webhook signing material. A user can see that a key exists and
+    when it was made, never the hash. Each table is best-effort so one failure
+    can't deny the whole export.
+    """
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    client = get_supabase_client()
+
+    def _rows(table: str, column: str = "user_id", select: str = "*"):
+        try:
+            res = client.from_(table).select(select).eq(column, user_id).execute()
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[auth] export: {table} failed for {user_id}: {e}")
+            return {"error": f"Could not export {table}. Contact support@soundinked.com."}
+
+    # Assistant knowledge is keyed by profile, not user — collect via the profiles.
+    assistant_profiles = _rows("assistant_profiles")
+    knowledge = []
+    if isinstance(assistant_profiles, list):
+        for prof in assistant_profiles:
+            try:
+                res = client.from_("assistant_knowledge").select("*").eq("profile_id", prof["id"]).execute()
+                knowledge.extend(res.data or [])
+            except Exception as e:
+                logger.warning(f"[auth] export: knowledge for {prof.get('id')} failed: {e}")
+
+    profile = _rows("profiles", column="id")
+
+    return {
+        "export_generated_at": datetime.now(timezone.utc).isoformat(),
+        "account_id": user_id,
+        "notice": (
+            "This file contains the personal data SoundInked holds for your account. "
+            "API key hashes and webhook secrets are intentionally omitted. "
+            "Questions: support@soundinked.com"
+        ),
+        "profile": profile[0] if isinstance(profile, list) and profile else profile,
+        # Explicit column list: keeps internal machinery (search index, engine
+        # bookkeeping) out of a file a person is meant to read.
+        "transcripts": _rows(
+            "transcriptions",
+            select=(
+                "id,task_id,title,source_name,source_type,source_url,transcript,"
+                "content_type,status,created_at,completed_at,duration_seconds,"
+                "credits_cost,source_language,source_language_code,coach_mode,"
+                "coach_qa,created_via"
+            ),
+        ),
+        "assistant_profiles": assistant_profiles,
+        "assistant_knowledge": knowledge,
+        "credit_transactions": _rows("credit_transactions"),
+        "payments": _rows("payments"),
+        "notifications": _rows("notifications"),
+        "recording_consent_logs": _rows("session_consent_logs"),
+        "webhook_settings": _rows("user_webhooks", select="id,user_id,webhook_url,created_at"),
+        "api_keys": _rows("api_keys", select="id,user_id,key_prefix,created_at,last_used_at"),
+    }
+
+
 @router.delete("/me", response_model=MessageResponse)
 async def delete_account(response: Response, payload: dict = Depends(require_auth)):
     """Permanently delete account and all associated data."""

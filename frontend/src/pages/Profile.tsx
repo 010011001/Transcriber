@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { User, Edit3, Monitor, Check, Download, MessageSquare } from 'lucide-react';
+import { User, Edit3, Check, Download, MessageSquare } from 'lucide-react';
 import { SaaSCard } from '../components';
 import { api } from '../lib/api';
 import AvatarCropModal from '../components/AvatarCropModal';
@@ -15,7 +15,7 @@ import { PLANS, monthlyCredits } from '../lib/plans';
 export default function Profile() {
   const { user, updateProfile, refreshUser, changePassword, deleteAccount } = useAuth();
   const navigate = useNavigate();
-  const { showToast, showSuccess } = useToast();
+  const { showToast, showSuccess, showError } = useToast();
   const [showReport, setShowReport] = useState(false);
   const { isInstalled, deferredPrompt, promptInstall } = usePwa();
 
@@ -30,6 +30,7 @@ export default function Profile() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [activeTab, setActiveTab] = useState<'info' | 'password'>('info');
+  const [isExporting, setIsExporting] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [payments, setPayments] = useState<any[]>([]);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
@@ -160,6 +161,29 @@ export default function Profile() {
       showToast({ type: 'error', message: msg });
     } finally {
       setIsUpdatingPassword(false);
+    }
+  };
+
+  /** Fetch the full personal-data bundle and save it as a JSON file.
+   *  Backs the "Access and portability" right stated in the Privacy Policy. */
+  const handleExportData = async () => {
+    setIsExporting(true);
+    try {
+      const { data } = await api.get('/auth/me/export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `soundinked-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      showSuccess('Your data has been downloaded.');
+    } catch {
+      showError('Could not prepare your data. Please try again, or email support@soundinked.com.');
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -576,6 +600,27 @@ export default function Profile() {
               </div>
               <button onClick={() => setShowReport(true)} className="shrink-0 inline-flex items-center gap-1.5 px-4 py-1.5 bg-primary/10 border border-primary/30 hover:bg-primary/20 text-primary text-[12px] font-semibold rounded-lg transition-all">
                 <MessageSquare size={14} /> Share feedback
+              </button>
+            </div>
+          </div>
+
+          {/* Data export — the access/portability right the Privacy Policy
+              promises. Sits above the danger zone: same "your data" territory,
+              but this one is safe to click. */}
+          <div className="border border-outline/20 rounded-2xl p-5">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[13px] font-medium text-on-surface-variant">Download my data</p>
+                <p className="text-[11px] text-on-surface-variant/60 mt-0.5">
+                  Get a JSON file with your profile, transcripts, AI assistant profiles, credit history and payments.
+                </p>
+              </div>
+              <button
+                onClick={handleExportData}
+                disabled={isExporting}
+                className="shrink-0 px-4 py-1.5 bg-transparent border border-outline/40 hover:border-primary/60 hover:text-primary text-on-surface-variant text-[12px] font-medium rounded-lg transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {isExporting ? 'Preparing…' : 'Download'}
               </button>
             </div>
           </div>

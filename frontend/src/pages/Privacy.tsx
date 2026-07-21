@@ -83,9 +83,11 @@ export default function Privacy() {
                       ["Groq", "Audio transcription and voice synthesis (text-to-speech)", "Audio files, text to be spoken"],
                       ["AssemblyAI", "Live transcription", "Live audio streams"],
                       ["Ollama", "AI card generation, translations, AI assistant and Voice AI replies", "Transcript text"],
-                      ["Dodo Payments", "Payment processing", "Email, payment info"],
-                      ["Supabase", "Database hosting", "All account data"],
-                      ["Cloudflare", "Security and DNS", "IP address, web traffic"],
+                      ["Dodo Payments", "Payment processing (merchant of record)", "Email, payment info"],
+                      ["Supabase", "Database hosting and authentication", "All account data"],
+                      ["Cloudflare", "Security, DNS, and temporary storage of large uploads (R2)", "IP address, web traffic, uploaded media"],
+                      ["Amazon Web Services", "Server hosting (EC2)", "All data in transit and processing"],
+                      ["Resend", "Transactional email (verification, password reset, billing notices)", "Email address, name"],
                     ].map(([service, purpose, data]) => (
                       <tr key={service} className="hover:bg-surface-container/50">
                         <td className="p-3 font-medium text-on-surface">{service}</td>
@@ -96,6 +98,17 @@ export default function Privacy() {
                   </tbody>
                 </table>
               </div>
+              <p className="mt-3 text-sm">
+                Privacy policies of our processors:{' '}
+                <a href="https://www.assemblyai.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">AssemblyAI</a>,{' '}
+                <a href="https://groq.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Groq</a>,{' '}
+                <a href="https://ollama.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Ollama</a>,{' '}
+                <a href="https://supabase.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Supabase</a>,{' '}
+                <a href="https://dodopayments.com/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Dodo Payments</a>,{' '}
+                <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Cloudflare</a>,{' '}
+                <a href="https://aws.amazon.com/privacy/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">AWS</a>,{' '}
+                <a href="https://resend.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Resend</a>.
+              </p>
             </section>
 
             <section>
@@ -109,13 +122,12 @@ export default function Privacy() {
               <h2 className="text-lg font-bold text-on-surface mb-3">7. Your Rights</h2>
               <p className="mb-2">Under the Philippines Data Privacy Act of 2012, you have the right to:</p>
               <ul className="list-disc pl-5 space-y-1">
-                <li><strong className="text-on-surface">Access</strong> — request a copy of your personal data</li>
+                <li><strong className="text-on-surface">Access and portability</strong> — download a copy of your personal data at any time from Profile → Download my data. It arrives as a structured JSON file containing your profile, transcripts, AI assistant profiles, credit history and payment records.</li>
                 <li><strong className="text-on-surface">Correction</strong> — update inaccurate information (via Profile settings)</li>
-                <li><strong className="text-on-surface">Deletion</strong> — delete your account and associated data (via Profile → Danger Zone)</li>
+                <li><strong className="text-on-surface">Deletion</strong> — delete your account and all associated data (via Profile → Danger Zone)</li>
                 <li><strong className="text-on-surface">Objection</strong> — object to certain processing of your data</li>
-                <li><strong className="text-on-surface">Data portability</strong> — request your data in a portable format</li>
               </ul>
-              <p className="mt-2">To exercise any of these rights, email us at <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a>. We will respond within 30 days.</p>
+              <p className="mt-2">For anything the self-serve tools don't cover, email us at <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a>. We will respond within 30 days.</p>
             </section>
 
             <section>
@@ -179,15 +191,6 @@ export default function Privacy() {
               <p>When you use the AI assistant or Voice AI features, you may create Knowledge Base profiles containing professional information, agent persona instructions, or other content. This content is stored securely in your account, used solely to provide AI suggestions during live sessions, and is never shared with other users or used to train AI models. You should not include sensitive personal information of third parties in your Knowledge Base. You can delete individual profiles or all Knowledge Base data at any time from your Profile settings.</p>
             </section>
 
-            <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">15. Your Rights</h2>
-              <p>You may access, correct, export, or delete your personal data at any time. To request deletion of your account and all associated data, use the Delete Account option in your Profile settings. For other data requests, contact <a href="mailto:privacy@soundinked.com" className="text-primary hover:underline">privacy@soundinked.com</a>. We will respond within 30 days.</p>
-            </section>
-
-            <section>
-              <h2 className="text-lg font-bold text-on-surface mb-3">16. Third Party Processors</h2>
-              <p>AssemblyAI (<a href="https://www.assemblyai.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">assemblyai.com/legal/privacy-policy</a>), Groq (<a href="https://groq.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">groq.com/privacy</a>), Ollama (<a href="https://ollama.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">ollama.com/privacy</a>), Supabase (<a href="https://supabase.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">supabase.com/privacy</a>), Dodo Payments (<a href="https://dodopayments.com/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">dodopayments.com/privacy-policy</a>).</p>
-            </section>
 
           </div>
 
