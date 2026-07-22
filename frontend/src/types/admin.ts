@@ -72,8 +72,67 @@ export interface UserPayment {
   amount_usd: number;
   status: string;
   provider_event_id: string | null;
+  provider_session_id?: string | null;   // Dodo payment id — used to highlight a disputed charge
   payment_provider: string | null;
   type: string;
+}
+
+// ─── Disputes & refunds ──────────────────────────────
+
+export interface Dispute {
+  id?: string;
+  dispute_id: string;
+  payment_id: string | null;
+  user_id: string | null;
+  user_email: string | null;
+  amount: number | null;
+  currency: string | null;
+  reason: string | null;
+  stage: string | null;
+  status: string;   // opened|challenged|won|lost|accepted|cancelled|expired
+  opened_at: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  raw?: Record<string, unknown> | null;
+}
+
+export interface Refund {
+  refund_id: string;
+  payment_id: string | null;
+  amount: number | null;
+  currency: string | null;
+  reason: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface DisputeUser {
+  id: string;
+  email: string;
+  full_name: string | null;
+  subscription_tier: string;
+  sub_status: string | null;
+  suspended: boolean | null;
+  free_credits: number;
+  sub_credits: number;
+  addon_credits: number;
+  trial_credits: number;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface DisputeDetail {
+  dispute: Dispute;
+  user: DisputeUser | null;
+  payments: UserPayment[];
+  ledger: LedgerEntry[];
+  refunds: Refund[];
+  other_disputes: Dispute[];
+}
+
+export interface DisputesSummary {
+  disputes: { total: number; open: number; won: number; lost: number; amount_at_risk: number };
+  refunds: { count: number; amount: number };
 }
 
 // ─── Settings ────────────────────────────────────────

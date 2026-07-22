@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { adminApi } from '../../lib/adminApi';
-import { AdminUserRecord, LedgerEntry, UserPayment } from '../../types';
+import { AdminUserRecord, LedgerEntry, UserPayment, Dispute, Refund } from '../../types';
 
 interface Props {
   user: AdminUserRecord;
@@ -17,11 +17,16 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
   const [suspended, setSuspended] = useState(!!user.suspended);
   const [payments, setPayments] = useState<UserPayment[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [disputes, setDisputes] = useState<Dispute[]>([]);
+  const [refunds, setRefunds] = useState<Refund[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
     adminApi.getUserPayments(user.id).then(setPayments).catch(() => setPayments([]));
     adminApi.getUserLedger(user.id, 30).then(setLedger).catch(() => setLedger([]));
+    adminApi.getUserDisputes(user.id)
+      .then((r) => { setDisputes(r.disputes); setRefunds(r.refunds); })
+      .catch(() => {});
   }, [user.id]);
 
   const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(null), 2500); };
@@ -96,6 +101,30 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
             </div>
           </div>
         </div>
+
+        {(disputes.length > 0 || refunds.length > 0) && (
+          <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/5 p-4">
+            <h3 className="font-medium mb-2">⚠ Disputes &amp; refunds</h3>
+            {disputes.map((d, i) => (
+              <div key={`d${i}`} className="flex items-center justify-between text-sm py-1 border-b border-outline/30">
+                <span>{d.created_at?.slice(0, 10)} · dispute · {d.reason || '—'}</span>
+                <span className="flex items-center gap-2">
+                  <span className="font-medium">{d.amount == null ? '—' : `${d.currency || '$'} ${Number(d.amount).toFixed(2)}`}</span>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-600">{d.status}</span>
+                </span>
+              </div>
+            ))}
+            {refunds.map((r, i) => (
+              <div key={`r${i}`} className="flex items-center justify-between text-sm py-1 border-b border-outline/30">
+                <span>{r.created_at?.slice(0, 10)} · refund · {r.reason || '—'}</span>
+                <span className="flex items-center gap-2">
+                  <span className="font-medium">{r.amount == null ? '—' : `${r.currency || '$'} ${Number(r.amount).toFixed(2)}`}</span>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600">{r.status}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="mb-6">
           <h3 className="font-medium mb-2">💳 Payments</h3>

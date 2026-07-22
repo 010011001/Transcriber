@@ -283,8 +283,32 @@ async def dodo_webhook(request: Request, background_tasks: BackgroundTasks):
         await _handle_successful_payment(event.data, event_id)
     elif event_type == "payment.failed":
         await _handle_failed_payment(event.data, event_type, event_id)
+    elif event_type.startswith("dispute."):
+        _handle_dispute_event(event_type, event.data, event_id)
+    elif event_type.startswith("refund."):
+        _handle_refund_event(event_type, event.data, event_id)
 
     return {"status": "ok"}
+
+
+def _handle_dispute_event(event_type: str, data, event_id: str):
+    """Record a Dodo dispute (chargeback) so the admin can investigate it.
+    Best-effort — never fail the webhook over a bookkeeping insert."""
+    try:
+        from app.services.dispute_service import record_dispute
+        record_dispute(event_type, data, event_id)
+    except Exception as e:
+        logger.error(f"Failed to record dispute event {event_type}: {e}")
+
+
+def _handle_refund_event(event_type: str, data, event_id: str):
+    """Record a Dodo refund (succeeded/failed) for admin visibility."""
+    try:
+        from app.services.dispute_service import record_refund
+        status = "succeeded" if event_type.endswith("succeeded") else "failed"
+        record_refund(data, event_id, status=status)
+    except Exception as e:
+        logger.error(f"Failed to record refund event {event_type}: {e}")
 
 
 def _already_processed(event_id: str) -> bool:

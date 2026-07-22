@@ -14,6 +14,10 @@ import {
   UserPayment,
   CostConfig,
   AuditEntry,
+  Dispute,
+  DisputeDetail,
+  DisputesSummary,
+  Refund,
 } from '../types';
 
 /**
@@ -168,6 +172,33 @@ export async function getUserLedger(userId: string, days: number = 30): Promise<
   return response.data.ledger;
 }
 
+// ─── Disputes & refunds ──────────────────────────────────
+
+export async function getDisputes(status?: string): Promise<Dispute[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  const response = await adminAxios.get<{ disputes: Dispute[] }>(`/admin/disputes${qs}`);
+  return response.data.disputes;
+}
+
+export async function getDisputesSummary(): Promise<DisputesSummary> {
+  const response = await adminAxios.get<DisputesSummary>('/admin/disputes/summary');
+  return response.data;
+}
+
+export async function getDispute(disputeId: string): Promise<DisputeDetail> {
+  const response = await adminAxios.get<DisputeDetail>(`/admin/disputes/${disputeId}`);
+  return response.data;
+}
+
+export async function getUserDisputes(
+  userId: string
+): Promise<{ disputes: Dispute[]; refunds: Refund[] }> {
+  const response = await adminAxios.get<{ disputes: Dispute[]; refunds: Refund[] }>(
+    `/admin/users/${userId}/disputes`
+  );
+  return response.data;
+}
+
 // ─── Settings / audit / presence ─────────────────────────
 
 export async function getCosts(): Promise<CostConfig> {
@@ -235,6 +266,11 @@ export const adminApi = {
   deleteUser,
   getUserPayments,
   getUserLedger,
+  // disputes & refunds
+  getDisputes,
+  getDisputesSummary,
+  getDispute,
+  getUserDisputes,
   // settings / audit / presence
   getCosts,
   updateCosts,

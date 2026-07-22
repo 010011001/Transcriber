@@ -898,6 +898,68 @@ async def admin_user_ledger(user_id: str, days: int = Query(30, ge=1, le=90),
     return {"ledger": get_user_ledger(user_id, days)}
 
 
+# ─── Disputes (chargebacks) + refunds ───────────────────
+
+@router.get("/disputes")
+async def admin_disputes(status_filter: str = Query(None, alias="status"),
+                         limit: int = Query(100, le=500),
+                         admin_payload: dict = Depends(require_admin_auth)):
+    """List disputes. `status` may be a specific state or 'open' (non-terminal)."""
+    from app.services.dispute_service import list_disputes
+    return {"disputes": list_disputes(status_filter, limit)}
+
+
+@router.get("/disputes/summary")
+async def admin_disputes_summary(admin_payload: dict = Depends(require_admin_auth)):
+    """Dispute + refund headline numbers for the Overview alert tile."""
+    from app.services.dispute_service import disputes_summary, refunds_summary
+    return {"disputes": disputes_summary(), "refunds": refunds_summary()}
+
+
+@router.get("/disputes/{dispute_id}")
+async def admin_dispute_detail(dispute_id: str,
+                               admin_payload: dict = Depends(require_admin_auth)):
+    """One-screen investigation bundle: the dispute + the account behind it +
+    that account's payments, 90-day credit ledger, refunds, and other disputes."""
+    from app.services.dispute_service import get_dispute, user_refunds, user_disputes
+    from app.services.admin_user_service import get_payments
+    from app.services.credit_ledger_service import get_user_ledger
+
+    dispute = get_dispute(dispute_id)
+    if not dispute:
+        raise HTTPException(status_code=404, detail="Dispute not found")
+    uid = dispute.get("user_id")
+    bundle = {"dispute": dispute, "user": None, "payments": [], "ledger": [],
+              "refunds": [], "other_disputes": []}
+    if uid:
+        prof = (get_supabase_client().table("profiles")
+                .select("id,email,full_name,subscription_tier,sub_status,suspended,"
+                        "free_credits,sub_credits,addon_credits,trial_credits,"
+                        "created_at,last_login_at")
+                .eq("id", uid).limit(1).execute().data)
+        bundle["user"] = prof[0] if prof else None
+        try:
+            bundle["payments"] = get_payments(uid)
+        except Exception:
+            pass
+        try:
+            bundle["ledger"] = get_user_ledger(uid, 90)
+        except Exception:
+            pass
+        bundle["refunds"] = user_refunds(uid)
+        bundle["other_disputes"] = [d for d in user_disputes(uid)
+                                    if d.get("dispute_id") != dispute_id]
+    return bundle
+
+
+@router.get("/users/{user_id}/disputes")
+async def admin_user_disputes(user_id: str,
+                              admin_payload: dict = Depends(require_admin_auth)):
+    """A user's disputes + refunds (for the per-user detail panel)."""
+    from app.services.dispute_service import user_disputes, user_refunds
+    return {"disputes": user_disputes(user_id), "refunds": user_refunds(user_id)}
+
+
 # ─── Settings / audit / presence ───────────────────────
 
 @router.get("/settings/costs")

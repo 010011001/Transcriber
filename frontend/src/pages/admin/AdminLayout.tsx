@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAdmin } from '../../contexts/AdminContext';
+import { adminApi } from '../../lib/adminApi';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -9,12 +10,23 @@ interface AdminLayoutProps {
 const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [openDisputes, setOpenDisputes] = useState(0);
   const { adminLogout } = useAdmin();
   const location = useLocation();
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
+  }, []);
+
+  // Poll the open-dispute count so the sidebar badge nags until it's handled.
+  useEffect(() => {
+    const load = () => adminApi.getDisputesSummary()
+      .then((s) => setOpenDisputes(s.disputes.open))
+      .catch(() => {});
+    load();
+    const i = setInterval(load, 60000);
+    return () => clearInterval(i);
   }, []);
 
   // Close the mobile drawer whenever the route changes.
@@ -29,6 +41,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
     { name: 'Overview', path: '/admin/overview' },
     { name: 'Users', path: '/admin/users' },
     { name: 'Finance', path: '/admin/finance' },
+    { name: 'Disputes', path: '/admin/disputes' },
     { name: 'Transcriptions', path: '/admin/transcriptions' },
     { name: 'Infrastructure', path: '/admin/infrastructure' },
     { name: 'Settings', path: '/admin/settings' },
@@ -69,13 +82,18 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
               <li key={item.path}>
                 <Link
                   to={item.path}
-                  className={`block px-4 py-2 rounded-md transition-colors ${
+                  className={`flex items-center justify-between px-4 py-2 rounded-md transition-colors ${
                     isActive(item.path)
                       ? 'bg-primary text-on-primary'
                       : 'text-on-surface hover:bg-surface-variant'
                   }`}
                 >
-                  {item.name}
+                  <span>{item.name}</span>
+                  {item.path === '/admin/disputes' && openDisputes > 0 && (
+                    <span className="ml-2 min-w-[20px] text-center text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-red-500 text-white">
+                      {openDisputes}
+                    </span>
+                  )}
                 </Link>
               </li>
             ))}

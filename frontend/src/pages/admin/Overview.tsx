@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { adminApi } from '../../lib/adminApi';
-import { OverviewStats, TrendPoint } from '../../types';
+import { OverviewStats, TrendPoint, DisputesSummary } from '../../types';
 
 const Sparkline: React.FC<{ data: TrendPoint[] }> = ({ data }) => {
   if (!data.length) return null;
@@ -36,6 +36,7 @@ const Tile: React.FC<{ label: string; value: React.ReactNode; sub?: string; to?:
 const Overview: React.FC = () => {
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [trends, setTrends] = useState<TrendPoint[]>([]);
+  const [disputes, setDisputes] = useState<DisputesSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,6 +46,7 @@ const Overview: React.FC = () => {
         setStats(s);
         setTrends(t);
         setError(null);
+        adminApi.getDisputesSummary().then(setDisputes).catch(() => {});
       } catch (err) {
         setError('Failed to load overview');
         console.error(err);
@@ -67,6 +69,19 @@ const Overview: React.FC = () => {
   return (
     <div>
       <h1 className="text-2xl font-bold mb-6">Overview</h1>
+
+      {disputes && disputes.disputes.open > 0 && (
+        <Link
+          to="/admin/disputes"
+          className="flex items-center justify-between mb-6 rounded-lg border border-red-500/40 bg-red-500/10 px-5 py-4 hover:bg-red-500/15 transition-colors"
+        >
+          <div className="text-sm">
+            ⚠ <strong>{disputes.disputes.open} open dispute{disputes.disputes.open > 1 ? 's' : ''}</strong>
+            {' '}— <strong>${disputes.disputes.amount_at_risk.toFixed(2)}</strong> at risk. Review before the response deadline.
+          </div>
+          <span className="text-sm font-semibold text-red-600 whitespace-nowrap ml-3">Investigate →</span>
+        </Link>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
         <Tile label="Revenue today" value={`$${stats.revenue_today.toFixed(2)}`} sub={`${stats.jobs_today_payments} payment(s)`} to="/admin/finance" accent="text-success" />

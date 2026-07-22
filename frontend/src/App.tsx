@@ -37,6 +37,7 @@ import Overview from './pages/admin/Overview';
 import Users from './pages/admin/Users';
 import Transcriptions from './pages/admin/Transcriptions';
 import Finance from './pages/admin/Finance';
+import Disputes from './pages/admin/Disputes';
 import Infrastructure from './pages/admin/Infrastructure';
 import Settings from './pages/admin/Settings';
 
@@ -195,6 +196,7 @@ const router = createBrowserRouter([
               { path: 'users', element: <Users /> },
               { path: 'transcriptions', element: <Transcriptions /> },
               { path: 'finance', element: <Finance /> },
+              { path: 'disputes', element: <Disputes /> },
               { path: 'infrastructure', element: <Infrastructure /> },
               { path: 'settings', element: <Settings /> },
             ],
