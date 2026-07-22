@@ -17,29 +17,54 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="SoundInked" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <style>
+      /* Boot splash shown ONLY while the app bundle loads (React clears #root
+         on mount). Inline here so it paints before index.css is fetched. */
+      @keyframes si-spin { to { transform: rotate(360deg); } }
+      .si-boot {
+        min-height: 100vh; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 1.1rem;
+        padding: 2rem 1.5rem; text-align: center;
+        font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        color: #0f172a; background: #f8fafc;
+      }
+      .si-boot img { width: 72px; height: 72px; border-radius: 18px; }
+      .si-boot .si-spinner {
+        width: 34px; height: 34px; border: 3px solid rgba(100, 116, 139, 0.25);
+        border-top-color: #7c3aed; border-radius: 50%;
+        animation: si-spin 0.8s linear infinite;
+      }
+      .si-boot h1 { font-size: 1.5rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+      .si-boot p { margin: 0; color: #475569; max-width: 30rem; line-height: 1.55; }
+      .si-boot .si-links { font-size: 0.85rem; color: #64748b; margin-top: 0.4rem; }
+      .si-boot a { color: #4f46e5; text-decoration: none; }
+      @media (prefers-color-scheme: dark) {
+        .si-boot { background: #0b1020; color: #e2e8f0; }
+        .si-boot p { color: #94a3b8; }
+        .si-boot a { color: #a78bfa; }
+        .si-boot .si-spinner { border-color: rgba(148, 163, 184, 0.2); border-top-color: #a78bfa; }
+      }
+    </style>
   </head>
   <body>
-    <!-- Static fallback. createRoot() clears #root on mount, so users never see
-         this — but crawlers and Google's OAuth brand reviewer, which do not run
-         JS, would otherwise get an empty page and report the site as "behind a
-         login page". Inline styles are required: index.css loads via main.tsx. -->
+    <!-- Boot splash + crawler fallback. React's createRoot() clears #root on
+         mount, so users only see this branded loading screen while the app
+         bundle downloads. The heading, tagline, and Pricing/Privacy/Terms links
+         stay in the DOM so crawlers and Google's no-JS OAuth brand reviewer see
+         real, non-login content (never an empty page). -->
     <div id="root">
-      <main style="max-width:42rem;margin:0 auto;padding:4rem 1.5rem;font-family:Inter,system-ui,-apple-system,sans-serif;color:#0f172a;background:#f8fafc;">
-        <h1 style="font-size:2rem;font-weight:700;margin:0 0 1rem;">SoundInked</h1>
-        <p style="font-size:1.125rem;line-height:1.6;color:#334155;margin:0 0 1.5rem;">
-          SoundInked turns audio into accurate, searchable text. Upload a recording
-          or transcribe live, then edit, search, and export the results.
+      <main class="si-boot">
+        <img src="/favicon.svg" alt="SoundInked" />
+        <div class="si-spinner" role="status" aria-label="Loading SoundInked"></div>
+        <h1>SoundInked</h1>
+        <p>
+          SoundInked turns audio into accurate, searchable text — upload a
+          recording or transcribe live, then edit, search, and export the results.
         </p>
-        <ul style="line-height:1.9;color:#334155;margin:0 0 1.5rem;padding-left:1.25rem;">
-          <li>Audio and video file transcription</li>
-          <li>Live real-time transcription</li>
-          <li>Text-to-speech translation</li>
-          <li>AI voice assistant for your transcripts</li>
-        </ul>
-        <p style="color:#64748b;margin:0;">
-          <a href="/pricing" style="color:#4f46e5;">Pricing</a> &middot;
-          <a href="/legal/privacy" style="color:#4f46e5;">Privacy Policy</a> &middot;
-          <a href="/legal/terms" style="color:#4f46e5;">Terms of Service</a>
+        <p class="si-links">
+          <a href="/pricing">Pricing</a> &middot;
+          <a href="/legal/privacy">Privacy Policy</a> &middot;
+          <a href="/legal/terms">Terms of Service</a>
         </p>
       </main>
     </div>
