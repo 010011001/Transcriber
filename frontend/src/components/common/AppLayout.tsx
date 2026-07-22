@@ -6,7 +6,7 @@ import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
 import PwaInstallBadge from './PwaInstallBadge';
 import { useHasTranscripts } from '../../lib/firstRun';
-import { monthlyCredits, FREE_TIER } from '../../lib/plans';
+import { monthlyCredits } from '../../lib/plans';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
@@ -66,19 +66,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     <div>0 credits</div>
   );
 
-  /** Nominal plan caps for "X of Y" copy — only when balance is within the daily/plan allowance. */
-  const capacity = (() => {
-    const tier = user?.subscription_tier || 'free';
-    const cap = monthlyCredits(tier) || FREE_TIER.dailyCredits;
-    return Math.max(totalCredits, cap);
-  })();
+  const fmt = (n: number) => n.toLocaleString();
 
-  const progressPct = Math.min(
-    100,
-    capacity > 0
-      ? (totalCredits / capacity) * 100
-      : 0
-  );
+  // The plan pool gets a real "X of Y" bar (only subscribers have a monthly
+  // cap); the other pools are listed with a one-line note on what each is for —
+  // that's what the old ring failed to convey.
+  const tier = user?.subscription_tier || 'free';
+  const planCap = monthlyCredits(tier);
+  const planPct = planCap > 0 ? Math.min(100, (subCredits / planCap) * 100) : 0;
+  const otherPools = [
+    { key: 'daily', label: 'Daily', amount: freeCredits, note: 'File & URL · resets noon UTC' },
+    { key: 'trial', label: 'Trial', amount: trialCredits, note: 'Ends with your free trial' },
+    { key: 'addon', label: 'Add-on', amount: addonCredits, note: 'Never expires' },
+  ].filter((p) => p.amount > 0);
 
   return (
     <div className="flex h-screen bg-background text-on-surface overflow-hidden">
@@ -123,63 +123,70 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </nav>
 
-        {/* Credits Widget */}
-        <div className="p-5 mx-4 mb-4 bg-white border border-outline/30 rounded-2xl flex flex-col items-center gap-4 shadow-[0_4px_20px_rgba(0,0,0,0.04)] relative overflow-hidden group">
-          {/* Subtle background glow */}
-          <div className="absolute -top-10 -right-10 w-32 h-32 bg-primary/5 rounded-full blur-2xl group-hover:bg-primary/10 transition-colors duration-500"></div>
-          
-          <div className="w-full flex justify-between items-center relative z-10">
+        {/* Credits Widget — information-first: a clear total, a real plan bar,
+            and each pool labelled with what it's for and when it resets. */}
+        <div className="p-4 mx-4 mb-4 bg-surface border border-outline/40 rounded-2xl shadow-ambient">
+          <div className="flex items-center justify-between mb-3">
             <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest">Credits</span>
-            <span className="text-[10px] font-bold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm border border-primary/20">
+            <span className="text-[10px] font-bold bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/20">
               {getPlanBadge()}
             </span>
           </div>
-          
-          {/* Techy Circular Progress */}
-          <div className="relative w-24 h-24 my-1 flex items-center justify-center z-10 group-hover:scale-105 transition-transform duration-500">
-            {/* Background ring */}
-            <svg className="absolute inset-0 w-full h-full transform -rotate-90" viewBox="0 0 100 100">
-              <circle className="text-outline/30 stroke-current" strokeWidth="8" cx="50" cy="50" r="40" fill="transparent"></circle>
-              {/* Foreground progress ring */}
-              <circle 
-                className="text-primary stroke-current transition-all duration-1000 ease-out" 
-                strokeWidth="8" 
-                strokeLinecap="round" 
-                cx="50" 
-                cy="50" 
-                r="40" 
-                fill="transparent" 
-                strokeDasharray="251.2" 
-                strokeDashoffset={251.2 - (251.2 * progressPct) / 100}
-                style={{ filter: 'drop-shadow(0px 2px 4px rgba(90, 85, 209, 0.3))' }}
-              ></circle>
-            </svg>
-            <div className="absolute inset-2 rounded-full shadow-[inset_0_0_15px_rgba(90,85,209,0.05)] bg-gradient-to-br from-white to-primary/5"></div>
-            <span className="text-3xl font-extrabold text-primary relative z-10 drop-shadow-sm">
-              {totalCredits}
-            </span>
+
+          <div className="flex items-baseline gap-1.5 mb-4">
+            <span className="text-[26px] font-extrabold text-on-surface tabular-nums leading-none">{fmt(totalCredits)}</span>
+            <span className="text-[12px] text-on-surface-variant font-medium">available</span>
           </div>
 
-          <div className="text-center relative z-10 w-full">
-            <div className="text-[12px] text-on-surface-variant font-medium flex flex-col gap-0.5">
-              {activeCreditsBreakdown}
+          {/* Plan pool: the one true "X of Y" ratio, with a bar. */}
+          {planCap > 0 && (
+            <div className="mb-3">
+              <div className="flex items-baseline justify-between text-[12px] mb-1">
+                <span className="text-on-surface-variant">Plan</span>
+                <span className="font-semibold text-on-surface tabular-nums">
+                  {fmt(subCredits)}<span className="text-on-surface-variant font-normal"> / {fmt(planCap)}</span>
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+                <div className="h-full bg-primary rounded-full transition-[width] duration-700 ease-out" style={{ width: `${planPct}%` }} />
+              </div>
+              <p className="text-[10px] text-on-surface-variant/70 mt-1">Resets to full at renewal</p>
             </div>
-            
-            <button 
-              onClick={() => navigate('/pricing')}
-              className="w-full mt-4 py-2.5 bg-gradient-to-r from-primary to-[#6366f1] hover:from-[#4f46e5] hover:to-[#4f46e5] text-white text-[13px] font-bold rounded-xl shadow-md hover:shadow-lg hover:shadow-primary/25 hover:-translate-y-0.5 transition-all duration-300"
-            >
-              {user?.subscription_tier === 'free' ? 'Upgrade plan' : 'Buy credits'}
-            </button>
-            {/* The credit model is the single biggest source of confusion, so
-                link straight to the section that explains it. */}
-            <Link
-              to="/help#credits"
-              className="block mt-2 text-[11px] font-medium text-on-surface-variant hover:text-primary transition-colors"
-            >
-              How credits work
-            </Link>
-          </div>
+          )}
+
+          {/* Other pools, only when present. */}
+          {otherPools.length > 0 && (
+            <div className="flex flex-col gap-2 mb-4">
+              {otherPools.map((p) => (
+                <div key={p.key} className="flex items-baseline justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[12px] text-on-surface leading-tight">{p.label}</div>
+                    <div className="text-[10px] text-on-surface-variant/70 leading-tight">{p.note}</div>
+                  </div>
+                  <span className="text-[13px] font-semibold text-on-surface tabular-nums shrink-0">{fmt(p.amount)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {totalCredits === 0 && (
+            <p className="text-[12px] text-on-surface-variant mb-4">You're out of credits.</p>
+          )}
+
+          <button
+            onClick={() => navigate('/pricing')}
+            className="w-full py-2.5 bg-primary text-on-primary text-[13px] font-bold rounded-xl hover:bg-primary/90 transition-colors"
+          >
+            {tier === 'free' ? 'Upgrade plan' : 'Buy credits'}
+          </button>
+          {/* The credit model is the single biggest source of confusion, so
+              link straight to the section that explains it. */}
+          <Link
+            to="/help#credits"
+            className="block text-center mt-2 text-[11px] font-medium text-on-surface-variant hover:text-primary transition-colors"
+          >
+            How credits work
+          </Link>
         </div>
       </aside>
 
@@ -202,7 +209,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <div className="relative group/credits">
               <Link to="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low border border-outline/50 text-on-surface hover:border-primary/50 transition-all rounded-full text-xs font-bold shadow-sm whitespace-nowrap">
                 <Zap size={12} className="text-primary fill-primary shrink-0" />
-                <span>{totalCredits} credits</span>
+                <span>{fmt(totalCredits)} credits</span>
               </Link>
               <div className="absolute top-full right-0 mt-2 w-max p-3 bg-white border border-outline/30 rounded-xl shadow-[0_4px_20px_rgba(0,0,0,0.08)] opacity-0 invisible group-hover/credits:opacity-100 group-hover/credits:visible transition-all z-50 flex flex-col gap-1 text-[13px] font-medium text-on-surface-variant pointer-events-none">
                 {activeCreditsBreakdown}
