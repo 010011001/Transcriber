@@ -109,17 +109,24 @@ def validate_api_key(raw_key: str) -> Optional[Dict[str, Any]]:
     except Exception as e:
         logger.warning(f"Failed to update last_used_at: {e}")
 
-    # Get user profile
+    # Get user profile — NORMALIZED on read (legacy tier + lazy subscription /
+    # trial expiry), the same treatment get_user_profile()/`/auth/me` apply.
+    # Without this the API-key gate trusted the RAW stored tier, so a paid
+    # subscription that lapsed with no Dodo 'expired' webhook (an API-only user
+    # who never opens the web app) kept passing the API_ACCESS gate past its
+    # period end. normalize_profile_row downgrades a past-due sub to free here.
     try:
         profile_result = client.table("profiles").select(
-            "id, subscription_tier, sub_status, sub_renews_at, trial_ends_at, "
-            "free_credits, sub_credits, addon_credits, trial_credits"
+            "id, email, full_name, subscription_tier, sub_status, sub_renews_at, "
+            "trial_ends_at, free_credits, sub_credits, addon_credits, trial_credits"
         ).eq("id", user_id).limit(1).execute()
 
         if not profile_result.data:
             return None
 
-        return profile_result.data[0]
+        # Local import avoids an import-time cycle (user_service is heavy).
+        from app.services.user_service import normalize_profile_row
+        return normalize_profile_row(profile_result.data[0], user_id, client)
     except Exception as e:
         logger.error(f"Failed to fetch profile for API key user: {e}")
         return None

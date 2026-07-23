@@ -150,16 +150,20 @@ async def require_api_key(request: Request) -> dict:
 
     tier = profile.get("subscription_tier", "free")
 
-    from app.services.access_control import can_access, Service
+    from app.services.access_control import can_access, Service, SERVICE_POLICY
 
     if not can_access(profile, Service.API_ACCESS):
+        # Reuse the canonical policy (error_code/message/upgrade_url) so this
+        # gate can never drift from require_service(Service.API_ACCESS). The old
+        # hardcoded copy said "Basic or Pro" — a retired tier name.
+        policy = SERVICE_POLICY[Service.API_ACCESS]
         raise HTTPException(
             status_code=403,
             detail={
-                "error": "api_access_denied",
-                "message": "API access requires Basic or Pro plan, or an active free trial.",
+                "error": policy["error_code"],
+                "message": policy["message"],
                 "service": Service.API_ACCESS.value,
-                "upgrade_url": "/pricing",
+                "upgrade_url": policy["upgrade_url"],
             }
         )
 
