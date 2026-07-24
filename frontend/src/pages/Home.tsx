@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, AlignLeft, Clock, User, X, Radio, Languages, Bot, MessagesSquare } from 'lucide-react';
+import { Check, AlignLeft, Clock, Link2, X, Radio, Languages, Bot, MessagesSquare } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ProcessingFeature } from '../components';
 
@@ -21,12 +21,12 @@ const mockData = {
         ]
       },
       {
-        title: "Speaker labels",
-        badge: "+ on demand",
-        isChecklist: false,
+        title: "Key concepts",
+        isChecklist: true,
         items: [
-          { label: "Host:", text: '"You build something once..."' },
-          { label: "Guest:", text: '"That\'s why I switched to SaaS..."' }
+          "Recurring revenue",
+          "Scalable SaaS model",
+          "Low barrier to entry"
         ]
       }
     ]
@@ -125,12 +125,12 @@ const mockData = {
         ]
       },
       {
-        title: "Speaker labels",
-        badge: "+ on demand",
-        isChecklist: false,
+        title: "Key concepts",
+        isChecklist: true,
         items: [
-          { label: "Interviewer:", text: '"What was the tipping point?"' },
-          { label: "Sara:", text: '"When we hit a thousand users..."' }
+          "Organic growth signal",
+          "Founder conviction",
+          "The full-time leap"
         ]
       }
     ]
@@ -151,12 +151,13 @@ const mockData = {
         ]
       },
       {
-        title: "Real-time speaker labels",
+        title: "Live action items",
         badge: "live",
-        isChecklist: false,
+        isChecklist: true,
         items: [
-          { label: "Host:", text: '"Welcome to today\'s product review..."' },
-          { label: "Designer:", text: '"Three concepts ready for review..."' }
+          "Align on onboarding direction this week",
+          "Review the 3 design concepts",
+          "Confirm Q2 priorities"
         ]
       }
     ]
@@ -426,7 +427,7 @@ export default function Home() {
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
-                  <span>No speaker detection out of the box</span>
+                  <span>Upload only — no URL or YouTube import</span>
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <X size={18} className="text-[#f43f5e] shrink-0 mt-0.5" strokeWidth={2.5} />
@@ -461,7 +462,7 @@ export default function Home() {
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
-                  <span>Automatic speaker detection and labeling</span>
+                  <span>Transcribe files, URLs &amp; YouTube links</span>
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
@@ -544,18 +545,18 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Speaker detection */}
+            {/* Transcribe from a link */}
             <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
               <div className="w-10 h-10 rounded-full bg-[#e0e7ff] text-[#6366f1] flex items-center justify-center mb-1">
-                <User size={18} strokeWidth={2.5} />
+                <Link2 size={18} strokeWidth={2.5} />
               </div>
-              <h4 className="text-base font-bold text-[#111827]">Speaker detection</h4>
+              <h4 className="text-base font-bold text-[#111827]">Transcribe from a link</h4>
               <p className="text-[14px] text-[#4b5563] leading-relaxed">
-                Automatically identifies and labels who said what — no manual tagging, no guessing.
+                Paste a YouTube or podcast URL — or upload a file. We fetch the audio and transcribe it for you.
               </p>
               <div className="mt-auto pt-4">
                 <span className="inline-block text-[11px] font-semibold text-[#6366f1] bg-[#eef2ff] px-3 py-1 rounded-full">
-                  SoundInked AI
+                  File · URL · YouTube
                 </span>
               </div>
             </div>

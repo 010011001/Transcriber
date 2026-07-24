@@ -45,7 +45,7 @@ export default function ProcessingFeature() {
         </h2>
         
         <p className="text-lg text-on-surface-variant leading-relaxed mb-8 max-w-lg">
-          Don't just transcribe. Extract action items, summaries, and speaker insights in seconds. Built for teams who can't afford to miss a detail.
+          Don't just transcribe. Extract action items, summaries, and key takeaways in seconds. Built for teams who can't afford to miss a detail.
         </p>
 
         <div className="flex flex-wrap gap-4 items-center mb-4">
