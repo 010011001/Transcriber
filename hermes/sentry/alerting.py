@@ -30,6 +30,21 @@ def send_resolution(check_key: str, title: str = "") -> None:
     _send(f"✅ Resolved · {title or check_key}")
 
 
+def send_worker_errors(records: list) -> None:
+    """One batched alert for new uncaught task failures (the error firehose),
+    grouped by (task, exception type) so a burst is a few lines, not a flood."""
+    if not records:
+        return
+    from collections import Counter
+    groups = Counter((r.get("task"), r.get("exc_type")) for r in records)
+    lines = [f"🔴 SENTRY · errors · {len(records)} new task failure(s)"]
+    for (task, exc), n in groups.most_common(10):
+        sample = next((r.get("exc") for r in records
+                       if r.get("task") == task and r.get("exc_type") == exc), "")
+        lines.append(f" • {exc} ×{n} — {task}: {(sample or '')[:120]}")
+    _send("\n".join(lines))
+
+
 def send_digest(rows: list) -> None:
     if not rows:
         return

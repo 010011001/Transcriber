@@ -83,6 +83,35 @@ celery_app.conf.update(
 # Auto-discover tasks in app.worker module
 celery_app.autodiscover_tasks(["app.worker"])
 
+
+# ─── Hermes error firehose ──────────────────────────────────────────────────
+# Record every uncaught task failure to a capped Redis list so the Hermes sentry
+# sweep can batch new ones to Telegram (see hermes/sentry/checks._worker_task_failures).
+# Connected in every worker process (this module is the Celery entrypoint).
+# Fail-open and dependency-free: monitoring must never break a worker.
+from celery.signals import task_failure
+
+
+@task_failure.connect
+def _hermes_record_task_failure(sender=None, task_id=None, exception=None, einfo=None, **_):
+    try:
+        import json
+        import time as _time
+        import redis as _redis
+        client = _redis.from_url(os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0"))
+        rec = json.dumps({
+            "ts": _time.time(),
+            "task": getattr(sender, "name", str(sender)),
+            "task_id": task_id,
+            "exc_type": type(exception).__name__ if exception is not None else "Unknown",
+            "exc": str(exception)[:300],
+        })
+        client.lpush("hermes:errors", rec)
+        client.ltrim("hermes:errors", 0, 199)
+        client.expire("hermes:errors", 86400)
+    except Exception:
+        pass
+
 # Periodic task schedule (requires celery beat running alongside workers)
 celery_app.conf.beat_schedule = {
     # Every 30 minutes: scan UPLOAD_DIR for chunk_session_*.tmp files whose

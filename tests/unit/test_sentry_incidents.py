@@ -8,8 +8,21 @@ from hermes.sentry.checks import Incident
 @pytest.fixture
 def fake_redis(monkeypatch):
     r = fakeredis.FakeStrictRedis(decode_responses=True)
-    monkeypatch.setattr(incidents, "get_redis_client", lambda: r)
+    monkeypatch.setattr(incidents, "sentry_redis", lambda: r)
     return r
+
+
+def test_sentry_redis_client_is_decoded(monkeypatch):
+    """Regression: the prod crash was the sentry using the shared bytes client.
+    Its own client MUST be decode_responses=True, or active_keys() splits bytes
+    with a str prefix and the whole sweep dies."""
+    import hermes.sentry.rediscli as rc
+    captured = {}
+    monkeypatch.setattr(rc.redis, "from_url",
+                        lambda url, **kw: captured.update(kw) or object())
+    rc._client = None  # reset singleton
+    rc.sentry_redis()
+    assert captured.get("decode_responses") is True
 
 
 def test_should_alert_new_then_cooldown(fake_redis):

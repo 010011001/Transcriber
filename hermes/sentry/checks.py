@@ -1,4 +1,5 @@
 """Sentry check registry. Each check returns an Incident or None. Read-only."""
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -6,8 +7,8 @@ from typing import Callable, Optional
 
 import httpx
 
-from app.services.redis_service import get_redis_client
 from app.services.supabase_client import get_supabase_client
+from hermes.sentry.rediscli import sentry_redis
 from hermes.sentry.settings import scfg
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ def run_check_safely(chk: Check) -> Optional[Incident]:
 # ── pipeline ──────────────────────────────────────────────
 @check("stuck_pending_tasks", "pipeline")
 def _stuck_pending_tasks() -> Optional[Incident]:
-    r = get_redis_client()
+    r = sentry_redis()
     now = time.time()
     limit = scfg()["stuck_pending_sec"]
     stuck = []
@@ -73,7 +74,7 @@ def _stuck_pending_tasks() -> Optional[Incident]:
 
 @check("failed_task_spike", "pipeline")
 def _failed_task_spike() -> Optional[Incident]:
-    r = get_redis_client()
+    r = sentry_redis()
     n = 0
     for key in r.scan_iter(match="task:*", count=300):
         if r.hget(key, "status") == "failed":
@@ -88,7 +89,7 @@ def _failed_task_spike() -> Optional[Incident]:
 
 @check("inflight_mismatch", "pipeline")
 def _inflight_mismatch() -> Optional[Incident]:
-    r = get_redis_client()
+    r = sentry_redis()
     now = time.time()
     phantom = []
     for tid in r.smembers("queue:inflight"):
@@ -116,7 +117,7 @@ def _deploy_in_progress() -> bool:
     a deploy is expected, not an incident.
     """
     try:
-        return bool(get_redis_client().get("sentry:deploy_in_progress"))
+        return bool(sentry_redis().get("sentry:deploy_in_progress"))
     except Exception:
         return False
 
@@ -247,7 +248,7 @@ def _worker_liveness() -> Optional[Incident]:
 @check("redis_reachable", "infra")
 def _redis_reachable() -> Optional[Incident]:
     try:
-        get_redis_client().ping()
+        sentry_redis().ping()
         return None
     except Exception as e:
         return Incident("redis_reachable", "infra", "critical", "Redis unreachable",
@@ -295,7 +296,7 @@ def _payment_failures() -> Optional[Incident]:
 
 @check("upload_abuse", "business")
 def _upload_abuse() -> Optional[Incident]:
-    r = get_redis_client()
+    r = sentry_redis()
     now = time.time()
     counts: dict = {}
     for key in r.scan_iter(match="task:*", count=300):
@@ -312,4 +313,81 @@ def _upload_abuse() -> Optional[Incident]:
         return Incident("upload_abuse", "business", "medium", "Possible upload abuse",
                         f"User {u} submitted {c} tasks in 15 min (> {thresh}).",
                         {"user_id": u, "count": c})
+    return None
+
+
+# ── dependency ────────────────────────────────────────────
+@check("residential_proxy_down", "infra")
+def _residential_proxy_down() -> Optional[Incident]:
+    """The YouTube residential proxy (home reverse-tunnel behind YTDLP_PROXY) is
+    what lets URL downloads dodge YouTube's datacenter-IP 403. If it's unreachable,
+    every no-captions URL transcription fails with a user-facing "system issue".
+    A dropped tunnel is invisible otherwise — catch it here so it pages instead.
+    """
+    import os
+    import socket
+    from urllib.parse import urlparse
+    from app.config import settings
+
+    if not settings.URL_TRANSCRIPTION_ENABLED:
+        return None
+    proxy = os.getenv("YTDLP_PROXY", "").strip()
+    if not proxy:
+        return None
+    parsed = urlparse(proxy)
+    host, port = parsed.hostname, (parsed.port or 8890)
+    if not host:
+        return None
+    try:
+        with socket.create_connection((host, port), timeout=5):
+            return None  # tunnel is up
+    except OSError as e:
+        if _deploy_in_progress():
+            return None
+        return Incident("residential_proxy_down", "infra", "high",
+                        "YouTube residential proxy down",
+                        f"Can't reach the YTDLP proxy at {host}:{port} ({e}). URL "
+                        f"transcriptions without manual captions will fail with a "
+                        f"'system issue' until the home reverse-tunnel is restored.",
+                        {"host": host, "port": port})
+
+
+# ── error firehose ────────────────────────────────────────
+_ERRORS_KEY = "hermes:errors"
+_ERRORS_CURSOR = "hermes:errors_cursor"
+
+
+@check("worker_task_failures", "pipeline")
+def _worker_task_failures() -> Optional[Incident]:
+    """Hermes's "know every error" firehose → Telegram.
+
+    The Celery task_failure signal (app.celery_app) records every uncaught task
+    crash to a capped Redis list. Each sweep we drain what's NEW since the last
+    cursor and self-deliver ONE batched Telegram (grouped by task + exception),
+    then advance the cursor. Returns None so the standard cooldown/dedup path
+    can't suppress or drop errors — every failure is reported exactly once.
+    """
+    from hermes.sentry import alerting
+
+    r = sentry_redis()
+    try:
+        cursor = float(r.get(_ERRORS_CURSOR) or 0)
+    except (TypeError, ValueError):
+        cursor = 0.0
+
+    new, newest = [], cursor
+    for item in r.lrange(_ERRORS_KEY, 0, 199):  # newest first
+        try:
+            rec = json.loads(item)
+        except (ValueError, TypeError):
+            continue
+        ts = float(rec.get("ts") or 0)
+        if ts > cursor:
+            new.append(rec)
+            newest = max(newest, ts)
+
+    if newest > cursor:
+        r.set(_ERRORS_CURSOR, newest)
+    if new:
+        alerting.send_worker_errors(new)
     return None

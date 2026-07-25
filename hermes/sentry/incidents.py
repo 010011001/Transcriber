@@ -3,7 +3,7 @@ import json
 import logging
 import time
 from app.services.supabase_client import get_supabase_client
-from app.services.redis_service import get_redis_client
+from hermes.sentry.rediscli import sentry_redis
 from hermes.sentry.checks import Incident
 from hermes.sentry.settings import scfg
 
@@ -38,7 +38,7 @@ def recall(inc: Incident) -> list:
 
 
 def _active(check_key: str):
-    raw = get_redis_client().get(f"{_ACTIVE_PREFIX}{check_key}")
+    raw = sentry_redis().get(f"{_ACTIVE_PREFIX}{check_key}")
     return json.loads(raw) if raw else None
 
 
@@ -53,17 +53,17 @@ def should_alert(check_key: str, severity: str) -> bool:
 
 
 def open_incident(check_key: str, severity: str) -> None:
-    get_redis_client().set(f"{_ACTIVE_PREFIX}{check_key}",
-                           json.dumps({"severity": severity, "last_alert": time.time()}))
+    sentry_redis().set(f"{_ACTIVE_PREFIX}{check_key}",
+                       json.dumps({"severity": severity, "last_alert": time.time()}))
 
 
 def active_keys() -> list:
-    client = get_redis_client()
+    client = sentry_redis()
     return [k.split(_ACTIVE_PREFIX, 1)[-1] for k in client.scan_iter(match=f"{_ACTIVE_PREFIX}*")]
 
 
 def resolve(check_key: str) -> None:
-    get_redis_client().delete(f"{_ACTIVE_PREFIX}{check_key}")
+    sentry_redis().delete(f"{_ACTIVE_PREFIX}{check_key}")
     try:
         from datetime import datetime, timezone
         (get_supabase_client().table("hermes_incidents")
@@ -75,13 +75,13 @@ def resolve(check_key: str) -> None:
 
 def mark_for_digest(inc_id: str) -> None:
     if inc_id:
-        get_redis_client().sadd("sentry:digest_pending", inc_id)
+        sentry_redis().sadd("sentry:digest_pending", inc_id)
 
 
 def pending_digest() -> list:
-    return list(get_redis_client().smembers("sentry:digest_pending"))
+    return list(sentry_redis().smembers("sentry:digest_pending"))
 
 
 def mark_digested(ids: list) -> None:
     if ids:
-        get_redis_client().srem("sentry:digest_pending", *ids)
+        sentry_redis().srem("sentry:digest_pending", *ids)

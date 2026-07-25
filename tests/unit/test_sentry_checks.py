@@ -26,7 +26,7 @@ def _seed_task(r, tid, status, age_sec=0, user="u1"):
 def test_stuck_pending_fires(monkeypatch):
     r = fakeredis.FakeStrictRedis(decode_responses=True)
     _seed_task(r, "t1", "pending", age_sec=1200)   # > 900s
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     inc = C._stuck_pending_tasks()
     assert inc and inc.severity == "high" and "1" in inc.detail
 
@@ -34,7 +34,7 @@ def test_stuck_pending_fires(monkeypatch):
 def test_stuck_pending_quiet_when_fresh(monkeypatch):
     r = fakeredis.FakeStrictRedis(decode_responses=True)
     _seed_task(r, "t1", "pending", age_sec=10)
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     assert C._stuck_pending_tasks() is None
 
 
@@ -52,7 +52,7 @@ def test_external_probe_critical_when_origin_down(monkeypatch):
     # Origin (the EC2 service itself) unreachable → real critical page.
     _mock_urls(monkeypatch, {ORIGIN_URL: False, PUBLIC_URL: False})
     r = fakeredis.FakeStrictRedis(decode_responses=True)  # no deploy flag
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     inc = C._external_health_probe()
     assert inc and inc.severity == "critical"
     assert inc.metric["deploy_in_progress"] is False
@@ -63,7 +63,7 @@ def test_external_probe_ok_when_origin_healthy(monkeypatch):
     # Origin up AND public up → nothing.
     _mock_urls(monkeypatch, {ORIGIN_URL: True, PUBLIC_URL: True})
     r = fakeredis.FakeStrictRedis(decode_responses=True)
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     assert C._external_health_probe() is None
 
 
@@ -80,7 +80,7 @@ def test_external_probe_origin_recovers_on_retry(monkeypatch):
     monkeypatch.setattr(C, "_url_ok", fake_ok)
     monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
     r = fakeredis.FakeStrictRedis(decode_responses=True)
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     assert C._external_health_probe() is None
 
 
@@ -88,7 +88,7 @@ def test_external_probe_public_only_failure_is_low_not_page(monkeypatch):
     # Origin healthy but public (Cloudflare) unreachable → edge blip → LOW, no page.
     _mock_urls(monkeypatch, {ORIGIN_URL: True, PUBLIC_URL: False})
     r = fakeredis.FakeStrictRedis(decode_responses=True)
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     inc = C._external_health_probe()
     assert inc and inc.severity == "low"
     assert inc.metric["origin_healthy"] is True
@@ -99,7 +99,7 @@ def test_external_probe_downgrades_during_deploy(monkeypatch):
     _mock_urls(monkeypatch, {ORIGIN_URL: False, PUBLIC_URL: False})
     r = fakeredis.FakeStrictRedis(decode_responses=True)
     r.set("sentry:deploy_in_progress", "1")
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     inc = C._external_health_probe()
     assert inc and inc.severity == "medium"
     assert inc.metric["deploy_in_progress"] is True
@@ -109,7 +109,7 @@ def test_redis_reachable_fires_on_failure(monkeypatch):
     class Boom:
         def ping(self):
             raise RuntimeError("down")
-    monkeypatch.setattr(C, "get_redis_client", lambda: Boom())
+    monkeypatch.setattr(C, "sentry_redis", lambda: Boom())
     inc = C._redis_reachable()
     assert inc and inc.severity == "critical"
 
@@ -135,7 +135,7 @@ def test_worker_liveness_fires_critical_when_no_deploy(monkeypatch):
     monkeypatch.setattr(C, "_count_live_workers", lambda: (0, False))
     monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
     r = fakeredis.FakeStrictRedis(decode_responses=True)  # no deploy flag set
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     inc = C._worker_liveness()
     assert inc and inc.severity == "critical"
     assert inc.metric["deploy_in_progress"] is False
@@ -146,7 +146,7 @@ def test_worker_liveness_downgrades_during_deploy(monkeypatch):
     monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
     r = fakeredis.FakeStrictRedis(decode_responses=True)
     r.set("sentry:deploy_in_progress", "1")
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     inc = C._worker_liveness()
     assert inc and inc.severity == "medium"
     assert inc.metric["deploy_in_progress"] is True
@@ -154,7 +154,57 @@ def test_worker_liveness_downgrades_during_deploy(monkeypatch):
 
 def test_deploy_in_progress_helper(monkeypatch):
     r = fakeredis.FakeStrictRedis(decode_responses=True)
-    monkeypatch.setattr(C, "get_redis_client", lambda: r)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
     assert C._deploy_in_progress() is False
     r.set("sentry:deploy_in_progress", "1")
     assert C._deploy_in_progress() is True
+
+
+# ── residential proxy (YouTube download tunnel) ──
+def test_residential_proxy_down_fires(monkeypatch):
+    import socket
+    import app.config as appcfg
+    monkeypatch.setattr(appcfg.settings, "URL_TRANSCRIPTION_ENABLED", True)
+    monkeypatch.setenv("YTDLP_PROXY", "http://172.17.0.1:8890")
+    monkeypatch.setattr(C, "_deploy_in_progress", lambda: False)
+    monkeypatch.setattr(socket, "create_connection",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("refused")))
+    inc = C._residential_proxy_down()
+    assert inc and inc.severity == "high" and inc.metric["port"] == 8890
+
+
+def test_residential_proxy_quiet_when_up(monkeypatch):
+    import socket
+    from unittest.mock import MagicMock
+    import app.config as appcfg
+    monkeypatch.setattr(appcfg.settings, "URL_TRANSCRIPTION_ENABLED", True)
+    monkeypatch.setenv("YTDLP_PROXY", "http://172.17.0.1:8890")
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: MagicMock())
+    assert C._residential_proxy_down() is None
+
+
+def test_residential_proxy_skipped_when_url_disabled(monkeypatch):
+    import app.config as appcfg
+    monkeypatch.setattr(appcfg.settings, "URL_TRANSCRIPTION_ENABLED", False)
+    monkeypatch.setenv("YTDLP_PROXY", "http://172.17.0.1:8890")
+    assert C._residential_proxy_down() is None
+
+
+# ── error firehose ──
+def test_worker_task_failures_batches_then_no_resend(monkeypatch):
+    import json
+    import time as _t
+    from hermes.sentry import alerting
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
+    sent = []
+    monkeypatch.setattr(alerting, "send_worker_errors", lambda recs: sent.append(recs))
+
+    r.lpush("hermes:errors", json.dumps(
+        {"ts": _t.time(), "task": "app.worker.tasks.x",
+         "exc_type": "ValueError", "exc": "boom"}))
+
+    assert C._worker_task_failures() is None          # self-delivers, returns None
+    assert len(sent) == 1 and len(sent[0]) == 1
+    assert C._worker_task_failures() is None           # cursor advanced → nothing new
+    assert len(sent) == 1
