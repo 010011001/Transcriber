@@ -178,6 +178,11 @@ class Settings:
     ASSEMBLYAI_MIN_EOT_SILENCE: int = int(os.getenv("ASSEMBLYAI_MIN_EOT_SILENCE", "400"))
     ASSEMBLYAI_EOT_CONFIDENCE: float = float(os.getenv("ASSEMBLYAI_EOT_CONFIDENCE", "0.4"))
 
+    # Proactive per-key concurrency cap for the shared AssemblyAI streaming pool
+    # (Live Transcript + Voice AI). Default 5 = AssemblyAI free-tier concurrent
+    # streams. Global real-time ceiling = (number of AAI keys) × this value.
+    ASSEMBLYAI_MAX_CONCURRENT_PER_KEY: int = int(os.getenv("ASSEMBLYAI_MAX_CONCURRENT_PER_KEY", "5"))
+
     # ── Voice features (Feature 2 TTS Translator + Feature 3 Voice Agent) ──
     # Groq Orpheus TTS. English-only model; rides the existing GROQ_API_KEY pool
     # (no new vendor/key). See docs/superpowers/specs/2026-07-02-*-design.md.
@@ -262,6 +267,10 @@ class Settings:
 
     # Live transcription settings
     MAX_LIVE_SESSIONS: int = int(os.getenv("MAX_LIVE_SESSIONS", "5"))
+    # Voice AI concurrent-session cap. Voice AI shares the AssemblyAI streaming
+    # pool with Live, so keep MAX_LIVE_SESSIONS + MAX_VOICE_SESSIONS at or below
+    # (AAI keys × ASSEMBLYAI_MAX_CONCURRENT_PER_KEY), with headroom for cooldowns.
+    MAX_VOICE_SESSIONS: int = int(os.getenv("MAX_VOICE_SESSIONS", "8"))
     LIVE_CHUNK_DURATION_SEC: int = int(os.getenv("LIVE_CHUNK_DURATION_SEC", "5"))
     LIVE_MAX_DURATION_SEC: int = int(os.getenv("LIVE_MAX_DURATION_SEC", "7200"))  # 2 hours
 

@@ -14,6 +14,7 @@ import logging
 from typing import List, Dict, Optional
 
 from app.config import settings
+from app.services.redis_service import get_redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,62 @@ _VOICE_SECTION_LABELS = {
 
 # Keep the rolling conversation context small so replies stay fast + cheap.
 MAX_HISTORY_TURNS = 6
+
+
+# ── Concurrency admission (Voice AI) ──────────────────────────────────────
+# Voice AI shares the AssemblyAI streaming key pool with Live Transcript, so it
+# needs its OWN proactive cap or it can drain the pool and starve Live. Mirrors
+# live_transcription_service: one Redis key per active session (TTL-refreshed by
+# the WS heartbeat so a crashed handler self-heals), counted by scan. Tier-fair
+# admission reserves headroom for higher tiers via the shared live_fraction.
+VOICE_ACTIVE_PREFIX = "voice:active:"
+VOICE_SESSION_TTL = 90  # seconds; refreshed by the relay loop while connected
+VOICE_AT_CAPACITY_MESSAGE = (
+    "Voice AI is at capacity right now. Please try again in a few minutes."
+)
+
+
+def get_voice_allowance(tier: str) -> int:
+    """Max concurrent Voice AI sessions a tier may occupy within MAX_VOICE_SESSIONS."""
+    from app.services.tiers import tier_row
+    cap = settings.MAX_VOICE_SESSIONS
+    fraction = tier_row(tier)["live_fraction"]
+    return max(1, min(cap, int(cap * fraction)))
+
+
+def get_active_voice_count() -> int:
+    """Current number of active Voice AI sessions (scan of voice:active:* keys).
+    Fails open (returns 0) so a Redis hiccup never wrongly blocks a user."""
+    try:
+        client = get_redis_client()
+        return sum(1 for _ in client.scan_iter(f"{VOICE_ACTIVE_PREFIX}*"))
+    except Exception as e:
+        logger.warning(f"[VoiceAI] active-count scan failed, treating as 0: {e}")
+        return 0
+
+
+def register_voice_session(session_id: str) -> None:
+    """Mark a Voice AI session active (TTL-guarded so a crashed handler self-heals)."""
+    try:
+        get_redis_client().set(f"{VOICE_ACTIVE_PREFIX}{session_id}", "1", ex=VOICE_SESSION_TTL)
+    except Exception as e:
+        logger.warning(f"[VoiceAI] register session failed: {e}")
+
+
+def touch_voice_session(session_id: str) -> None:
+    """Refresh the active-session TTL while the WebSocket is still connected."""
+    try:
+        get_redis_client().expire(f"{VOICE_ACTIVE_PREFIX}{session_id}", VOICE_SESSION_TTL)
+    except Exception:
+        pass
+
+
+def unregister_voice_session(session_id: str) -> None:
+    """Clear a Voice AI session's active marker on disconnect."""
+    try:
+        get_redis_client().delete(f"{VOICE_ACTIVE_PREFIX}{session_id}")
+    except Exception:
+        pass
 
 
 async def get_persona(profile_id: Optional[str]) -> str:

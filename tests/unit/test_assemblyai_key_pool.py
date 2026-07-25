@@ -100,6 +100,30 @@ def test_raises_when_all_keys_cooling(fresh_pool):
         pool.acquire_key()
 
 
+def test_per_key_cap_rejects_when_full(fresh_pool, monkeypatch):
+    """A key already at max_concurrent_per_key is not handed out again; when the
+    only key is full the pool raises instead of overshooting the provider limit."""
+    import app.services.assemblyai_key_pool as mod
+    monkeypatch.setattr(mod.settings, "ASSEMBLYAI_MAX_CONCURRENT_PER_KEY", 2, raising=False)
+    pool = fresh_pool(["a"])  # single key, cap 2
+    pool.acquire_key()  # a -> 1
+    pool.acquire_key()  # a -> 2 (full)
+    with pytest.raises(RuntimeError):
+        pool.acquire_key()
+
+
+def test_per_key_cap_spreads_then_refuses(fresh_pool, monkeypatch):
+    """With cap 1 across two keys, two acquires land on distinct keys and a
+    third is refused (global ceiling = keys × cap)."""
+    import app.services.assemblyai_key_pool as mod
+    monkeypatch.setattr(mod.settings, "ASSEMBLYAI_MAX_CONCURRENT_PER_KEY", 1, raising=False)
+    pool = fresh_pool(["a", "b"])
+    got = {pool.acquire_key()[0], pool.acquire_key()[0]}
+    assert got == {"a", "b"}
+    with pytest.raises(RuntimeError):
+        pool.acquire_key()
+
+
 def test_raises_when_no_keys_configured(monkeypatch):
     AssemblyAIKeyPool._instance = None
     for i in range(1, 11):

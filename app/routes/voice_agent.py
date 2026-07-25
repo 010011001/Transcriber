@@ -220,6 +220,14 @@ async def voice_agent_ws(websocket: WebSocket):
     voice_session_id = str(_uuid.uuid4())
 
     try:
+        # ── Capacity admission (tier-fair; Voice shares the AAI pool with Live) ──
+        tier = (profile.get("subscription_tier", "free") if profile else "free")
+        if va.get_active_voice_count() >= va.get_voice_allowance(tier):
+            await _safe_send(websocket, {"type": "error", "message": va.VOICE_AT_CAPACITY_MESSAGE})
+            await websocket.close(code=4003)
+            return
+        va.register_voice_session(voice_session_id)
+
         # ── Start message: {type:"start", profile_id?} ─────────────────
         start_msg = await asyncio.wait_for(websocket.receive_text(), timeout=30)
         start_data = json.loads(start_msg)
@@ -278,8 +286,14 @@ async def voice_agent_ws(websocket: WebSocket):
         await controller.announce_state()  # turn_state: user_turn — mic open
 
         # ── Relay browser PCM -> AssemblyAI ────────────────────────────
+        _last_touch = time.time()
         while True:
             message = await websocket.receive()
+            # Refresh the active-session TTL so capacity accounting stays live.
+            _now = time.time()
+            if _now - _last_touch > 30:
+                va.touch_voice_session(voice_session_id)
+                _last_touch = _now
             if message.get("type") == "websocket.disconnect":
                 break
             if "bytes" in message and message["bytes"] is not None:
@@ -312,6 +326,8 @@ async def voice_agent_ws(websocket: WebSocket):
                 get_assemblyai_key_pool().release_key(aai_key_label)
             except Exception:
                 pass
+        # Clear the Voice AI active-session marker (capacity accounting).
+        va.unregister_voice_session(voice_session_id)
         # ── Empty-session guard (mirrors live finalize_session) ────────
         # A session with ZERO user turns saves nothing and bills nothing.
         user_turns = [t for t in turns if t.get("role") == "user"]

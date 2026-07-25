@@ -59,6 +59,10 @@ class AssemblyAIKeyPool:
             return
         self._lock = threading.Lock()
         self._keys: List[KeyState] = []
+        # Proactive per-key stream cap — refuse a key already holding this many
+        # live sessions instead of overshooting the provider limit and eating a
+        # 120s cooldown. Default 5 = AssemblyAI free-tier concurrency.
+        self._max_per_key = max(1, int(getattr(settings, "ASSEMBLYAI_MAX_CONCURRENT_PER_KEY", 5)))
         self._load_keys()
         self._initialized = True
 
@@ -106,12 +110,13 @@ class AssemblyAIKeyPool:
                 if ks.is_cooling and now >= ks.cooldown_until:
                     ks.is_cooling = False
                     logger.info(f"[AAIPool] {ks.label} cooldown expired, back in rotation")
-                if not ks.is_cooling:
+                # Eligible only if neither cooling NOR already at the per-key cap.
+                if not ks.is_cooling and ks.active_sessions < self._max_per_key:
                     available.append(ks)
 
             if not available:
                 raise RuntimeError(
-                    "All AssemblyAI API keys are temporarily unavailable. Try again later."
+                    "All AssemblyAI API keys are at capacity or cooling. Try again later."
                 )
 
             # Least-loaded: fewest active sessions wins.
