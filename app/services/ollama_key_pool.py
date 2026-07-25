@@ -11,7 +11,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional
 
 import ollama
@@ -117,6 +117,8 @@ class OllamaKeyPool:
         deadline = time.time() + max_wait
 
         while True:
+            chosen_key = None
+            chosen_label = None
             with self._lock:
                 now = time.time()
 
@@ -141,20 +143,25 @@ class OllamaKeyPool:
                     if ks.requests_today >= MAX_RPD:
                         continue
 
-                    # Good to use
+                    # Good to use — bump per-process gauges (rate-limit logic)
                     ks.requests_this_minute += 1
                     ks.requests_today += 1
                     ks.requests_this_week += 1
                     ks.requests_this_month += 1
                     ks.total_lifetime_requests += 1
                     self._last_used_index = current_index
+                    chosen_key = ks.key
+                    chosen_label = ks.label
+                    break
 
-                    # Create client with Bearer auth header
-                    client = ollama.Client(
-                        host=OLLAMA_CLOUD_HOST,
-                        headers={"Authorization": f"Bearer {ks.key}"},
-                    )
-                    return client
+            if chosen_key is not None:
+                # Cross-process usage tally (the admin panel reads this) —
+                # recorded OUTSIDE the lock so Redis latency can't block callers.
+                self._record_usage(chosen_label)
+                return ollama.Client(
+                    host=OLLAMA_CLOUD_HOST,
+                    headers={"Authorization": f"Bearer {chosen_key}"},
+                )
 
             # All keys busy — wait and retry
             if time.time() >= deadline:
@@ -238,6 +245,7 @@ class OllamaKeyPool:
             cooling = 0
             banned_count = 0
             keys_detail = []
+            total_today = total_weekly = total_monthly = total_last_month = 0
 
             for ks in self._keys:
                 self._maybe_reset_windows(ks, now)
@@ -251,16 +259,30 @@ class OllamaKeyPool:
                 if ks.banned:
                     banned_count += 1
 
-                weekly_pct = round(ks.requests_this_week / MAX_RPW * 100, 1) if MAX_RPW > 0 else 0
-                keys_detail.append({
-                    "label": ks.label,
-                    "requests_this_minute": ks.requests_this_minute,
+                # Cross-process usage (Redis) so the admin panel reflects worker
+                # traffic too, not just this process. Falls back to in-memory.
+                usage = self._read_usage(ks.label) or {
                     "requests_today": ks.requests_today,
                     "requests_this_week": ks.requests_this_week,
                     "requests_this_month": ks.requests_this_month,
                     "requests_last_month": ks.requests_last_month,
-                    "weekly_usage_pct": weekly_pct,
                     "total_lifetime_requests": ks.total_lifetime_requests,
+                }
+                total_today += usage["requests_today"]
+                total_weekly += usage["requests_this_week"]
+                total_monthly += usage["requests_this_month"]
+                total_last_month += usage["requests_last_month"]
+
+                weekly_pct = round(usage["requests_this_week"] / MAX_RPW * 100, 1) if MAX_RPW > 0 else 0
+                keys_detail.append({
+                    "label": ks.label,
+                    "requests_this_minute": ks.requests_this_minute,
+                    "requests_today": usage["requests_today"],
+                    "requests_this_week": usage["requests_this_week"],
+                    "requests_this_month": usage["requests_this_month"],
+                    "requests_last_month": usage["requests_last_month"],
+                    "weekly_usage_pct": weekly_pct,
+                    "total_lifetime_requests": usage["total_lifetime_requests"],
                     "is_cooling": key_is_cooling,
                     "cooldown_until": ks.cooldown_until if key_is_cooling else 0,
                     "banned": ks.banned,
@@ -268,9 +290,6 @@ class OllamaKeyPool:
                     "last_health_check": ks.last_health_check,
                 })
 
-            total_weekly = sum(ks.requests_this_week for ks in self._keys)
-            total_monthly = sum(ks.requests_this_month for ks in self._keys)
-            total_last_month = sum(ks.requests_last_month for ks in self._keys)
             overall_weekly_pct = round(total_weekly / (total * MAX_RPW) * 100, 1) if total > 0 and MAX_RPW > 0 else 0
 
             return {
@@ -278,6 +297,7 @@ class OllamaKeyPool:
                 "available_keys": total - cooling - banned_count,
                 "cooling_keys": cooling,
                 "banned_keys": banned_count,
+                "total_today_requests": total_today,
                 "total_weekly_requests": total_weekly,
                 "max_weekly_capacity": total * MAX_RPW,
                 "overall_weekly_pct": overall_weekly_pct,
@@ -315,6 +335,70 @@ class OllamaKeyPool:
             ks.requests_last_month = ks.requests_this_month
             ks.requests_this_month = 0
             ks.month_start = current_month
+
+    # --------------------------------------------------------------------- #
+    #  Cross-process usage counters (Redis)                                  #
+    #                                                                        #
+    #  In-memory counters above are per PROCESS, so the admin panel (web     #
+    #  process) never saw worker traffic. These Redis counters are written   #
+    #  by every process and read by get_stats(), so the panel is global.     #
+    #  Best-effort: any Redis error is swallowed and we fall back to memory. #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def _usage_periods(now: datetime):
+        return (now.strftime("%Y-%m-%d"), now.strftime("%G-W%V"), now.strftime("%Y-%m"))
+
+    def _record_usage(self, label: str) -> None:
+        """Increment the shared (cross-process) request counters for a key."""
+        try:
+            from app.services.redis_service import get_redis_client
+            client = get_redis_client()
+            day, week, month = self._usage_periods(datetime.now(timezone.utc))
+            base = f"ollama:usage:{label}"
+            pipe = client.pipeline()
+            pipe.incr(f"{base}:day:{day}"); pipe.expire(f"{base}:day:{day}", 3 * 86400)
+            pipe.incr(f"{base}:week:{week}"); pipe.expire(f"{base}:week:{week}", 14 * 86400)
+            pipe.incr(f"{base}:month:{month}"); pipe.expire(f"{base}:month:{month}", 70 * 86400)
+            pipe.incr(f"{base}:lifetime")
+            pipe.execute()
+        except Exception:
+            pass  # usage stats are best-effort — never block a request
+
+    def _read_usage(self, label: str):
+        """Read the shared counters for a key. None on any Redis error so the
+        caller falls back to this process's in-memory numbers."""
+        try:
+            from app.services.redis_service import get_redis_client
+            client = get_redis_client()
+            now = datetime.now(timezone.utc)
+            day, week, month = self._usage_periods(now)
+            last_month = (now.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+            base = f"ollama:usage:{label}"
+            vals = client.mget(
+                f"{base}:day:{day}", f"{base}:week:{week}", f"{base}:month:{month}",
+                f"{base}:month:{last_month}", f"{base}:lifetime",
+            )
+
+            def _to_int(v):
+                if v is None:
+                    return 0
+                if isinstance(v, bytes):
+                    v = v.decode("utf-8", "ignore")
+                try:
+                    return int(v)
+                except (TypeError, ValueError):
+                    return 0
+
+            return {
+                "requests_today": _to_int(vals[0]),
+                "requests_this_week": _to_int(vals[1]),
+                "requests_this_month": _to_int(vals[2]),
+                "requests_last_month": _to_int(vals[3]),
+                "total_lifetime_requests": _to_int(vals[4]),
+            }
+        except Exception:
+            return None
 
 
 def get_ollama_key_pool() -> OllamaKeyPool:
