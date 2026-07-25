@@ -73,6 +73,18 @@ def test_pick_manual_caption_lang():
     assert Downloader._pick_manual_caption_lang(None) is None
 
 
+def test_captions_look_unpunctuated():
+    punctuated = [{"text": ("Hello there. How are you today? I am doing fine, thanks. "
+                            "Let us begin the lesson now. ") * 4}]
+    unpunct = [{"text": ("hello there how are you today i am doing fine thanks "
+                         "let us begin the lesson now ") * 6}]
+    short = [{"text": "just a handful of words with no marks"}]
+    assert Downloader._captions_look_unpunctuated(unpunct) is True
+    assert Downloader._captions_look_unpunctuated(punctuated) is False
+    # too little text to judge reliably → keep (don't force a Whisper re-run)
+    assert Downloader._captions_look_unpunctuated(short) is False
+
+
 def test_segments_feed_plain_text_pipeline():
     raw = json.dumps({"events": [
         {"tStartMs": 0, "dDurationMs": 1000, "segs": [{"utf8": "Alpha"}]},

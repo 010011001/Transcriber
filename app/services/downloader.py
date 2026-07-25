@@ -84,6 +84,22 @@ class Downloader:
                     return have
         return None
 
+    @staticmethod
+    def _captions_look_unpunctuated(segments: List[dict]) -> bool:
+        """True when caption text has essentially no sentence punctuation.
+
+        Some 'manual' tracks are auto-style (lowercase, no . ! ?). They render
+        as a single wall of text (the transcript paragraph splitter keys off
+        sentence marks), so callers skip them and transcribe with Whisper
+        instead. Very short caption sets are kept (too little text to judge).
+        """
+        full_text = " ".join(s.get("text", "") for s in segments)
+        words = full_text.split()
+        if len(words) < 40:
+            return False
+        terminators = sum(full_text.count(ch) for ch in (".", "!", "?"))
+        return terminators / len(words) < 0.01
+
     def fetch_manual_captions(self, url: str, task_id: str = None) -> Optional[Tuple[str, str, float]]:
         """Fetch HUMAN-authored captions for a video, if any exist.
 
@@ -182,6 +198,17 @@ class Downloader:
 
         if not segments:
             logger.info(f"[captions] parsed 0 segments for {url} — falling back")
+            return None
+
+        # Quality gate: some "manual" tracks are actually unpunctuated,
+        # auto-style captions (lowercase, no . ! ?). They render as one giant
+        # paragraph and read worse than Whisper — skip so the caller falls
+        # through to audio download + punctuated transcription.
+        if self._captions_look_unpunctuated(segments):
+            logger.info(
+                f"[captions] manual '{lang}' captions for {url} look unpunctuated "
+                f"— skipping, will transcribe with Whisper instead"
+            )
             return None
 
         logger.info(f"[captions] using {len(segments)} manual '{lang}' caption segments for {url}")

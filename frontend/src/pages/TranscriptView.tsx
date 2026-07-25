@@ -694,6 +694,21 @@ export default function TranscriptView() {
       fullText.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g)?.map((s) => s.trim()).filter(Boolean) ||
       [fullText];
 
+    // Unpunctuated source (e.g. some auto-style captions) collapses into one
+    // giant "sentence" — grouping by sentence would render a single wall of
+    // text. Fall back to word-count paragraphs so it still reads in blocks.
+    // (New transcriptions avoid this: the backend now skips unpunctuated
+    // captions and transcribes with punctuation instead.)
+    const wordList = fullText.split(' ');
+    if (sentences.length <= 2 && wordList.length > 80) {
+      const WORDS_PER_PARAGRAPH = 70;
+      const paras: string[] = [];
+      for (let i = 0; i < wordList.length; i += WORDS_PER_PARAGRAPH) {
+        paras.push(wordList.slice(i, i + WORDS_PER_PARAGRAPH).join(' '));
+      }
+      return paras;
+    }
+
     const SENTENCES_PER_PARAGRAPH = 5;
     const paragraphs: string[] = [];
     for (let i = 0; i < sentences.length; i += SENTENCES_PER_PARAGRAPH) {
