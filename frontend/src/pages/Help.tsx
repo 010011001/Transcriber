@@ -14,6 +14,39 @@ import { PLANS, FREE_TIER, TRIAL, ADDONS, RATES, LIMITS } from '../lib/plans';
 
 const RESET = `${LIMITS.dailyResetUtcHour}:00 UTC`;
 
+// Short screen-recording walkthroughs, served as static assets from public/guides.
+// preload="none" + a light poster keeps the page cheap until someone hits play.
+const GUIDES = [
+  {
+    title: 'File & URL transcription',
+    len: '0:41',
+    src: '/guides/file-url.mp4',
+    poster: '/guides/file-url.jpg',
+    desc: 'Upload a file or paste a link, then turn it into a summary and action items with Studio AI.',
+  },
+  {
+    title: 'Live Transcript + AI Assistant',
+    len: '0:39',
+    src: '/guides/live-assistant.mp4',
+    poster: '/guides/live-assistant.jpg',
+    desc: 'Capture a conversation live while the assistant suggests your next question in real time.',
+  },
+  {
+    title: 'TTS Translator',
+    len: '0:36',
+    src: '/guides/tts-translator.mp4',
+    poster: '/guides/tts-translator.jpg',
+    desc: 'Speak in one language and hear it read back translated aloud.',
+  },
+  {
+    title: 'Voice AI',
+    len: '0:37',
+    src: '/guides/voice-ai.mp4',
+    poster: '/guides/voice-ai.jpg',
+    desc: 'Have a real spoken conversation with an agent you configure.',
+  },
+];
+
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
     <section id={id} className="scroll-mt-24">
@@ -44,6 +77,31 @@ function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function VideoGuide({ title, desc, src, poster, len }: { title: string; desc: string; src: string; poster: string; len: string }) {
+  return (
+    <div className="rounded-xl border border-outline/20 overflow-hidden bg-surface-container-low">
+      <video
+        className="w-full aspect-video bg-black"
+        controls
+        preload="none"
+        poster={poster}
+        playsInline
+        aria-label={`${title} — video guide`}
+      >
+        <source src={src} type="video/mp4" />
+        Your browser can’t play this video.
+      </video>
+      <div className="p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-on-surface">{title}</h3>
+          <span className="text-[11px] font-medium text-on-surface-variant shrink-0 tabular-nums">{len}</span>
+        </div>
+        <p className="text-xs text-on-surface-variant mt-1 leading-relaxed">{desc}</p>
+      </div>
     </div>
   );
 }
@@ -87,6 +145,7 @@ export default function Help() {
         <nav className="mb-10 grid grid-cols-2 sm:grid-cols-3 gap-2">
           {[
             ['start', 'Getting started'],
+            ['guides', 'Video guides'],
             ['credits', 'How credits work'],
             ['plans', 'Plans'],
             ['tools', 'The tools'],
@@ -123,6 +182,18 @@ export default function Help() {
                 On a paid plan, Studio AI can summarise it for you.
               </li>
             </ol>
+          </Section>
+
+          <Section id="guides" title="Video guides">
+            <p>
+              Short walkthroughs of the main tools — click any to play. Each one follows the whole flow
+              end to end, from opening the tool to exporting or saving your result.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              {GUIDES.map((g) => (
+                <VideoGuide key={g.src} {...g} />
+              ))}
+            </div>
           </Section>
 
           <Section id="credits" title="How credits work">
@@ -238,6 +309,10 @@ export default function Help() {
           </Section>
 
           <Section id="tools" title="The tools">
+            <p>
+              Prefer watching? The main tools each have a short{' '}
+              <a href="#guides" className="text-primary font-medium">video guide</a> above.
+            </p>
             <h3 className="text-base font-bold text-on-surface">Transcribe a file or link</h3>
             <p>
               Paste a link or upload a recording from the Transcripts page. Files can be up to{' '}

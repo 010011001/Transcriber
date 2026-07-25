@@ -97,6 +97,9 @@ uploads/
 *.mov
 *.m4a
 
+# ...except the curated help-centre guide videos, which ship with the frontend build.
+!frontend/public/guides/*.mp4
+
 # Outputs (generated transcripts)
 outputs/
 
