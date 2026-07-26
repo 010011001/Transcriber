@@ -1,0 +1,275 @@
+/**
+ * SoundInked Web Assistant — embeddable support widget.
+ *
+ *   <script src="https://soundinked.com/widget.js" data-key="wgt_live_xxx" async></script>
+ *
+ * Deliberately dependency-free vanilla JS: this loads on OTHER PEOPLE'S
+ * websites, where shipping a framework would be rude and a version conflict
+ * would be our fault.
+ *
+ * Everything renders inside a Shadow DOM. That is not polish — it is the single
+ * most common way embedded widgets break. Without it, the host page's CSS
+ * (`* { box-sizing: content-box }`, aggressive `button` resets, `div { margin:
+ * 0 !important }`) silently mangles the widget, and our styles leak back out
+ * into their site.
+ *
+ * Untrusted rendering: assistant replies are escaped BEFORE any formatting is
+ * applied, so a reply can never inject markup into the customer's page.
+ */
+(function () {
+  'use strict';
+
+  var script = document.currentScript || (function () {
+    var all = document.getElementsByTagName('script');
+    return all[all.length - 1];
+  })();
+  if (!script) return;
+
+  var PUBLIC_KEY = script.getAttribute('data-key');
+  if (!PUBLIC_KEY) {
+    console.warn('[SoundInked] widget.js loaded without data-key — nothing to do.');
+    return;
+  }
+  if (window.__soundinkedWidgetLoaded) return;  // double-paste guard
+  window.__soundinkedWidgetLoaded = true;
+
+  // The API lives wherever this script was served from, so the same snippet
+  // works against production, staging or a local build with no configuration.
+  var API = window.location.origin;
+  try {
+    API = new URL(script.src, window.location.href).origin;
+  } catch (err) {
+    // Only reachable if the tag has no resolvable src (e.g. pasted inline).
+    // Surfaced rather than swallowed: on a customer's site this is the
+    // difference between "the widget is broken" and a one-line explanation.
+    console.warn('[SoundInked] could not resolve API origin from script src:', err);
+  }
+
+  var state = { token: null, open: false, sending: false, started: false, closed: false };
+
+  // ── Shadow host ─────────────────────────────────────────────────────────
+  var host = document.createElement('div');
+  host.setAttribute('data-soundinked-widget', '');
+  // The host element itself gets inline styles because it lives in the CUSTOMER'S
+  // DOM, outside the shadow boundary, so our stylesheet cannot reach it.
+  host.style.cssText = 'all:initial;position:fixed;z-index:2147483000;';
+  var root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+
+  function applyPosition(pos) {
+    var side = pos === 'left' ? 'left:20px;' : 'right:20px;';
+    host.style.cssText = 'all:initial;position:fixed;z-index:2147483000;bottom:20px;' + side;
+  }
+  applyPosition('right');
+
+  var CSS = [
+    ':host{all:initial}',
+    '*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}',
+    '.launcher{display:flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:14px 18px;background:var(--accent);color:#fff;font-size:15px;font-weight:600;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.18);transition:transform .15s,box-shadow .15s}',
+    '.launcher:hover{transform:translateY(-1px);box-shadow:0 6px 22px rgba(0,0,0,.24)}',
+    '.launcher svg{width:20px;height:20px;flex:none}',
+    '.panel{display:none;flex-direction:column;width:min(380px,calc(100vw - 40px));height:min(560px,calc(100vh - 120px));background:var(--bg);border-radius:16px;overflow:hidden;box-shadow:0 12px 48px rgba(0,0,0,.24);border:1px solid var(--border)}',
+    '.panel.open{display:flex}',
+    '.hdr{display:flex;align-items:center;gap:10px;padding:14px 16px;background:var(--accent);color:#fff;flex:none}',
+    '.hdr h3{font-size:15px;font-weight:700;line-height:1.2}',
+    '.hdr p{font-size:11px;opacity:.85;margin-top:2px}',
+    '.hdr .sp{flex:1}',
+    '.x{border:0;background:transparent;color:#fff;font-size:22px;line-height:1;cursor:pointer;padding:4px 6px;border-radius:6px;opacity:.85}',
+    '.x:hover{opacity:1;background:rgba(255,255,255,.15)}',
+    '.msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px;background:var(--bg)}',
+    '.m{max-width:85%;padding:10px 13px;border-radius:14px;font-size:14px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word}',
+    '.m.a{align-self:flex-start;background:var(--bubble);color:var(--fg);border-bottom-left-radius:4px}',
+    '.m.u{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}',
+    '.m.e{align-self:center;background:transparent;color:var(--muted);font-size:12px;text-align:center;max-width:100%}',
+    '.dots{align-self:flex-start;display:flex;gap:4px;padding:12px 14px;background:var(--bubble);border-radius:14px;border-bottom-left-radius:4px}',
+    '.dots i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:b 1.2s infinite}',
+    '.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}',
+    '@keyframes b{0%,60%,100%{opacity:.3}30%{opacity:1}}',
+    '.row{display:flex;gap:8px;padding:12px;border-top:1px solid var(--border);background:var(--bg);flex:none}',
+    'textarea{flex:1;resize:none;border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.4;max-height:96px;background:var(--input);color:var(--fg);outline:none}',
+    'textarea:focus{border-color:var(--accent)}',
+    'textarea:disabled{opacity:.6}',
+    '.send{border:0;border-radius:10px;padding:0 16px;background:var(--accent);color:#fff;font-size:14px;font-weight:600;cursor:pointer;flex:none}',
+    '.send:disabled{opacity:.45;cursor:default}',
+    '.foot{padding:0 12px 10px;font-size:10px;color:var(--muted);text-align:center;background:var(--bg);flex:none}',
+    ':host{--accent:#4f46e5;--bg:#fff;--fg:#111827;--bubble:#f3f4f6;--border:#e5e7eb;--muted:#6b7280;--input:#fff}',
+    '@media(prefers-color-scheme:dark){:host{--bg:#111827;--fg:#f9fafb;--bubble:#1f2937;--border:#374151;--muted:#9ca3af;--input:#1f2937}}'
+  ].join('');
+
+  var style = document.createElement('style');
+  style.textContent = CSS;
+  root.appendChild(style);
+
+  var wrap = document.createElement('div');
+  wrap.innerHTML =
+    '<div class="panel" role="dialog" aria-label="Support chat">' +
+      '<div class="hdr"><div><h3 data-t>Chat with us</h3><p>Automated assistant</p></div>' +
+      '<div class="sp"></div><button class="x" aria-label="Close chat">&times;</button></div>' +
+      '<div class="msgs" role="log" aria-live="polite"></div>' +
+      '<div class="row">' +
+        '<textarea rows="1" placeholder="Type your message…" aria-label="Your message"></textarea>' +
+        '<button class="send">Send</button>' +
+      '</div>' +
+      '<div class="foot">AI-generated responses may be inaccurate.</div>' +
+    '</div>' +
+    '<button class="launcher" aria-label="Open support chat">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>' +
+      '<span>Chat with us</span></button>';
+  root.appendChild(wrap);
+
+  var panel = root.querySelector('.panel');
+  var launcher = root.querySelector('.launcher');
+  var msgs = root.querySelector('.msgs');
+  var input = root.querySelector('textarea');
+  var sendBtn = root.querySelector('.send');
+  var closeBtn = root.querySelector('.x');
+
+  document.body ? document.body.appendChild(host)
+                : document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(host); });
+
+  // ── Rendering ───────────────────────────────────────────────────────────
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  /** Escape FIRST, then apply the tiny bit of formatting the chat channel is
+   *  allowed to produce. Order matters: doing it the other way round would let
+   *  a reply inject markup into the customer's page. */
+  function format(text) {
+    return esc(text).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  }
+
+  function addMsg(text, who) {
+    var el = document.createElement('div');
+    el.className = 'm ' + who;
+    if (who === 'a') el.innerHTML = format(text);
+    else el.textContent = text;
+    msgs.appendChild(el);
+    msgs.scrollTop = msgs.scrollHeight;
+    return el;
+  }
+
+  function typing(on) {
+    var existing = root.querySelector('.dots');
+    if (!on) { if (existing) existing.remove(); return; }
+    if (existing) return;
+    var d = document.createElement('div');
+    d.className = 'dots';
+    d.innerHTML = '<i></i><i></i><i></i>';
+    msgs.appendChild(d);
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+
+  function post(path, body) {
+    return fetch(API + '/api/widget/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+      // No credentials: these endpoints are deliberately cookie-free, which is
+      // what makes the wildcard CORS on them safe.
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) {
+          var d = data && data.detail;
+          throw new Error((d && d.message) || 'Something went wrong.');
+        }
+        return data;
+      });
+    });
+  }
+
+  // ── Flow ────────────────────────────────────────────────────────────────
+  function open() {
+    panel.classList.add('open');
+    launcher.style.display = 'none';
+    state.open = true;
+    if (!state.started) { state.started = true; start(); }
+    setTimeout(function () { input.focus(); }, 50);
+  }
+
+  function close() {
+    panel.classList.remove('open');
+    launcher.style.display = '';
+    state.open = false;
+  }
+
+  function start() {
+    post('session', { public_key: PUBLIC_KEY }).then(function (data) {
+      state.token = data.token;
+      var theme = data.theme || {};
+      if (theme.accent) root.host.style.setProperty('--accent', theme.accent);
+      if (theme.position) applyPosition(theme.position);
+      if (theme.title) {
+        root.querySelector('[data-t]').textContent = theme.title;
+        launcher.querySelector('span').textContent = theme.title;
+      }
+      if (data.stores_conversations) {
+        root.querySelector('.foot').textContent =
+          'AI-generated responses may be inaccurate. This conversation is recorded.';
+      }
+      addMsg(data.greeting || 'Hi! How can I help?', 'a');
+    }).catch(function (err) {
+      addMsg(err.message || 'The assistant is unavailable right now.', 'e');
+      input.disabled = true;
+      sendBtn.disabled = true;
+    });
+  }
+
+  function send() {
+    var text = (input.value || '').trim();
+    if (!text || state.sending || !state.token) return;
+
+    addMsg(text, 'u');
+    input.value = '';
+    input.style.height = 'auto';
+    state.sending = true;
+    input.disabled = true;
+    sendBtn.disabled = true;
+    typing(true);
+
+    post('chat', { token: state.token, message: text }).then(function (data) {
+      typing(false);
+      addMsg(data.reply, 'a');
+    }).catch(function (err) {
+      typing(false);
+      addMsg(err.message || 'Sorry — something went wrong.', 'e');
+    }).then(function () {
+      state.sending = false;
+      input.disabled = false;
+      sendBtn.disabled = false;
+      if (state.open) input.focus();
+    });
+  }
+
+  // ── Events ──────────────────────────────────────────────────────────────
+  launcher.addEventListener('click', open);
+  closeBtn.addEventListener('click', close);
+  sendBtn.addEventListener('click', send);
+
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+  input.addEventListener('input', function () {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 96) + 'px';
+  });
+  root.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && state.open) close();
+  });
+
+  // Tell the server the conversation is over so an opted-in transcript is saved
+  // promptly. Best-effort only — most visitors just close the tab, which is why
+  // the server also sweeps idle sessions rather than trusting this.
+  function farewell() {
+    if (!state.token || state.closed) return;
+    state.closed = true;
+    var body = JSON.stringify({ token: state.token });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(API + '/api/widget/close', new Blob([body], { type: 'application/json' }));
+    }
+  }
+  window.addEventListener('pagehide', farewell);
+  window.addEventListener('beforeunload', farewell);
+})();

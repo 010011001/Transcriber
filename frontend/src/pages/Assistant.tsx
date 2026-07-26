@@ -13,6 +13,7 @@ import type {
 import { SECTION_LABELS, SECTIONS_BY_MODE, MODE_LABELS } from '../types/assistant';
 import type { ProfileMode } from '../types/assistant';
 import { ASSISTANT_TEMPLATES } from '../lib/assistantTemplates';
+import WidgetManager from '../components/WidgetManager';
 
 // ── Helpers ───────────────────────────────────────────────────────
 
@@ -403,6 +404,7 @@ export default function Assistant() {
   const voiceProfiles = profiles.filter((p) => p.mode === 'voice');
 
   const isInterviewProfile = selectedProfile?.mode === 'interview';
+  const isVoiceProfile = selectedProfile?.mode === 'voice';
 
   // ── Render ────────────────────────────────────────────────────
 
@@ -548,6 +550,13 @@ export default function Assistant() {
                     </button>
                   </div>
                 </div>
+
+                {/* ── Website assistant — voice profiles only ───────── */}
+                {/* A widget IS this profile, published: same persona and
+                    knowledge, different audience (the owner's visitors rather
+                    than the owner), so it belongs beside the profile it serves
+                    rather than on a settings page of its own. */}
+                {isVoiceProfile && <WidgetManager profileId={selectedProfile.id} />}
 
                 {/* ── CV Upload — interview profiles only ───────────── */}
                 {isInterviewProfile && !cvPreview && (

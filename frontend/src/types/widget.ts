@@ -1,0 +1,46 @@
+/** Embeddable Web Assistant (support widget) types. Mirrors app/routes/widget.py. */
+
+export interface WidgetConfig {
+  id: string;
+  profile_id: string;
+  /** Ships in the customer's page source — an identifier, NOT a secret. */
+  public_key: string;
+  enabled: boolean;
+  /** Empty = the widget works nowhere yet. Deliberately not "allow all". */
+  allowed_origins: string[];
+  voice_enabled: boolean;
+  store_conversations: boolean;
+  daily_conversation_cap: number;
+  theme: WidgetTheme;
+  created_at?: string;
+}
+
+export interface WidgetTheme {
+  accent?: string;
+  position?: 'left' | 'right';
+  title?: string;
+}
+
+export interface WidgetDailyStat {
+  widget_id: string;
+  day: string;
+  conversations: number;
+  messages: number;
+  voice_seconds: number;
+  /** Replies that read as "I couldn't help" — the most actionable number an
+   *  owner gets from a widget that stores no conversation content. */
+  unanswered: number;
+  credits_used: number;
+}
+
+export type WidgetUpdate = Partial<
+  Pick<
+    WidgetConfig,
+    | 'enabled'
+    | 'allowed_origins'
+    | 'voice_enabled'
+    | 'store_conversations'
+    | 'daily_conversation_cap'
+    | 'theme'
+  >
+>;
