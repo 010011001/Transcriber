@@ -170,6 +170,13 @@ async def widget_cors(request, call_next):
     # The SPA's isolation headers would block a third-party page from reading
     # these responses at all; the widget endpoints must opt out of them.
     response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+    # The global CORSMiddleware sets Allow-Credentials: true. Paired with
+    # Allow-Origin: * that is an INVALID combination which browsers reject
+    # outright, so every embed would fail CORS while curl still saw a 200.
+    # These endpoints are cookie-free by design (the visitor token travels in
+    # the body), so credentials must never be advertised on them.
+    if "access-control-allow-credentials" in response.headers:
+        del response.headers["access-control-allow-credentials"]
     return response
 
 
