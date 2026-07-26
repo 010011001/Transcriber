@@ -66,6 +66,11 @@ instance/
 .env
 .env.local
 .env.*.local
+# Timestamped .env backups taken around go-live/migrations (e.g.
+# .env.bak.golive.20260724_053914). These are FULL secret files and were not
+# matched by any pattern above — one `git add -A` from being published.
+.env.bak*
+*.env.bak
 # Python virtual environments (anywhere in repo)
 **/venv/
 **/.venv/

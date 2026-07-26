@@ -181,6 +181,9 @@ class Settings:
     # Proactive per-key concurrency cap for the shared AssemblyAI streaming pool
     # (Live Transcript + Voice AI). Default 5 = AssemblyAI free-tier concurrent
     # streams. Global real-time ceiling = (number of AAI keys) × this value.
+    # Counted in REDIS, so all uvicorn workers share one tally — see
+    # assemblyai_key_pool. Budget MAX_LIVE_SESSIONS + MAX_VOICE_SESSIONS below
+    # against safe_capacity(), which reserves one key's worth for cooldowns.
     ASSEMBLYAI_MAX_CONCURRENT_PER_KEY: int = int(os.getenv("ASSEMBLYAI_MAX_CONCURRENT_PER_KEY", "5"))
 
     # ── Voice features (Feature 2 TTS Translator + Feature 3 Voice Agent) ──
@@ -265,12 +268,23 @@ class Settings:
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
     RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "support@soundinked.com")
 
-    # Live transcription settings
-    MAX_LIVE_SESSIONS: int = int(os.getenv("MAX_LIVE_SESSIONS", "5"))
-    # Voice AI concurrent-session cap. Voice AI shares the AssemblyAI streaming
-    # pool with Live, so keep MAX_LIVE_SESSIONS + MAX_VOICE_SESSIONS at or below
-    # (AAI keys × ASSEMBLYAI_MAX_CONCURRENT_PER_KEY), with headroom for cooldowns.
-    MAX_VOICE_SESSIONS: int = int(os.getenv("MAX_VOICE_SESSIONS", "8"))
+    # ── Real-time session caps (Live Transcript + Voice AI) ───────────────
+    # Both features draw from ONE shared AssemblyAI streaming key pool, so the
+    # two caps below must be budgeted together against the pool's ceiling:
+    #
+    #   raw  ceiling = (AAI keys) × ASSEMBLYAI_MAX_CONCURRENT_PER_KEY
+    #   SAFE ceiling = (AAI keys − 1) × ASSEMBLYAI_MAX_CONCURRENT_PER_KEY
+    #
+    # Budget against the SAFE number, not the raw one: an auth/limit failure
+    # cools a whole key for 120s (assemblyai_key_pool.report_auth_failure),
+    # removing MAX_CONCURRENT_PER_KEY slots at once. Sized to the raw ceiling,
+    # that single failure puts the platform over capacity and overloads the
+    # remaining keys in turn.
+    #
+    # At 5 keys × 5: raw 25, safe 20 — split 10/10 below.
+    # Verify live occupancy with AssemblyAIKeyPool.stats().
+    MAX_LIVE_SESSIONS: int = int(os.getenv("MAX_LIVE_SESSIONS", "10"))
+    MAX_VOICE_SESSIONS: int = int(os.getenv("MAX_VOICE_SESSIONS", "10"))
     LIVE_CHUNK_DURATION_SEC: int = int(os.getenv("LIVE_CHUNK_DURATION_SEC", "5"))
     LIVE_MAX_DURATION_SEC: int = int(os.getenv("LIVE_MAX_DURATION_SEC", "7200"))  # 2 hours
 
