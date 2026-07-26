@@ -55,6 +55,9 @@ def check(name, ok, detail=""):
         failures.append(name)
 
 
+HOST_HEADER = None
+
+
 def request(url, *, method="GET", origin=None, body=None, extra_headers=None):
     """Returns (status, headers_lower, parsed_body_or_text)."""
     data = json.dumps(body).encode() if body is not None else None
@@ -63,6 +66,13 @@ def request(url, *, method="GET", origin=None, body=None, extra_headers=None):
         req.add_header("Content-Type", "application/json")
     if origin:
         req.add_header("Origin", origin)
+    # Talking straight to nginx needs the real vhost name, and a browser-ish UA:
+    # a datacenter IP with a urllib UA trips Cloudflare's managed challenge, and
+    # the HTML challenge page then fails every assertion for reasons that have
+    # nothing to do with the widget.
+    if HOST_HEADER:
+        req.add_header("Host", HOST_HEADER)
+    req.add_header("User-Agent", "Mozilla/5.0 (SoundInked widget smoke test)")
     for k, v in (extra_headers or {}).items():
         req.add_header(k, v)
     try:
@@ -140,14 +150,26 @@ def cleanup_widget():
 
 
 def main():
+    global HOST_HEADER
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=os.environ.get("SMOKE_BASE", "https://soundinked.com"))
+    # Default to the ORIGIN, not the public URL. Running from inside the
+    # deployment means a datacenter source IP, which Cloudflare answers with a
+    # managed-challenge HTML page — every assertion then fails for reasons
+    # unrelated to the widget. Hitting nginx directly still exercises the part
+    # we own (the header rules, which is where the real bugs were).
+    # Pass --base https://soundinked.com from a normal client to test the edge.
+    ap.add_argument("--base", default=os.environ.get("SMOKE_BASE", "http://nginx"))
+    ap.add_argument("--host", default=os.environ.get("SMOKE_HOST", "soundinked.com"),
+                    help="Host header to send (needed when --base targets nginx directly)")
     ap.add_argument("--profile-id", required=True)
     ap.add_argument("--no-chat", action="store_true")
     args = ap.parse_args()
     base = args.base.rstrip("/")
+    if base.startswith("http://") and args.host:
+        HOST_HEADER = args.host
 
-    print(f"Target: {base}\nProfile: {args.profile_id}\n")
+    print(f"Target: {base}" + (f" (Host: {HOST_HEADER})" if HOST_HEADER else "")
+          + f"\nProfile: {args.profile_id}\n")
 
     widget = create_widget(args.profile_id)
     if not widget:
