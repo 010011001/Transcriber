@@ -1301,6 +1301,19 @@ def sweep_stale_voice_api_sessions():
     return _sweep()
 
 
+@celery_app.task(name="app.worker.tasks.sweep_stale_widget_sessions")
+def sweep_stale_widget_sessions():
+    """Every 5 min: close abandoned support-widget conversations.
+
+    A chat visitor closes the tab rather than clicking anything, so the unload
+    beacon is unreliable and this is the real end-of-session signal: it persists
+    the conversation when (and only when) the owner opted into storage, then
+    deletes the Redis traces.
+    """
+    from app.services.widget_service import sweep_stale_widget_sessions as _sweep
+    return _sweep()
+
+
 @celery_app.task(name="app.worker.tasks.send_subscription_ended_email")
 def send_subscription_ended_email(email: str, name: str, plan_label: str, reason: str):
     """Send the 'your plan ended — you're on Free' email off the request path.

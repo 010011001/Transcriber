@@ -138,20 +138,64 @@ app.add_middleware(
 )
 
 
+# The embeddable widget is loaded on OTHER PEOPLE'S websites, so /api/widget/*
+# must answer cross-origin requests that the global CORSMiddleware (locked to
+# settings.ALLOWED_ORIGINS) would reject. Registered AFTER the CORS middleware
+# so it sits further out in the stack and can answer preflights first.
+#
+# `*` is safe here ONLY because these endpoints are credential-free: the widget
+# authenticates with a signed visitor token in the request BODY, never a cookie,
+# so no browser will attach ambient credentials to them. Allow-Credentials is
+# deliberately never set — pairing it with `*` is both invalid and dangerous.
+# Which sites may actually USE a widget is enforced server-side against the
+# owner's allowlist (widget_service.origin_allowed), not by CORS.
+_WIDGET_CORS_PREFIX = "/api/widget/"
+
+
+@app.middleware("http")
+async def widget_cors(request, call_next):
+    if not request.url.path.startswith(_WIDGET_CORS_PREFIX):
+        return await call_next(request)
+
+    if request.method == "OPTIONS":
+        from starlette.responses import Response
+        response = Response(status_code=204)
+    else:
+        response = await call_next(request)
+
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    response.headers["Access-Control-Max-Age"] = "600"
+    # The SPA's isolation headers would block a third-party page from reading
+    # these responses at all; the widget endpoints must opt out of them.
+    response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+    return response
+
+
 @app.middleware("http")
 async def add_security_headers(request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if _is_production:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+    # The widget endpoints are DESIGNED to be read cross-origin from customers'
+    # websites. This middleware is registered last and therefore runs outermost,
+    # so without this guard it would overwrite widget_cors's headers on the way
+    # back out and silently break every embed. Checked explicitly rather than by
+    # middleware ordering, which is easy to break later without noticing.
+    if request.url.path.startswith(_WIDGET_CORS_PREFIX):
+        return response
+
     # Cross-origin isolation + capability lockdown (defense in depth — CSP for the
     # SPA shell is set at the nginx layer; the API host serves no HTML so CSP here
     # is unnecessary). microphone=(self) keeps live transcription working.
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(self), display-capture=(self), geolocation=()"
-    if _is_production:
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
 
@@ -237,6 +281,17 @@ app.include_router(assistant_router, dependencies=_origin_guard)
 app.include_router(report_router)
 app.include_router(telegram_router)
 app.include_router(tts_translator_router, dependencies=_origin_guard)
+
+# Embeddable support widget. The PUBLIC router is bare on purpose: it serves
+# anonymous visitors on customers' own websites, so enforce_browser_origin
+# (which only permits settings.ALLOWED_ORIGINS) would reject every legitimate
+# request. Its protection is the signed visitor token + the owner's origin
+# allowlist, applied inside widget_service. The OWNER router is a normal
+# dashboard surface and keeps the standard guard.
+from app.routes.widget import public_router as widget_public_router
+from app.routes.widget import manage_router as widget_manage_router
+app.include_router(widget_public_router)
+app.include_router(widget_manage_router, dependencies=_origin_guard)
 
 
 @app.get("/", include_in_schema=False)

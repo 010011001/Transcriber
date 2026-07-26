@@ -288,6 +288,36 @@ class Settings:
     LIVE_CHUNK_DURATION_SEC: int = int(os.getenv("LIVE_CHUNK_DURATION_SEC", "5"))
     LIVE_MAX_DURATION_SEC: int = int(os.getenv("LIVE_MAX_DURATION_SEC", "7200"))  # 2 hours
 
+    # ── Embeddable support widget (Web Assistant) ─────────────────────────
+    # The widget serves ANONYMOUS visitors on a Pro customer's own website, so
+    # every number here is an abuse ceiling, not a preference. See
+    # docs/superpowers/specs/2026-07-26-support-widget-design.md.
+    WIDGET_ENABLED: bool = os.getenv("WIDGET_ENABLED", "true").lower() == "true"
+    # Visitor token + conversation history lifetime. History lives ONLY in
+    # Redis under this TTL — nothing is written to Postgres unless the owner
+    # has explicitly turned storage on for their widget.
+    WIDGET_SESSION_TTL_SEC: int = int(os.getenv("WIDGET_SESSION_TTL_SEC", "1800"))
+    # Knowledge budget for widget replies. Far above the in-app default: a real
+    # business FAQ (hours, location, pricing, policies) does not fit in 2500
+    # chars, and silent truncation reads to the owner as a broken product.
+    WIDGET_PERSONA_MAX_CHARS: int = int(os.getenv("WIDGET_PERSONA_MAX_CHARS", "12000"))
+    # Per-visitor message rate (fixed window, 60s).
+    WIDGET_MSGS_PER_MIN: int = int(os.getenv("WIDGET_MSGS_PER_MIN", "10"))
+    # Bound on one request so a single abusive payload can't blow up a prompt.
+    WIDGET_MAX_MESSAGE_CHARS: int = int(os.getenv("WIDGET_MAX_MESSAGE_CHARS", "2000"))
+    # Messages one visitor may send in a single conversation.
+    WIDGET_MAX_MESSAGES_PER_SESSION: int = int(os.getenv("WIDGET_MAX_MESSAGES_PER_SESSION", "50"))
+    # Default owner-facing spend ceiling, in conversations per UTC day.
+    WIDGET_DEFAULT_DAILY_CAP: int = int(os.getenv("WIDGET_DEFAULT_DAILY_CAP", "200"))
+    # Credits per chat conversation, charged on the FIRST assistant reply (not
+    # on widget open) so an abandoned widget costs the owner nothing — the same
+    # empty-session guard the voice path already applies.
+    WIDGET_CHAT_CREDITS_PER_SESSION: float = float(os.getenv("WIDGET_CHAT_CREDITS_PER_SESSION", "1"))
+    # HMAC key for visitor session tokens. Falls back to ADMIN_JWT_SECRET (the
+    # same pattern WEBHOOK_SIGNING_SECRET uses) so a deploy is never left unable
+    # to sign; set explicitly to rotate widget tokens independently.
+    WIDGET_TOKEN_SECRET: str = os.getenv("WIDGET_TOKEN_SECRET", "") or os.getenv("ADMIN_JWT_SECRET", "")
+
     # Hermes bug-report feature
     BUG_REPORT_RATE_PER_HOUR: int = int(os.getenv("BUG_REPORT_RATE_PER_HOUR", "5"))
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")

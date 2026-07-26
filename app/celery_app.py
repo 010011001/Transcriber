@@ -148,6 +148,14 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.sweep_stale_voice_api_sessions",
         "schedule": 60.0,
     },
+    # Every 5 min: close support-widget conversations abandoned past the idle
+    # grace window. Slower than the session sweeps above because nothing is
+    # billed here (the credit is taken on the first reply) — this only decides
+    # whether an opted-in conversation gets persisted before its Redis keys go.
+    "sweep-stale-widget-sessions": {
+        "task": "app.worker.tasks.sweep_stale_widget_sessions",
+        "schedule": 300.0,
+    },
 }
 
 
