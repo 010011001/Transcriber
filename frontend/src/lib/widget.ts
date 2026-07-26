@@ -38,11 +38,24 @@ export async function getStats(id: string, days = 30): Promise<WidgetDailyStat[]
   return data.stats || [];
 }
 
+/**
+ * Cache-buster for the embed script. Customers paste a fixed URL they cannot
+ * version themselves, so without this a bad widget.js sits in Cloudflare's
+ * cache until it expires — which is exactly what happened on 2026-07-26, when
+ * a stale copy carrying Cross-Origin-Resource-Policy: same-origin blocked the
+ * embed everywhere for hours after the origin was already fixed.
+ *
+ * Bump this on any breaking change to widget.js. A new query string is a new
+ * cache key, so the fix reaches customers immediately instead of waiting for a
+ * TTL or a manual purge.
+ */
+const WIDGET_VERSION = '1';
+
 /** The snippet the owner pastes into their site. Built from the CURRENT origin
  *  so a staging deploy hands out a staging URL rather than a broken prod one. */
 export function buildSnippet(publicKey: string): string {
   const origin = window.location.origin;
-  return `<script src="${origin}/widget.js" data-key="${publicKey}" async></script>`;
+  return `<script src="${origin}/widget.js?v=${WIDGET_VERSION}" data-key="${publicKey}" async></script>`;
 }
 
 export const widgetApi = {

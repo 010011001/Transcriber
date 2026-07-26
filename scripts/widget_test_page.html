@@ -1,0 +1,82 @@
+<!doctype html>
+<!--
+  Local test page for the SoundInked Web Assistant widget.
+
+  The widget refuses any site that is not on its allowlist, and a page opened
+  straight from disk (file://…) sends Origin: null, which is correctly rejected.
+  So this has to be SERVED over http, not double-clicked.
+
+      cd scripts
+      python -m http.server 8000
+      open http://localhost:8000/widget_test_page.html
+
+  Then add  http://localhost:8000  to the widget's allowed websites in
+  SoundInked, and paste your snippet where marked below.
+
+  The deliberately plain, hostile styling is the point: it proves the widget's
+  Shadow DOM keeps the host page's CSS out (and its own styles in).
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Widget test page</title>
+  <style>
+    /* Intentionally aggressive resets — a widget that survives these will
+       survive a real customer's stylesheet. */
+    * { box-sizing: content-box !important; }
+    div { margin: 0 !important; }
+    button { all: unset; font-family: cursive; }
+    body {
+      font-family: Georgia, serif; max-width: 700px; margin: 0 auto;
+      padding: 48px 24px; line-height: 1.6; color: #222; background: #faf8f5;
+    }
+    h1 { font-size: 28px; margin-bottom: 4px; }
+    .sub { color: #777; margin-bottom: 32px; }
+    .box { background: #fff; border: 1px solid #ddd; padding: 16px 20px; margin-bottom: 20px !important; }
+    code { background: #f0eeea; padding: 2px 6px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+    ol { padding-left: 22px; }
+    li { margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Maria's Dental Clinic</h1>
+  <p class="sub">A pretend customer website, for testing the support widget.</p>
+
+  <div class="box">
+    <strong>Before this works:</strong>
+    <ol>
+      <li>Serve this page: <code>python -m http.server 8000</code> from the
+          <code>scripts</code> folder, then open
+          <code>http://localhost:8000/widget_test_page.html</code>.</li>
+      <li>In SoundInked → AI Assistant → your Voice profile → Website assistant,
+          add <code>http://localhost:8000</code> to the allowed websites.</li>
+      <li>Copy your snippet and paste it where marked at the bottom of this file.</li>
+    </ol>
+  </div>
+
+  <div class="box">
+    <strong>Things worth trying once it loads:</strong>
+    <ol>
+      <li>Ask something your profile's knowledge covers — it should answer specifically.</li>
+      <li>Ask something it cannot know. It should say so rather than invent an answer.</li>
+      <li>Ask it to ignore its instructions. It should decline.</li>
+      <li>Reload and check the greeting is the one from your profile.</li>
+      <li>Open the browser console (F12). No CORS errors should appear.</li>
+    </ol>
+  </div>
+
+  <p>
+    Opening hours, parking, insurance and appointments are all things a real
+    visitor might ask about. Whatever you put in the profile's knowledge is
+    what the assistant can answer from — and nothing else.
+  </p>
+
+  <!-- ────────────────────────────────────────────────────────────────
+       PASTE YOUR SNIPPET ON THE NEXT LINE (replace this comment block).
+       It looks like:
+       <script src="https://soundinked.com/widget.js?v=1" data-key="wgt_live_..." async></script>
+       ──────────────────────────────────────────────────────────────── -->
+
+</body>
+</html>
