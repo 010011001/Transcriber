@@ -299,6 +299,10 @@ from app.routes.widget import public_router as widget_public_router
 from app.routes.widget import manage_router as widget_manage_router
 app.include_router(widget_public_router)
 app.include_router(widget_manage_router, dependencies=_origin_guard)
+# Widget voice WS — bare router (enforce_browser_origin takes a Request and
+# cannot resolve for a WebSocket scope; the token carries the origin instead).
+from app.routes.widget_voice import router as widget_voice_router
+app.include_router(widget_voice_router)
 
 # Per-user connections to outside systems (tool webhooks, later calendars).
 from app.routes.connections import router as connections_router

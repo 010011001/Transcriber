@@ -11,6 +11,8 @@ export interface WidgetConfig {
   voice_enabled: boolean;
   store_conversations: boolean;
   daily_conversation_cap: number;
+  /** Voice has its own ceiling: a spoken minute costs several times a typed one. */
+  voice_daily_cap: number;
   theme: WidgetTheme;
   created_at?: string;
 }
@@ -41,6 +43,7 @@ export type WidgetUpdate = Partial<
     | 'voice_enabled'
     | 'store_conversations'
     | 'daily_conversation_cap'
+    | 'voice_daily_cap'
     | 'theme'
   >
 >;

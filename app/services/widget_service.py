@@ -307,7 +307,7 @@ def start_session(public_key: str, origin: str) -> Dict[str, Any]:
         "token": token,
         "session_ttl_seconds": settings.WIDGET_SESSION_TTL_SEC,
         "greeting": greeting,
-        "voice_available": bool(config.get("voice_enabled")),
+        "voice_available": voice_capacity(config)["available"],
         "stores_conversations": bool(config.get("store_conversations")),
         "theme": config.get("theme") or {},
     }
@@ -675,7 +675,7 @@ def update_widget(user_id: str, widget_id: str, fields: Dict[str, Any]) -> Dict[
     public_key are never caller-settable."""
     allowed = {
         "enabled", "allowed_origins", "voice_enabled", "store_conversations",
-        "daily_conversation_cap", "theme",
+        "daily_conversation_cap", "voice_daily_cap", "theme",
     }
     patch = {k: v for k, v in (fields or {}).items() if k in allowed}
     if not patch:
@@ -747,3 +747,153 @@ def get_widget_stats(user_id: str, widget_id: str, days: int = 30) -> List[Dict[
     except Exception as e:
         logger.warning(f"[Widget] stats fetch failed: {e}")
         return []
+
+
+# ── Voice lane ────────────────────────────────────────────────────────────
+# Voice is capped SEPARATELY from chat because the two cost wildly different
+# amounts: a text chat is one Ollama call, a spoken one holds an AssemblyAI
+# streaming session and pays Orpheus per character. See migration 25.
+
+VOICE_DAILY_PREFIX = "widget:vdaily:"
+
+
+def _voice_daily_key(widget_id: str) -> str:
+    return f"{VOICE_DAILY_PREFIX}{widget_id}:{_today()}"
+
+
+def get_voice_daily_count(widget_id: str) -> int:
+    try:
+        raw = get_redis_client().get(_voice_daily_key(widget_id))
+        return int(raw) if raw else 0
+    except Exception:
+        return 0
+
+
+def increment_voice_daily(widget_id: str) -> int:
+    try:
+        client = get_redis_client()
+        key = _voice_daily_key(widget_id)
+        count = client.incr(key)
+        if count == 1:
+            client.expire(key, 172800)
+        return int(count)
+    except Exception as e:
+        logger.warning(f"[Widget] voice daily counter failed: {e}")
+        return 0
+
+
+def voice_capacity(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Can a visitor start a spoken conversation right now, and if not, why?
+
+    Answered BEFORE the mic button is drawn so the widget can show an honest
+    disabled state. Offering a button that fails on click is worse than not
+    offering it — and chat always remains available underneath, which is the
+    whole reason voice is allowed to be unavailable at all.
+    """
+    from app.services import voice_agent_service as va
+
+    if not config.get("voice_enabled"):
+        return {"available": False, "reason": "off"}
+
+    cap = int(config.get("voice_daily_cap") or 0)
+    if cap and get_voice_daily_count(config["id"]) >= cap:
+        return {"available": False, "reason": "daily_cap"}
+
+    # Voice shares the AssemblyAI streaming pool with Live Transcript, so a busy
+    # platform must not let widget visitors starve paying users mid-session.
+    if va.get_active_voice_count() >= settings.MAX_VOICE_SESSIONS:
+        return {"available": False, "reason": "busy"}
+
+    return {"available": True, "reason": ""}
+
+
+def start_voice_session(token: str, origin: str) -> Dict[str, Any]:
+    """Validate a visitor token for the voice WebSocket.
+
+    Re-checks EVERYTHING rather than trusting the chat session that minted the
+    token: the owner may have run out of credits, hit the cap, or switched voice
+    off in the minutes since the panel opened.
+    """
+    payload = verify_visitor_token(token)
+    if not payload:
+        raise WidgetError("Your session expired. Please refresh and try again.", 401, "invalid_token")
+
+    if (payload.get("o") or "").rstrip("/").lower() != (origin or "").rstrip("/").lower():
+        raise WidgetError("This assistant is not enabled for this site.", 403, "origin_mismatch")
+
+    session = _load_session(payload["v"])
+    if not session:
+        raise WidgetError("Your session expired. Please refresh and try again.", 401, "session_expired")
+
+    config = get_widget_by_id(payload["w"])
+    if not config or not config.get("enabled"):
+        raise WidgetError("The assistant is unavailable right now.", 404, "widget_not_found")
+
+    capacity = voice_capacity(config)
+    if not capacity["available"]:
+        raise WidgetError("Voice isn't available right now — please keep typing.",
+                          409, f"voice_{capacity['reason']}")
+
+    owner_id = session.get("owner_id") or config["user_id"]
+    from app.services.user_service import get_paid_credits
+    if get_paid_credits(owner_id) < settings.VOICE_AGENT_CREDITS_PER_BLOCK:
+        raise WidgetError("Voice isn't available right now — please keep typing.",
+                          402, "owner_no_credits")
+
+    return {
+        "visitor_id": payload["v"],
+        "widget_id": config["id"],
+        "owner_id": owner_id,
+        "profile_id": session.get("profile_id") or config.get("profile_id"),
+        "config": config,
+        "session": session,
+    }
+
+
+def finish_voice_session(widget_id: str, owner_id: str, turns: List[Dict],
+                         duration_seconds: float) -> float:
+    """Bill and record a finished spoken conversation.
+
+    Billed at the VOICE rate (2 credits per started 5-minute block), not the
+    flat 1-credit chat rate — a spoken minute genuinely costs several times a
+    typed one. Empty-session guard matches every other path: no user turns
+    means no charge.
+    """
+    import math
+
+    if not any(t.get("role") == "user" for t in turns):
+        logger.info(f"[WidgetVoice] session ended EMPTY — no charge for widget {widget_id}")
+        return 0.0
+
+    credits = 0.0
+    try:
+        block = max(1, settings.VOICE_AGENT_BLOCK_MINUTES)
+        blocks = max(1, math.ceil((duration_seconds / 60.0) / block))
+        credits = float(blocks * settings.VOICE_AGENT_CREDITS_PER_BLOCK)
+        from app.services.user_service import consume_transcription_credit
+        consume_transcription_credit(owner_id, amount=credits)
+    except Exception as e:
+        logger.warning(f"[WidgetVoice] credit metering failed: {e}")
+
+    increment_voice_daily(widget_id)
+    _bump_stats(widget_id, conversations=1, voice_seconds=int(duration_seconds),
+                messages=sum(1 for t in turns if t.get("role") == "user"),
+                credits=credits)
+    try:
+        from app.services.supabase_client import get_supabase_client
+        day = _today()
+        existing = (
+            get_supabase_client().from_("widget_daily_stats").select("voice_conversations")
+            .eq("widget_id", widget_id).eq("day", day).limit(1).execute()
+        )
+        rows = getattr(existing, "data", None) or []
+        current = (rows[0].get("voice_conversations") or 0) if rows else 0
+        (
+            get_supabase_client().from_("widget_daily_stats")
+            .update({"voice_conversations": current + 1})
+            .eq("widget_id", widget_id).eq("day", day).execute()
+        )
+    except Exception:
+        pass
+
+    return credits

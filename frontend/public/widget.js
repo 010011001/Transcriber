@@ -47,8 +47,30 @@
 
   var state = {
     token: null, open: false, sending: false, started: false, closed: false,
-    idleTimer: null, nudges: 0
+    idleTimer: null, nudges: 0,
+    voiceAvailable: false, voiceOn: false, ws: null, audioCtx: null,
+    micStream: null, worklet: null, agentSpeaking: false, playQueue: []
   };
+
+  // PCM16 @16kHz mono — what AssemblyAI expects. Inlined as a string because
+  // an AudioWorklet module must be a separate script, and a Blob URL keeps it
+  // same-origin to the customer's page rather than needing a second cross-origin
+  // fetch that their CSP might block.
+  var PCM_WORKLET = 'class P extends AudioWorkletProcessor{' +
+    'constructor(o){super();var p=(o&&o.processorOptions)||{};' +
+    'this.ratio=(p.inputRate||sampleRate)/16000;this.size=4096;' +
+    'this.buf=new Float32Array(this.size);this.n=0;this.pos=0;}' +
+    'process(i){var c=i[0]&&i[0][0];if(!c)return true;' +
+    'if(this.ratio<=1.0001){for(var k=0;k<c.length;k++){this.buf[this.n++]=c[k];' +
+    'if(this.n>=this.size)this.f();}}else{while(this.pos<c.length){' +
+    'var x=Math.floor(this.pos),fr=this.pos-x,a=c[x],b=(x+1<c.length?c[x+1]:a);' +
+    'this.buf[this.n++]=a+(b-a)*fr;if(this.n>=this.size)this.f();this.pos+=this.ratio;}' +
+    'this.pos-=c.length;}return true;}' +
+    'f(){var o=new Int16Array(this.size);for(var j=0;j<this.size;j++){' +
+    'var s=Math.max(-1,Math.min(1,this.buf[j]));o[j]=s<0?s*0x8000:s*0x7FFF;}' +
+    'this.port.postMessage(o.buffer,[o.buffer]);' +
+    'this.buf=new Float32Array(this.size);this.n=0;}}' +
+    'registerProcessor("pcm-processor",P);';
 
   // Idle wind-down. Two nudges, then close. A chat left open forever is a
   // session the owner keeps paying Redis rent on and, more importantly, a
@@ -142,6 +164,14 @@
     '.foot{padding:0 12px 10px;font-size:10px;color:var(--muted);text-align:center;background:var(--bg);flex:none}',
     '.restart{align-self:center;margin-top:4px;border:1px solid var(--accent);background:transparent;color:var(--accent);border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer}',
     '.restart:hover{background:var(--accent);color:#fff}',
+    '.mic{border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:10px;width:42px;flex:none;cursor:pointer;display:none;align-items:center;justify-content:center}',
+    '.mic.show{display:flex}',
+    '.mic:disabled{opacity:.4;cursor:default}',
+    '.mic.live{background:var(--accent);border-color:var(--accent);color:#fff}',
+    '.mic svg{width:18px;height:18px}',
+    '.vstate{padding:6px 12px;font-size:11px;color:var(--muted);text-align:center;background:var(--bg);flex:none;display:none}',
+    '.vstate.show{display:block}',
+    '.vstate b{color:var(--accent)}',
     ':host{--accent:#4f46e5;--bg:#fff;--fg:#111827;--bubble:#f3f4f6;--border:#e5e7eb;--muted:#6b7280;--input:#fff}',
     '@media(prefers-color-scheme:dark){:host{--bg:#111827;--fg:#f9fafb;--bubble:#1f2937;--border:#374151;--muted:#9ca3af;--input:#1f2937}}'
   ].join('');
@@ -156,8 +186,14 @@
       '<div class="hdr"><div><h3 data-t>Chat with us</h3><p>Automated assistant</p></div>' +
       '<div class="sp"></div><button class="x" aria-label="Close chat">&times;</button></div>' +
       '<div class="msgs" role="log" aria-live="polite"></div>' +
+      '<div class="vstate"></div>' +
       '<div class="row">' +
         '<textarea rows="1" placeholder="Type your message…" aria-label="Your message"></textarea>' +
+        '<button class="mic" aria-label="Talk instead of typing" title="Talk instead">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>' +
+          '<path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>' +
+        '</button>' +
         '<button class="send">Send</button>' +
       '</div>' +
       '<div class="foot">AI-generated responses may be inaccurate.</div>' +
@@ -174,6 +210,8 @@
   var input = root.querySelector('textarea');
   var sendBtn = root.querySelector('.send');
   var closeBtn = root.querySelector('.x');
+  var micBtn = root.querySelector('.mic');
+  var vstate = root.querySelector('.vstate');
 
   /** Apply appearance. Called twice: once immediately from data-* so the
    *  launcher is already branded on first paint, then again when the session
@@ -288,6 +326,7 @@
    *  a credit or an LLM call. */
   function endConversation() {
     clearIdle();
+    if (state.voiceOn) stopVoice('');
     farewell();
     input.disabled = true;
     sendBtn.disabled = true;
@@ -305,6 +344,7 @@
   }
 
   function restart() {
+    if (state.voiceOn) stopVoice('');
     msgs.innerHTML = '';
     state.token = null;
     state.closed = false;
@@ -336,6 +376,12 @@
     post('session', { public_key: PUBLIC_KEY }).then(function (data) {
       state.token = data.token;
       applyTheme(data.theme || {});
+      state.voiceAvailable = !!data.voice_available;
+      // Only shown when the server says a session could actually start. An
+      // enabled-looking button that fails on click is worse than no button.
+      if (state.voiceAvailable && navigator.mediaDevices && window.AudioWorklet) {
+        showMicButton();
+      }
       if (data.stores_conversations) {
         root.querySelector('.foot').textContent =
           'AI-generated responses may be inaccurate. This conversation is recorded.';
@@ -389,7 +435,163 @@
     });
   }
 
+  // ── Voice ───────────────────────────────────────────────────────────────
+  // Strictly an ADDITION to text chat, never a replacement. Voice needs a
+  // scarce AssemblyAI streaming session and paid TTS; text needs neither. So
+  // every voice failure — no permission, at capacity, owner out of credits —
+  // silently leaves the visitor with a working chat box rather than an error.
+
+  /** Run a teardown step that may legitimately fail (already closed, already
+   *  stopped). Logged at debug rather than swallowed: on a customer's site
+   *  that is the difference between a mystery and a one-line explanation. */
+  function safely(fn) {
+    try { fn(); } catch (err) { console.debug('[SoundInked] cleanup step skipped:', err); }
+  }
+
+  function setVoiceState(text, live) {
+    vstate.innerHTML = text ? text : '';
+    vstate.classList.toggle('show', !!text);
+    micBtn.classList.toggle('live', !!live);
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+
+  function showMicButton() {
+    if (!state.voiceAvailable) return;
+    micBtn.classList.add('show');
+  }
+
+  async function startVoice() {
+    if (state.voiceOn || !state.token) return;
+    setVoiceState('Starting…');
+
+    // Ask for the mic FIRST. Opening a socket we then can't feed would burn a
+    // streaming slot and the owner's capacity for nothing.
+    try {
+      state.micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+      });
+    } catch (err) {
+      setVoiceState('Microphone blocked — keep typing instead.');
+      micBtn.classList.remove('show');   // it will not work; stop offering it
+      console.warn('[SoundInked] mic denied:', err);
+      return;
+    }
+
+    var proto = API.indexOf('https') === 0 ? 'wss' : 'ws';
+    var wsUrl = proto + '://' + API.replace(/^https?:\/\//, '') +
+                '/ws/widget-voice?token=' + encodeURIComponent(state.token);
+
+    var ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (err) {
+      console.warn('[SoundInked] could not open the voice socket:', err);
+      stopVoice('Voice is unavailable — keep typing.');
+      return;
+    }
+    state.ws = ws;
+    ws.binaryType = 'arraybuffer';
+
+    // safely() keeps a malformed frame from throwing inside the socket handler,
+    // where an unhandled error would kill the conversation silently.
+    ws.onmessage = function (event) {
+      if (typeof event.data !== 'string') return;   // binary frames aren't ours
+      safely(function () { handleVoiceMessage(JSON.parse(event.data)); });
+    };
+
+    function handleVoiceMessage(data) {
+      if (!data || !data.type) return;
+      if (data.type === 'ready') {
+        setVoiceState('<b>Listening…</b> speak now', true);
+      } else if (data.type === 'turn_state') {
+        var mine = data.state === 'user_turn';
+        state.agentSpeaking = !mine;
+        // The mic is muted server-side for the whole agent turn, so say so —
+        // otherwise people talk over it and wonder why nothing happened.
+        setVoiceState(mine ? '<b>Listening…</b> speak now' : 'Speaking…', true);
+      } else if (data.type === 'partial_user') {
+        setVoiceState('<b>' + esc(data.text || '') + '</b>', true);
+      } else if (data.type === 'transcript_user') {
+        addMsg(data.text, 'u');
+        state.nudges = 0;
+      } else if (data.type === 'agent_reply' || data.type === 'agent_filler') {
+        addMsg(data.text, 'a');
+      } else if (data.type === 'agent_audio') {
+        playAudio(data.audio_b64);
+      } else if (data.type === 'voice_unavailable') {
+        stopVoice(data.reason === 'busy'
+          ? 'Voice is busy right now — keep typing.'
+          : 'Voice is unavailable — keep typing.');
+      } else if (data.type === 'error') {
+        addMsg(data.message || 'Something went wrong.', 'e');
+      }
+    }
+
+    ws.onerror = function () { stopVoice('Voice stopped — keep typing.'); };
+    ws.onclose = function () { if (state.voiceOn) stopVoice('Voice ended.'); };
+
+    ws.onopen = async function () {
+      try {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        state.audioCtx = new Ctx();
+        var blobUrl = URL.createObjectURL(
+          new Blob([PCM_WORKLET], { type: 'application/javascript' })
+        );
+        await state.audioCtx.audioWorklet.addModule(blobUrl);
+        URL.revokeObjectURL(blobUrl);
+
+        var source = state.audioCtx.createMediaStreamSource(state.micStream);
+        var node = new AudioWorkletNode(state.audioCtx, 'pcm-processor', {
+          processorOptions: { inputRate: state.audioCtx.sampleRate }
+        });
+        node.port.onmessage = function (e) {
+          if (ws.readyState === 1 && !state.agentSpeaking) ws.send(e.data);
+        };
+        source.connect(node);
+        state.worklet = node;
+        state.voiceOn = true;
+        micBtn.setAttribute('aria-label', 'Stop talking');
+        clearIdle();     // the idle nudges are for a silent TEXT chat
+      } catch (err) {
+        console.warn('[SoundInked] audio setup failed:', err);
+        stopVoice('Voice could not start — keep typing.');
+      }
+    };
+  }
+
+  function playAudio(b64) {
+    if (!b64) return;
+    try {
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+      audio.play().catch(function () { /* autoplay blocked; the text is shown anyway */ });
+    } catch (e) {
+      console.warn('[SoundInked] playback failed:', e);
+    }
+  }
+
+  function stopVoice(message) {
+    state.voiceOn = false;
+    state.agentSpeaking = false;
+    micBtn.setAttribute('aria-label', 'Talk instead of typing');
+    safely(function () { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ type: 'stop' })); });
+    safely(function () { if (state.ws) state.ws.close(); });
+    safely(function () { if (state.worklet) state.worklet.disconnect(); });
+    safely(function () { if (state.micStream) state.micStream.getTracks().forEach(function (t) { t.stop(); }); });
+    safely(function () { if (state.audioCtx) state.audioCtx.close(); });
+    state.ws = state.worklet = state.micStream = state.audioCtx = null;
+    setVoiceState(message || '', false);
+    scheduleIdle();
+  }
+
   // ── Events ──────────────────────────────────────────────────────────────
+  micBtn.addEventListener('click', function () {
+    if (state.voiceOn) stopVoice('');
+    else startVoice();
+  });
+
   launcher.addEventListener('click', open);
   closeBtn.addEventListener('click', close);
   sendBtn.addEventListener('click', send);
@@ -411,6 +613,9 @@
   function farewell() {
     if (!state.token || state.closed) return;
     state.closed = true;
+    // Release the streaming slot immediately rather than waiting for the
+    // socket to time out — it is a scarce shared resource.
+    safely(function () { if (state.ws) state.ws.close(); });
     var url = API + '/api/widget/close';
     var body = JSON.stringify({ token: state.token });
 

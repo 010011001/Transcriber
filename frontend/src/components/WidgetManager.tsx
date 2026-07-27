@@ -6,6 +6,7 @@ import {
 import { useToast } from '../contexts/ToastContext';
 import { SaaSCard } from './index';
 import { widgetApi } from '../lib/widget';
+import { RATES } from '../lib/plans';
 import { assistantApi } from '../lib/assistant';
 import type { WidgetConfig, WidgetDailyStat } from '../types/widget';
 import type { Profile } from '../types/assistant';
@@ -311,6 +312,48 @@ export default function WidgetManager() {
             conversations per day ({widget.daily_conversation_cap} credits max)
           </span>
         </div>
+      </div>
+
+      {/* Voice */}
+      <div>
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            className="sr-only peer"
+            checked={widget.voice_enabled}
+            onChange={(e) => patch({ voice_enabled: e.target.checked })}
+          />
+          <div className="relative w-11 h-6 bg-surface-container-highest rounded-full peer peer-checked:bg-primary after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border after:border-gray-300 after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full shrink-0 mt-0.5" />
+          <div>
+            <span className="text-[13px] font-semibold text-on-surface">Let visitors talk</span>
+            <p className="text-[11px] text-on-surface-variant leading-relaxed">
+              Adds a microphone button so visitors can speak instead of typing.
+              Voice costs {RATES.voiceCreditsPerBlock} credits per{' '}
+              {RATES.voiceBlockMinutes} minutes — far more than the 1 credit a whole
+              text chat costs — so it gets its own daily limit below. Text chat keeps
+              working whenever voice is busy or switched off.
+            </p>
+          </div>
+        </label>
+
+        {widget.voice_enabled && (
+          <div className="mt-3 ml-14 flex items-center gap-2">
+            <input
+              type="number"
+              min={0}
+              max={100000}
+              defaultValue={widget.voice_daily_cap}
+              onBlur={(e) => {
+                const v = parseInt(e.target.value, 10);
+                if (v >= 0 && v !== widget.voice_daily_cap) patch({ voice_daily_cap: v });
+              }}
+              className="w-24 px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+            />
+            <span className="text-[12px] text-on-surface-variant">
+              spoken conversations per day
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Storage */}

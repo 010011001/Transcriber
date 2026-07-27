@@ -92,6 +92,26 @@ async def widget_chat(body: ChatRequest, request: Request):
         )
 
 
+class CapacityRequest(BaseModel):
+    public_key: str = Field(..., min_length=8, max_length=128)
+
+
+@public_router.post("/capacity")
+async def widget_capacity(body: CapacityRequest, request: Request):
+    """Can this visitor start a spoken conversation right now?
+
+    Asked BEFORE the mic button is drawn so it can render disabled with an
+    honest reason. A button that fails on click is worse than one that was
+    never offered, and text chat is always available underneath.
+    """
+    config = ws.get_widget_by_public_key(body.public_key.strip())
+    if not config or not config.get("enabled"):
+        return {"available": False, "reason": "off"}
+    if not ws.origin_allowed(config, _origin_of(request)):
+        return {"available": False, "reason": "off"}
+    return ws.voice_capacity(config)
+
+
 @public_router.post("/close")
 async def widget_close(request: Request):
     """End a conversation (sent as an unload beacon).
@@ -135,6 +155,7 @@ def _public_view(row: Dict[str, Any]) -> Dict[str, Any]:
         "voice_enabled": row.get("voice_enabled"),
         "store_conversations": row.get("store_conversations"),
         "daily_conversation_cap": row.get("daily_conversation_cap"),
+        "voice_daily_cap": row.get("voice_daily_cap"),
         "theme": row.get("theme") or {},
         "created_at": row.get("created_at"),
     }
@@ -194,6 +215,7 @@ class UpdateWidgetRequest(BaseModel):
     voice_enabled: Optional[bool] = None
     store_conversations: Optional[bool] = None
     daily_conversation_cap: Optional[int] = Field(default=None, ge=1, le=100000)
+    voice_daily_cap: Optional[int] = Field(default=None, ge=0, le=100000)
     theme: Optional[Dict[str, Any]] = None
 
 
