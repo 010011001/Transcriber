@@ -47,6 +47,36 @@
 
   var state = { token: null, open: false, sending: false, started: false, closed: false };
 
+  // ── Page-level configuration ────────────────────────────────────────────
+  // Appearance can be set two ways: the owner's saved `theme` (returned with
+  // the session) and data-* attributes on the script tag. The data-* values
+  // WIN, because they are the more specific instruction — the person editing
+  // the tag is the same person who owns the widget, and this lets one account
+  // match different sites without a round trip to the dashboard.
+  //
+  // Deliberately APPEARANCE ONLY. Nothing that costs money or grants access —
+  // the allowlist, the daily cap, storage — is settable from here; those stay
+  // server-side where a visitor (or a customer's own page) cannot touch them.
+  function attr(name, fallback) {
+    var v = script.getAttribute('data-' + name);
+    return v === null || v === '' ? fallback : v;
+  }
+
+  /** Colours land in a CSS custom property, so keep the value to characters
+   *  that can only ever be a colour. */
+  function safeColor(value) {
+    return /^[#a-zA-Z0-9(),.%\s-]{1,40}$/.test(value || '') ? value : null;
+  }
+
+  var cfg = {
+    accent: safeColor(attr('accent', null)),
+    position: attr('position', null) === 'left' ? 'left' : (attr('position', null) === 'right' ? 'right' : null),
+    title: attr('title', null),
+    greeting: attr('greeting', null),
+    placeholder: attr('placeholder', null),
+    autoOpen: attr('open', '') === 'true'
+  };
+
   // ── Shadow host ─────────────────────────────────────────────────────────
   var host = document.createElement('div');
   host.setAttribute('data-soundinked-widget', '');
@@ -124,6 +154,26 @@
   var sendBtn = root.querySelector('.send');
   var closeBtn = root.querySelector('.x');
 
+  /** Apply appearance. Called twice: once immediately from data-* so the
+   *  launcher is already branded on first paint, then again when the session
+   *  returns, filling in only what the tag did not specify. */
+  function applyTheme(theme) {
+    var accent = cfg.accent || safeColor(theme.accent);
+    if (accent) root.host.style.setProperty('--accent', accent);
+
+    var position = cfg.position || theme.position;
+    if (position) applyPosition(position);
+
+    var title = cfg.title || theme.title;
+    if (title) {
+      root.querySelector('[data-t]').textContent = title;
+      launcher.querySelector('span').textContent = title;
+    }
+    if (cfg.placeholder) input.setAttribute('placeholder', cfg.placeholder);
+  }
+
+  applyTheme({});  // data-* only, before the network round trip
+
   document.body ? document.body.appendChild(host)
                 : document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(host); });
 
@@ -198,18 +248,12 @@
   function start() {
     post('session', { public_key: PUBLIC_KEY }).then(function (data) {
       state.token = data.token;
-      var theme = data.theme || {};
-      if (theme.accent) root.host.style.setProperty('--accent', theme.accent);
-      if (theme.position) applyPosition(theme.position);
-      if (theme.title) {
-        root.querySelector('[data-t]').textContent = theme.title;
-        launcher.querySelector('span').textContent = theme.title;
-      }
+      applyTheme(data.theme || {});
       if (data.stores_conversations) {
         root.querySelector('.foot').textContent =
           'AI-generated responses may be inaccurate. This conversation is recorded.';
       }
-      addMsg(data.greeting || 'Hi! How can I help?', 'a');
+      addMsg(cfg.greeting || data.greeting || 'Hi! How can I help?', 'a');
     }).catch(function (err) {
       addMsg(err.message || 'The assistant is unavailable right now.', 'e');
       input.disabled = true;
@@ -272,4 +316,12 @@
   }
   window.addEventListener('pagehide', farewell);
   window.addEventListener('beforeunload', farewell);
+
+  // data-open="true": start expanded. Useful when testing, and for pages whose
+  // whole purpose is the assistant. Off by default — opening uninvited on a
+  // real business's homepage is obnoxious.
+  if (cfg.autoOpen) {
+    if (document.body) open();
+    else document.addEventListener('DOMContentLoaded', open);
+  }
 })();
