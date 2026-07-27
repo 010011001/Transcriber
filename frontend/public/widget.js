@@ -309,10 +309,33 @@
   function farewell() {
     if (!state.token || state.closed) return;
     state.closed = true;
+    var url = API + '/api/widget/close';
     var body = JSON.stringify({ token: state.token });
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(API + '/api/widget/close', new Blob([body], { type: 'application/json' }));
+
+    // text/plain is CORS-SAFELISTED, so this goes out as a simple request with
+    // no preflight. With application/json the browser must preflight first, and
+    // a preflight started while the page is unloading is routinely abandoned —
+    // in production the close call never arrived at all, not even as an OPTIONS.
+    // The server parses the body itself rather than relying on Content-Type.
+    var blob = new Blob([body], { type: 'text/plain;charset=UTF-8' });
+    var sent = false;
+    try {
+      sent = !!(navigator.sendBeacon && navigator.sendBeacon(url, blob));
+    } catch (e) {
+      sent = false;
     }
+    if (sent) return;
+
+    // sendBeacon refuses when its queue is full, and is missing on older
+    // browsers. keepalive lets this outlive the page too.
+    try {
+      fetch(url, {
+        method: 'POST',
+        body: body,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        keepalive: true
+      });
+    } catch (e) { /* nothing left to try; the server sweep will close it */ }
   }
   window.addEventListener('pagehide', farewell);
   window.addEventListener('beforeunload', farewell);

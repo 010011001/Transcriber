@@ -17,6 +17,7 @@ The public routes never accept a user_id, owner_id or widget_id from the
 caller: those come from the SIGNED token only. That is what stops a visitor
 pointing a conversation at someone else's assistant or spending their credits.
 """
+import json
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -91,18 +92,26 @@ async def widget_chat(body: ChatRequest, request: Request):
         )
 
 
-class CloseRequest(BaseModel):
-    token: str = Field(..., min_length=8, max_length=4096)
-
-
 @public_router.post("/close")
-async def widget_close(body: CloseRequest):
+async def widget_close(request: Request):
     """End a conversation (sent as an unload beacon).
+
+    Reads the RAW body instead of declaring a Pydantic model, because the
+    beacon must be sent as text/plain: that content type is CORS-safelisted, so
+    the request goes out without a preflight. With application/json the browser
+    preflights first, and a preflight begun during page unload is routinely
+    abandoned — which is why this endpoint was never reached in production.
 
     Best-effort by design: a visitor who closes the tab without this still gets
     swept, and a failure here must never surface as an error in their browser.
     """
-    payload = ws.verify_visitor_token(body.token)
+    try:
+        raw = await request.body()
+        token = (json.loads(raw.decode() or "{}") or {}).get("token", "")
+    except Exception:
+        token = ""
+
+    payload = ws.verify_visitor_token(token) if token else None
     if not payload:
         return {"closed": False}
     try:
