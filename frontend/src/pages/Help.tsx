@@ -217,7 +217,7 @@ export default function Help() {
                 ['Studio AI card', `Free within your daily allowance, then ${RATES.cardOverflow} credit each`],
                 ['TTS Translator capture', `${RATES.ttsCapture} credit per capture — playback included`],
                 ['Voice/Chat AI — voice', `${RATES.voiceCreditsPerBlock} credits per ${RATES.voiceBlockMinutes} minutes started`],
-                ['Voice/Chat AI — website chat', '1 credit per conversation, charged on the first reply'],
+                ['Voice/Chat AI — chat', '1 credit per conversation, charged on the first reply'],
                 [
                   'Translating a transcript',
                   `${RATES.translateShort} credits under ${RATES.translateThresholdMinutes} min · ${RATES.translateLong} credits over`,
@@ -383,6 +383,14 @@ export default function Help() {
               limits. It takes turns, so let it finish speaking before you reply. Billing counts from
               start to end in {RATES.voiceBlockMinutes}-minute blocks, so close the session when you're
               finished. Each conversation is saved to your Transcripts.
+            </p>
+            <p>
+              The page has two tabs. <span className="font-semibold text-on-surface">Voice</span> is
+              the spoken conversation above. <span className="font-semibold text-on-surface">Chat</span>{' '}
+              is the same assistant typed instead of spoken — handy when you're somewhere you can't
+              talk, and the quickest way to check how it answers before putting it on a website. A
+              chat conversation costs 1 credit, charged on the first reply, and saves to your
+              Transcripts like everything else.
             </p>
             <p>
               The same assistant can go on <span className="font-semibold text-on-surface">your own

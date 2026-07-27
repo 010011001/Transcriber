@@ -156,6 +156,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.sweep_stale_widget_sessions",
         "schedule": 300.0,
     },
+    # Same idea for in-app text chats: people close the tab rather than
+    # clicking End, and the transcript only lands when the session finalises.
+    "sweep-stale-chat-sessions": {
+        "task": "app.worker.tasks.sweep_stale_chat_sessions",
+        "schedule": 300.0,
+    },
 }
 
 

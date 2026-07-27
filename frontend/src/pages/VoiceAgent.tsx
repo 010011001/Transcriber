@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { assistantApi } from '../lib/assistant';
 import { useVoiceAgent } from '../hooks/useVoiceAgent';
 import { Hint } from '../components';
+import ChatLane from '../components/ChatLane';
 import type { Profile } from '../types/assistant';
 
 export default function VoiceAgent() {
@@ -18,6 +19,8 @@ export default function VoiceAgent() {
   // it let Starter/Creator through the UI only to hit a 4003 close on Start.
   const canAccess = user?.access_summary?.voice_agent ?? false;
 
+  // The page is called Voice/Chat AI; until now it only did voice.
+  const [lane, setLane] = useState<'voice' | 'chat'>('voice');
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -88,6 +91,32 @@ export default function VoiceAgent() {
         )}
       </header>
 
+      {/* Lane tabs. Switching is blocked mid-voice-session: leaving one open
+          would keep billing and hold an AssemblyAI slot nobody is using. */}
+      <div className="flex gap-1 p-1 mb-4 bg-surface-container rounded-xl w-full">
+        {([
+          { id: 'voice', label: 'Voice' },
+          { id: 'chat', label: 'Chat' },
+        ] as const).map((t) => (
+          <button
+            key={t.id}
+            onClick={() => { if (!active) setLane(t.id); }}
+            disabled={active && lane !== t.id}
+            className={`flex-1 px-4 py-2 rounded-lg text-[13px] font-semibold transition-colors ${
+              lane === t.id
+                ? 'bg-surface text-on-surface shadow-sm'
+                : 'text-on-surface-variant hover:text-on-surface disabled:opacity-40'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {lane === 'chat' ? (
+        <ChatLane profileId={selectedProfileId} />
+      ) : (
+      <>
       <Hint
         id="voice_ai"
         autoDismiss={turns.some((t) => t.role !== 'user')}
@@ -203,6 +232,8 @@ export default function VoiceAgent() {
           </button>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }

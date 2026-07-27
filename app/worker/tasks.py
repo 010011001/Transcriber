@@ -1301,6 +1301,18 @@ def sweep_stale_voice_api_sessions():
     return _sweep()
 
 
+@celery_app.task(name="app.worker.tasks.sweep_stale_chat_sessions")
+def sweep_stale_chat_sessions():
+    """Every 5 min: finalise in-app chats abandoned past the idle window.
+
+    People close the tab rather than clicking End, so this — not the client — is
+    the reliable end-of-conversation signal, and it is what gets the transcript
+    into Transcripts.
+    """
+    from app.services.inapp_chat_service import sweep_stale_chat_sessions as _sweep
+    return _sweep()
+
+
 @celery_app.task(name="app.worker.tasks.deliver_voice_chat_webhook")
 def deliver_voice_chat_webhook(user_id: str, payload: dict):
     """POST a finished Voice/Chat AI conversation to the user's webhook.

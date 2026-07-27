@@ -310,6 +310,12 @@ class Settings:
     # Generate with secret_box.generate_key().
     CONNECTION_SECRET_KEY: str = os.getenv("CONNECTION_SECRET_KEY", "")
 
+    # In-app text chat with your own assistant (the Chat tab on Voice/Chat AI).
+    # Same rate as a website chat conversation, deliberately: it is the same
+    # work, and two prices for one thing is impossible to explain on a pricing
+    # page. Charged on the first assistant reply, so opening the tab is free.
+    CHAT_CREDITS_PER_SESSION: float = float(os.getenv("CHAT_CREDITS_PER_SESSION", "1"))
+
     # ── Embeddable support widget (Web Assistant) ─────────────────────────
     # The widget serves ANONYMOUS visitors on a Pro customer's own website, so
     # every number here is an abuse ceiling, not a preference. See

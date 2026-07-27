@@ -308,6 +308,10 @@ app.include_router(widget_voice_router)
 from app.routes.connections import router as connections_router
 app.include_router(connections_router, dependencies=_origin_guard)
 
+# Text chat with your own assistant (the Chat tab on Voice/Chat AI).
+from app.routes.inapp_chat import router as inapp_chat_router
+app.include_router(inapp_chat_router, dependencies=_origin_guard)
+
 
 @app.get("/", include_in_schema=False)
 async def root():

@@ -38,20 +38,6 @@ export async function getStats(id: string, days = 30): Promise<WidgetDailyStat[]
   return data.stats || [];
 }
 
-export interface PreviewTurn { role: 'user' | 'assistant'; text: string }
-
-/** Try the assistant from inside the dashboard, before it goes on a real site.
- *  Owner-authenticated and free — charging someone to check their own
- *  configuration would discourage the iteration that makes it good. */
-export async function previewTurn(
-  id: string,
-  message: string,
-  history: PreviewTurn[]
-): Promise<{ reply: string; greeting: string }> {
-  const { data } = await api.post(`/api/widgets/${id}/preview`, { message, history });
-  return data;
-}
-
 /**
  * Cache-buster for the embed script. Customers paste a fixed URL they cannot
  * version themselves, so without this a bad widget.js sits in Cloudflare's
@@ -74,7 +60,6 @@ export function buildSnippet(publicKey: string): string {
 
 export const widgetApi = {
   listWidgets,
-  previewTurn,
   createWidget,
   updateWidget,
   rotateKey,

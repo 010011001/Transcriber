@@ -362,7 +362,7 @@ export default function Pricing() {
               ["AI assistant (Interview, Sales, Discovery)", "FREE — included in every live session (Creator+; 5 previews/week on Starter)"],
               ["Live Translator", "regular live rate — no surcharge"],
               ["TTS Translator", "1 credit per capture — voice playback included"],
-              ["Voice/Chat AI (Pro only)", "voice: 2 credits per 5 minutes · website chat: 1 credit per conversation"],
+              ["Voice/Chat AI (Pro only)", "voice: 2 credits per 5 minutes · chat: 1 credit per conversation"],
               ["Studio AI cards", "free daily allowance (20 / 50 / 100 by plan · 3/day on the free trial · none on Free), then 1 credit per card"],
               ["Transcript translation", "3 credits under 30 min · 6 credits above"],
             ].map(([feature, rate]) => (

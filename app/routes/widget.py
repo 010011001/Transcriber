@@ -252,37 +252,6 @@ def _clean_origins(origins: List[str]) -> List[str]:
     return sorted(set(cleaned))
 
 
-class PreviewTurn(BaseModel):
-    role: str
-    text: str
-
-
-class PreviewRequest(BaseModel):
-    message: str = Field(..., min_length=1)
-    history: Optional[List[PreviewTurn]] = None
-
-
-@manage_router.post("/{widget_id}/preview")
-async def preview_widget(widget_id: str, body: PreviewRequest, user=Depends(require_auth)):
-    """Try the assistant from inside the dashboard, before publishing it.
-
-    Owner-authenticated rather than going through the anonymous widget path:
-    that would require trusting an Origin header, which is spoofable outside a
-    browser and would let anyone holding a public_key spend this owner's credits.
-    """
-    try:
-        return await ws.run_preview_turn(
-            user["sub"], widget_id, body.message,
-            [t.model_dump() for t in (body.history or [])],
-        )
-    except WidgetError as e:
-        raise _fail(e)
-    except Exception as e:
-        logger.error(f"[Widget] preview crashed: {e}")
-        raise HTTPException(status_code=500, detail={
-            "code": "internal", "message": "Sorry — something went wrong."})
-
-
 @manage_router.post("/{widget_id}/rotate-key")
 async def rotate_my_widget_key(widget_id: str, user=Depends(require_auth)):
     """Issue a new public key. The old snippet stops working immediately — this
