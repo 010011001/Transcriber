@@ -196,3 +196,61 @@ say. Return a sentence.
 
 **Times are wrong** — check the `timeZone` in `arguments`, and that your
 calendar node isn't silently converting to UTC.
+
+---
+
+## Worked example: checking a real Google Calendar via n8n
+
+Conflict detection is the easy half — Google's API is good at "is something
+already here". The rules *around* it are what you add.
+
+**Google Calendar node → Get Many Events**
+
+- **After:** `{{ $json.arguments.startDateTime }}`
+- **Before:** `{{ new Date(new Date($json.arguments.startDateTime).getTime() + ($json.arguments.durationMinutes || 30) * 60000).toISOString() }}`
+- **Options → Single Events: ON** ← see the gotcha below
+
+**Code node** — the conflict check is one line; the rest is the policy Google
+has no idea about:
+
+```js
+const args   = $('Webhook').first().json.arguments;
+const events = $input.all().filter(e => e.json.id);   // empty = nothing booked
+const start  = new Date(args.startDateTime);
+
+const OPEN = 9, CLOSE = 17;
+const day = start.getDay();            // 0 = Sunday
+const hour = start.getHours();
+
+if (day === 0)
+  return [{ json: { result: "CLOSED — we're closed Sundays. Offer Mon-Sat." } }];
+
+if (hour < OPEN || hour >= CLOSE)
+  return [{ json: { result: `OUTSIDE HOURS — we're open ${OPEN}:00-${CLOSE}:00. Offer a time in that range.` } }];
+
+if (start < new Date(Date.now() + 2 * 3600e3))
+  return [{ json: { result: "TOO SOON — we need 2 hours' notice. Offer something later." } }];
+
+if (events.length)
+  return [{ json: { result: "BUSY — that slot is taken. Offer 3 PM or 4:30 PM instead." } }];
+
+return [{ json: { result: "FREE — that slot is available." } }];
+```
+
+Then **Respond to Webhook**.
+
+### Two things that will bite you
+
+**Turn on "Single Events."** Without it Google returns a recurring event as one
+master entry instead of expanding each occurrence — so a weekly "Staff meeting,
+Tuesdays 2pm" won't appear when you query next Tuesday, and the assistant will
+confidently book straight over it. Fails silently, and only on recurring blocks.
+
+**`durationMinutes` is optional**, hence the `|| 30`. Without a fallback you get
+an `Invalid Date`, an empty result set, and a slot that reads as free.
+
+### Why this is most of what a direct Google integration would give you
+
+Reaching Google is the easy part. The hours, buffers and lead time above are
+yours to write either way — which is why Cal.com, where all of that is already
+solved, is usually the better trade.

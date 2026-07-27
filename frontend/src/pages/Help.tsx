@@ -377,6 +377,11 @@ export default function Help() {
               start to end in {RATES.voiceBlockMinutes}-minute blocks, so close the session when you're
               finished. Each conversation is saved to your Transcripts.
             </p>
+            <p>
+              The same assistant can go on <span className="font-semibold text-on-surface">your own
+              website</span> as a chat widget your visitors use without signing in — see{' '}
+              <a href="#website" className="text-primary font-medium">Website assistant</a> below.
+            </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">API &amp; webhooks</h3>
             <p>
@@ -386,6 +391,94 @@ export default function Help() {
               live examples for every endpoint, the webhook payloads and a signature-verification snippet.
               Rate limits are {LIMITS.apiPerMinute.creator} requests a minute on {PLANS.creator.name} and{' '}
               {LIMITS.apiPerMinute.pro} on {PLANS.pro.name}. Voice/Chat AI endpoints are {PLANS.pro.name} only.
+            </p>
+          </Section>
+
+          <Section id="website" title="Website assistant & bookings">
+            <p>
+              Your Voice/Chat AI can sit on your own website as a chat box. Visitors type,
+              it answers from your Voice profile's knowledge, and they never need a
+              SoundInked account. Set it up under{' '}
+              <Link to="/developer" className="text-primary font-medium">Integration</Link> →
+              Website assistant. It's {PLANS.pro.name}-only, and each conversation costs
+              1 credit — charged on the first reply, so a chat box someone opens and
+              ignores costs you nothing.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Getting it live</h3>
+            <ol className="list-decimal pl-5 space-y-2">
+              <li>Create it, then copy the one-line snippet and paste it into your site
+                just before <code>&lt;/body&gt;</code>.</li>
+              <li><span className="font-semibold text-on-surface">Add your website address
+                to the allowed list.</span> Until you do, the assistant refuses every
+                request. That's deliberate — it's what stops someone else pasting your
+                snippet on their site and spending your credits.</li>
+              <li>Set a daily limit you're comfortable paying for. When it's reached the
+                chat box stays up and says it's unavailable rather than quietly billing on.</li>
+            </ol>
+            <p>
+              Conversations are <span className="font-semibold text-on-surface">not saved by
+              default</span> and the widget tells visitors so. Turn on "Save conversations"
+              and they appear in your Transcripts, tagged <em>Website</em> so they're easy to
+              tell apart from your own voice sessions. Your visitors' messages are your
+              responsibility, so check what your country requires you to disclose first.
+            </p>
+            <p>
+              Voice is not available in the website chat box yet — visitors type. The spoken
+              version is the Voice/Chat AI page inside SoundInked.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Letting it book appointments</h3>
+            <p>
+              Under Integration → Booking &amp; actions you can connect a calendar, and the
+              assistant will check whether a time is genuinely free before it offers or books
+              it. Two ways in:
+            </p>
+            <ul className="list-disc pl-5 space-y-2">
+              <li>
+                <span className="font-semibold text-on-surface">Cal.com</span> — paste an API
+                key and an event type ID. Easiest option: Cal.com already knows your opening
+                hours, appointment lengths and buffers, so the assistant only ever offers times
+                that are really bookable. It syncs to Google and Outlook for you.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Your own workflow</span> — point
+                us at an n8n, Make or Zapier webhook you control. We send the request, your
+                workflow answers, and the assistant reads that answer back. Use this if you've
+                already automated your calendar or CRM.
+              </li>
+            </ul>
+            <p>
+              Either way, hit <span className="font-semibold text-on-surface">Send a test
+              call</span> after connecting. It fires a real availability check and shows you
+              exactly what came back, failures included — much easier than working out what
+              went wrong from inside a live conversation.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">If you use your own workflow</h3>
+            <p>
+              Reply with a <span className="font-semibold text-on-surface">sentence, not
+              data</span>. This is the single thing that decides whether the assistant sounds
+              competent. <code>BUSY — 2 PM is taken. Nearest free: 3 PM, 4:30 PM</code> lets it
+              offer alternatives and keep the booking alive. <code>{'{"available": false}'}</code>
+              is technically accepted but gives it nothing to say, and the conversation stalls.
+            </p>
+            <p>
+              A calendar tells you whether something is already booked — it does not know you're
+              closed on Sundays, or that you need two hours' notice. If you're wiring up your own
+              workflow, those rules are yours to add. Cal.com handles them for you.
+            </p>
+            <p>
+              Two things that catch people out with n8n: set the Webhook node's response mode to
+              "Using Respond to Webhook node", or it replies instantly with its own
+              acknowledgement and your sentence never reaches us. And switch on
+              "Single Events" on the Google Calendar node, or repeating events won't show up and
+              the assistant will book straight over them.
+            </p>
+            <p>
+              Your workflow has six seconds to answer. Someone is waiting in real time, so a slow
+              reply becomes "I couldn't check just now" rather than a frozen chat — keep the
+              branch quick and don't send email inside it.
             </p>
           </Section>
 
