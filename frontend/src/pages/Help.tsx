@@ -45,6 +45,13 @@ const GUIDES = [
     poster: '/guides/voice-ai.jpg',
     desc: 'Have a real spoken conversation with an agent you configure.',
   },
+  {
+    title: 'Website assistant',
+    len: '0:49',
+    src: '/guides/website-assistant.mp4',
+    poster: '/guides/website-assistant.jpg',
+    desc: 'Put your assistant on your own site — visitors type, or talk, and it can book for them.',
+  },
 ];
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
