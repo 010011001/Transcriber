@@ -7,6 +7,7 @@ import { useToast } from '../contexts/ToastContext';
 import { SaaSCard } from './index';
 import { widgetApi } from '../lib/widget';
 import { RATES } from '../lib/plans';
+import WidgetPreview from './WidgetPreview';
 import { assistantApi } from '../lib/assistant';
 import type { WidgetConfig, WidgetDailyStat } from '../types/widget';
 import type { Profile } from '../types/assistant';
@@ -249,6 +250,8 @@ export default function WidgetManager() {
           Put it just before <code>&lt;/body&gt;</code>. Anywhere in the page works.
         </p>
       </div>
+
+      <WidgetPreview widgetId={widget.id} />
 
       {/* Domains */}
       <div>

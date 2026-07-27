@@ -519,3 +519,95 @@ def test_widget_chat_is_stored_as_its_own_source_type(widget_env, monkeypatch):
 
     assert captured["source_type"] == "widget_chat"
     assert captured["title_prefix"] == "Website chat"
+
+
+# ── Owner preview ─────────────────────────────────────────────────────────
+
+def test_preview_uses_the_same_persona_and_channel_as_a_real_visitor(widget_env):
+    """A preview that behaved differently from the live widget would be worse
+    than no preview — it would reassure about behaviour visitors never get."""
+    out = _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "What time do you open?"))
+    assert out["reply"] == widget_env["reply"]
+    assert widget_env["last_channel"] == va.CHAT_CHANNEL
+    assert widget_env["persona_budget"] == ws.settings.WIDGET_PERSONA_MAX_CHARS
+
+
+def test_preview_runs_tools_as_the_owner(widget_env):
+    _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "book me in"))
+    ctx = widget_env["last_tool_context"]
+    assert ctx is not None and ctx.user_id == OWNER_ID
+    assert ctx.surface == "preview"
+
+
+def test_preview_is_free_and_leaves_the_visitor_budget_alone(widget_env):
+    """The daily cap is a budget for real visitors; testing your own
+    configuration must not eat it, or spend credits."""
+    _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "hello"))
+    assert widget_env["charged"] == []
+    assert ws.get_daily_count(WIDGET_ID) == 0
+
+
+def test_preview_rejects_someone_elses_widget(widget_env):
+    with pytest.raises(ws.WidgetError) as e:
+        _run(ws.run_preview_turn("not-the-owner", WIDGET_ID, "hello"))
+    assert e.value.status_code == 404
+
+
+def test_preview_rejects_empty_and_oversized_messages(widget_env):
+    with pytest.raises(ws.WidgetError):
+        _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "   "))
+    with pytest.raises(ws.WidgetError) as e:
+        _run(ws.run_preview_turn(
+            OWNER_ID, WIDGET_ID, "x" * (ws.settings.WIDGET_MAX_MESSAGE_CHARS + 1)
+        ))
+    assert e.value.status_code == 413
+
+
+def test_preview_is_rate_limited(widget_env, monkeypatch):
+    """Free and unmetered would make this a way to run the assistant forever."""
+    monkeypatch.setattr(ws, "PREVIEW_MSGS_PER_HOUR", 2, raising=False)
+    _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "one"))
+    _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "two"))
+    with pytest.raises(ws.WidgetError) as e:
+        _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "three"))
+    assert e.value.code == "rate_limited"
+
+
+def test_preview_history_is_trimmed_and_normalised(widget_env):
+    """History comes from the client, so it is bounded and its roles are
+    normalised rather than trusted as-is."""
+    captured = {}
+
+    async def _capture(text, history, persona, user_name="", channel="voice", **kw):
+        captured["history"] = list(history)
+        return "ok"
+
+    original = va.generate_reply
+    va.generate_reply = _capture
+    try:
+        long_history = [{"role": "agent", "text": f"m{i}"} for i in range(40)]
+        _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "now", long_history))
+    finally:
+        va.generate_reply = original
+
+    assert len(captured["history"]) == ws.PREVIEW_MAX_HISTORY
+    # 'agent' is normalised to 'assistant' so build_prompt reads it correctly.
+    assert {t["role"] for t in captured["history"]} == {"assistant"}
+
+
+def test_preview_drops_blank_history_entries(widget_env):
+    captured = {}
+
+    async def _capture(text, history, persona, user_name="", channel="voice", **kw):
+        captured["history"] = list(history)
+        return "ok"
+
+    original = va.generate_reply
+    va.generate_reply = _capture
+    try:
+        _run(ws.run_preview_turn(OWNER_ID, WIDGET_ID, "now", [
+            {"role": "user", "text": "  "}, {"role": "user", "text": "real"},
+        ]))
+    finally:
+        va.generate_reply = original
+    assert captured["history"] == [{"role": "user", "text": "real"}]
