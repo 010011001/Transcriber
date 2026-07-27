@@ -288,6 +288,17 @@ class Settings:
     LIVE_CHUNK_DURATION_SEC: int = int(os.getenv("LIVE_CHUNK_DURATION_SEC", "5"))
     LIVE_MAX_DURATION_SEC: int = int(os.getenv("LIVE_MAX_DURATION_SEC", "7200"))  # 2 hours
 
+    # ── Voice idle wind-down ──────────────────────────────────────────────
+    # Silence on a voice call reads very differently from silence in a chat: it
+    # sounds like the line dropped. It also COSTS — a voice session bills per
+    # started block and holds an AssemblyAI streaming slot the whole time, so an
+    # abandoned one charges the owner for nothing and starves the shared pool.
+    # Hence a much shorter fuse than the chat widget's two minutes.
+    VOICE_IDLE_SECONDS: int = int(os.getenv("VOICE_IDLE_SECONDS", "15"))
+    # Spoken nudges before the session closes. Two, then goodbye — so a silent
+    # caller is released after roughly 45s rather than billing indefinitely.
+    VOICE_IDLE_NUDGES: int = int(os.getenv("VOICE_IDLE_NUDGES", "2"))
+
     # ── Assistant tool calling ────────────────────────────────────────────
     # Lets the assistant reach things it cannot know from its persona alone —
     # what a calendar actually says right now. Off-switch kept because the tool

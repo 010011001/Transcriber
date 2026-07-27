@@ -92,6 +92,16 @@ class VoiceTurnController:
         self.tool_context = tool_context
         self.state = TurnState.LISTENING
         self.reply_lock = asyncio.Lock()
+        # Idle wind-down. `last_heard` is bumped by ANY sign of speech —
+        # including a partial — because someone mid-sentence is plainly still
+        # there even though no turn has finalised yet.
+        self.last_heard = time.time()
+        self.idle_nudges = 0
+
+    def note_heard(self) -> None:
+        """Called on any speech from the user. Resets the idle countdown."""
+        self.last_heard = time.time()
+        self.idle_nudges = 0
 
     @property
     def listening(self) -> bool:
@@ -128,12 +138,14 @@ class VoiceTurnController:
                 self.state = TurnState.LISTENING
                 await self.announce_state()
 
-    async def _speak_filler(self, message: str) -> None:
-        """Say something the instant a tool fires.
+    async def speak_aside(self, message: str) -> None:
+        """Say something that is NOT a conversational turn.
 
-        The mic is hard-locked for the whole agent turn, so a calendar lookup
-        would otherwise be several seconds of silence the user cannot interrupt
-        — which sounds exactly like the call has dropped.
+        Used for the tool filler ("let me check the calendar") and the idle
+        nudges. Deliberately kept out of history and out of the saved
+        transcript: "Are you still there?" is stage direction, not content, and
+        feeding it back to the model would pollute the conversation it is
+        reasoning from.
         """
         await _safe_send(self.websocket, {"type": "agent_filler", "text": message})
         try:
@@ -152,7 +164,7 @@ class VoiceTurnController:
             user_text, self.history, self.persona, self.user_name,
             channel=va.VOICE_CHANNEL,
             tool_context=self.tool_context,
-            on_tool_start=self._speak_filler if self.tool_context else None,
+            on_tool_start=self.speak_aside if self.tool_context else None,
         )
         if not reply:
             return
@@ -171,6 +183,62 @@ class VoiceTurnController:
             await _safe_send(self.websocket, {"type": "agent_audio", "audio_b64": b64, "format": "wav"})
         except Exception as e:
             logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
+
+
+IDLE_NUDGES = [
+    "Are you still there?",
+    "I'll close this if I don't hear from you.",
+]
+IDLE_GOODBYE = "I'll let you go for now. Start again any time."
+
+
+async def run_idle_watchdog(controller: "VoiceTurnController", websocket: WebSocket) -> None:
+    """Nudge a silent caller, then release the session.
+
+    A voice session bills per started block and holds an AssemblyAI streaming
+    slot for its whole life, so one abandoned with the tab open charges the
+    owner for nothing and takes capacity from someone who would use it. Silence
+    also just sounds broken — a human receptionist would ask.
+
+    Never fires while the agent is speaking: the user is not idle, they are
+    listening. Runs as its own task and is cancelled on teardown.
+    """
+    idle_seconds = max(5, settings.VOICE_IDLE_SECONDS)
+    limit = max(0, settings.VOICE_IDLE_NUDGES)
+    try:
+        while True:
+            await asyncio.sleep(1)
+            if not controller.listening:
+                # Mid-reply: not silence, just their turn to listen. Push the
+                # clock forward so the nudge lands after they have had a chance
+                # to answer, not the instant the agent stops talking.
+                controller.last_heard = time.time()
+                continue
+            if time.time() - controller.last_heard < idle_seconds:
+                continue
+
+            if controller.idle_nudges < limit:
+                controller.idle_nudges += 1
+                nudge = IDLE_NUDGES[min(controller.idle_nudges - 1, len(IDLE_NUDGES) - 1)]
+                await controller.speak_aside(nudge)
+                # Restart the countdown WITHOUT resetting the nudge counter —
+                # note_heard() is only for real speech.
+                controller.last_heard = time.time()
+                continue
+
+            await controller.speak_aside(IDLE_GOODBYE)
+            await _safe_send(websocket, {"type": "session_ending", "reason": "idle"})
+            # Give the goodbye a moment to actually play before the socket goes.
+            await asyncio.sleep(2.5)
+            try:
+                await websocket.close(code=1000)
+            except Exception:
+                pass
+            return
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.warning(f"[VoiceWS] idle watchdog stopped: {e}")
 
 
 async def drain_final_turn(controller: "VoiceTurnController", aai_session,
@@ -226,6 +294,7 @@ def _make_stt_callbacks(controller: VoiceTurnController, websocket: WebSocket, l
     def on_partial(text: str):
         if not controller.listening:
             return
+        controller.note_heard()
         asyncio.run_coroutine_threadsafe(
             _safe_send(websocket, {"type": "partial_user", "text": text}), loop
         )
@@ -236,6 +305,7 @@ def _make_stt_callbacks(controller: VoiceTurnController, websocket: WebSocket, l
             return  # ignore noise / empty turns
         if not controller.listening:
             return
+        controller.note_heard()
         asyncio.run_coroutine_threadsafe(controller.handle_turn(cleaned), loop)
 
     return on_partial, on_final
@@ -278,6 +348,7 @@ async def voice_agent_ws(websocket: WebSocket):
 
     aai_session = None
     aai_key_label = None
+    idle_task = None
     profile_id: Optional[str] = None
     persona = ""
     history: List[Dict[str, str]] = []
@@ -362,6 +433,8 @@ async def voice_agent_ws(websocket: WebSocket):
 
         await _safe_send(websocket, {"type": "ready"})
         await controller.announce_state()  # turn_state: user_turn — mic open
+        # Release a silent session rather than billing it indefinitely.
+        idle_task = asyncio.create_task(run_idle_watchdog(controller, websocket))
 
         # ── Relay browser PCM -> AssemblyAI ────────────────────────────
         _last_touch = time.time()
@@ -394,6 +467,8 @@ async def voice_agent_ws(websocket: WebSocket):
     except Exception as e:
         logger.error(f"[VoiceAgentWS] session error: {e}")
     finally:
+        if idle_task is not None:
+            idle_task.cancel()
         # Terminate AssemblyAI + release the key.
         if aai_session is not None:
             try:

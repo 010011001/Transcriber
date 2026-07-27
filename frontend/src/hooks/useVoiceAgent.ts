@@ -234,7 +234,16 @@ export function useVoiceAgent(): UseVoiceAgentResult {
             setTurns((prev) => [...prev, { id: ++turnIdRef.current, role: 'user', text: data.text }]);
             break;
           case 'agent_reply':
+          // Idle nudges ("Are you still there?") arrive as fillers. They belong
+          // on screen alongside the speech, but the server deliberately keeps
+          // them out of history — they are stage direction, not conversation.
+          case 'agent_filler':
             setTurns((prev) => [...prev, { id: ++turnIdRef.current, role: 'agent', text: data.text }]);
+            break;
+          case 'session_ending':
+            // The server is winding a silent session down and says so before
+            // closing, so this reads as intended rather than as a dropped call.
+            setError('Ended — no one was speaking. Press Start to talk again.');
             break;
           case 'agent_audio':
             audioQueueRef.current.push(data.audio_b64);

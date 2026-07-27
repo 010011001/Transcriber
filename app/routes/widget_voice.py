@@ -33,6 +33,7 @@ from app.services import voice_agent_service as va
 from app.services import widget_service as ws
 from app.routes.voice_agent import (
     VoiceTurnController, _safe_send, _make_stt_callbacks, drain_final_turn,
+    run_idle_watchdog,
 )
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,7 @@ async def widget_voice_ws(websocket: WebSocket):
 
     aai_session = None
     aai_lease = None
+    idle_task = None
     voice_session_id = f"widgetvoice-{admitted['visitor_id']}"
     turns: List[Dict] = []
     history: List[Dict[str, str]] = []
@@ -133,6 +135,9 @@ async def widget_voice_ws(websocket: WebSocket):
 
         await _safe_send(websocket, {"type": "ready"})
         await controller.announce_state()
+        # A visitor who wanders off must not keep billing the owner or hold a
+        # streaming slot the rest of the platform could use.
+        idle_task = asyncio.create_task(run_idle_watchdog(controller, websocket))
 
         last_touch = time.time()
         while True:
@@ -161,6 +166,8 @@ async def widget_voice_ws(websocket: WebSocket):
     except Exception as e:
         logger.error(f"[WidgetVoiceWS] session error: {e}")
     finally:
+        if idle_task is not None:
+            idle_task.cancel()
         if aai_session is not None:
             try:
                 await aai_session.terminate()

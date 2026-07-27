@@ -610,3 +610,132 @@ def test_drain_survives_a_dead_assemblyai_session():
         FakeWS(), history=[], turns=[], session_start=0.0, persona="", user_name="",
     )
     _a.run(drain_final_turn(ctrl, _Dead(), timeout=2))   # must not raise
+
+
+# ── Idle wind-down ────────────────────────────────────────────────────────
+
+def _idle_controller(monkeypatch, idle=1, nudges=2):
+    """A controller whose speech is captured rather than synthesised."""
+    import app.routes.voice_agent as vr
+    monkeypatch.setattr(vr.settings, "VOICE_IDLE_SECONDS", idle, raising=False)
+    monkeypatch.setattr(vr.settings, "VOICE_IDLE_NUDGES", nudges, raising=False)
+
+    ws = FakeWS()
+    ctrl = vr.VoiceTurnController(
+        ws, history=[], turns=[], session_start=0.0, persona="", user_name="",
+    )
+    said = []
+
+    async def _speak(message):
+        said.append(message)
+
+    monkeypatch.setattr(ctrl, "speak_aside", _speak, raising=False)
+    return vr, ctrl, ws, said
+
+
+def test_idle_session_is_nudged_then_closed(monkeypatch):
+    """A silent voice session bills per block and holds an AssemblyAI slot, so
+    it must be released rather than left running."""
+    import asyncio as _a
+    vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1, nudges=2)
+
+    closed = []
+
+    class _WS(FakeWS):
+        async def close(self, code=1000):
+            closed.append(code)
+
+    ws2 = _WS()
+
+    async def _scenario():
+        # min 5s floor in the watchdog, so drive the clock instead of waiting.
+        task = _a.create_task(vr.run_idle_watchdog(ctrl, ws2))
+        # The watchdog ticks once a second: nudge, nudge, goodbye, then a 2.5s
+        # pause so the goodbye can actually play before the socket goes.
+        for _ in range(200):
+            ctrl.last_heard = 0          # always "long ago"
+            await _a.sleep(0.05)
+            if closed:
+                break
+        task.cancel()
+
+    _a.run(_scenario())
+    assert said[:2] == vr.IDLE_NUDGES[:2], f"expected two nudges, got {said}"
+    assert said[-1] == vr.IDLE_GOODBYE
+    assert closed, "the socket was never closed"
+
+
+def test_speech_resets_the_idle_countdown(monkeypatch):
+    """Someone mid-sentence is plainly still there, even before the turn
+    finalises — a partial has to count."""
+    import time as _t
+    vr, ctrl, ws, said = _idle_controller(monkeypatch)
+    ctrl.last_heard = 0
+    ctrl.idle_nudges = 1
+
+    ctrl.note_heard()
+    assert ctrl.idle_nudges == 0, "real speech must clear the nudge count"
+    assert _t.time() - ctrl.last_heard < 1
+
+
+def test_watchdog_does_not_nudge_while_the_agent_is_speaking(monkeypatch):
+    """The user is not idle — they are listening."""
+    import asyncio as _a
+    vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1)
+    ctrl.state = vr.TurnState.REPLYING
+
+    async def _scenario():
+        task = _a.create_task(vr.run_idle_watchdog(ctrl, ws))
+        for _ in range(20):
+            ctrl.last_heard = 0
+            await _a.sleep(0.05)
+        task.cancel()
+
+    _a.run(_scenario())
+    assert said == [], f"nudged while the agent was talking: {said}"
+
+
+def test_nudges_stay_out_of_history_and_transcript(monkeypatch):
+    """'Are you still there?' is stage direction. Feeding it back would
+    pollute the conversation the model reasons from, and it is not content
+    worth keeping in the saved transcript."""
+    import asyncio as _a
+    vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1, nudges=1)
+
+    async def _scenario():
+        task = _a.create_task(vr.run_idle_watchdog(ctrl, ws))
+        for _ in range(20):
+            ctrl.last_heard = 0
+            await _a.sleep(0.05)
+            if said:
+                break
+        task.cancel()
+
+    _a.run(_scenario())
+    assert said, "no nudge fired"
+    assert ctrl.history == []
+    assert ctrl.turns == []
+
+
+def test_watchdog_survives_a_send_failure(monkeypatch):
+    """A dead socket must not turn the watchdog into an unhandled task error."""
+    import asyncio as _a
+    vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1, nudges=1)
+
+    async def _boom(message):
+        raise RuntimeError("socket gone")
+
+    monkeypatch.setattr(ctrl, "speak_aside", _boom, raising=False)
+
+    async def _scenario():
+        task = _a.create_task(vr.run_idle_watchdog(ctrl, ws))
+        for _ in range(20):
+            ctrl.last_heard = 0
+            await _a.sleep(0.05)
+        task.cancel()
+        try:
+            await task
+        except _a.CancelledError:
+            pass
+
+    _a.run(_scenario())   # must not raise

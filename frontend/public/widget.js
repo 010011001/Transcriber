@@ -519,6 +519,11 @@
         addMsg(data.text, 'a');
       } else if (data.type === 'agent_audio') {
         playAudio(data.audio_b64);
+      } else if (data.type === 'session_ending') {
+        // The server is winding a silent session down. Say why, so the close
+        // reads as intended rather than as a dropped connection.
+        state.finishing = true;
+        setVoiceState('Voice ended — no one was speaking. Tap the mic to talk again.', false);
       } else if (data.type === 'voice_unavailable') {
         stopVoice(data.reason === 'busy'
           ? 'Voice is busy right now — keep typing.'
@@ -529,7 +534,12 @@
     }
 
     ws.onerror = function () { if (!state.finishing) stopVoice('Voice stopped — keep typing.'); };
-    ws.onclose = function () { if (state.voiceOn) stopVoice(''); };
+    ws.onclose = function () {
+      if (!state.voiceOn) return;
+      // Preserve an explanation the server already gave (idle close).
+      var note = state.finishing ? '' : 'Voice ended.';
+      stopVoice(note);
+    };
 
     ws.onopen = async function () {
       try {
