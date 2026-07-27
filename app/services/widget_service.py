@@ -278,6 +278,7 @@ def start_session(public_key: str, origin: str) -> Dict[str, Any]:
         raise WidgetError("The assistant is unavailable right now.", 402, "owner_no_credits")
 
     token, visitor_id = mint_visitor_token(config["id"], origin)
+    greeting = _greeting_for(config["profile_id"])
 
     client = get_redis_client()
     client.hset(f"{SESSION_PREFIX}{visitor_id}", mapping={
@@ -292,10 +293,20 @@ def start_session(public_key: str, origin: str) -> Dict[str, Any]:
     })
     client.expire(f"{SESSION_PREFIX}{visitor_id}", settings.WIDGET_SESSION_TTL_SEC)
 
+    # Seed the greeting as the assistant's first turn.
+    #
+    # The widget renders the greeting the moment the panel opens, so from the
+    # visitor's side the assistant has already spoken. Without this the model
+    # sees an EMPTY history, concludes it has not greeted yet, and the persona's
+    # "use the Greeting for your very first reply" instruction fires on the
+    # answer to the visitor's opening message — so the greeting appears twice.
+    if greeting:
+        _append_history(visitor_id, "assistant", greeting)
+
     return {
         "token": token,
         "session_ttl_seconds": settings.WIDGET_SESSION_TTL_SEC,
-        "greeting": _greeting_for(config["profile_id"]),
+        "greeting": greeting,
         "voice_available": bool(config.get("voice_enabled")),
         "stores_conversations": bool(config.get("store_conversations")),
         "theme": config.get("theme") or {},

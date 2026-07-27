@@ -308,13 +308,53 @@ def test_chat_turn_enforces_per_visitor_rate_limit(widget_env, monkeypatch):
     assert e.value.code == "rate_limited"
 
 
+def test_greeting_is_seeded_so_it_is_not_repeated(widget_env):
+    """The widget renders the greeting on open, so the model must SEE it as
+    already said. Otherwise its first real reply opens with the greeting again
+    and the visitor gets it twice — which is what shipped on 2026-07-27."""
+    token = _open(widget_env)
+    visitor_id = ws.verify_visitor_token(token)["v"]
+    history = ws._load_history(visitor_id)
+    assert history == [{"role": "assistant", "text": "Hi, Maria Dental here."}]
+
+
+def test_seeded_greeting_reaches_the_model(widget_env):
+    captured = {}
+
+    async def _capture(text, history, persona, user_name="", channel="voice"):
+        captured["history"] = list(history)
+        return widget_env["reply"]
+
+    import app.services.voice_agent_service as _va
+    original = _va.generate_reply
+    _va.generate_reply = _capture
+    try:
+        token = _open(widget_env)
+        _run(ws.run_chat_turn(token, "hi", ORIGIN))
+    finally:
+        _va.generate_reply = original
+
+    assert captured["history"][0]["role"] == "assistant"
+    assert "Maria Dental" in captured["history"][0]["text"]
+
+
+def test_seeded_greeting_does_not_count_as_a_user_message(widget_env):
+    """It must not eat the per-session message budget or trigger billing."""
+    token = _open(widget_env)
+    assert widget_env["charged"] == []
+    out = _run(ws.run_chat_turn(token, "hello", ORIGIN))
+    assert out["messages_remaining"] == ws.settings.WIDGET_MAX_MESSAGES_PER_SESSION - 1
+    assert len(widget_env["charged"]) == 1
+
+
 def test_history_carries_between_turns(widget_env):
     token = _open(widget_env)
     _run(ws.run_chat_turn(token, "first question", ORIGIN))
     visitor_id = ws.verify_visitor_token(token)["v"]
     history = ws._load_history(visitor_id)
-    assert [t["role"] for t in history] == ["user", "assistant"]
-    assert history[0]["text"] == "first question"
+    # The seeded greeting leads, then the exchange.
+    assert [t["role"] for t in history] == ["assistant", "user", "assistant"]
+    assert history[1]["text"] == "first question"
 
 
 # ── Billing (the load-bearing behaviour) ──────────────────────────────────
@@ -379,7 +419,11 @@ def test_conversation_is_stored_when_owner_opts_in(widget_env):
     result = ws.close_session(visitor_id)
     assert result["stored"] is True
     assert widget_env["saved"][0]["user_id"] == OWNER_ID
-    assert [t["role"] for t in widget_env["saved"][0]["turns"]] == ["user", "assistant"]
+    # The greeting is part of what the visitor actually saw, so a stored
+    # transcript that omitted it would not match their experience.
+    assert [t["role"] for t in widget_env["saved"][0]["turns"]] == [
+        "assistant", "user", "assistant",
+    ]
 
 
 def test_close_deletes_all_traces(widget_env, fake_redis):
