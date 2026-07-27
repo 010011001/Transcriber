@@ -31,7 +31,9 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.config import settings
 from app.services import voice_agent_service as va
 from app.services import widget_service as ws
-from app.routes.voice_agent import VoiceTurnController, _safe_send, _make_stt_callbacks
+from app.routes.voice_agent import (
+    VoiceTurnController, _safe_send, _make_stt_callbacks, drain_final_turn,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +149,9 @@ async def widget_voice_ws(websocket: WebSocket):
             elif message.get("text") is not None:
                 try:
                     if json.loads(message["text"]).get("type") == "stop":
+                        # A visitor who stops the mic mid-sentence must still
+                        # get an answer — see drain_final_turn.
+                        await drain_final_turn(controller, aai_session)
                         break
                 except Exception:
                     continue

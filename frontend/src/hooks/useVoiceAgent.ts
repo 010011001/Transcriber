@@ -132,12 +132,32 @@ export function useVoiceAgent(): UseVoiceAgentResult {
       });
   }, []);
 
+  /**
+   * End the session — but let the assistant answer what it already heard.
+   *
+   * AssemblyAI only finalises a turn after a pause, so closing the socket the
+   * instant End is pressed threw away the last thing said: no final, no reply,
+   * and from the user's side the assistant simply ignored them. The server
+   * drains the pending turn (drain_final_turn) and closes when it is delivered;
+   * we release the mic straight away so the recording indicator goes out, keep
+   * the socket open to receive that reply, and hard-close on a backstop timer
+   * so a stuck turn cannot strand the UI.
+   */
   const stop = useCallback(() => {
-    try {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'stop' }));
-      }
-    } catch { /* noop */ }
+    // Mic off immediately — the indicator must respond to the click.
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'stop' }));
+        setStatus('idle');
+        ws.addEventListener('close', () => cleanup(), { once: true });
+        window.setTimeout(() => cleanup(), 20000);
+        return;
+      } catch { /* fall through to an immediate close */ }
+    }
     cleanup();
     setStatus('idle');
   }, [cleanup]);

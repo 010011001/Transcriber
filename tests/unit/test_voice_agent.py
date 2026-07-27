@@ -517,3 +517,96 @@ def test_route_audio_discarded_while_agent_replying(ws_client, monkeypatch):
         assert ws.receive_json()["type"] == "agent_audio"
         assert ws.receive_json() == {"type": "turn_state", "state": "user_turn"}
         ws.send_text(json.dumps({"type": "stop"}))
+
+
+# ── Stopping mid-sentence must still produce a reply ──────────────────────
+
+def test_drain_feeds_silence_so_assemblyai_finalises(monkeypatch):
+    """AssemblyAI detects end-of-turn from AUDIO. Merely stopping the stream
+    leaves the turn open forever, so the last thing said is discarded — which
+    is exactly what a user hitting stop mid-sentence experienced."""
+    import asyncio as _a
+    from app.routes.voice_agent import drain_final_turn, VoiceTurnController
+
+    sent = []
+
+    class _AAI:
+        async def send_audio(self, chunk):
+            sent.append(chunk)
+
+    ctrl = VoiceTurnController(
+        FakeWS(), history=[], turns=[], session_start=0.0, persona="", user_name="",
+    )
+    _a.run(drain_final_turn(ctrl, _AAI(), timeout=2))
+
+    assert sent, "no silence was sent — AssemblyAI would never emit a final"
+    assert all(set(c) == {0} for c in sent), "drain must send SILENCE, not noise"
+    # ~1.2s at 16kHz mono s16le.
+    assert 0.9 <= sum(len(c) for c in sent) / (16000 * 2) <= 1.6
+
+
+def test_drain_waits_for_an_in_progress_reply(monkeypatch):
+    """A turn that started just before stop must be allowed to finish."""
+    import asyncio as _a
+    from app.routes.voice_agent import drain_final_turn, VoiceTurnController
+
+    class _AAI:
+        async def send_audio(self, chunk):
+            return
+
+    ctrl = VoiceTurnController(
+        FakeWS(), history=[], turns=[], session_start=0.0, persona="", user_name="",
+    )
+    finished = []
+
+    async def _scenario():
+        async def _slow_turn():
+            async with ctrl.reply_lock:
+                await _a.sleep(0.6)
+                finished.append(True)
+
+        task = _a.create_task(_slow_turn())
+        await _a.sleep(0.05)
+        await drain_final_turn(ctrl, _AAI(), timeout=5)
+        assert finished, "drain returned before the reply completed"
+        await task
+
+    _a.run(_scenario())
+
+
+def test_drain_gives_up_rather_than_hanging_the_close(monkeypatch):
+    """A stuck turn must delay shutdown, never block it."""
+    import asyncio as _a
+    import time as _t
+    from app.routes.voice_agent import drain_final_turn, VoiceTurnController
+
+    class _AAI:
+        async def send_audio(self, chunk):
+            return
+
+    ctrl = VoiceTurnController(
+        FakeWS(), history=[], turns=[], session_start=0.0, persona="", user_name="",
+    )
+
+    async def _scenario():
+        await ctrl.reply_lock.acquire()      # never released
+        started = _t.time()
+        await drain_final_turn(ctrl, _AAI(), timeout=1.0)
+        assert _t.time() - started < 5, "drain hung instead of timing out"
+
+    _a.run(_scenario())
+
+
+def test_drain_survives_a_dead_assemblyai_session():
+    """Draining must never be the thing that raises during teardown."""
+    import asyncio as _a
+    from app.routes.voice_agent import drain_final_turn, VoiceTurnController
+
+    class _Dead:
+        async def send_audio(self, chunk):
+            raise RuntimeError("socket already closed")
+
+    ctrl = VoiceTurnController(
+        FakeWS(), history=[], turns=[], session_start=0.0, persona="", user_name="",
+    )
+    _a.run(drain_final_turn(ctrl, _Dead(), timeout=2))   # must not raise

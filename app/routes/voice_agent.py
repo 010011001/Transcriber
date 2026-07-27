@@ -173,6 +173,48 @@ class VoiceTurnController:
             logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
 
 
+async def drain_final_turn(controller: "VoiceTurnController", aai_session,
+                           timeout: float = 15.0) -> None:
+    """Let speech already in flight become a reply before the session closes.
+
+    AssemblyAI only emits a FINAL turn after a pause (400-2400ms, see
+    ASSEMBLYAI_MIN_EOT_SILENCE / _MAX_TURN_SILENCE). So a user who finishes
+    speaking and immediately hits stop had their last sentence thrown away: the
+    socket tore down before end-of-turn ever fired, and nothing came back. From
+    their side the assistant simply ignored them.
+
+    Two things are needed. Silence must be FED to AssemblyAI — it detects the
+    endpoint from audio, so merely stopping the stream leaves the turn open
+    forever. Then the reply itself has to be awaited, since handle_turn runs as
+    its own task.
+
+    Bounded and best-effort throughout: a slow model must delay a clean shutdown,
+    never block it.
+    """
+    try:
+        # ~1.2s of 16kHz mono s16le silence, paced so it looks like real time
+        # rather than one instant blob.
+        chunk = b"\x00" * (16000 * 2 // 10)   # 100ms
+        for _ in range(12):
+            await aai_session.send_audio(chunk)
+            await asyncio.sleep(0.1)
+
+        # Give on_final a beat to fire and schedule the turn...
+        await asyncio.sleep(0.4)
+        # ...then wait for it. Acquiring the lock means any in-progress reply
+        # has finished; if none started, this returns immediately.
+        await asyncio.wait_for(_await_turn(controller), timeout=timeout)
+    except asyncio.TimeoutError:
+        logger.info("[VoiceWS] drain timed out — closing anyway")
+    except Exception as e:
+        logger.warning(f"[VoiceWS] drain failed (closing anyway): {e}")
+
+
+async def _await_turn(controller: "VoiceTurnController") -> None:
+    async with controller.reply_lock:
+        return
+
+
 def _make_stt_callbacks(controller: VoiceTurnController, websocket: WebSocket, loop):
     """Build the AssemblyAI callbacks, gated on the turn state.
 
@@ -343,6 +385,8 @@ async def voice_agent_ws(websocket: WebSocket):
                 except Exception:
                     continue
                 if data.get("type") == "stop":
+                    # Finish what they already said before tearing down.
+                    await drain_final_turn(controller, aai_session)
                     break
 
     except WebSocketDisconnect:

@@ -49,7 +49,8 @@
     token: null, open: false, sending: false, started: false, closed: false,
     idleTimer: null, nudges: 0,
     voiceAvailable: false, voiceOn: false, ws: null, audioCtx: null,
-    micStream: null, worklet: null, agentSpeaking: false, playQueue: []
+    micStream: null, worklet: null, agentSpeaking: false,
+    finishing: false, finishTimer: null
   };
 
   // PCM16 @16kHz mono — what AssemblyAI expects. Inlined as a string because
@@ -527,8 +528,8 @@
       }
     }
 
-    ws.onerror = function () { stopVoice('Voice stopped — keep typing.'); };
-    ws.onclose = function () { if (state.voiceOn) stopVoice('Voice ended.'); };
+    ws.onerror = function () { if (!state.finishing) stopVoice('Voice stopped — keep typing.'); };
+    ws.onclose = function () { if (state.voiceOn) stopVoice(''); };
 
     ws.onopen = async function () {
       try {
@@ -572,7 +573,36 @@
     }
   }
 
+  /** Graceful stop: stop LISTENING, but let the assistant answer what it
+   *  already heard.
+   *
+   *  AssemblyAI only finalises a turn after a pause, so tearing the socket down
+   *  the instant the mic is switched off threw away the last thing said — from
+   *  the visitor's side the assistant simply ignored them. The server drains
+   *  the pending turn (drain_final_turn) and we keep the socket open until the
+   *  reply lands, bounded so a stuck turn cannot hold the mic hostage. */
+  function finishVoice() {
+    if (!state.voiceOn) return;
+    state.finishing = true;
+
+    // Stop capturing immediately — the light must go out when they click it.
+    safely(function () { if (state.worklet) state.worklet.disconnect(); });
+    safely(function () { if (state.micStream) state.micStream.getTracks().forEach(function (t) { t.stop(); }); });
+    state.worklet = state.micStream = null;
+    micBtn.classList.remove('live');
+    setVoiceState('Finishing…', false);
+
+    safely(function () {
+      if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ type: 'stop' }));
+    });
+
+    // The server closes once the turn is delivered; this is the backstop.
+    state.finishTimer = setTimeout(function () { stopVoice(''); }, 20000);
+  }
+
   function stopVoice(message) {
+    if (state.finishTimer) { clearTimeout(state.finishTimer); state.finishTimer = null; }
+    state.finishing = false;
     state.voiceOn = false;
     state.agentSpeaking = false;
     micBtn.setAttribute('aria-label', 'Talk instead of typing');
@@ -588,7 +618,7 @@
 
   // ── Events ──────────────────────────────────────────────────────────────
   micBtn.addEventListener('click', function () {
-    if (state.voiceOn) stopVoice('');
+    if (state.voiceOn) finishVoice();
     else startVoice();
   });
 
