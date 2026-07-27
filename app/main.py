@@ -300,6 +300,10 @@ from app.routes.widget import manage_router as widget_manage_router
 app.include_router(widget_public_router)
 app.include_router(widget_manage_router, dependencies=_origin_guard)
 
+# Per-user connections to outside systems (tool webhooks, later calendars).
+from app.routes.connections import router as connections_router
+app.include_router(connections_router, dependencies=_origin_guard)
+
 
 @app.get("/", include_in_schema=False)
 async def root():

@@ -1,0 +1,108 @@
+"""Owner-facing connection management.
+
+Normal dashboard surface: cookie auth + browser-origin guard. Secrets go IN
+here and never come back out — the list endpoint returns a label and config
+only, so a compromised session cannot read a webhook URL or signing secret it
+did not already know.
+"""
+import logging
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from app.middleware.auth import require_auth
+from app.services import connection_service as cs
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/connections", tags=["connections"])
+
+
+def _gate(user_id: str) -> None:
+    """Connections exist to serve the assistant, so they follow its tier."""
+    from app.services.access_control import can_access, Service
+    from app.services.user_service import get_user_profile
+    try:
+        profile = get_user_profile(user_id)
+    except Exception:
+        profile = {"subscription_tier": "free"}
+    if not can_access(profile, Service.VOICE_AGENT):
+        raise HTTPException(status_code=403, detail={
+            "code": "not_entitled",
+            "message": "Connections are available on the Pro plan or during your free trial.",
+            "upgrade_url": "/pricing",
+        })
+
+
+@router.get("")
+async def list_my_connections(user=Depends(require_auth)):
+    from app.services.secret_box import is_configured
+    return {
+        "connections": cs.list_connections(user["sub"]),
+        # Surfaced so the UI can say "ask the operator to set
+        # CONNECTION_SECRET_KEY" instead of failing on save with a 500.
+        "encryption_ready": is_configured(),
+    }
+
+
+class WebhookConnectionRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=2000)
+    signing_secret: str = Field(default="", max_length=200)
+    tools: Optional[List[str]] = None
+
+
+@router.post("/webhook")
+async def save_webhook(body: WebhookConnectionRequest, user=Depends(require_auth)):
+    """Point the assistant's booking tools at a workflow you control."""
+    _gate(user["sub"])
+    try:
+        return cs.save_webhook_connection(
+            user["sub"], body.url, body.signing_secret, body.tools
+        )
+    except cs.ConnectionError_ as e:
+        raise HTTPException(status_code=e.status_code,
+                            detail={"code": e.code, "message": str(e)})
+    except Exception as e:
+        logger.error(f"[Connections] webhook save failed: {e}")
+        raise HTTPException(status_code=500, detail={
+            "code": "save_failed",
+            "message": "Could not save the connection. Check the server has CONNECTION_SECRET_KEY set.",
+        })
+
+
+@router.post("/webhook/test")
+async def test_webhook(user=Depends(require_auth)):
+    """Fire a real check_availability at the saved webhook and show what came
+    back — verbatim, including failures.
+
+    Debugging a workflow from inside a live conversation is miserable; this
+    turns "the assistant says it can't check" into the actual response body.
+    """
+    _gate(user["sub"])
+    from datetime import datetime, timedelta, timezone as _tz
+    from app.services.voice_tools.base import ToolContext
+    from app.services.voice_tools.providers.webhook import _post_to_webhook
+
+    when = (datetime.now(_tz.utc) + timedelta(days=1)).replace(microsecond=0)
+    result = _post_to_webhook(
+        "check_availability",
+        {
+            "startDateTime": when.isoformat(),
+            "durationMinutes": 30,
+            "timeZone": "UTC",
+            "service": "Connection test",
+        },
+        ToolContext(user_id=user["sub"], timezone="UTC", channel="chat", surface="app"),
+    )
+    return {"sent": {"tool": "check_availability", "startDateTime": when.isoformat()},
+            "received": result}
+
+
+@router.delete("/{provider}")
+async def delete_my_connection(provider: str, user=Depends(require_auth)):
+    if provider not in cs.PROVIDERS:
+        raise HTTPException(status_code=404, detail={"code": "unknown_provider",
+                                                     "message": "Unknown connection."})
+    cs.delete_connection(user["sub"], provider)
+    return {"deleted": True}

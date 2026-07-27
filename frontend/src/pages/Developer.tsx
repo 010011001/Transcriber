@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Code2, Copy, Check, RefreshCw, Webhook, ChevronDown, ChevronUp, Lock } from 'lucide-react';
 import { SaaSCard } from '../components';
 import WidgetManager from '../components/WidgetManager';
+import ConnectionsManager from '../components/ConnectionsManager';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
@@ -158,6 +159,10 @@ def verify(secret, payload_bytes, signature_header):
       {/* Website assistant first: it is the one thing here that needs no code,
           so it should not sit below an API-key card most people will skip. */}
       <WidgetManager />
+
+      {/* Connections sit next to the widget: both are "make the assistant do
+          something real", and neither needs code. */}
+      <ConnectionsManager />
 
       {/* API Access */}
       <SaaSCard className="p-5">

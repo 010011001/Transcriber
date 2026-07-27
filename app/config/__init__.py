@@ -304,6 +304,11 @@ class Settings:
     # voice_agent.py was sized for one LLM and one TTS, so tool turns get their
     # own, larger ceiling; the no-tools path keeps the original exactly.
     VOICE_REPLY_TIMEOUT_TOOLS_SEC: int = int(os.getenv("VOICE_REPLY_TIMEOUT_TOOLS_SEC", "45"))
+    # Fernet key encrypting user_connections.secret_ciphertext (webhook URLs and
+    # signing secrets, later API keys and OAuth tokens). No default: without it
+    # secret_box fails CLOSED rather than storing credentials in plaintext.
+    # Generate with secret_box.generate_key().
+    CONNECTION_SECRET_KEY: str = os.getenv("CONNECTION_SECRET_KEY", "")
 
     # ── Embeddable support widget (Web Assistant) ─────────────────────────
     # The widget serves ANONYMOUS visitors on a Pro customer's own website, so
