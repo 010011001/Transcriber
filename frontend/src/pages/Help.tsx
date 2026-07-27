@@ -39,7 +39,7 @@ const GUIDES = [
     desc: 'Speak in one language and hear it read back translated aloud.',
   },
   {
-    title: 'Voice AI',
+    title: 'Voice/Chat AI',
     len: '0:37',
     src: '/guides/voice-ai.mp4',
     poster: '/guides/voice-ai.jpg',
@@ -209,7 +209,8 @@ export default function Help() {
                 ['AI Assistant during a live session', <span className="text-green font-semibold">Included</span>],
                 ['Studio AI card', `Free within your daily allowance, then ${RATES.cardOverflow} credit each`],
                 ['TTS Translator capture', `${RATES.ttsCapture} credit per capture — playback included`],
-                ['Voice AI conversation', `${RATES.voiceCreditsPerBlock} credits per ${RATES.voiceBlockMinutes} minutes started`],
+                ['Voice/Chat AI — voice', `${RATES.voiceCreditsPerBlock} credits per ${RATES.voiceBlockMinutes} minutes started`],
+                ['Voice/Chat AI — website chat', '1 credit per conversation, charged on the first reply'],
                 [
                   'Translating a transcript',
                   `${RATES.translateShort} credits under ${RATES.translateThresholdMinutes} min · ${RATES.translateLong} credits over`,
@@ -273,7 +274,7 @@ export default function Help() {
                   ...tiers.map((t) => String(t.cardsPerDay)),
                 ],
                 ['TTS Translator', no, no, yes, yes],
-                ['Voice AI', no, no, no, yes],
+                ['Voice/Chat AI', no, no, no, yes],
                 ['API & webhooks', no, no, yes, yes],
                 ['Jobs at once', String(FREE_TIER.concurrent), ...tiers.map((t) => String(t.concurrent))],
               ]}
@@ -283,7 +284,7 @@ export default function Help() {
             <p>
               New accounts get <span className="font-semibold text-on-surface">{TRIAL.days} days with
               everything unlocked</span> and {TRIAL.credits} trial credits — including Live Transcript,
-              the AI Assistant, TTS Translator and Voice AI, plus {TRIAL.cardsPerDay} Studio AI cards a
+              the AI Assistant, TTS Translator and Voice/Chat AI, plus {TRIAL.cardsPerDay} Studio AI cards a
               day. The only thing a trial can't do is buy add-on credit packs.
             </p>
             <p>
@@ -368,10 +369,10 @@ export default function Help() {
               language is English, and it's included in the {RATES.ttsCapture}-credit capture cost.
             </p>
 
-            <h3 className="text-base font-bold text-on-surface pt-2">Voice AI</h3>
+            <h3 className="text-base font-bold text-on-surface pt-2">Voice/Chat AI</h3>
             <p>
               A spoken back-and-forth with an AI you've given a personality to. Shape it first with a
-              Voice AI profile on the AI Assistant page — its role, instructions, knowledge, greeting and
+              Voice profile on the AI Assistant page — its role, instructions, knowledge, greeting and
               limits. It takes turns, so let it finish speaking before you reply. Billing counts from
               start to end in {RATES.voiceBlockMinutes}-minute blocks, so close the session when you're
               finished. Each conversation is saved to your Transcripts.
@@ -384,7 +385,7 @@ export default function Help() {
               <Link to="/developer" className="text-primary font-medium">Integration</Link> page — it has
               live examples for every endpoint, the webhook payloads and a signature-verification snippet.
               Rate limits are {LIMITS.apiPerMinute.creator} requests a minute on {PLANS.creator.name} and{' '}
-              {LIMITS.apiPerMinute.pro} on {PLANS.pro.name}. Voice AI endpoints are {PLANS.pro.name} only.
+              {LIMITS.apiPerMinute.pro} on {PLANS.pro.name}. Voice/Chat AI endpoints are {PLANS.pro.name} only.
             </p>
           </Section>
 

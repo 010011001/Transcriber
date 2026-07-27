@@ -449,7 +449,8 @@ def get_webhook_settings(user=Depends(require_auth)):
     client = get_supabase_client()
 
     result = client.table("user_webhooks").select(
-        "webhook_url, webhook_transcript_enabled, webhook_live_enabled"
+        "webhook_url, webhook_transcript_enabled, webhook_live_enabled, "
+        "webhook_voice_chat_enabled"
     ).eq("user_id", user_id).limit(1).execute()
 
     if not result.data:
@@ -460,6 +461,7 @@ def get_webhook_settings(user=Depends(require_auth)):
         "webhook_url": data.get("webhook_url") or "",
         "webhook_transcript_enabled": data.get("webhook_transcript_enabled", False),
         "webhook_live_enabled": data.get("webhook_live_enabled", False),
+        "webhook_voice_chat_enabled": data.get("webhook_voice_chat_enabled", False),
     }
 
 
@@ -475,6 +477,7 @@ def update_webhook_settings(
         webhook_url: str — must be https:// URL or empty string to clear
         webhook_transcript_enabled: bool
         webhook_live_enabled: bool
+        webhook_voice_chat_enabled: bool — Voice/Chat AI conversations
     """
     from app.services.supabase_client import get_supabase_client
     user_id = user["sub"]
@@ -496,6 +499,9 @@ def update_webhook_settings(
 
     if "webhook_live_enabled" in body:
         update_data["webhook_live_enabled"] = bool(body["webhook_live_enabled"])
+
+    if "webhook_voice_chat_enabled" in body:
+        update_data["webhook_voice_chat_enabled"] = bool(body["webhook_voice_chat_enabled"])
 
     if not update_data:
         raise HTTPException(status_code=400, detail="No valid fields provided")

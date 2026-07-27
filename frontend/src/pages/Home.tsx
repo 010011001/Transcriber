@@ -189,7 +189,7 @@ const mockData = {
       }
     ]
   },
-  'Voice AI': {
+  'Voice/Chat AI': {
     filename: 'voice-agent — "Aria" (your configurable persona)',
     transcript: [
       "You: Hi Aria, I have a discovery call with a logistics company in ten minutes. What should I lead with?",
@@ -248,7 +248,7 @@ const mockData = {
 };
 
 type TabType = keyof typeof mockData;
-const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview', 'Live Transcript', 'Live Translator', 'Voice AI', 'API & Webhooks'];
+const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview', 'Live Transcript', 'Live Translator', 'Voice/Chat AI', 'API & Webhooks'];
 
 export default function Home() {
   const { user } = useAuth();
@@ -340,7 +340,7 @@ export default function Home() {
               <div className="flex-1 p-6 border-b md:border-b-0 md:border-r border-outline/30">
                 <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-4">
                   {activeTab === 'Live Translator' ? 'Live speech — original language'
-                    : activeTab === 'Voice AI' ? 'You speak'
+                    : activeTab === 'Voice/Chat AI' ? 'You speak'
                     : activeTab === 'API & Webhooks' ? 'Your request'
                     : 'Raw Transcript'}
                 </p>
@@ -597,7 +597,7 @@ export default function Home() {
               <div className="w-10 h-10 rounded-full bg-[#ede9fe] text-[#7c3aed] flex items-center justify-center mb-1">
                 <Bot size={18} strokeWidth={2.5} />
               </div>
-              <h4 className="text-base font-bold text-[#111827]">Your own Voice AI agent</h4>
+              <h4 className="text-base font-bold text-[#111827]">Your own Voice/Chat AI agent</h4>
               <p className="text-[14px] text-[#4b5563] leading-relaxed">
                 Talk to an AI that talks back. Define its role, greeting, knowledge, and guardrails — then have a real spoken conversation, saved as a transcript.
               </p>
@@ -730,7 +730,7 @@ export default function Home() {
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Voice AI — voice agent via the API
+                <span className="text-[#5a55d1] text-xs">✓</span> Voice/Chat AI — voice agent + website chat widget
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> 100 free Studio AI cards per day

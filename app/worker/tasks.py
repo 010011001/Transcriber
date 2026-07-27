@@ -1301,6 +1301,22 @@ def sweep_stale_voice_api_sessions():
     return _sweep()
 
 
+@celery_app.task(name="app.worker.tasks.deliver_voice_chat_webhook")
+def deliver_voice_chat_webhook(user_id: str, payload: dict):
+    """POST a finished Voice/Chat AI conversation to the user's webhook.
+
+    Runs on a worker rather than inline: conversations are saved from the
+    WebSocket handler's teardown and from the widget's unload beacon, and a slow
+    or hanging customer endpoint must never delay closing a session.
+    """
+    try:
+        from app.services.webhook_service import deliver_webhook
+        return deliver_webhook(user_id, "voice_chat.saved", payload)
+    except Exception as e:
+        logger.warning(f"[VoiceChatWebhook] delivery failed for {user_id}: {e}")
+        return False
+
+
 @celery_app.task(name="app.worker.tasks.sweep_stale_widget_sessions")
 def sweep_stale_widget_sessions():
     """Every 5 min: close abandoned support-widget conversations.

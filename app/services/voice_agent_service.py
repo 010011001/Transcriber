@@ -304,13 +304,21 @@ def save_voice_ai_transcript(
     turns: List[Dict],
     duration_seconds: float,
     credits_used: float,
+    source_type: str = "voice_ai",
+    title_prefix: str = "Voice AI",
 ) -> str:
-    """Persist a finished Voice AI session as a 4th transcript type.
+    """Persist a finished conversation as a transcript.
 
     turns: [{"role": "user"|"assistant", "start": s, "end": s, "text": ...}] —
     same segment shape the Live path stores (start/end/text), with `role`
     standing in for the retired speaker_label. Stored as JSON in
-    transcriptions.transcript with source_type='voice_ai'.
+    transcriptions.transcript.
+
+    source_type distinguishes the owner's own spoken sessions ('voice_ai') from
+    website-visitor chats ('widget_chat'). They render identically but are
+    entirely different events — one is the owner talking to their assistant, the
+    other is a stranger on the owner's site — and an owner reviewing what their
+    customers asked should not have to guess which is which.
     """
     import json
     import time as _time
@@ -318,7 +326,7 @@ def save_voice_ai_transcript(
     from app.services.supabase_client import get_supabase_client
     from app.services.redis_service import get_redis_client
 
-    title = "Voice AI — " + datetime.now(timezone.utc).strftime("%b %d, %Y").replace(" 0", " ")
+    title = f"{title_prefix} — " + datetime.now(timezone.utc).strftime("%b %d, %Y").replace(" 0", " ")
     transcript = json.dumps(turns)
 
     data = {
@@ -326,7 +334,7 @@ def save_voice_ai_transcript(
         "user_id": user_id,
         "title": title,
         "transcript": transcript,
-        "source_type": "voice_ai",
+        "source_type": source_type,
         "source_name": title,
         "content_type": "generic",
         "content_type_confidence": 0.0,
@@ -348,7 +356,7 @@ def save_voice_ai_transcript(
             "status": "completed",
             "user_id": user_id,
             "transcript": transcript,
-            "source_type": "voice_ai",
+            "source_type": source_type,
             "source_name": title,
             "duration_seconds": str(int(duration_seconds)),
             "credits_cost": str(credits_used),
@@ -360,5 +368,23 @@ def save_voice_ai_transcript(
         register_user_task(redis_client, user_id, session_id)
     except Exception as e:
         logger.warning(f"[VoiceAgent] Redis task mirror failed (DB row saved): {e}")
+
+    # Notify the owner's webhook (their own toggle — see webhook_service).
+    # Enqueued, never inline: this runs inside the WebSocket teardown and the
+    # widget's unload beacon, where a slow customer endpoint would hold the
+    # session open. Best-effort — a webhook failure must not lose the saved row.
+    try:
+        from app.worker.tasks import deliver_voice_chat_webhook
+        deliver_voice_chat_webhook.delay(user_id, {
+            "transcript_id": session_id,
+            "source_type": source_type,
+            "title": title,
+            "duration_seconds": round(duration_seconds, 1),
+            "credits_used": credits_used,
+            "turn_count": sum(1 for t in turns if t.get("role") == "user"),
+            "turns": turns,
+        })
+    except Exception as e:
+        logger.warning(f"[VoiceAgent] webhook enqueue failed (transcript saved): {e}")
 
     return session_id

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Loader2, UploadCloud, Link as LinkIcon, Check, FileText, FileAudio, Radio, Clock, Activity, Settings, Pencil, Trash2, X, Bot } from 'lucide-react';
+import { Search, Loader2, UploadCloud, Link as LinkIcon, Check, FileText, FileAudio, Radio, Clock, Activity, Settings, Pencil, Trash2, X, Bot, Globe } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useTranscripts } from '../hooks';
@@ -20,7 +20,7 @@ export default function Transcripts() {
   const { showToast } = useToast();
   const { pushLocalNotification } = useNotificationContext();
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'fileurl' | 'live' | 'voice_ai'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'fileurl' | 'live' | 'voice_ai' | 'widget_chat'>('all');
   // Collapsed by default so the feed stays a contained, scrollable panel; "View more" expands it.
   const [feedExpanded, setFeedExpanded] = useState(false);
 
@@ -220,9 +220,14 @@ export default function Transcripts() {
     if (statusFilter === 'all') return true;
     const isLive = task.source_type === 'live';
     const isVoiceAi = task.source_type === 'voice_ai';
+    // Website chats come from a STRANGER on the owner's site, not the owner —
+    // a separate thing to review, so it gets its own filter rather than being
+    // lumped in with their own spoken sessions.
+    const isWidgetChat = task.source_type === 'widget_chat';
     if (statusFilter === 'live') return isLive;
     if (statusFilter === 'voice_ai') return isVoiceAi;
-    if (statusFilter === 'fileurl') return !isLive && !isVoiceAi; // file or URL uploads
+    if (statusFilter === 'widget_chat') return isWidgetChat;
+    if (statusFilter === 'fileurl') return !isLive && !isVoiceAi && !isWidgetChat; // file or URL uploads
     return true;
   });
 
@@ -388,7 +393,8 @@ export default function Transcripts() {
               { k: 'all', label: 'All' },
               { k: 'fileurl', label: 'File / URL' },
               { k: 'live', label: 'Live' },
-              { k: 'voice_ai', label: 'Voice AI' },
+              { k: 'voice_ai', label: 'Voice/Chat AI' },
+              { k: 'widget_chat', label: 'Website chat' },
             ] as const).map((tab) => (
               <button
                 key={tab.k}
@@ -475,6 +481,7 @@ export default function Transcripts() {
                           : isProcessing ? 'bg-orange-500/10 text-orange-600'
                           : task.source_type === 'live' ? 'bg-rose-100 text-rose-600'
                           : task.source_type === 'voice_ai' ? 'bg-violet-100 text-violet-600'
+                          : task.source_type === 'widget_chat' ? 'bg-teal-100 text-teal-600'
                           : task.source_type === 'url' ? 'bg-sky-100 text-sky-600'
                           : 'bg-[#5a55d1]/10 text-[#5a55d1]'
                         }`}>
@@ -482,6 +489,7 @@ export default function Transcripts() {
                             : isFailed ? <X size={18} strokeWidth={2.5} />
                             : task.source_type === 'live' ? <Radio size={18} strokeWidth={2.25} />
                             : task.source_type === 'voice_ai' ? <Bot size={18} strokeWidth={2.25} />
+                            : task.source_type === 'widget_chat' ? <Globe size={18} strokeWidth={2.25} />
                             : task.source_type === 'url' ? <LinkIcon size={18} strokeWidth={2.25} />
                             : <FileAudio size={18} strokeWidth={2.25} />}
                         </div>
@@ -520,6 +528,9 @@ export default function Transcripts() {
                                 )}
                                 {task.source_type === 'voice_ai' && (
                                   <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Voice AI</span>
+                                )}
+                                {task.source_type === 'widget_chat' && (
+                                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-teal-100 text-teal-600">Website</span>
                                 )}
                                 {task.created_via && (
                                   <span className="shrink-0 hidden sm:inline px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-surface-variant text-on-surface-variant">

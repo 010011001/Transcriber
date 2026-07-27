@@ -29,7 +29,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: 'Live Transcript', path: '/live', icon: <Radio size={18} /> },
     { name: 'AI Assistant', path: '/assistant', icon: <Brain size={18} /> },
     { name: 'TTS Translator', path: '/tts-translator', icon: <Languages size={18} /> },
-    { name: 'Voice AI', path: '/voice-agent', icon: <AudioLines size={18} /> },
+    { name: 'Voice/Chat AI', path: '/voice-agent', icon: <AudioLines size={18} /> },
     { name: 'Integration', path: '/developer', icon: <Code2 size={18} /> },
     { name: 'Profile', path: '/profile', icon: <User size={18} /> },
   ];

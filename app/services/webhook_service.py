@@ -32,7 +32,8 @@ def _get_user_webhook_config(user_id: str) -> Optional[Dict[str, Any]]:
         from app.services.supabase_client import get_supabase_client
         client = get_supabase_client()
         result = client.table("user_webhooks").select(
-            "webhook_url, webhook_transcript_enabled, webhook_live_enabled"
+            "webhook_url, webhook_transcript_enabled, webhook_live_enabled, "
+            "webhook_voice_chat_enabled"
         ).eq("user_id", user_id).limit(1).execute()
 
         if result.data:
@@ -55,6 +56,7 @@ def deliver_webhook(
         transcription.completed
         transcription.failed
         live.saved
+        voice_chat.saved
 
     Returns True if delivery succeeded, False otherwise.
     Silently no-ops if webhook is not configured or disabled for this event.
@@ -85,6 +87,14 @@ def deliver_webhook(
     elif event == "live.saved":
         if not config.get("webhook_live_enabled", False):
             logger.debug(f"Webhook disabled for live events — user {user_id}")
+            return False
+
+    elif event == "voice_chat.saved":
+        # Its OWN toggle rather than riding on webhook_transcript_enabled: a
+        # user piping file transcriptions into n8n must not silently start
+        # receiving every website chat as well.
+        if not config.get("webhook_voice_chat_enabled", False):
+            logger.debug(f"Webhook disabled for Voice/Chat AI events — user {user_id}")
             return False
 
     # Build payload

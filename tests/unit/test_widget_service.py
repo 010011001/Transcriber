@@ -497,3 +497,24 @@ def test_generated_public_keys_are_unique_and_prefixed(widget_env):
     keys = {ws.generate_public_key() for _ in range(50)}
     assert len(keys) == 50
     assert all(k.startswith("wgt_live_") for k in keys)
+
+
+# ── Transcript separation + webhook ───────────────────────────────────────
+
+def test_widget_chat_is_stored_as_its_own_source_type(widget_env, monkeypatch):
+    """A website chat is a STRANGER talking to the assistant; the owner's own
+    spoken sessions are a different event. Mixing them under 'voice_ai' made
+    "what did my customers ask?" unanswerable at a glance."""
+    captured = {}
+    monkeypatch.setattr(
+        va, "save_voice_ai_transcript",
+        lambda **kw: captured.update(kw) or "id",
+        raising=False,
+    )
+    widget_env["config"]["store_conversations"] = True
+    token = _open(widget_env)
+    _run(ws.run_chat_turn(token, "hello", ORIGIN))
+    ws.close_session(ws.verify_visitor_token(token)["v"])
+
+    assert captured["source_type"] == "widget_chat"
+    assert captured["title_prefix"] == "Website chat"

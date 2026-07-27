@@ -46,9 +46,9 @@ export default function VoiceAgent() {
           <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mx-auto">
             <Lock size={22} className="text-primary" />
           </div>
-          <h1 className="text-[20px] font-bold text-on-surface">Voice AI is a Pro feature</h1>
+          <h1 className="text-[20px] font-bold text-on-surface">Voice/Chat AI is a Pro feature</h1>
           <p className="text-[14px] text-on-surface-variant">
-            Have a real spoken conversation with an AI shaped by your Voice profile.
+            Speak with an AI shaped by your Voice profile — and publish it to your website as a chat assistant for your visitors.
           </p>
           <div className="flex items-center justify-center gap-4">
             <button
@@ -76,9 +76,9 @@ export default function VoiceAgent() {
           <AudioLines size={20} className="text-primary" />
         </div>
         <div className="flex-1">
-          <h1 className="text-[20px] font-bold text-on-surface">Voice AI</h1>
+          <h1 className="text-[20px] font-bold text-on-surface">Voice/Chat AI</h1>
           <p className="text-[13px] text-on-surface-variant">
-            Speak naturally — the AI listens, thinks, and replies out loud (English).
+            Speak with it here, or publish it to your website as a chat assistant.
           </p>
         </div>
         {agentSpeaking && (
@@ -93,7 +93,7 @@ export default function VoiceAgent() {
         autoDismiss={turns.some((t) => t.role !== 'user')}
         className="mb-4"
       >
-        Voice AI is a back-and-forth conversation. Press Start and speak naturally — the assistant replies with voice and text. It's your turn again when it finishes speaking.
+        Voice/Chat AI is a back-and-forth conversation. Press Start and speak naturally — the assistant replies with voice and text. It's your turn again when it finishes speaking.
       </Hint>
 
       {/* Profile selector (only when idle) */}

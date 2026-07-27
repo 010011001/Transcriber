@@ -115,7 +115,7 @@ export default function TranscriptView() {
   const isLiveTranscript = useMemo(() => {
     const sourceType = task?.source_type;
     const raw = task?.transcript || '';
-    if (sourceType === 'live' || sourceType === 'voice_ai') return true;
+    if (sourceType === 'live' || sourceType === 'voice_ai' || sourceType === 'widget_chat') return true;
     if (sourceType === 'url' || sourceType === 'file') return false;
     if (!raw.trim()) return false;
     // Fallback when API omits source_type: live saves "[MM:SS] sentence" per line

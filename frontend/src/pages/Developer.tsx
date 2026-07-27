@@ -30,6 +30,7 @@ export default function Developer() {
     webhook_url: '',
     webhook_transcript_enabled: false,
     webhook_live_enabled: false,
+    webhook_voice_chat_enabled: false,
   });
   const [webhookSaving, setWebhookSaving] = useState(false);
 
@@ -42,6 +43,7 @@ export default function Developer() {
   const [expandStatus, setExpandStatus] = useState(false);
   const [expandFailedWebhook, setExpandFailedWebhook] = useState(false);
   const [expandVoiceAi, setExpandVoiceAi] = useState(false);
+  const [expandVoiceChat, setExpandVoiceChat] = useState(false);
   const [expandN8n, setExpandN8n] = useState(false);
 
   useEffect(() => {
@@ -58,6 +60,7 @@ export default function Developer() {
           webhook_url: wh.data.webhook_url || '',
           webhook_transcript_enabled: wh.data.webhook_transcript_enabled || false,
           webhook_live_enabled: wh.data.webhook_live_enabled || false,
+          webhook_voice_chat_enabled: wh.data.webhook_voice_chat_enabled || false,
         });
       } catch { /* non-fatal */ }
     };
@@ -119,6 +122,22 @@ export default function Developer() {
   "segment_count": 12
 }`;
 
+  const voiceChatPayload = `{
+  "event": "voice_chat.saved",
+  "timestamp": 1716000000,
+  "transcript_id": "widget-2e47fc89976fa0db",
+  "source_type": "widget_chat",        // or "voice_ai"
+  "title": "Website chat — Jul 27, 2026",
+  "duration_seconds": 84.2,
+  "credits_used": 1.0,
+  "turn_count": 3,
+  "turns": [
+    { "role": "assistant", "start": 0, "end": 0, "text": "Hi, you've reached Bright Smile Dental. How can I help?" },
+    { "role": "user",      "start": 0, "end": 0, "text": "How much is a check-up?" },
+    { "role": "assistant", "start": 0, "end": 0, "text": "A check-up is $60-$90..." }
+  ]
+}`;
+
   const verifySnippet = `import hmac, hashlib
 
 def verify(secret, payload_bytes, signature_header):
@@ -150,7 +169,7 @@ def verify(secret, payload_bytes, signature_header):
         {isApiLocked ? (
           <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-container">
             <Lock size={14} className="text-on-surface-variant shrink-0" />
-            <p className="text-[13px] text-on-surface-variant">API access requires a Creator or Pro plan. Voice AI endpoints are Pro only.</p>
+            <p className="text-[13px] text-on-surface-variant">API access requires a Creator or Pro plan. Voice/Chat AI is Pro only.</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -563,6 +582,24 @@ Body Content Type:  Form-Data (multipart)     <- not JSON
                   <span className={`inline-block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-200 ${webhookConfig.webhook_live_enabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
                 </button>
               </div>
+
+              {/* Voice/Chat AI toggle. Its own switch rather than riding on the
+                  transcript one: piping file transcriptions into a workflow must
+                  not silently start delivering every website chat too. */}
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[13px] text-on-surface">Voice/Chat AI conversations</p>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Send when a voice session or website chat ends
+                  </p>
+                </div>
+                <button
+                  onClick={() => setWebhookConfig(prev => ({ ...prev, webhook_voice_chat_enabled: !prev.webhook_voice_chat_enabled }))}
+                  className={`relative inline-flex items-center w-12 h-6 rounded-full transition-colors duration-200 focus:outline-none ${webhookConfig.webhook_voice_chat_enabled ? 'bg-primary' : 'bg-gray-300'}`}
+                >
+                  <span className={`inline-block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-200 ${webhookConfig.webhook_voice_chat_enabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
             </div>
 
             <button
@@ -627,6 +664,30 @@ Body Content Type:  Form-Data (multipart)     <- not JSON
                 </button>
                 {expandLive && (
                   <pre className="text-[11px] bg-surface p-3 overflow-x-auto text-on-surface leading-relaxed">{livePayload}</pre>
+                )}
+              </div>
+
+              {/* voice_chat.saved — one event for BOTH surfaces, with
+                  source_type telling them apart, so a workflow can branch on it
+                  without needing two webhook URLs. */}
+              <div className="rounded-lg border border-outline/20 overflow-hidden">
+                <button
+                  onClick={() => setExpandVoiceChat(p => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-surface-container hover:bg-surface-container-high transition-colors"
+                >
+                  <span className="text-[12px] font-mono text-on-surface">voice_chat.saved</span>
+                  {expandVoiceChat ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {expandVoiceChat && (
+                  <div>
+                    <p className="text-[11px] text-on-surface-variant px-3 pt-2">
+                      Fires when a Voice/Chat AI conversation ends — both your own spoken
+                      sessions and website chats. <code>source_type</code> is{' '}
+                      <code>voice_ai</code> or <code>widget_chat</code>, so an n8n or Make
+                      workflow can branch on it.
+                    </p>
+                    <pre className="text-[11px] bg-surface p-3 overflow-x-auto text-on-surface leading-relaxed">{voiceChatPayload}</pre>
+                  </div>
                 )}
               </div>
 

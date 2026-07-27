@@ -564,6 +564,11 @@ def _store_conversation(session: Dict[str, str], history: List[Dict[str, str]]) 
             turns=turns,
             duration_seconds=max(0.0, _now() - started),
             credits_used=float(session.get("billed") == "1") * float(settings.WIDGET_CHAT_CREDITS_PER_SESSION),
+            # Stored separately from the owner's own spoken sessions: this is a
+            # STRANGER on their website, and mixing the two in Transcripts makes
+            # "what did my customers ask?" impossible to answer at a glance.
+            source_type="widget_chat",
+            title_prefix="Website chat",
         )
         return True
     except Exception as e:
