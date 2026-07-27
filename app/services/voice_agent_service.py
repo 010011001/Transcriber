@@ -190,6 +190,8 @@ def build_prompt(
     persona: str,
     user_name: str = "",
     channel: str = VOICE_CHANNEL,
+    now: Optional["datetime"] = None,
+    timezone_name: str = "",
 ) -> tuple[str, str]:
     """Build (system, user) prompts for the agent's reply.
 
@@ -203,6 +205,24 @@ def build_prompt(
     """
     is_chat = channel == CHAT_CHANNEL
     system_parts = [_CHAT_FRAMING if is_chat else _VOICE_FRAMING]
+
+    # Anchor the model in real time.
+    #
+    # Without this it has no idea what today is and will confidently resolve
+    # "next Tuesday" against whenever its training data ended. It is the single
+    # most common failure of assistants that book things, and it is free to fix.
+    # The rule about absolute dates matters just as much as the date itself: a
+    # tool argument of "tomorrow" is unusable, so the model must resolve it here
+    # where it can see the clock.
+    if now is not None or timezone_name:
+        stamp = _format_now(now, timezone_name)
+        system_parts.append(
+            f"Right now it is {stamp}. Work out any relative date the person "
+            "mentions — today, tomorrow, next Tuesday, this afternoon — against "
+            "that. When you pass a date or time to a tool, ALWAYS give an "
+            "absolute ISO 8601 value with an explicit timezone; never pass a "
+            "relative phrase."
+        )
     if user_name:
         system_parts.append(
             f"The user's name is {user_name}. When you address them, use this "
@@ -236,6 +256,26 @@ def build_prompt(
             + f"User just said: {user_text}\n\nYour spoken reply:"
         )
     return system, user_prompt
+
+
+def _format_now(now, timezone_name: str) -> str:
+    """Human-readable current time in the business's own zone.
+
+    Injectable clock (`now`) so tests can pin it — a date-dependent prompt that
+    can only be tested "whenever you run it" is untestable.
+    """
+    from datetime import datetime, timezone as _tz
+    zone_name = (timezone_name or "UTC").strip()
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(zone_name)
+    except Exception:
+        zone, zone_name = _tz.utc, "UTC"
+    moment = now or datetime.now(zone)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_tz.utc)
+    moment = moment.astimezone(zone)
+    return moment.strftime("%A, %B %d, %Y at %I:%M %p").replace(" 0", " ") + f" ({zone_name})"
 
 
 def get_user_display_name(profile: Dict) -> str:
@@ -288,14 +328,132 @@ async def generate_reply(
     persona: str,
     user_name: str = "",
     channel: str = VOICE_CHANNEL,
+    tool_context=None,
+    on_tool_start=None,
 ) -> str:
-    """Async wrapper — runs the blocking Ollama reply off the event loop."""
+    """Generate the assistant's reply.
+
+    tool_context: a ToolContext to run WITH tools. None (the default) takes the
+    original single-shot path unchanged, so every existing caller behaves
+    exactly as before.
+    on_tool_start: async callback(message) fired the moment a tool is invoked.
+    The voice path speaks it; without it a calendar lookup is several seconds of
+    silence the user cannot interrupt, because the mic is muted for the whole
+    agent turn.
+    """
     cleaned = (user_text or "").strip()
     if not cleaned:
         return ""
-    return await asyncio.to_thread(
-        _generate_reply_sync, cleaned, history, persona, user_name, channel
+
+    if tool_context is None or not settings.VOICE_TOOLS_ENABLED:
+        return await asyncio.to_thread(
+            _generate_reply_sync, cleaned, history, persona, user_name, channel
+        )
+
+    try:
+        return await _generate_reply_with_tools(
+            cleaned, history, persona, user_name, channel, tool_context, on_tool_start
+        )
+    except Exception as e:
+        # Tools are an enhancement, never a dependency. If the tool path breaks,
+        # fall back to a plain answer rather than losing the turn entirely.
+        logger.warning(f"[VoiceAgent] tool path failed, falling back to plain reply: {e}")
+        return await asyncio.to_thread(
+            _generate_reply_sync, cleaned, history, persona, user_name, channel
+        )
+
+
+def _history_to_messages(history: List[Dict[str, str]], system: str) -> List[Dict[str, str]]:
+    """Rolling history -> chat messages. 'agent' and 'assistant' both appear in
+    stored turns depending on which path wrote them."""
+    messages = [{"role": "system", "content": system}]
+    for turn in history:
+        role = "assistant" if turn.get("role") in ("assistant", "agent") else "user"
+        text = (turn.get("text") or "").strip()
+        if text:
+            messages.append({"role": role, "content": text})
+    return messages
+
+
+async def _generate_reply_with_tools(
+    user_text: str,
+    history: List[Dict[str, str]],
+    persona: str,
+    user_name: str,
+    channel: str,
+    tool_context,
+    on_tool_start,
+) -> str:
+    """The tool loop: ask, run whatever it asks for, ask again.
+
+    Capped at VOICE_MAX_TOOL_ROUNDS. On the final round tools are withheld
+    entirely, which forces prose — a model that can still see a tool will
+    sometimes keep reaching for it, and an endless "checking..." is worse than
+    an imperfect answer.
+    """
+    from app.services.voice_tools.builtin import register_builtins
+    from app.services.voice_tools import get_tool_specs, run_tool
+
+    register_builtins()   # idempotent; import-time side effects run only once
+    from app.services.ollama_processor import OllamaProcessor
+
+    specs = get_tool_specs(tool_context)
+    if not specs:
+        return await asyncio.to_thread(
+            _generate_reply_sync, user_text, history, persona, user_name, channel
+        )
+
+    system, _ = build_prompt(
+        user_text, history, persona, user_name, channel,
+        now=None, timezone_name=tool_context.timezone,
     )
+    messages = _history_to_messages(history, system)
+    messages.append({"role": "user", "content": user_text})
+
+    by_name = {s.name: s for s in specs}
+    op = OllamaProcessor()
+    max_rounds = max(1, settings.VOICE_MAX_TOOL_ROUNDS)
+
+    for round_index in range(max_rounds + 1):
+        final_round = round_index == max_rounds
+        offered = None if final_round else [s.to_ollama() for s in specs]
+
+        result = await asyncio.to_thread(
+            op.chat_with_tools,
+            settings.VOICE_AGENT_MODEL,
+            messages,
+            offered,
+            _NUM_PREDICT.get(channel, 200),
+            0.6,
+        )
+
+        calls = result.get("tool_calls") or []
+        if not calls or final_round:
+            return (result.get("content") or "").strip().strip('"').strip("*").strip()
+
+        # Say something before the wait, once per round.
+        if on_tool_start:
+            spec = by_name.get(calls[0]["name"])
+            try:
+                await on_tool_start(spec.speak_while_running if spec else "One moment.")
+            except Exception as e:
+                logger.warning(f"[VoiceAgent] tool-start callback failed: {e}")
+
+        messages.append({
+            "role": "assistant",
+            "content": result.get("content") or "",
+            "tool_calls": [
+                {"function": {"name": c["name"], "arguments": c["arguments"]}} for c in calls
+            ],
+        })
+        for call in calls:
+            output = await asyncio.to_thread(
+                run_tool, call["name"], call["arguments"], tool_context
+            )
+            logger.info(f"[Tools] {call['name']} -> {output[:120]}")
+            messages.append({"role": "tool", "content": output, "name": call["name"]})
+
+    return ""
 
 
 def save_voice_ai_transcript(

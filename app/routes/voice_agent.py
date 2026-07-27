@@ -80,6 +80,7 @@ class VoiceTurnController:
         persona: str,
         user_name: str,
         reply_timeout: float = VOICE_REPLY_TIMEOUT_SEC,
+        tool_context=None,
     ):
         self.websocket = websocket
         self.history = history
@@ -88,6 +89,7 @@ class VoiceTurnController:
         self.persona = persona
         self.user_name = user_name
         self.reply_timeout = reply_timeout
+        self.tool_context = tool_context
         self.state = TurnState.LISTENING
         self.reply_lock = asyncio.Lock()
 
@@ -113,19 +115,45 @@ class VoiceTurnController:
 
             self.state = TurnState.REPLYING
             await self.announce_state()
+            budget = (settings.VOICE_REPLY_TIMEOUT_TOOLS_SEC
+                      if self.tool_context else self.reply_timeout)
             try:
-                await asyncio.wait_for(self._reply(user_text), timeout=self.reply_timeout)
+                await asyncio.wait_for(self._reply(user_text), timeout=budget)
             except asyncio.TimeoutError:
                 logger.warning(
-                    f"[VoiceAgentWS] agent reply exceeded {self.reply_timeout:.0f}s — truncating turn"
+                    f"[VoiceAgentWS] agent reply exceeded {budget:.0f}s — truncating turn"
                 )
                 await _safe_send(self.websocket, {"type": "error", "message": REPLY_TIMEOUT_MESSAGE})
             finally:
                 self.state = TurnState.LISTENING
                 await self.announce_state()
 
+    async def _speak_filler(self, message: str) -> None:
+        """Say something the instant a tool fires.
+
+        The mic is hard-locked for the whole agent turn, so a calendar lookup
+        would otherwise be several seconds of silence the user cannot interrupt
+        — which sounds exactly like the call has dropped.
+        """
+        await _safe_send(self.websocket, {"type": "agent_filler", "text": message})
+        try:
+            from app.services.orpheus_service import synthesize
+            audio = await asyncio.to_thread(synthesize, message)
+            await _safe_send(self.websocket, {
+                "type": "agent_audio",
+                "audio_b64": base64.b64encode(audio).decode("ascii"),
+                "format": "wav",
+            })
+        except Exception as e:
+            logger.warning(f"[VoiceAgentWS] filler TTS failed (text still sent): {e}")
+
     async def _reply(self, user_text: str) -> None:
-        reply = await va.generate_reply(user_text, self.history, self.persona, self.user_name)
+        reply = await va.generate_reply(
+            user_text, self.history, self.persona, self.user_name,
+            channel=va.VOICE_CHANNEL,
+            tool_context=self.tool_context,
+            on_tool_start=self._speak_filler if self.tool_context else None,
+        )
         if not reply:
             return
         self.history.append({"role": "agent", "text": reply})
@@ -252,6 +280,7 @@ async def voice_agent_ws(websocket: WebSocket):
 
         loop = asyncio.get_event_loop()
 
+        from app.services.voice_tools import ToolContext
         controller = VoiceTurnController(
             websocket,
             history=history,
@@ -259,6 +288,13 @@ async def voice_agent_ws(websocket: WebSocket):
             session_start=session_start,
             persona=persona,
             user_name=user_name,
+            tool_context=ToolContext(
+                user_id=user_id,
+                profile_id=profile_id,
+                timezone=(profile.get("timezone") or "UTC") if profile else "UTC",
+                channel=va.VOICE_CHANNEL,
+                surface="app",
+            ),
         )
         on_partial, on_final = _make_stt_callbacks(controller, websocket, loop)
 

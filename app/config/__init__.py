@@ -288,6 +288,23 @@ class Settings:
     LIVE_CHUNK_DURATION_SEC: int = int(os.getenv("LIVE_CHUNK_DURATION_SEC", "5"))
     LIVE_MAX_DURATION_SEC: int = int(os.getenv("LIVE_MAX_DURATION_SEC", "7200"))  # 2 hours
 
+    # ── Assistant tool calling ────────────────────────────────────────────
+    # Lets the assistant reach things it cannot know from its persona alone —
+    # what a calendar actually says right now. Off-switch kept because the tool
+    # path replaces a single-shot completion with a multi-round chat loop, and a
+    # bad tool turns every conversation slow rather than just one feature.
+    VOICE_TOOLS_ENABLED: bool = os.getenv("VOICE_TOOLS_ENABLED", "true").lower() == "true"
+    # Rounds of tool calls before prose is forced. Two covers "check, then
+    # answer" and "check, then book"; beyond that a confused model loops.
+    VOICE_MAX_TOOL_ROUNDS: int = int(os.getenv("VOICE_MAX_TOOL_ROUNDS", "2"))
+    # Hard per-tool HTTP timeout. Deliberately short and un-retried: a slow
+    # calendar should become a spoken "I couldn't check", not a hung turn.
+    VOICE_TOOL_TIMEOUT_SEC: int = int(os.getenv("VOICE_TOOL_TIMEOUT_SEC", "6"))
+    # A tool turn is LLM + filler TTS + tool HTTP + LLM + TTS. The 30s budget in
+    # voice_agent.py was sized for one LLM and one TTS, so tool turns get their
+    # own, larger ceiling; the no-tools path keeps the original exactly.
+    VOICE_REPLY_TIMEOUT_TOOLS_SEC: int = int(os.getenv("VOICE_REPLY_TIMEOUT_TOOLS_SEC", "45"))
+
     # ── Embeddable support widget (Web Assistant) ─────────────────────────
     # The widget serves ANONYMOUS visitors on a Pro customer's own website, so
     # every number here is an abuse ceiling, not a preference. See

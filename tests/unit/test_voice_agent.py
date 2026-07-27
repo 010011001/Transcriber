@@ -206,7 +206,7 @@ def test_turn_transitions_and_event_sequence(monkeypatch):
     ctrl = _make_controller(ws)
     seen_states = []
 
-    async def fake_reply(user_text, history, persona, user_name=""):
+    async def fake_reply(user_text, history, persona, user_name="", **kw):
         seen_states.append(ctrl.state)
         return "Happy to help!"
 
@@ -243,7 +243,7 @@ def test_speech_during_reply_is_dropped(monkeypatch):
 
         release = {"go": False}
 
-        async def slow_reply(user_text, history, persona, user_name=""):
+        async def slow_reply(user_text, history, persona, user_name="", **kw):
             while not release["go"]:
                 await asyncio.sleep(0.005)
             return "first reply"
@@ -299,7 +299,7 @@ def test_reply_timeout_truncates_and_reopens_mic(monkeypatch):
 
     calls = {"n": 0}
 
-    async def reply(user_text, history, persona, user_name=""):
+    async def reply(user_text, history, persona, user_name="", **kw):
         calls["n"] += 1
         if calls["n"] == 1:
             await asyncio.sleep(5)  # hang (simulates Ollama stall)
@@ -333,7 +333,7 @@ def test_tts_hang_still_sends_text_then_times_out(monkeypatch):
     ws = FakeWS()
     ctrl = _make_controller(ws, reply_timeout=0.1)
 
-    async def reply(user_text, history, persona, user_name=""):
+    async def reply(user_text, history, persona, user_name="", **kw):
         return "text before tts hang"
 
     _patch_reply(monkeypatch, reply)
@@ -355,7 +355,7 @@ def test_concurrent_turns_serialized(monkeypatch):
     ctrl = _make_controller(ws)
     active = {"now": 0, "max": 0}
 
-    async def reply(user_text, history, persona, user_name=""):
+    async def reply(user_text, history, persona, user_name="", **kw):
         active["now"] += 1
         active["max"] = max(active["max"], active["now"])
         await asyncio.sleep(0.02)
@@ -435,7 +435,7 @@ def ws_client(monkeypatch):
     saved = []
     monkeypatch.setattr(va, "save_voice_ai_transcript", lambda **kw: saved.append(kw))
 
-    async def fake_reply(user_text, history, persona, user_name=""):
+    async def fake_reply(user_text, history, persona, user_name="", **kw):
         return "Agent says hi."
 
     monkeypatch.setattr(va, "generate_reply", fake_reply)
@@ -487,7 +487,7 @@ def test_route_audio_discarded_while_agent_replying(ws_client, monkeypatch):
     client, billed, saved = ws_client
     release = {"go": False}
 
-    async def slow_reply(user_text, history, persona, user_name=""):
+    async def slow_reply(user_text, history, persona, user_name="", **kw):
         while not release["go"]:
             await asyncio.sleep(0.01)
         return "done thinking"

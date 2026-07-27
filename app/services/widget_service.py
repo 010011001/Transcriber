@@ -313,6 +313,19 @@ def start_session(public_key: str, origin: str) -> Dict[str, Any]:
     }
 
 
+def _owner_timezone(config: Dict[str, Any]) -> str:
+    """The business's own timezone, for resolving "tomorrow at 2".
+
+    Stored on the widget's theme blob rather than a column of its own — it is
+    small, optional, and edited alongside the rest of the widget's settings.
+    """
+    try:
+        tz = ((config.get("theme") or {}).get("timezone") or "").strip()
+        return tz or "UTC"
+    except Exception:
+        return "UTC"
+
+
 def _greeting_for(profile_id: str) -> str:
     """The owner's configured voice_greeting, reused as the widget's opener."""
     try:
@@ -415,10 +428,23 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
     )
     history = _load_history(visitor_id)
 
+    # Tools run as the WIDGET OWNER, never as the visitor: user_id comes from
+    # the session we minted, so a stranger cannot steer a lookup at another
+    # account no matter what they type.
+    from app.services.voice_tools import ToolContext
+    tool_context = ToolContext(
+        user_id=owner_id,
+        profile_id=session.get("profile_id") or config.get("profile_id"),
+        timezone=_owner_timezone(config),
+        channel=va.CHAT_CHANNEL,
+        surface="widget",
+    )
+
     reply = await va.generate_reply(
         text, history, persona,
         user_name="",  # a visitor is a stranger — never guess at their name
         channel=va.CHAT_CHANNEL,
+        tool_context=tool_context,
     )
     if not reply:
         raise WidgetError("Sorry — something went wrong. Please try again.", 502, "generation_failed")

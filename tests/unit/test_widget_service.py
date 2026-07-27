@@ -135,9 +135,10 @@ def widget_env(monkeypatch, fake_redis):
         raising=False,
     )
 
-    async def _fake_reply(text, history, persona, user_name="", channel="voice"):
+    async def _fake_reply(text, history, persona, user_name="", channel="voice", **kw):
         state["last_channel"] = channel
         state["last_persona"] = persona
+        state["last_tool_context"] = kw.get("tool_context")
         return state["reply"]
 
     monkeypatch.setattr(va, "generate_reply", _fake_reply, raising=False)
@@ -321,7 +322,7 @@ def test_greeting_is_seeded_so_it_is_not_repeated(widget_env):
 def test_seeded_greeting_reaches_the_model(widget_env):
     captured = {}
 
-    async def _capture(text, history, persona, user_name="", channel="voice"):
+    async def _capture(text, history, persona, user_name="", channel="voice", **kw):
         captured["history"] = list(history)
         return widget_env["reply"]
 

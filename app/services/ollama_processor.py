@@ -277,6 +277,119 @@ class OllamaProcessor:
             # Should not reach here
             raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
 
+    # ── Tool calling ─────────────────────────────────────────────────────
+    # Everything above uses client.generate() — the COMPLETION api, which has
+    # no concept of tools. Function calling needs client.chat() with a messages
+    # list and a tools schema, so it gets its own path rather than being bolted
+    # onto _generate_with_model. Same pool, semaphore, thread-timeout and 429
+    # cooldown machinery; only the call shape differs.
+
+    def _chat_impl(self, model, messages, tools, options, result_holder):
+        """Run the actual Ollama chat call inside a thread."""
+        try:
+            client = self._pool.get_client(max_wait=300.0)
+            kwargs = {"model": model, "messages": messages, "options": options}
+            if tools:
+                kwargs["tools"] = tools
+            result_holder[0] = client.chat(**kwargs)
+        except Exception as e:
+            error_str = str(e).lower()
+            if "429" in error_str or "too many" in error_str or "rate limit" in error_str:
+                try:
+                    self._pool.report_rate_limited(self._pool.get_current_key_index())
+                except Exception:
+                    pass
+            result_holder[0] = e
+
+    def chat_with_tools(
+        self,
+        model: str,
+        messages: list,
+        tools: Optional[list] = None,
+        num_predict: int = 200,
+        temperature: float = 0.6,
+    ) -> dict:
+        """One chat round, optionally offering tools.
+
+        Returns {"content": str, "tool_calls": [{"id","name","arguments"}, ...]}.
+
+        NEVER raises for a tool-shaped problem: a malformed or unparseable
+        tool_call degrades to plain text, because a voice turn that dies because
+        the model emitted odd JSON is far worse than one that simply answers
+        without calling the tool.
+        """
+        options = {"temperature": temperature, "num_predict": num_predict}
+        attempt, last_error = 0, None
+
+        with _ollama_semaphore:
+            while attempt < self.MAX_ATTEMPTS:
+                attempt += 1
+                result_holder = [None]
+                thread = threading.Thread(
+                    target=self._chat_impl,
+                    args=(model, messages, tools, options, result_holder),
+                    daemon=True,
+                )
+                thread.start()
+                thread.join(timeout=self.TIMEOUT_SECONDS)
+
+                if thread.is_alive():
+                    logger.error(f"Ollama chat timed out after {self.TIMEOUT_SECONDS}s "
+                                 f"(attempt {attempt}/{self.MAX_ATTEMPTS})")
+                    if attempt >= self.MAX_ATTEMPTS:
+                        raise OllamaProcessorError("Tool-enabled reply timed out")
+                    continue
+
+                if isinstance(result_holder[0], Exception):
+                    last_error = result_holder[0]
+                    logger.warning(f"Ollama chat failed (attempt {attempt}): {last_error}")
+                    if attempt >= self.MAX_ATTEMPTS:
+                        raise OllamaProcessorError(f"Tool-enabled reply failed: {last_error}")
+                    import time as _t
+                    _t.sleep(2 ** (attempt - 1))
+                    continue
+
+                return self._parse_chat_response(result_holder[0])
+
+            raise OllamaProcessorError(f"Tool-enabled reply failed: {last_error}")
+
+    @staticmethod
+    def _parse_chat_response(response) -> dict:
+        """Normalize Ollama's reply into {content, tool_calls}.
+
+        The client has returned both dicts and typed objects across versions, so
+        both shapes are handled rather than pinning a version.
+        """
+        import uuid as _uuid
+
+        def _get(obj, key, default=None):
+            if isinstance(obj, dict):
+                return obj.get(key, default)
+            return getattr(obj, key, default)
+
+        message = _get(response, "message") or {}
+        content = (_get(message, "content") or "").strip()
+
+        calls = []
+        for raw in (_get(message, "tool_calls") or []):
+            try:
+                fn = _get(raw, "function") or {}
+                name = _get(fn, "name")
+                if not name:
+                    continue
+                args = _get(fn, "arguments") or {}
+                if isinstance(args, str):
+                    # Some builds hand back a JSON string rather than a mapping.
+                    import json as _json
+                    args = _json.loads(args)
+                if not isinstance(args, dict):
+                    args = {}
+                calls.append({"id": _uuid.uuid4().hex[:12], "name": str(name), "arguments": args})
+            except Exception as e:
+                # Degrade, never fail: answering without the tool beats a dead turn.
+                logger.warning(f"[Ollama] unparseable tool_call dropped: {e}")
+
+        return {"content": content, "tool_calls": calls}
 
     def summarise(self, transcript: str) -> Tuple[str, int, int]:
         """Generate a comprehensive summary of the transcript.
