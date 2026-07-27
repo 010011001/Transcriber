@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AudioLines, Mic, Square, Loader2, Lock, Volume2 } from 'lucide-react';
+import { AudioLines, Mic, Square, Loader2, Lock, Volume2, Globe, ChevronRight } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { assistantApi } from '../lib/assistant';
 import { useVoiceAgent } from '../hooks/useVoiceAgent';
@@ -119,6 +119,28 @@ export default function VoiceAgent() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Publish signpost. People come HERE to publish their Voice AI — it is
+          the page named after the thing — so the path to the widget has to be
+          visible from here even though the widget itself lives on Integration. */}
+      {!active && (
+        <button
+          type="button"
+          onClick={() => navigate('/developer')}
+          className="mb-4 w-full p-3 rounded-xl bg-primary/5 border border-primary/20 hover:bg-primary/10 transition-colors text-left flex items-center gap-3"
+        >
+          <Globe size={16} className="text-primary shrink-0" />
+          <div className="flex-1">
+            <p className="text-[12px] font-semibold text-on-surface">
+              Put this assistant on your website
+            </p>
+            <p className="text-[11px] text-on-surface-variant">
+              Your visitors chat with it by text — set it up under Integration.
+            </p>
+          </div>
+          <ChevronRight size={15} className="text-on-surface-variant shrink-0" />
+        </button>
       )}
 
       {/* Conversation */}

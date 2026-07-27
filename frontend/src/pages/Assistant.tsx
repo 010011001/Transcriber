@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText, Lock } from 'lucide-react';
+import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText, Lock, Globe } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { assistantApi } from '../lib/assistant';
@@ -13,7 +13,7 @@ import type {
 import { SECTION_LABELS, SECTIONS_BY_MODE, MODE_LABELS } from '../types/assistant';
 import type { ProfileMode } from '../types/assistant';
 import { ASSISTANT_TEMPLATES } from '../lib/assistantTemplates';
-import WidgetManager from '../components/WidgetManager';
+
 
 // ── Helpers ───────────────────────────────────────────────────────
 
@@ -551,12 +551,30 @@ export default function Assistant() {
                   </div>
                 </div>
 
-                {/* ── Website assistant — voice profiles only ───────── */}
-                {/* A widget IS this profile, published: same persona and
-                    knowledge, different audience (the owner's visitors rather
-                    than the owner), so it belongs beside the profile it serves
-                    rather than on a settings page of its own. */}
-                {isVoiceProfile && <WidgetManager profileId={selectedProfile.id} />}
+                {/* ── Pointer to the Website assistant ──────────────── */}
+                {/* The widget itself lives on Integration, next to API keys and
+                    webhooks — that is where people look for "put this on my
+                    website". It used to be embedded here, and was undiscoverable:
+                    you had to already know it existed to go looking in a profile
+                    editor. This signpost is what remains. */}
+                {isVoiceProfile && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/developer')}
+                    className="w-full p-4 rounded-2xl bg-primary/5 border border-primary/20 hover:bg-primary/10 transition-colors text-left flex items-center gap-3"
+                  >
+                    <Globe size={18} className="text-primary shrink-0" />
+                    <div className="flex-1">
+                      <p className="text-[13px] font-semibold text-on-surface">
+                        Put this assistant on your website
+                      </p>
+                      <p className="text-[11px] text-on-surface-variant">
+                        Visitors chat with it from your own site — set it up under Integration.
+                      </p>
+                    </div>
+                    <ChevronRight size={16} className="text-on-surface-variant shrink-0" />
+                  </button>
+                )}
 
                 {/* ── CV Upload — interview profiles only ───────────── */}
                 {isInterviewProfile && !cvPreview && (

@@ -1,21 +1,34 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Globe, Copy, Check, Plus, Trash2, RefreshCw, Loader2, AlertTriangle, X,
 } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
+import { SaaSCard } from './index';
 import { widgetApi } from '../lib/widget';
+import { assistantApi } from '../lib/assistant';
 import type { WidgetConfig, WidgetDailyStat } from '../types/widget';
+import type { Profile } from '../types/assistant';
 
 /**
- * Website assistant (embeddable widget) management for one voice profile.
+ * Website assistant (embeddable widget) management.
  *
- * Lives under the Voice profile editor because a widget IS that profile,
- * published: same persona, same knowledge, different audience — the owner's
- * visitors instead of the owner.
+ * Lives on the Integration page, beside API keys and webhooks — that is where
+ * people instinctively look for "put this on my website", and it is where the
+ * other embed/credential surfaces already are. It first lived under the Voice
+ * profile editor, which was wrong: you had to already know the feature existed
+ * to find it.
+ *
+ * Because the Integration page is not scoped to a profile, this component picks
+ * its own: the account's active voice profile, with a selector when there is
+ * more than one.
  */
-export default function WidgetManager({ profileId }: { profileId: string }) {
+export default function WidgetManager() {
   const { showError, showSuccess } = useToast();
+  const navigate = useNavigate();
 
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [widget, setWidget] = useState<WidgetConfig | null>(null);
   const [stats, setStats] = useState<WidgetDailyStat[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,13 +36,30 @@ export default function WidgetManager({ profileId }: { profileId: string }) {
   const [copied, setCopied] = useState(false);
   const [domainDraft, setDomainDraft] = useState('');
 
+  // Resolve which voice profile we're managing before anything else.
+  useEffect(() => {
+    let cancelled = false;
+    assistantApi.listProfiles()
+      .then((all) => {
+        if (cancelled) return;
+        const voice = all.filter((p) => p.mode === 'voice');
+        setProfiles(voice);
+        const active = voice.find((p) => p.is_active) || voice[0];
+        setProfileId(active ? active.id : null);
+        if (!active) setLoading(false);
+      })
+      .catch(() => { if (!cancelled) { setProfiles([]); setLoading(false); } });
+    return () => { cancelled = true; };
+  }, []);
+
   const load = useCallback(async () => {
+    if (!profileId) return;
     setLoading(true);
     try {
       const all = await widgetApi.listWidgets();
       const mine = all.find((w) => w.profile_id === profileId) || null;
       setWidget(mine);
-      if (mine) setStats(await widgetApi.getStats(mine.id).catch(() => []));
+      setStats(mine ? await widgetApi.getStats(mine.id).catch(() => []) : []);
     } catch {
       setWidget(null);
     } finally {
@@ -52,6 +82,7 @@ export default function WidgetManager({ profileId }: { profileId: string }) {
   }
 
   async function handleCreate() {
+    if (!profileId) return;
     setBusy(true);
     try {
       setWidget(await widgetApi.createWidget(profileId));
@@ -84,26 +115,67 @@ export default function WidgetManager({ profileId }: { profileId: string }) {
 
   if (loading) {
     return (
-      <div className="p-5 rounded-2xl bg-surface-container-low border border-outline/20 flex items-center gap-2 text-[13px] text-on-surface-variant">
-        <Loader2 size={14} className="animate-spin" /> Loading website assistant…
-      </div>
+      <SaaSCard className="p-5">
+        <Header />
+        <div className="mt-3 flex items-center gap-2 text-[13px] text-on-surface-variant">
+          <Loader2 size={14} className="animate-spin" /> Loading…
+        </div>
+      </SaaSCard>
     );
   }
+
+  // ── No voice profile to publish ───────────────────────────────────
+  // The widget IS a voice profile published, so without one there is nothing
+  // to put on a website. Send them to make one rather than showing a dead card.
+  if (!profileId) {
+    return (
+      <SaaSCard className="p-5">
+        <Header />
+        <p className="text-[13px] text-on-surface-variant mt-2 leading-relaxed">
+          Put your assistant on your own website so visitors can get answers
+          without signing in to SoundInked. You'll need a Voice profile first —
+          that's the persona and knowledge it answers from.
+        </p>
+        <button
+          onClick={() => navigate('/assistant')}
+          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-on-primary font-semibold text-[13px] hover:bg-primary/90 transition-colors"
+        >
+          <Plus size={14} /> Create a Voice profile
+        </button>
+      </SaaSCard>
+    );
+  }
+
+  const selector = profiles.length > 1 && (
+    <div className="mt-3">
+      <Label>Which assistant</Label>
+      <select
+        value={profileId}
+        onChange={(e) => setProfileId(e.target.value)}
+        className="mt-1 w-full px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+      >
+        {profiles.map((p) => (
+          <option key={p.id} value={p.id}>{p.name}{p.is_active ? ' ★' : ''}</option>
+        ))}
+      </select>
+    </div>
+  );
 
   // ── Not created yet ───────────────────────────────────────────────
   if (!widget) {
     return (
-      <div className="p-5 rounded-2xl bg-surface-container-low border border-outline/20">
+      <SaaSCard className="p-5">
         <Header />
         <p className="text-[13px] text-on-surface-variant mt-2 leading-relaxed">
           Put this assistant on your own website so your visitors can get answers
           without signing in to SoundInked. They chat by text; it answers from
-          this profile's knowledge.
+          the profile's knowledge.
         </p>
         <p className="text-[12px] text-on-surface-variant mt-2">
           Each conversation costs 1 credit, charged on the first reply — an opened
           but unused chat costs nothing.
         </p>
+        {selector}
         <button
           onClick={handleCreate}
           disabled={busy}
@@ -112,7 +184,7 @@ export default function WidgetManager({ profileId }: { profileId: string }) {
           {busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
           Create website assistant
         </button>
-      </div>
+      </SaaSCard>
     );
   }
 
@@ -127,7 +199,7 @@ export default function WidgetManager({ profileId }: { profileId: string }) {
   );
 
   return (
-    <div className="p-5 rounded-2xl bg-surface-container-low border border-outline/20 space-y-5">
+    <SaaSCard className="p-5 space-y-5">
       <div className="flex items-start justify-between gap-3">
         <Header />
         <label className="flex items-center gap-2 cursor-pointer shrink-0">
@@ -143,6 +215,8 @@ export default function WidgetManager({ profileId }: { profileId: string }) {
           </span>
         </label>
       </div>
+
+      {selector}
 
       {noDomains && (
         <div className="flex gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30">
@@ -316,7 +390,7 @@ export default function WidgetManager({ profileId }: { profileId: string }) {
           <Trash2 size={13} /> Delete
         </button>
       </div>
-    </div>
+    </SaaSCard>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Code2, Copy, Check, RefreshCw, Webhook, ChevronDown, ChevronUp, Lock } from 'lucide-react';
 import { SaaSCard } from '../components';
+import WidgetManager from '../components/WidgetManager';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
@@ -130,8 +131,14 @@ def verify(secret, payload_bytes, signature_header):
     <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
       <div>
         <h1 className="text-[20px] font-semibold text-on-surface">Integration</h1>
-        <p className="text-[13px] text-on-surface-variant mt-1">API access and webhook configuration</p>
+        <p className="text-[13px] text-on-surface-variant mt-1">
+          Put your assistant on your website, or call SoundInked from your own code
+        </p>
       </div>
+
+      {/* Website assistant first: it is the one thing here that needs no code,
+          so it should not sit below an API-key card most people will skip. */}
+      <WidgetManager />
 
       {/* API Access */}
       <SaaSCard className="p-5">
