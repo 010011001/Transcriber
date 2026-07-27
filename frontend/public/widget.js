@@ -91,8 +91,9 @@
     placeholder: attr('placeholder', null),
     autoOpen: attr('open', '') === 'true',
     // Seconds of visitor silence before each nudge. Three of these elapse
-    // before the chat closes (two nudges, then the goodbye).
-    idleSeconds: Math.max(30, parseInt(attr('idle-seconds', ''), 10) || 180)
+    // before the chat closes (two nudges, then the goodbye), so the default
+    // works out as prompts at 2 and 4 minutes and closing at 6.
+    idleSeconds: Math.max(30, parseInt(attr('idle-seconds', ''), 10) || 120)
   };
 
   // ── Shadow host ─────────────────────────────────────────────────────────
