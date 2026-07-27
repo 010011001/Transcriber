@@ -321,8 +321,8 @@
     var sent = false;
     try {
       sent = !!(navigator.sendBeacon && navigator.sendBeacon(url, blob));
-    } catch (e) {
-      sent = false;
+    } catch (beaconErr) {
+      console.debug('[SoundInked] sendBeacon refused:', beaconErr);
     }
     if (sent) return;
 
@@ -335,7 +335,11 @@
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         keepalive: true
       });
-    } catch (e) { /* nothing left to try; the server sweep will close it */ }
+    } catch (fetchErr) {
+      // Nothing left to try. The server-side sweep closes abandoned sessions,
+      // so the conversation is still finalised — just later.
+      console.debug('[SoundInked] close fetch failed:', fetchErr);
+    }
   }
   window.addEventListener('pagehide', farewell);
   window.addEventListener('beforeunload', farewell);
