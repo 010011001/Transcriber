@@ -49,7 +49,7 @@ export async function getStats(id: string, days = 30): Promise<WidgetDailyStat[]
  * cache key, so the fix reaches customers immediately instead of waiting for a
  * TTL or a manual purge.
  */
-const WIDGET_VERSION = '3';
+const WIDGET_VERSION = '4';
 
 /** The snippet the owner pastes into their site. Built from the CURRENT origin
  *  so a staging deploy hands out a staging URL rather than a broken prod one. */

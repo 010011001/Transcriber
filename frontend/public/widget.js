@@ -45,7 +45,22 @@
     console.warn('[SoundInked] could not resolve API origin from script src:', err);
   }
 
-  var state = { token: null, open: false, sending: false, started: false, closed: false };
+  var state = {
+    token: null, open: false, sending: false, started: false, closed: false,
+    idleTimer: null, nudges: 0
+  };
+
+  // Idle wind-down. Two nudges, then close. A chat left open forever is a
+  // session the owner keeps paying Redis rent on and, more importantly, a
+  // visitor who walks away mid-conversation never gets their transcript
+  // finalised until the server sweep notices 15 minutes later.
+  var NUDGE_LIMIT = 2;
+  var NUDGES = [
+    'Are you still there?',
+    "Still with me? I'll close this chat shortly if I don't hear back."
+  ];
+  var CLOSING_MESSAGE =
+    "I'll close this chat for now since it's gone quiet. Reopen it any time — I'm here.";
 
   // ── Page-level configuration ────────────────────────────────────────────
   // Appearance can be set two ways: the owner's saved `theme` (returned with
@@ -74,7 +89,10 @@
     title: attr('title', null),
     greeting: attr('greeting', null),
     placeholder: attr('placeholder', null),
-    autoOpen: attr('open', '') === 'true'
+    autoOpen: attr('open', '') === 'true',
+    // Seconds of visitor silence before each nudge. Three of these elapse
+    // before the chat closes (two nudges, then the goodbye).
+    idleSeconds: Math.max(30, parseInt(attr('idle-seconds', ''), 10) || 180)
   };
 
   // ── Shadow host ─────────────────────────────────────────────────────────
@@ -121,6 +139,8 @@
     '.send{border:0;border-radius:10px;padding:0 16px;background:var(--accent);color:#fff;font-size:14px;font-weight:600;cursor:pointer;flex:none}',
     '.send:disabled{opacity:.45;cursor:default}',
     '.foot{padding:0 12px 10px;font-size:10px;color:var(--muted);text-align:center;background:var(--bg);flex:none}',
+    '.restart{align-self:center;margin-top:4px;border:1px solid var(--accent);background:transparent;color:var(--accent);border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer}',
+    '.restart:hover{background:var(--accent);color:#fff}',
     ':host{--accent:#4f46e5;--bg:#fff;--fg:#111827;--bubble:#f3f4f6;--border:#e5e7eb;--muted:#6b7280;--input:#fff}',
     '@media(prefers-color-scheme:dark){:host{--bg:#111827;--fg:#f9fafb;--bubble:#1f2937;--border:#374151;--muted:#9ca3af;--input:#1f2937}}'
   ].join('');
@@ -223,11 +243,75 @@
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (!r.ok) {
           var d = data && data.detail;
-          throw new Error((d && d.message) || 'Something went wrong.');
+          var err = new Error((d && d.message) || 'Something went wrong.');
+          // Carried so the caller can distinguish "your session ended" (offer a
+          // restart) from a genuine failure (just report it).
+          err.code = (d && d.code) || '';
+          throw err;
         }
         return data;
       });
     });
+  }
+
+  // ── Idle wind-down ──────────────────────────────────────────────────────
+  // Timers run only while the panel is OPEN. Someone who minimised the widget
+  // may still be reading the page, and closing their conversation out from
+  // under them would mean paying for a fresh one when they came back. A
+  // genuinely abandoned session is the server sweep's job.
+
+  function clearIdle() {
+    if (state.idleTimer) { clearTimeout(state.idleTimer); state.idleTimer = null; }
+  }
+
+  function scheduleIdle() {
+    clearIdle();
+    if (state.closed || !state.token || !state.open) return;
+    state.idleTimer = setTimeout(onIdle, cfg.idleSeconds * 1000);
+  }
+
+  function onIdle() {
+    if (state.closed || !state.token) return;
+    if (state.nudges < NUDGE_LIMIT) {
+      addMsg(NUDGES[state.nudges] || NUDGES[NUDGES.length - 1], 'a');
+      state.nudges++;
+      scheduleIdle();
+      return;
+    }
+    addMsg(CLOSING_MESSAGE, 'a');
+    endConversation();
+  }
+
+  /** Finalise the conversation: tell the server, lock the input, offer a
+   *  fresh start. The nudges and this message are canned, so none of it costs
+   *  a credit or an LLM call. */
+  function endConversation() {
+    clearIdle();
+    farewell();
+    input.disabled = true;
+    sendBtn.disabled = true;
+    offerRestart();
+  }
+
+  function offerRestart() {
+    if (root.querySelector('.restart')) return;
+    var btn = document.createElement('button');
+    btn.className = 'restart';
+    btn.textContent = 'Start a new chat';
+    btn.addEventListener('click', restart);
+    msgs.appendChild(btn);
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+
+  function restart() {
+    msgs.innerHTML = '';
+    state.token = null;
+    state.closed = false;
+    state.nudges = 0;
+    input.disabled = false;
+    sendBtn.disabled = false;
+    start();
+    input.focus();
   }
 
   // ── Flow ────────────────────────────────────────────────────────────────
@@ -236,6 +320,7 @@
     launcher.style.display = 'none';
     state.open = true;
     if (!state.started) { state.started = true; start(); }
+    scheduleIdle();
     setTimeout(function () { input.focus(); }, 50);
   }
 
@@ -243,6 +328,7 @@
     panel.classList.remove('open');
     launcher.style.display = '';
     state.open = false;
+    clearIdle();  // minimised, not abandoned
   }
 
   function start() {
@@ -254,6 +340,7 @@
           'AI-generated responses may be inaccurate. This conversation is recorded.';
       }
       addMsg(cfg.greeting || data.greeting || 'Hi! How can I help?', 'a');
+      scheduleIdle();
     }).catch(function (err) {
       addMsg(err.message || 'The assistant is unavailable right now.', 'e');
       input.disabled = true;
@@ -266,6 +353,8 @@
     if (!text || state.sending || !state.token) return;
 
     addMsg(text, 'u');
+    state.nudges = 0;   // they're clearly still here
+    clearIdle();
     input.value = '';
     input.style.height = 'auto';
     state.sending = true;
@@ -279,11 +368,23 @@
     }).catch(function (err) {
       typing(false);
       addMsg(err.message || 'Sorry — something went wrong.', 'e');
+      // The session died server-side (expired, or swept). Nothing the visitor
+      // types will work until they get a new one, so say so with a button
+      // rather than letting them retype into a dead conversation.
+      if (err.code === 'session_expired' || err.code === 'invalid_token') {
+        state.closed = true;
+        clearIdle();
+        input.disabled = true;
+        sendBtn.disabled = true;
+        offerRestart();
+      }
     }).then(function () {
+      if (state.closed) { state.sending = false; return; }
       state.sending = false;
       input.disabled = false;
       sendBtn.disabled = false;
       if (state.open) input.focus();
+      scheduleIdle();
     });
   }
 
