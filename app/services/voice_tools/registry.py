@@ -37,7 +37,15 @@ def get_tool_specs(context: ToolContext) -> List[ToolSpec]:
 
 
 def _is_available(spec: ToolSpec, context: ToolContext) -> bool:
-    """Per-tool gate. Calendar tools need a connection; utility tools never do."""
+    """Per-tool gate. Booking tools need SOME calendar backend connected;
+    utility tools never do."""
+    if getattr(spec, "_requires_booking", False):
+        try:
+            from app.services.voice_tools.providers.booking import booking_available
+            return booking_available(context.user_id)
+        except Exception:
+            return False
+
     requires = getattr(spec, "_requires_connection", None)
     if not requires:
         return True

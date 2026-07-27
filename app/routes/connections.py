@@ -71,32 +71,71 @@ async def save_webhook(body: WebhookConnectionRequest, user=Depends(require_auth
         })
 
 
-@router.post("/webhook/test")
-async def test_webhook(user=Depends(require_auth)):
-    """Fire a real check_availability at the saved webhook and show what came
-    back — verbatim, including failures.
+class CalcomConnectionRequest(BaseModel):
+    api_key: str = Field(..., min_length=8, max_length=500)
+    event_type_id: int = Field(..., ge=1)
+    slots_api_version: str = Field(default="", max_length=20)
+    bookings_api_version: str = Field(default="", max_length=20)
 
-    Debugging a workflow from inside a live conversation is miserable; this
-    turns "the assistant says it can't check" into the actual response body.
+
+@router.post("/calcom")
+async def save_calcom(body: CalcomConnectionRequest, user=Depends(require_auth)):
+    """Connect Cal.com. The key is verified before it is stored."""
+    _gate(user["sub"])
+    try:
+        return cs.save_calcom_connection(
+            user["sub"], body.api_key, body.event_type_id,
+            body.slots_api_version, body.bookings_api_version,
+        )
+    except cs.ConnectionError_ as e:
+        raise HTTPException(status_code=e.status_code,
+                            detail={"code": e.code, "message": str(e)})
+    except Exception as e:
+        logger.error(f"[Connections] calcom save failed: {e}")
+        raise HTTPException(status_code=500, detail={
+            "code": "save_failed",
+            "message": "Could not save the connection. Check the server has CONNECTION_SECRET_KEY set.",
+        })
+
+
+@router.post("/test")
+async def test_connection(user=Depends(require_auth)):
+    """Fire a real check_availability at whichever backend is connected and show
+    what came back — verbatim, including failures.
+
+    Debugging this from inside a live conversation is miserable; this turns
+    "the assistant says it can't check" into the actual response.
     """
     _gate(user["sub"])
     from datetime import datetime, timedelta, timezone as _tz
     from app.services.voice_tools.base import ToolContext
-    from app.services.voice_tools.providers.webhook import _post_to_webhook
+    from app.services.voice_tools.providers.booking import _dispatch, _active_provider
 
-    when = (datetime.now(_tz.utc) + timedelta(days=1)).replace(microsecond=0)
-    result = _post_to_webhook(
+    when = (datetime.now(_tz.utc) + timedelta(days=1)).replace(
+        hour=14, minute=0, second=0, microsecond=0
+    )
+    active = _active_provider(user["sub"])
+    result = _dispatch(
         "check_availability",
         {
-            "startDateTime": when.isoformat(),
+            "startDateTime": when.strftime("%Y-%m-%dT%H:%M:%S+00:00"),
             "durationMinutes": 30,
             "timeZone": "UTC",
             "service": "Connection test",
         },
         ToolContext(user_id=user["sub"], timezone="UTC", channel="chat", surface="app"),
     )
-    return {"sent": {"tool": "check_availability", "startDateTime": when.isoformat()},
-            "received": result}
+    return {
+        "provider": active[0] if active else None,
+        "sent": {"tool": "check_availability", "startDateTime": when.isoformat()},
+        "received": result,
+    }
+
+
+# Kept so an older cached bundle does not 404 mid-session.
+@router.post("/webhook/test")
+async def test_webhook_legacy(user=Depends(require_auth)):
+    return await test_connection(user)
 
 
 @router.delete("/{provider}")

@@ -392,14 +392,14 @@ async def _generate_reply_with_tools(
     an imperfect answer.
     """
     from app.services.voice_tools.builtin import register_builtins
-    from app.services.voice_tools.providers.webhook import register_webhook_tools
+    from app.services.voice_tools.providers.booking import register_booking_tools
     from app.services.voice_tools import get_tool_specs, run_tool
 
     # Idempotent, and called per turn rather than at import: a module executes
     # once, so import-time registration silently no-ops if anything reloads or
     # swaps the registry.
     register_builtins()
-    register_webhook_tools()
+    register_booking_tools()
     from app.services.ollama_processor import OllamaProcessor
 
     specs = get_tool_specs(tool_context)

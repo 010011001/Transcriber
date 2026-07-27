@@ -37,6 +37,9 @@ export default function ConnectionsManager() {
   const [secret, setSecret] = useState('');
   const [tools, setTools] = useState<string[]>(ALL_TOOLS.map((t) => t.id));
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [provider, setProvider] = useState<'calcom' | 'webhook'>('calcom');
+  const [calKey, setCalKey] = useState('');
+  const [eventTypeId, setEventTypeId] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -54,6 +57,10 @@ export default function ConnectionsManager() {
   useEffect(() => { load(); }, [load]);
 
   const webhook = connections.find((c) => c.provider === 'webhook');
+  const calcom = connections.find((c) => c.provider === 'calcom');
+  // Cal.com wins when both are connected: it already knows business hours,
+  // buffers and durations, so its answers are structurally better.
+  const active = calcom || webhook;
 
   async function save() {
     setBusy(true);
@@ -72,11 +79,29 @@ export default function ConnectionsManager() {
     }
   }
 
+  async function saveCalcom() {
+    setBusy(true);
+    setTestResult(null);
+    try {
+      await api.post('/api/connections/calcom', {
+        api_key: calKey.trim(),
+        event_type_id: Number(eventTypeId),
+      });
+      setCalKey(''); setEventTypeId('');
+      await load();
+      showSuccess('Cal.com connected. Send a test to check it answers.');
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message || 'Could not connect Cal.com.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function sendTest() {
     setBusy(true);
     setTestResult(null);
     try {
-      const { data } = await api.post('/api/connections/webhook/test');
+      const { data } = await api.post('/api/connections/test');
       setTestResult(data.received);
     } catch (e: any) {
       setTestResult(e?.response?.data?.detail?.message || 'The test failed.');
@@ -85,11 +110,11 @@ export default function ConnectionsManager() {
     }
   }
 
-  async function remove() {
-    if (!confirm('Disconnect this webhook? The assistant will stop being able to check or book.')) return;
+  async function remove(which: string) {
+    if (!confirm('Disconnect this? The assistant will stop being able to check or book.')) return;
     setBusy(true);
     try {
-      await api.delete('/api/connections/webhook');
+      await api.delete(`/api/connections/${which}`);
       setTestResult(null);
       await load();
     } catch {
@@ -125,23 +150,30 @@ export default function ConnectionsManager() {
         </div>
       )}
 
-      {webhook ? (
+      {active ? (
         <>
           <div className="p-3 rounded-lg bg-surface-container flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[13px] font-semibold text-on-surface truncate">
-                {webhook.account_label}
+                {active.provider === 'calcom' ? 'Cal.com' : 'Webhook'} · {active.account_label}
               </p>
               <p className="text-[11px] text-on-surface-variant mt-0.5">
-                Handles: {(webhook.config?.tools || []).join(', ') || 'nothing'}
-                {webhook.last_used_at && ` · last used ${new Date(webhook.last_used_at).toLocaleString()}`}
+                {active.provider === 'calcom'
+                  ? `Event type ${(active.config as { event_type_id?: number })?.event_type_id ?? '—'}`
+                  : `Handles: ${(active.config?.tools || []).join(', ') || 'nothing'}`}
+                {active.last_used_at && ` · last used ${new Date(active.last_used_at).toLocaleString()}`}
               </p>
-              {webhook.last_error && (
-                <p className="text-[11px] text-red-500 mt-1">Last error: {webhook.last_error}</p>
+              {active.last_error && (
+                <p className="text-[11px] text-red-500 mt-1">Last error: {active.last_error}</p>
+              )}
+              {calcom && webhook && (
+                <p className="text-[11px] text-on-surface-variant mt-1">
+                  Your webhook is connected too, but Cal.com takes priority.
+                </p>
               )}
             </div>
             <button
-              onClick={remove}
+              onClick={() => remove(active.provider)}
               disabled={busy}
               className="shrink-0 text-[12px] font-semibold text-red-500 hover:text-red-600 disabled:opacity-40 inline-flex items-center gap-1"
             >
@@ -171,6 +203,73 @@ export default function ConnectionsManager() {
         </>
       ) : (
         <>
+          <div className="flex gap-2">
+            {([
+              { id: 'calcom', label: 'Cal.com' },
+              { id: 'webhook', label: 'Your own workflow' },
+            ] as const).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setProvider(p.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold border transition-colors ${
+                  provider === p.id
+                    ? 'bg-primary/10 text-primary border-primary/30'
+                    : 'bg-surface-container-highest text-on-surface-variant border-outline/20'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          {provider === 'calcom' ? (
+            <>
+              <p className="text-[13px] text-on-surface-variant leading-relaxed">
+                Cal.com already knows your opening hours, appointment lengths and
+                buffers, so the assistant only ever offers times that are genuinely
+                bookable. It syncs to Google and Outlook for you.
+              </p>
+
+              <div>
+                <Label>Cal.com API key</Label>
+                <input
+                  type="password"
+                  value={calKey}
+                  onChange={(e) => setCalKey(e.target.value)}
+                  placeholder="cal_live_..."
+                  className="mt-1 w-full px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+                <p className="text-[11px] text-on-surface-variant mt-1">
+                  Cal.com → Settings → Developer → API keys. We check it works before saving.
+                </p>
+              </div>
+
+              <div>
+                <Label>Event type ID</Label>
+                <input
+                  type="number"
+                  value={eventTypeId}
+                  onChange={(e) => setEventTypeId(e.target.value)}
+                  placeholder="2370524"
+                  className="mt-1 w-full px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+                <p className="text-[11px] text-on-surface-variant mt-1">
+                  Which appointment type to book — the number in the event type's URL.
+                </p>
+              </div>
+
+              <button
+                onClick={saveCalcom}
+                disabled={busy || !calKey.trim() || !eventTypeId || !encryptionReady}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-on-primary font-semibold text-[13px] hover:bg-primary/90 disabled:opacity-50"
+              >
+                {busy ? <Loader2 size={14} className="animate-spin" /> : <Plug size={14} />}
+                Connect Cal.com
+              </button>
+            </>
+          ) : (
+          <>
           <p className="text-[13px] text-on-surface-variant leading-relaxed">
             Point the assistant at a workflow you already control — n8n, Make,
             Zapier or your own server — and it can check availability and book
@@ -241,6 +340,8 @@ export default function ConnectionsManager() {
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Plug size={14} />}
             Connect webhook
           </button>
+          </>
+          )}
         </>
       )}
     </SaaSCard>

@@ -1,8 +1,11 @@
-"""Bring-your-own-webhook tools.
+"""The bring-your-own-webhook TRANSPORT.
 
-The customer's workflow is an untrusted, unreliable dependency living on someone
-else's infrastructure. Every one of its failure modes has to become a sentence
-the assistant can say out loud, because the person is waiting in real time.
+Provider choice and the owner's per-tool toggles live in booking.py (and are
+tested in test_calcom_tools.py); this file covers the wire itself.
+
+The customer's workflow is an untrusted, unreliable dependency on someone
+else's infrastructure. Every failure mode has to become a sentence the
+assistant can say out loud, because a person is waiting in real time.
 """
 import json
 
@@ -12,6 +15,10 @@ import app.services.voice_tools.providers.webhook as wh
 from app.services.voice_tools.base import ToolContext
 
 CTX = ToolContext(user_id="owner-1", timezone="Asia/Manila", channel="chat", surface="widget")
+CONN = {
+    "config": {"tools": ["check_availability", "book_appointment"]},
+    "secrets": {"url": "https://n8n.example.com/webhook/x", "signing_secret": "s3cr3t"},
+}
 
 
 class _Resp:
@@ -28,12 +35,7 @@ class _Resp:
 
 @pytest.fixture
 def wired(monkeypatch):
-    """A connected webhook plus a capturing fake HTTP client."""
     state = {
-        "conn": {
-            "config": {"tools": ["check_availability", "book_appointment"]},
-            "secrets": {"url": "https://n8n.example.com/webhook/x", "signing_secret": "s3cr3t"},
-        },
         "sent": {},
         "response": _Resp(payload={"result": "FREE — Wed 2 PM is open."}),
         "raise": None,
@@ -41,7 +43,6 @@ def wired(monkeypatch):
     }
 
     import app.services.connection_service as cs
-    monkeypatch.setattr(cs, "get_connection", lambda u, p: state["conn"], raising=False)
     monkeypatch.setattr(
         cs, "mark_used",
         lambda u, p, error=None: state["used"].append(error), raising=False,
@@ -71,7 +72,9 @@ def wired(monkeypatch):
 # ── Request shape ─────────────────────────────────────────────────────────
 
 def test_posts_the_documented_envelope(wired):
-    wh._post_to_webhook("check_availability", {"startDateTime": "2026-07-29T14:00:00+08:00"}, CTX)
+    wh.post_to_webhook(
+        "check_availability", {"startDateTime": "2026-07-29T14:00:00+08:00"}, CTX, CONN
+    )
     body = json.loads(wired["sent"]["content"].decode())
 
     assert body["event"] == "tool.call"
@@ -83,25 +86,32 @@ def test_posts_the_documented_envelope(wired):
 
 
 def test_signs_the_exact_bytes_sent(wired):
+    """HMAC over the serialised body, so the workflow can verify without
+    guessing at how we re-encode it."""
     import hashlib
     import hmac as _hmac
 
-    wh._post_to_webhook("check_availability", {"startDateTime": "x"}, CTX)
+    wh.post_to_webhook("check_availability", {"startDateTime": "x"}, CTX, CONN)
     sent = wired["sent"]
     expected = "sha256=" + _hmac.new(b"s3cr3t", sent["content"], hashlib.sha256).hexdigest()
     assert sent["headers"]["X-SoundInked-Signature"] == expected
 
 
 def test_no_signature_header_without_a_secret(wired):
-    wired["conn"]["secrets"]["signing_secret"] = ""
-    wh._post_to_webhook("check_availability", {"startDateTime": "x"}, CTX)
+    conn = {**CONN, "secrets": {**CONN["secrets"], "signing_secret": ""}}
+    wh.post_to_webhook("check_availability", {"startDateTime": "x"}, CTX, conn)
     assert "X-SoundInked-Signature" not in wired["sent"]["headers"]
 
 
 def test_uses_the_short_tool_timeout(wired):
     from app.config import settings
-    wh._post_to_webhook("check_availability", {"startDateTime": "x"}, CTX)
+    wh.post_to_webhook("check_availability", {"startDateTime": "x"}, CTX, CONN)
     assert wired["timeout"] == settings.VOICE_TOOL_TIMEOUT_SEC
+
+
+def test_missing_url_is_handled(wired):
+    conn = {**CONN, "secrets": {}}
+    assert "NOT CONNECTED" in wh.post_to_webhook("check_availability", {}, CTX, conn)
 
 
 # ── Response parsing is forgiving on purpose ──────────────────────────────
@@ -119,92 +129,44 @@ def test_accepts_the_shapes_workflows_actually_return(wired, payload, expected):
     'worked' but used the wrong envelope would be miserable to debug from
     inside a live conversation."""
     wired["response"] = _Resp(payload=payload)
-    assert wh._post_to_webhook("check_availability", {}, CTX) == expected
+    assert wh.post_to_webhook("check_availability", {}, CTX, CONN) == expected
 
 
 def test_accepts_a_plain_text_body(wired):
     wired["response"] = _Resp(body="Wednesday at 2 is free.")
-    assert wh._post_to_webhook("check_availability", {}, CTX) == "Wednesday at 2 is free."
+    assert wh.post_to_webhook("check_availability", {}, CTX, CONN) == "Wednesday at 2 is free."
 
 
 def test_unrecognised_json_is_handed_over_rather_than_erroring(wired):
     """The model can usually still answer from raw JSON; a dead end helps nobody."""
     wired["response"] = _Resp(payload={"slots": ["14:00", "15:00"]})
-    out = wh._post_to_webhook("check_availability", {}, CTX)
-    assert "14:00" in out
+    assert "14:00" in wh.post_to_webhook("check_availability", {}, CTX, CONN)
 
 
 def test_empty_body_becomes_speakable(wired):
     wired["response"] = _Resp(body="")
-    assert "couldn't check" in wh._post_to_webhook("check_availability", {}, CTX).lower()
+    assert "couldn't check" in wh.post_to_webhook("check_availability", {}, CTX, CONN).lower()
 
 
 # ── Failure modes all stay speakable ──────────────────────────────────────
 
 def test_unreachable_endpoint(wired):
     wired["raise"] = RuntimeError("connection refused")
-    out = wh._post_to_webhook("check_availability", {}, CTX)
-    assert "UNAVAILABLE" in out
-    assert "didn't respond" in out
+    out = wh.post_to_webhook("check_availability", {}, CTX, CONN)
+    assert "UNAVAILABLE" in out and "didn't respond" in out
     assert wired["used"] and "unreachable" in wired["used"][0]
 
 
 def test_http_error_is_recorded_and_spoken(wired):
     wired["response"] = _Resp(status=500, body="boom")
-    out = wh._post_to_webhook("check_availability", {}, CTX)
+    out = wh.post_to_webhook("check_availability", {}, CTX, CONN)
     assert "UNAVAILABLE" in out
     assert wired["used"] == ["HTTP 500"]
 
 
-def test_no_connection_tells_the_assistant_to_take_details(wired, monkeypatch):
-    import app.services.connection_service as cs
-    monkeypatch.setattr(cs, "get_connection", lambda u, p: None, raising=False)
-    out = wh._post_to_webhook("check_availability", {}, CTX)
-    assert "NOT CONNECTED" in out
-    assert "contact details" in out or "details" in out
-
-
-def test_disabled_tool_is_refused_even_if_the_model_calls_it(wired):
-    """The owner unticked it; the model must not be able to route around that."""
-    wired["conn"]["config"]["tools"] = ["check_availability"]
-    out = wh._post_to_webhook("book_appointment", {}, CTX)
-    assert "UNAVAILABLE" in out
-    assert wired["sent"] == {}          # never left the building
-
-
 def test_success_clears_the_error_marker(wired):
-    wh._post_to_webhook("check_availability", {}, CTX)
+    wh.post_to_webhook("check_availability", {}, CTX, CONN)
     assert wired["used"] == [None]
-
-
-# ── Availability gating ───────────────────────────────────────────────────
-
-def test_tools_only_offered_when_a_webhook_is_connected(monkeypatch):
-    """A tool the model can see is a tool it will call. Better to never raise
-    the subject than to promise a lookup and then fail it."""
-    from app.services.voice_tools import registry
-    from app.services.voice_tools.providers.webhook import register_webhook_tools
-
-    monkeypatch.setattr(registry, "_REGISTRY", {}, raising=False)
-    register_webhook_tools()
-
-    import app.services.connection_service as cs
-    monkeypatch.setattr(cs, "has_connection", lambda u, p: False, raising=False)
-    assert registry.get_tool_specs(CTX) == []
-
-    monkeypatch.setattr(cs, "has_connection", lambda u, p: True, raising=False)
-    names = {s.name for s in registry.get_tool_specs(CTX)}
-    assert names == {"check_availability", "book_appointment"}
-
-
-def test_booking_tool_tells_the_model_to_check_first():
-    """The description IS the routing logic — this rule is the only thing
-    stopping it booking a slot it never verified."""
-    from app.services.voice_tools.providers.webhook import _BOOK_APPOINTMENT, _CHECK_AVAILABILITY
-    assert "check_availability" in _BOOK_APPOINTMENT.description
-    assert "confirmed" in _BOOK_APPOINTMENT.description.lower()
-    assert "ALWAYS call this" in _CHECK_AVAILABILITY.description
-    assert "never guess" in _CHECK_AVAILABILITY.description.lower()
 
 
 # ── Secret storage ────────────────────────────────────────────────────────
@@ -258,3 +220,15 @@ def test_webhook_url_must_be_public_https(monkeypatch):
     with pytest.raises(cs.ConnectionError_) as e:
         cs.save_webhook_connection("u1", "https://169.254.169.254/latest/meta-data")
     assert e.value.code == "unsafe_url"
+
+
+def test_booking_tool_descriptions_carry_the_rules():
+    """The description IS the routing logic — these rules are the only thing
+    stopping it booking a slot it never verified."""
+    from app.services.voice_tools.providers.booking import (
+        _BOOK_APPOINTMENT, _CHECK_AVAILABILITY,
+    )
+    assert "check_availability" in _BOOK_APPOINTMENT.description
+    assert "confirmed" in _BOOK_APPOINTMENT.description.lower()
+    assert "ALWAYS call this" in _CHECK_AVAILABILITY.description
+    assert "never guess" in _CHECK_AVAILABILITY.description.lower()

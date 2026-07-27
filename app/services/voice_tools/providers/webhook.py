@@ -48,33 +48,21 @@ import time
 from typing import Any, Dict
 
 from app.config import settings
-from app.services.voice_tools.base import ToolContext, ToolSpec
-from app.services.voice_tools.registry import register
+from app.services.voice_tools.base import ToolContext
 
 logger = logging.getLogger(__name__)
 
-_ISO_HINT = "ISO 8601 with timezone, e.g. 2026-07-29T14:00:00+08:00"
 
+def post_to_webhook(tool: str, arguments: Dict[str, Any], context: ToolContext,
+                    conn: Dict[str, Any]) -> str:
+    """Call the owner's webhook and turn whatever comes back into prose.
 
-def _post_to_webhook(tool: str, arguments: Dict[str, Any], context: ToolContext) -> str:
-    """Call the owner's webhook and turn whatever comes back into prose."""
+    The connection is passed in: booking.py already resolved which provider is
+    active, and looking it up again here would cost a second round trip inside
+    a turn someone is waiting on.
+    """
     import httpx
-    from app.services.connection_service import get_connection, mark_used
-
-    conn = get_connection(context.user_id, "webhook")
-    if not conn:
-        return (
-            "NOT CONNECTED — no booking system is connected. Tell the person you "
-            "can't check or book directly, and offer to take their name and "
-            "contact details so someone can confirm."
-        )
-
-    allowed = (conn.get("config") or {}).get("tools") or []
-    if tool not in allowed:
-        return (
-            f"UNAVAILABLE — {tool} is not enabled. Tell the person you can't do "
-            "that part yourself and offer to pass it on."
-        )
+    from app.services.connection_service import mark_used
 
     secrets = conn.get("secrets") or {}
     url = secrets.get("url")
@@ -157,66 +145,3 @@ def _extract_result(response) -> str:
     # Nothing recognisable — hand the model the JSON rather than an error. It
     # can usually still answer from it, and that beats a dead end.
     return json.dumps(data, ensure_ascii=False)[:1500]
-
-
-# ── Tool specs ────────────────────────────────────────────────────────────
-# The descriptions ARE the routing logic — they are the only thing deciding
-# when the model reaches for these. Written as instructions, including when
-# NOT to call.
-
-_CHECK_AVAILABILITY = ToolSpec(
-    name="check_availability",
-    description=(
-        "Check whether a specific appointment slot is free. ALWAYS call this "
-        "before telling anyone a time is available and before booking anything "
-        "— never guess, and never rely on what you were told earlier in the "
-        "conversation. Work out the absolute date from today's date before "
-        "calling; do not pass phrases like 'tomorrow'."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "startDateTime": {"type": "string", "description": f"When the appointment would start. {_ISO_HINT}"},
-            "durationMinutes": {"type": "integer", "description": "How long it should last. Omit for the default."},
-            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
-            "service": {"type": "string", "description": "What the appointment is for, if the person said."},
-        },
-        "required": ["startDateTime"],
-    },
-    handler=lambda args, ctx: _post_to_webhook("check_availability", args, ctx),
-    speak_while_running="Let me check the calendar.",
-)
-_CHECK_AVAILABILITY._requires_connection = "webhook"
-
-_BOOK_APPOINTMENT = ToolSpec(
-    name="book_appointment",
-    description=(
-        "Book the appointment. Only call this AFTER check_availability said the "
-        "exact slot is free AND the person has explicitly confirmed the day, the "
-        "time and their name. Never book speculatively, never book a slot you "
-        "have not just checked, and never call it twice for the same request."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "startDateTime": {"type": "string", "description": f"Confirmed start. {_ISO_HINT}"},
-            "durationMinutes": {"type": "integer", "description": "Length in minutes. Omit for the default."},
-            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
-            "name": {"type": "string", "description": "The person's name, as they gave it."},
-            "email": {"type": "string", "description": "Their email, if given."},
-            "phone": {"type": "string", "description": "Their phone number, if given."},
-            "service": {"type": "string", "description": "What the appointment is for."},
-            "notes": {"type": "string", "description": "Anything else worth passing on."},
-        },
-        "required": ["startDateTime", "name"],
-    },
-    handler=lambda args, ctx: _post_to_webhook("book_appointment", args, ctx),
-    speak_while_running="Booking that in for you now.",
-)
-_BOOK_APPOINTMENT._requires_connection = "webhook"
-
-
-def register_webhook_tools() -> None:
-    """Idempotent; called every turn alongside the built-ins."""
-    register(_CHECK_AVAILABILITY)
-    register(_BOOK_APPOINTMENT)

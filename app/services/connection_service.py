@@ -149,6 +149,67 @@ def save_webhook_connection(
     return saved
 
 
+def save_calcom_connection(
+    user_id: str,
+    api_key: str,
+    event_type_id: int,
+    slots_api_version: str = "",
+    bookings_api_version: str = "",
+) -> Dict[str, Any]:
+    """Store a Cal.com API key + event type.
+
+    The key is VERIFIED against Cal.com before it is stored, so a typo fails
+    here rather than silently inside someone's first real conversation.
+    """
+    from app.services.voice_tools.providers.calcom import verify_credentials
+
+    api_key = (api_key or "").strip()
+    if not api_key:
+        raise ConnectionError_("Paste your Cal.com API key.", 400, "no_api_key")
+    try:
+        event_type_id = int(event_type_id)
+    except (TypeError, ValueError):
+        raise ConnectionError_("The event type ID must be a number.", 400, "bad_event_type")
+
+    ok, label = verify_credentials(api_key)
+    if not ok:
+        raise ConnectionError_(label, 400, "calcom_rejected")
+
+    row = {
+        "user_id": user_id,
+        "provider": "calcom",
+        "status": "active",
+        "account_label": label,
+        "secret_ciphertext": encrypt_dict({"api_key": api_key}),
+        "config": {
+            "event_type_id": event_type_id,
+            # Cal.com's cal-api-version has moved between releases, so it is
+            # overridable per connection rather than pinned in code.
+            "slots_api_version": slots_api_version or "",
+            "bookings_api_version": bookings_api_version or "",
+        },
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "last_error": None,
+    }
+
+    existing = (
+        _client().from_("user_connections").select("id")
+        .eq("user_id", user_id).eq("provider", "calcom").limit(1).execute()
+    )
+    if getattr(existing, "data", None):
+        res = (
+            _client().from_("user_connections").update(row)
+            .eq("user_id", user_id).eq("provider", "calcom").execute()
+        )
+    else:
+        res = _client().from_("user_connections").insert(row).execute()
+
+    data = getattr(res, "data", None) or []
+    saved = data[0] if data else row
+    saved.pop("secret_ciphertext", None)
+    return saved
+
+
 def delete_connection(user_id: str, provider: str) -> None:
     (
         _client().from_("user_connections").delete()
