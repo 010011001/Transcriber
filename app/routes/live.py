@@ -385,7 +385,17 @@ async def live_transcription_ws(websocket: WebSocket):
                     # thoughts (append is sync so the buffer never races the
                     # task scheduling; process() judges + translates in one
                     # Ollama call and swallows all errors).
-                    translator_accum.append(text, elapsed)
+                    #
+                    # last_cut_forced tells the accumulator this chunk was
+                    # sliced by the STT latency cap while the speaker was still
+                    # mid-sentence, so it should wait for the rest instead of
+                    # translating half a sentence on its own.
+                    translator_accum.append(
+                        text, elapsed,
+                        mid_sentence=bool(
+                            translator_stt is not None and translator_stt.last_cut_forced
+                        ),
+                    )
                     asyncio.create_task(translator_accum.process())
                 else:
                     # AAI-routed translator languages: unchanged direct path.
@@ -549,6 +559,22 @@ async def live_transcription_ws(websocket: WebSocket):
                     if text_data.get("type") == "stop":
                         logger.info(f"[LiveWS] Session {session_id}: stop requested")
                         explicit_stop = True
+                        # Acknowledge IMMEDIATELY, before the shutdown work.
+                        # Everything after this break — the Whisper tail flush,
+                        # the accumulator's forced translate, content-type
+                        # detection, the Supabase write — can take tens of
+                        # seconds on a translator session, and the client used
+                        # to sit in silence through all of it and time out
+                        # (see the stopping-timeout note in
+                        # useLiveTranscription.ts). One byte here tells it the
+                        # server heard the stop and is working.
+                        try:
+                            await websocket.send_json({
+                                "type": "saving",
+                                "message": "Saving transcript…",
+                            })
+                        except Exception:
+                            pass
                         break
                 except (json.JSONDecodeError, TypeError):
                     pass

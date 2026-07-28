@@ -246,6 +246,31 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
     }
   }, []);
 
+  // ── Stop & Save safety net ──────────────────────────────────────────
+  // Re-armed on EVERY server message while stopping, and generous, because the
+  // server's shutdown is genuinely slow on a translator session: Whisper tail
+  // flush -> the accumulator's forced translate -> content-type detection ->
+  // Supabase write. Measured in prod at 14s, 24s, 30s and once 73s.
+  //
+  // This used to be a flat 10s armed once. The server was still working, but
+  // the client gave up, showed a RED ERROR, and closed the socket — after
+  // which the server's own sends died with `Cannot call "send" once a close
+  // message has been sent`. The transcript saved correctly every time, so the
+  // user got an error message for a successful save. Any sign of life from the
+  // server now pushes the deadline out; it only fires if the server really has
+  // gone quiet.
+  const STOPPING_TIMEOUT_MS = 45000;
+  const armStoppingTimeout = useCallback(() => {
+    if (stoppingTimeoutRef.current) clearTimeout(stoppingTimeoutRef.current);
+    stoppingTimeoutRef.current = setTimeout(() => {
+      if (statusRef.current === 'stopping') {
+        setError('Saved on the server — your transcript will appear in Transcripts shortly.');
+        setStatus('error');
+        cleanup();
+      }
+    }, STOPPING_TIMEOUT_MS);
+  }, [cleanup]);
+
   // Called when the audio source dies mid-session — either a capture track
   // ends/mutes (device unplugged, tab-share stopped, OS audio device changed)
   // or the watchdog sees no PCM for too long. Surfaces a clear message and
@@ -677,6 +702,10 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
         // Any message from the server proves the connection is alive — stamp it
         // for the connection watchdog (detects half-open sockets / WiFi drops).
         lastServerMsgRef.current = Date.now();
+        // Same proof of life applies to the Stop & Save deadline: while the
+        // server is still talking to us it has not hung, so don't declare the
+        // save failed underneath it.
+        if (statusRef.current === 'stopping') armStoppingTimeout();
         // Periodic server keepalive — nothing to render, just liveness.
         if (data.type === 'ping') return;
         // ignore the `resumed` flag on a resume `ready` — handled by reconnect()
@@ -815,6 +844,13 @@ export function useLiveTranscription(): UseLiveTranscriptionResult {
 
           case 'interim':
             // Processing delay indicator — could display somewhere
+            break;
+
+          case 'saving':
+            // Server acked the stop and started its shutdown work (tail flush →
+            // forced translate → content detect → save). Nothing to render: the
+            // liveness stamp above already re-armed the Stop & Save deadline,
+            // which is the entire point of this message.
             break;
 
           case 'error':
@@ -1085,7 +1121,7 @@ registerProcessor('pcm-processor', PCMProcessor);
       setStatus('error');
       cleanup();
     }
-  }, [cleanup, localRecording, handleAudioLost, reconnect]);
+  }, [cleanup, localRecording, handleAudioLost, reconnect, armStoppingTimeout]);
 
   const stop = useCallback(async () => {
     setStatus('stopping');
@@ -1127,18 +1163,13 @@ registerProcessor('pcm-processor', PCMProcessor);
     // (handled elsewhere) and we clear the safety timeout there.
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'stop', final_segments: finalSegments }));
-      // Safety net: if no `complete`/`error` arrives in time (api died mid-save),
-      // don't hang on "Saving…". The transcript is safe — segments were persisted
-      // live and the server's sweep finalizes the session — so resolve to a clear
-      // terminal state instead of a frozen spinner.
-      if (stoppingTimeoutRef.current) clearTimeout(stoppingTimeoutRef.current);
-      stoppingTimeoutRef.current = setTimeout(() => {
-        if (statusRef.current === 'stopping') {
-          setError('Saved on the server — your transcript will appear in Transcripts shortly.');
-          setStatus('error');
-          cleanup();
-        }
-      }, 10000);
+      // Safety net: if the server goes SILENT (api died mid-save), don't hang on
+      // "Saving…". The transcript is safe — segments were persisted live and the
+      // server's sweep finalizes the session — so resolve to a clear terminal
+      // state instead of a frozen spinner. The server acks the stop immediately
+      // with {type:'saving'}, and every subsequent message re-arms this, so a
+      // slow-but-alive save no longer trips it.
+      armStoppingTimeout();
     } else {
       // WS is NOT open (api down / connection already dropped). The stop message
       // can't be sent, but the session is safe server-side (persisted segments +
@@ -1147,7 +1178,7 @@ registerProcessor('pcm-processor', PCMProcessor);
       setStatus('error');
       cleanup();
     }
-  }, [localRecording, segments, cleanup]);
+  }, [localRecording, segments, cleanup, armStoppingTimeout]);
 
   return {
     status,

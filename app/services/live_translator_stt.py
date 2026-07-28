@@ -378,6 +378,16 @@ class LiveTranslatorSTT:
         self._context_text = ""
         # Lazily created so tests can patch the service.
         self._whisper = None
+        # Why the most recent flush() cut where it did. True = the latency cap
+        # fired mid-speech (MAX_CHUNK_SECONDS), so the sentence is NOT finished
+        # and the rest is already being buffered. False = a natural endpoint (a
+        # VAD pause, an idle gap, or an explicit tail flush at session end).
+        #
+        # The translator reads this: a mid-sentence cut must not be translated
+        # on its own, or one spoken sentence lands in the panel as two entries
+        # ("…the quarterly review" / "call."). See TranslationAccumulator.
+        self._pending_cut_forced = False
+        self.last_cut_forced = False
 
     # ── buffering ────────────────────────────────────────────────────
     def add_audio(self, pcm: bytes) -> None:
@@ -413,20 +423,28 @@ class LiveTranslatorSTT:
 
     def should_flush(self) -> bool:
         """True when VAD detects an utterance end, the forced-cut cap is hit,
-        or a short speech buffer has gone idle. Never true without speech."""
+        or a short speech buffer has gone idle. Never true without speech.
+
+        Also records WHY we are cutting, which the caller reads back as
+        `last_cut_forced` after flush() — see that attribute.
+        """
         if self._speech_ms < _MIN_SPEECH_MS:
             return False
         # Natural endpoint: the speaker paused.
         if self._trailing_silence_ms >= VAD_ENDPOINT_MS:
+            self._pending_cut_forced = False
             return True
-        # Latency cap: continuous speech with no pause.
+        # Latency cap: continuous speech with no pause. This one lands
+        # MID-SENTENCE by definition — the speaker hasn't finished.
         if len(self._buf) >= self._chunk_bytes:
+            self._pending_cut_forced = True
             return True
         # No new audio arriving (mic gap): don't strand a short utterance.
         if (
             self._new_bytes() >= int(MIN_FLUSH_SECONDS * _BYTES_PER_SEC)
             and (time.time() - self._last_add) >= IDLE_FLUSH_SECONDS
         ):
+            self._pending_cut_forced = False
             return True
         return False
 
@@ -447,6 +465,12 @@ class LiveTranslatorSTT:
             or self._speech_ms < _MIN_SPEECH_MS
         ):
             return ""
+        # Publish the cut reason for this flush, then reset it: a flush() called
+        # WITHOUT should_flush() (the tail flush at session teardown) is a
+        # natural end, not a mid-sentence slice.
+        self.last_cut_forced = self._pending_cut_forced
+        self._pending_cut_forced = False
+
         pcm = bytes(self._buf)
         self._buf.clear()
         if self._overlap_bytes and len(pcm) > self._overlap_bytes:

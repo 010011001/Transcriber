@@ -316,3 +316,83 @@ def test_generate_with_model_honors_model_argument():
     # No model given -> falls back to the class default.
     op._generate_impl("hi", "sys", {}, holder)
     assert captured["model"] == OllamaProcessor.MODEL
+
+
+# ── mid-sentence cuts must not be translated alone (2026-07-28) ──────────
+#
+# The STT's latency cap slices continuous speech mid-sentence. Translating that
+# half on its own put ONE spoken sentence into the panel as TWO entries —
+# observed in a scored run as "…la revisión trimestral." followed by a lone
+# "llamada." (the translated tail of "quarterly review call.").
+
+def test_mid_sentence_chunk_waits_for_its_continuation(monkeypatch):
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "SHOULD NOT BE CALLED")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch)
+        b.append("Thank you for joining the quarterly review", 1.0, mid_sentence=True)
+        await b.process()
+        return b
+
+    b = run(scenario())
+    assert judge.calls == [], "a mid-sentence cut must not reach the judge"
+    assert ws.sent == [], "nothing should be shown yet"
+    assert b._parts == ["Thank you for joining the quarterly review"]
+
+
+def test_continuation_completes_the_sentence_as_one_entry(monkeypatch):
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "Gracias por unirse a la llamada de revisión trimestral.")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch)
+        b.append("Thank you for joining the quarterly review", 1.0, mid_sentence=True)
+        await b.process()                      # buffered, no judge call
+        b.append("call.", 2.0, mid_sentence=False)   # pause-cut continuation
+        await b.process()
+        return b
+
+    b = run(scenario())
+    # ONE judged call, carrying the whole sentence.
+    assert len(judge.calls) == 1
+    assert judge.calls[0]["text"] == "Thank you for joining the quarterly review call."
+    # ONE panel entry, not two.
+    assert [p["translated_text"] for p in ws.sent] == [
+        "Gracias por unirse a la llamada de revisión trimestral."
+    ]
+    assert b._parts == []
+
+
+def test_starvation_cap_still_overrides_a_mid_sentence_tail(monkeypatch):
+    """Uninterrupted speech must not buffer forever just because every chunk
+    is a mid-sentence cut — the word cap still forces a flush."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "traducido")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch)
+        b._max_words = 5
+        b.append("one two three four five six", 1.0, mid_sentence=True)
+        await b.process()
+        return b
+
+    run(scenario())
+    assert len(judge.calls) == 1, "word cap must override the mid-sentence hold"
+    assert judge.calls[0]["mode"] == "FORCED"
+    assert [p["translated_text"] for p in ws.sent] == ["traducido"]
+
+
+def test_punctuation_only_translation_is_not_shown(monkeypatch):
+    """A chunk that reduces to punctuation must never reach the panel — seen
+    live as a lone '.' entry."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, ".")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch)
+        b.append("call.", 1.0)
+        await b.process()
+
+    run(scenario())
+    assert ws.sent == [], "punctuation-only translation should be suppressed"

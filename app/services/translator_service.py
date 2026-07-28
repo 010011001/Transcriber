@@ -83,6 +83,10 @@ _RETIRED_HEAVY_ROUTED_LANGS = frozenset({
 # Arabic/Urdu, Devanagari. Used to skip asking a question we can already answer.
 _SENTENCE_END = ("." , "!", "?", "。", "！", "？", "…", "؟", "۔", "।", "॥")
 
+# Any letter or digit in ANY script — used to reject a "translation" that is
+# nothing but punctuation before it reaches the panel.
+_HAS_CONTENT_RE = re.compile(r"[^\W_]", re.UNICODE)
+
 
 def _ends_complete_thought(text: str) -> bool:
     """True if the buffer visibly ends a sentence.
@@ -388,16 +392,28 @@ class TranslationAccumulator:
         self._parts: List[str] = []
         self._elapsed = 0.0
         self._incomplete_streak = 0
+        # True while the newest buffered part was cut mid-speech by the STT's
+        # latency cap (see append(mid_sentence=...)).
+        self._tail_is_mid_sentence = False
         self._lock = asyncio.Lock()
         self._timer: Optional[asyncio.Task] = None
 
     # ── buffering ────────────────────────────────────────────────────
-    def append(self, text: str, elapsed_seconds: float = 0.0) -> None:
-        """Synchronous append — call from on_final BEFORE scheduling process()."""
+    def append(self, text: str, elapsed_seconds: float = 0.0,
+               mid_sentence: bool = False) -> None:
+        """Synchronous append — call from on_final BEFORE scheduling process().
+
+        `mid_sentence` says this chunk was cut by the STT's latency cap while
+        the speaker was still talking (LiveTranslatorSTT.last_cut_forced), so
+        the rest of the sentence is already in the next buffer. Defaults False,
+        which is also the correct value for the AssemblyAI path (its turns end
+        at real endpoints).
+        """
         t = (text or "").strip()
         if t:
             self._parts.append(t)
             self._elapsed = elapsed_seconds
+            self._tail_is_mid_sentence = bool(mid_sentence)
 
     # ── translation triggers ─────────────────────────────────────────
     async def process(self) -> None:
@@ -413,13 +429,28 @@ class TranslationAccumulator:
                 # Anti-starvation: under continuous speech the quiet-timeout
                 # never fires, so repeated "incomplete" verdicts or a fat
                 # buffer escalate to a FORCED (always-delivers) call.
-                force = (
+                caps_hit = (
                     self._incomplete_streak >= self._max_incomplete
                     or len(text.split()) >= self._max_words
+                )
+                force = (
+                    caps_hit
                     # Already ends a sentence — don't spend a round trip
                     # asking whether it is finished.
                     or _ends_complete_thought(text)
                 )
+
+                # The STT's latency cap sliced this chunk mid-speech rather than
+                # at a pause, so the rest of the sentence is already being
+                # transcribed. Asking the judge now costs an LLM round trip and,
+                # whenever it answers "complete" on the truncated half, splits
+                # ONE spoken sentence into two panel entries — observed as
+                # "…la revisión trimestral." followed by a lone "llamada."
+                # Wait for the continuation unless a starvation cap overrides.
+                if self._tail_is_mid_sentence and not caps_hit:
+                    self._arm_timer()
+                    return
+
                 complete, translation = await asyncio.to_thread(
                     _judge_and_translate_sync,
                     text, self._target_lang, self._source_lang,
@@ -486,6 +517,11 @@ class TranslationAccumulator:
 
     # ── output ───────────────────────────────────────────────────────
     async def _send(self, source_text: str, translated_text: str) -> None:
+        # Nothing worth showing: a chunk that reduced to punctuation or
+        # whitespace. Seen live as a lone "." in the translation panel when a
+        # mid-sentence cut left the model almost nothing to work with.
+        if not _HAS_CONTENT_RE.search(translated_text or ""):
+            return
         payload = {
             "type": "translation",
             "source_text": source_text,
