@@ -51,27 +51,30 @@ def test_clean_empty():
 
 # ── _translate_sync: model routing ──────────────────────────────────
 
-def test_easy_language_uses_translate(monkeypatch):
+def test_unknown_source_sends_an_undirected_prompt_and_strips_the_echo(monkeypatch):
+    """No source language -> no "from X" clause, but still the light model.
+
+    Also pins _clean_translation: the prompt template makes models echo a
+    "Translation in <lang>:" preamble, which must never reach the UI.
+    """
     calls = {}
 
     class FakeOP:
         def translate(self, text, language):
             calls["translate"] = (text, language)
-            return (f"Translation in {language}: HOLA", 0, 0)
-
-        def _generate_with_model(self, *a, **k):
-            calls["heavy"] = True
             return ("SHOULD_NOT_RUN", 0, 0)
 
-    monkeypatch.setattr(ts, "OllamaProcessor", FakeOP, raising=False)
-    # Patch the import inside the function by injecting into module namespace
+        def _generate_with_model(self, model, prompt, system, num_predict=256, temperature=0.2):
+            calls["prompt"] = prompt
+            return ("Translation in Spanish: HOLA", 0, 0)
+
     import app.services.ollama_processor as op_mod
     monkeypatch.setattr(op_mod, "OllamaProcessor", FakeOP, raising=False)
 
     out = ts._translate_sync("Hi", "Spanish")
     assert out == "HOLA"
-    assert "heavy" not in calls
-    assert calls["translate"] == ("Hi", "Spanish")
+    assert "translate" not in calls
+    assert "from " not in calls["prompt"]
 
 
 def test_easy_language_with_source_uses_directed_prompt(monkeypatch):
@@ -106,22 +109,33 @@ def test_source_auto_is_ignored(monkeypatch):
     class FakeOP:
         def translate(self, text, language):
             calls["translate"] = (text, language)
-            return ("Hola", 0, 0)
+            return ("SHOULD_NOT_RUN", 0, 0)
 
-        def _generate_with_model(self, *a, **k):
-            calls["heavy"] = True
-            return ("X", 0, 0)
+        def _generate_with_model(self, model, prompt, system, num_predict=256, temperature=0.2):
+            calls["prompt"] = prompt
+            calls["system"] = system
+            return ("Hola", 0, 0)
 
     import app.services.ollama_processor as op_mod
     monkeypatch.setattr(op_mod, "OllamaProcessor", FakeOP, raising=False)
 
     ts._translate_sync("Hi", "Spanish", source_language="auto")
-    # 'auto' means unknown -> falls back to bare translate(), no directed prompt.
-    assert calls.get("translate") == ("Hi", "Spanish")
-    assert "heavy" not in calls
+    # 'auto' means unknown -> no directed clause anywhere in the prompt.
+    assert "translate" not in calls
+    assert "from auto" not in calls["prompt"].lower()
+    assert "from auto" not in calls["system"].lower()
 
 
-def test_hard_language_uses_heavy_model(monkeypatch):
+def test_all_languages_use_the_light_model_on_a_tight_budget(monkeypatch):
+    """Japanese used to be routed to the heavy model; 2026-07-28 it is not.
+
+    Measured on prod, gemma4:31b matched gpt-oss:120b's output on every
+    previously "hard" language at 2-3.4x the speed, and on a LIVE translator
+    that latency is the product. This also pins the two things that made the
+    old fallback slow: never OllamaProcessor.translate() (heavy model,
+    num_predict=4096, temperature=0.7) and always a tight deterministic budget.
+    """
+    from app.config import settings
     calls = {}
 
     class FakeOP:
@@ -130,7 +144,9 @@ def test_hard_language_uses_heavy_model(monkeypatch):
             return ("SHOULD_NOT_RUN", 0, 0)
 
         def _generate_with_model(self, model, prompt, system, num_predict=256, temperature=0.2):
-            calls["heavy_model"] = model
+            calls["model"] = model
+            calls["num_predict"] = num_predict
+            calls["temperature"] = temperature
             return ("こんにちは", 0, 0)
 
     import app.services.ollama_processor as op_mod
@@ -138,8 +154,71 @@ def test_hard_language_uses_heavy_model(monkeypatch):
 
     out = ts._translate_sync("Hello", "Japanese")
     assert out == "こんにちは"
+    assert "translate" not in calls, "must not fall back to the heavy batch path"
+    assert calls["model"] == settings.OLLAMA_INTERVIEW_MODEL
+    assert calls["num_predict"] == 256
+    assert calls["temperature"] == 0.2
+
+
+def test_unknown_source_language_still_uses_the_light_model(monkeypatch):
+    """The no-source-language branch used to call translate() — the heavy
+    model at num_predict=4096. It must take the same light path as the rest."""
+    from app.config import settings
+    calls = {}
+
+    class FakeOP:
+        def translate(self, text, language):
+            calls["translate"] = True
+            return ("SHOULD_NOT_RUN", 0, 0)
+
+        def _generate_with_model(self, model, prompt, system, num_predict=256, temperature=0.2):
+            calls["model"] = model
+            return ("hola", 0, 0)
+
+    import app.services.ollama_processor as op_mod
+    monkeypatch.setattr(op_mod, "OllamaProcessor", FakeOP, raising=False)
+
+    assert ts._translate_sync("hello", "Spanish", source_language="") == "hola"
     assert "translate" not in calls
-    assert "heavy_model" in calls
+    assert calls["model"] == settings.OLLAMA_INTERVIEW_MODEL
+
+
+def test_parser_recovers_translations_a_greedy_regex_threw_away():
+    """Regression: r"\\{.*\\}" spanned to the LAST brace in the reply, so
+    trailing prose or a second object produced invalid JSON and discarded a
+    translation the model had already returned."""
+    p = ts.parse_completeness_response
+    assert p('{"complete": true, "translation": "Hello"}  Note: trails {off}') == (True, "Hello")
+    assert p('{"complete": true, "translation": "Hello"}\n{"complete": false}') == (True, "Hello")
+    assert p('```json\n{"complete": true, "translation": "Hello"}\n```') == (True, "Hello")
+    # A brace inside the translation itself must still survive.
+    assert p('{"complete": true, "translation": "He said {loudly} hi"}') == (True, "He said {loudly} hi")
+
+
+def test_parser_salvages_a_translation_the_token_budget_cut_off():
+    ok, tr = ts.parse_completeness_response(
+        '{"complete":true,"translation":"I heard Qiqi and it keeps going on'
+    )
+    assert ok and tr.startswith("I heard Qiqi")
+    # Too little to be worth showing -> still rejected.
+    assert ts.parse_completeness_response('{"complete":true,"translation":"Hi') == (False, "")
+
+
+def test_parser_still_rejects_genuinely_bad_output():
+    p = ts.parse_completeness_response
+    assert p('{"complete": false}') == (False, "")
+    assert p('{"complete": true}') == (False, "")   # complete without a translation
+    assert p("not json at all") == (False, "")
+    assert p("") == (False, "")
+
+
+def test_sentence_end_detection_across_scripts():
+    e = ts._ends_complete_thought
+    for done in ("Hello there.", "Where?", "Wait!", "好！", "我今天听到了琪琪。",
+                 "مرحبا؟", "नमस्ते।", 'He said "hello."'):
+        assert e(done), done
+    for unfinished in ("So what I wanted", "我今天听到了", "", "   "):
+        assert not e(unfinished), unfinished
 
 
 def test_translate_sync_never_raises(monkeypatch):

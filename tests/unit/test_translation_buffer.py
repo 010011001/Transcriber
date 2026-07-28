@@ -77,7 +77,13 @@ def test_fragments_accumulate_into_one_translation(monkeypatch):
 
 
 def test_complete_short_utterance_translates_immediately(monkeypatch):
-    """A standalone short utterance must NOT wait for more input."""
+    """A standalone short utterance must NOT wait for more input.
+
+    Mode is FORCED, not NORMAL: "Saan?" ends in terminal punctuation, so since
+    2026-07-28 the buffer stops paying a round trip to ask a question it can
+    already answer. The user-visible outcome is unchanged — one call, one
+    immediate translation — and FORCED is the mode that always delivers.
+    """
     ws = FakeWS()
     judge = ScriptedJudge([(True, "Where?")])
 
@@ -90,8 +96,27 @@ def test_complete_short_utterance_translates_immediately(monkeypatch):
     b = run(scenario())
     assert [p["translated_text"] for p in ws.sent] == ["Where?"]
     assert ws.sent[0]["elapsed_seconds"] == 3.0
-    assert judge.calls == [{"text": "Saan?", "mode": "NORMAL"}]
+    assert judge.calls == [{"text": "Saan?", "mode": "FORCED"}]
     assert b._parts == []
+
+
+def test_unpunctuated_fragment_still_asks_the_judge(monkeypatch):
+    """The punctuation shortcut must not swallow the buffering behaviour:
+    text that does NOT end a sentence still goes out as NORMAL so the model
+    can say 'keep buffering'."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, "")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch)
+        b.append("Gusto kong bumili ng", 1.0)
+        await b.process()
+        return b
+
+    b = run(scenario())
+    assert judge.calls == [{"text": "Gusto kong bumili ng", "mode": "NORMAL"}]
+    assert ws.sent == []              # nothing shown yet
+    assert b._parts == ["Gusto kong bumili ng"]   # still buffered
 
 
 # ── timeout fallback ─────────────────────────────────────────────────────

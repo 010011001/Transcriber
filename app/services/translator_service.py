@@ -39,14 +39,49 @@ TRANSLATOR_BUFFER_TIMEOUT_SECONDS = float(os.getenv("TRANSLATOR_BUFFER_TIMEOUT_S
 TRANSLATOR_BUFFER_MAX_INCOMPLETE = int(os.getenv("TRANSLATOR_BUFFER_MAX_INCOMPLETE", "2"))
 TRANSLATOR_BUFFER_MAX_WORDS = int(os.getenv("TRANSLATOR_BUFFER_MAX_WORDS", "60"))
 
-# Languages where the light/default model quality is weak enough that we route
-# to the heavy model for a usable translation. Everything else uses the normal
-# translate() path. Names are the English language names we pass to Ollama.
-_HARD_LANGS = {
+# Languages that USED to be routed to the heavy model (OLLAMA_MODEL) because
+# the light model then in use — ministral-3:8b — translated them poorly.
+#
+# 2026-07-28: that routing is retired. The light model is now gemma4:31b (~4x
+# the parameters of the 8B it replaced), and measured head-to-head on prod it
+# matches the heavy model's output on every one of these languages while being
+# 2-3.4x faster — which is the whole ballgame for a LIVE translator:
+#
+#   language   gpt-oss:120b (was)   gemma4:31b (now)   quality
+#   Chinese          3.0s                0.9s          equivalent
+#   Japanese         2.1s                0.9s          equivalent
+#   Korean           2.2s                0.8s          equivalent
+#   Arabic           2.7s                0.8s          equivalent
+#   Russian          1.6s                0.8s          equivalent
+#
+# The set is kept only to document what changed and to make a revert obvious;
+# nothing reads it any more. To go back, route these to settings.OLLAMA_MODEL
+# in _translate_sync and _judge_and_translate_sync.
+_RETIRED_HEAVY_ROUTED_LANGS = frozenset({
     "chinese", "mandarin", "japanese", "korean", "arabic", "hindi",
     "thai", "vietnamese", "hebrew", "russian", "farsi", "persian",
     "bengali", "tamil", "urdu",
-}
+})
+
+
+# Sentence-final punctuation across the scripts we translate: Latin, CJK,
+# Arabic/Urdu, Devanagari. Used to skip asking a question we can already answer.
+_SENTENCE_END = ("." , "!", "?", "。", "！", "？", "…", "؟", "۔", "।", "॥")
+
+
+def _ends_complete_thought(text: str) -> bool:
+    """True if the buffer visibly ends a sentence.
+
+    The judge call answers two questions at once — "is this complete?" and
+    "what is the translation?" — but when the text already ends in terminal
+    punctuation the first answer is free. Prod logs showed long runs of
+    '{"complete": false}' replies, each one a full 1.3-6s round trip that
+    rendered NOTHING for the user before the buffer finally timed out. Anything
+    ending a sentence now goes straight to a FORCED (always-delivers) call, so
+    a finished sentence costs one round trip instead of two or more.
+    """
+    t = (text or "").rstrip().rstrip('"\'”’)]')
+    return bool(t) and t.endswith(_SENTENCE_END)
 
 
 def _clean_translation(raw: str, target_language: str) -> str:
@@ -74,57 +109,39 @@ def _clean_translation(raw: str, target_language: str) -> str:
 def _translate_sync(text: str, target_language: str, source_language: str = "") -> str:
     """Blocking Ollama translate for a single short segment. Returns clean text.
 
-    Uses the heavy model for hard languages, the standard translate() path
-    otherwise. Naming the source language (when known) helps the model on
-    ambiguous input. Never raises — returns "" on failure.
+    Always the light model on a tight, deterministic budget — this is a live
+    path and it is only ever handed one short segment.
+
+    The generic OllamaProcessor.translate() is deliberately NOT used any more:
+    it routes through _generate(), which is the heavy model at num_predict=4096
+    and temperature 0.7 — a batch-summarisation profile that has no business on
+    a latency-critical live segment. Naming the source language (when known)
+    helps the model on ambiguous input. Never raises — returns "" on failure.
     """
     try:
         from app.services.ollama_processor import OllamaProcessor
         from app.config import settings
 
         op = OllamaProcessor()
-        lang_key = (target_language or "").strip().lower()
         src = (source_language or "").strip()
         # "from X " clause only when we actually know the source language.
         from_clause = f"from {src} " if src and src.lower() != "auto" else ""
 
-        if lang_key in _HARD_LANGS:
-            # Heavy model, deterministic, short output — better quality on
-            # distant/low-resource languages.
-            prompt = (
-                f"Translate the following text {from_clause}to {target_language}. "
-                f"Output ONLY the translation, nothing else.\n\n{text}"
-            )
-            system = (
-                f"You are a professional translator working on live speech fragments. "
-                f"Translate accurately {from_clause}to {target_language}. Keep names and "
-                f"numbers exactly as spoken. If the text is already entirely in "
-                f"{target_language}, return it unchanged. Return only the translated text — "
-                f"no preamble, no notes, no explanations."
-            )
-            result, _, _ = op._generate_with_model(
-                settings.OLLAMA_MODEL, prompt, system,
-                num_predict=256, temperature=0.2,
-            )
-        elif from_clause:
-            # Light model but with an explicit source→target instruction.
-            prompt = (
-                f"Translate the following text {from_clause}to {target_language}. "
-                f"Output ONLY the translation.\n\n{text}"
-            )
-            system = (
-                f"You are a professional translator working on live speech fragments. "
-                f"Translate {from_clause}to {target_language} accurately, keeping names and "
-                f"numbers exactly as spoken. If the text is already entirely in "
-                f"{target_language}, return it unchanged. Return only the translated text — "
-                f"no preamble, no notes, no explanations."
-            )
-            result, _, _ = op._generate_with_model(
-                settings.OLLAMA_INTERVIEW_MODEL, prompt, system,
-                num_predict=256, temperature=0.2,
-            )
-        else:
-            result, _, _ = op.translate(text, target_language)
+        prompt = (
+            f"Translate the following text {from_clause}to {target_language}. "
+            f"Output ONLY the translation.\n\n{text}"
+        )
+        system = (
+            f"You are a professional translator working on live speech fragments. "
+            f"Translate {from_clause}to {target_language} accurately, keeping names and "
+            f"numbers exactly as spoken. If the text is already entirely in "
+            f"{target_language}, return it unchanged. Return only the translated text — "
+            f"no preamble, no notes, no explanations."
+        )
+        result, _, _ = op._generate_with_model(
+            settings.OLLAMA_INTERVIEW_MODEL, prompt, system,
+            num_predict=256, temperature=0.2,
+        )
 
         return _clean_translation(result, target_language)
     except Exception as e:  # noqa: BLE001 — must never propagate
@@ -209,28 +226,58 @@ Text ({source_language}):
 
 JSON:"""
 
-_JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+# Salvage path for a reply the token budget cut off mid-translation: the model
+# already did the work, so recovering it beats showing the user nothing.
+_TRUNCATED_TRANSLATION_RE = re.compile(
+    r'"complete"\s*:\s*true.*?"translation"\s*:\s*"(.+)', re.DOTALL
+)
+_MIN_SALVAGE_CHARS = 20
 
 
 def parse_completeness_response(raw: str) -> Tuple[bool, str]:
     """Parse the model's JSON verdict. Returns (complete, translation).
 
-    Fail-safe: ANY malformed/unparseable response -> (False, "") — treated as
-    "not complete yet" so garbled output is never shown to the user.
+    Fail-safe: a malformed response -> (False, "") — treated as "not complete
+    yet" so garbled output is never shown to the user.
+
+    This used to search with a GREEDY r"\\{.*\\}", which spans from the first
+    brace to the LAST one in the reply. Any trailing prose containing a brace,
+    or a second JSON object, therefore produced invalid JSON and threw away a
+    translation the model had already returned — visible in prod as
+    "incomplete/unparseable (raw 908 chars)" right after a valid
+    '{"complete":true,...' opening. raw_decode stops at the end of the FIRST
+    complete object instead, so trailing junk can no longer corrupt the parse.
     """
-    try:
-        match = _JSON_BLOCK_RE.search(raw or "")
-        if not match:
-            return False, ""
-        obj = json.loads(match.group(0))
-        if not isinstance(obj, dict) or not obj.get("complete"):
-            return False, ""
-        translation = str(obj.get("translation") or "").strip()
-        if not translation:
-            return False, ""  # "complete" without a translation is malformed
-        return True, translation
-    except Exception:  # noqa: BLE001 — malformed JSON, truncated output, etc.
+    text = raw or ""
+    start = text.find("{")
+    if start == -1:
         return False, ""
+
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text[start:])
+        if isinstance(obj, dict) and obj.get("complete"):
+            translation = str(obj.get("translation") or "").strip()
+            if translation:
+                return True, translation
+        # Valid JSON that says "not complete" (or omits the translation).
+        return False, ""
+    except ValueError:
+        pass  # not a complete JSON object — try to salvage a truncated one
+
+    match = _TRUNCATED_TRANSLATION_RE.search(text[start:])
+    if match:
+        salvaged = match.group(1)
+        # Drop a dangling escape, then undo the JSON string escaping by hand —
+        # the object never closed, so json.loads can't do it for us.
+        salvaged = salvaged.rstrip("\\").replace('\\"', '"').replace("\\n", " ")
+        salvaged = salvaged.rstrip('"').strip()
+        if len(salvaged) >= _MIN_SALVAGE_CHARS:
+            logger.info(
+                f"[TranslatorService] salvaged truncated translation "
+                f"({len(salvaged)} chars) from a {len(text)}-char reply"
+            )
+            return True, salvaged
+    return False, ""
 
 
 def _judge_and_translate_sync(
@@ -250,14 +297,11 @@ def _judge_and_translate_sync(
 
         op = OllamaProcessor()
         src_name = (source_language or "").strip() or "the source language"
-        # Heavy model when either side is a hard language — this call carries
-        # more reasoning (grammar judgment + translation + JSON) than the old
-        # plain translate, and this path explicitly trades speed for quality.
-        hard = (
-            (target_language or "").strip().lower() in _HARD_LANGS
-            or src_name.lower() in _HARD_LANGS
-        )
-        model = settings.OLLAMA_MODEL if hard else settings.OLLAMA_INTERVIEW_MODEL
+        # One model for every language pair now — see the note on
+        # _RETIRED_HEAVY_ROUTED_LANGS. The heavy model cost 1.6-3.0s per call
+        # against gemma4's 0.8-0.9s for output of the same quality, and on a
+        # live translator that latency IS the product.
+        model = settings.OLLAMA_INTERVIEW_MODEL
 
         system = _COMPLETENESS_SYSTEM.format(
             source_language=src_name, target_language=target_language
@@ -357,6 +401,9 @@ class TranslationAccumulator:
                 force = (
                     self._incomplete_streak >= self._max_incomplete
                     or len(text.split()) >= self._max_words
+                    # Already ends a sentence — don't spend a round trip
+                    # asking whether it is finished.
+                    or _ends_complete_thought(text)
                 )
                 complete, translation = await asyncio.to_thread(
                     _judge_and_translate_sync,
