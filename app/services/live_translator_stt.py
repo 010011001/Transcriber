@@ -55,40 +55,50 @@ _VAD_FRAME_BYTES = SAMPLE_RATE * SAMPLE_WIDTH * _VAD_FRAME_MS // 1000  # 960
 VAD_ENDPOINT_MS = int(os.getenv("TRANSLATOR_VAD_ENDPOINT_MS", "500"))
 # Continuous speech with no pause is force-cut at this length (latency cap).
 #
-# 2026-07-28: 8.0 -> 4.0 -> 3.0. The 8s original meant a fluent speaker who
-# never pauses for 500ms saw NOTHING for 8 seconds. Benchmarked on prod (Groq
-# whisper-large-v3, real speech, 2s/4s/6s/8s chunks): API latency was
-# ~0.15-0.20s FLAT across all four, so shorter chunks cost nothing in speed.
+# 2026-07-28, SETTLED BY MEASUREMENT after 8.0 -> 4.0 -> 3.0 -> 6.0. Same 23s
+# of speech through the real pipeline at four settings, scored on transcript
+# accuracy and on when the last translation actually reached the panel:
 #
-# ⚠️ CHANGING THIS ALONE IS A TRAP, and I fell in it: the first cut to 4.0s
-# left OVERLAP at 2.5s, which took the overlap from 31% of each forced chunk
-# (2.5/8.0) to 62% (2.5/4.0). Every forced chunk became mostly RE-transcribed
-# audio with only 1.5s of new speech, so the cross-chunk dedup had to strip
-# far more text per chunk and its mistakes — both directions, dropped words
-# and duplicated ones — got proportionally more likely. That is a real
-# accuracy regression, reported from live use. MAX_CHUNK_SECONDS and
-# DEFAULT_OVERLAP_SECONDS are a PAIR: keep overlap well under ~15% of the
-# chunk, or the dedup carries the whole burden.
-MAX_CHUNK_SECONDS = float(os.getenv("TRANSLATOR_MAX_CHUNK_SECONDS", "3.0"))
+#   chunk/overlap | accuracy | forced cuts | final lag
+#      3.0 / 0.2  |   79.2%  |      6      |    9.1s
+#      5.0 / 0.4  |   94.3%  |      1      |    4.3s
+#      6.0 / 0.5  |   94.3%  |      1      |    2.5s   <- chosen
+#      8.0 / 0.6  |   94.3%  |      0      |    2.2s
+#
+# ⚠️ SHORTENING THIS MAKES THE TRANSLATOR *SLOWER*, WHICH IS WHY IT LOOKS SO
+# TEMPTING AND IS SO WRONG. A short cap doesn't just cost accuracy at the
+# seams ("November" transcribed as "no vember", "$4.2 million" as "4.2%") — it
+# forces most cuts to land MID-SENTENCE, and a mid-sentence chunk is held for
+# its continuation rather than translated alone (see TranslationAccumulator).
+# Those holds cascade, so output arrives late and lumped together: 6 forced
+# cuts at 3.0s produced a 9.1s final lag, versus 1 forced cut and 2.5s at 6.0s.
+# Latency here is dominated by how often we cut mid-sentence, NOT by chunk
+# length. The Groq call itself is ~0.15-0.20s flat from 2s to 8s of audio.
+#
+# 6.0 over 8.0 because they score identically while 6.0 caps the worst case —
+# a true monologue with no pause at all — two seconds sooner.
+#
+# ⚠️ This and DEFAULT_OVERLAP_SECONDS are a PAIR. Tuning one alone is what
+# caused the 4.0/2.5 regression (62% of every chunk re-transcribed). Guarded by
+# test_overlap_is_a_small_fraction_of_the_chunk.
+MAX_CHUNK_SECONDS = float(os.getenv("TRANSLATOR_MAX_CHUNK_SECONDS", "6.0"))
 # Tail of each chunk re-fed into the next so boundary words aren't clipped.
 #
-# 2026-07-28: 2.5 -> 0.2, paired with the 3.0s cap above (6.7% overlap, vs the
-# 62% the mismatched 4.0/2.5 combination produced).
+# 2026-07-28: 2.5 -> 0.2 -> 0.5, paired with the 6.0s cap above (8.3% of a
+# forced chunk; the old 2.5s against a 4.0s cap was 62%, which buried the dedup
+# and cost real accuracy).
 #
-# Why this can be small: chunks are normally cut by VAD at a >=500ms PAUSE, and
-# a pause is precisely where no word straddles the boundary — the overlap buys
-# nothing on those cuts, it only feeds the dedup more text to get wrong. It
-# earns its keep only on a FORCED mid-speech cut (the cap above), where a word
-# genuinely can be split, and there Whisper also has the rolling
-# `context_prompt` to reconstruct from.
+# Why it can be this small: chunks are normally cut by VAD at a >=500ms PAUSE,
+# and a pause is precisely where no word straddles the boundary — overlap buys
+# nothing on those cuts, it only hands the dedup more text to get wrong. It
+# earns its keep only on a FORCED mid-speech cut, where a word genuinely can be
+# split; Whisper also has the rolling `context_prompt` to reconstruct from.
 #
-# Trade-off, stated honestly: 0.2s is under one spoken word, so a word split by
-# a forced cut may be transcribed imperfectly at that seam. That is the price
-# for not re-transcribing (and re-deduping) most of the audio, which was the
-# larger error source in practice. Raise TRANSLATOR_OVERLAP_SECONDS if seam
-# words matter more than overall accuracy for a given deployment — but raise
-# MAX_CHUNK_SECONDS with it.
-DEFAULT_OVERLAP_SECONDS = float(os.getenv("TRANSLATOR_OVERLAP_SECONDS", "0.2"))
+# Why not smaller: 0.2s is under one spoken word, and at that width the sweep
+# showed real seam damage — "November" came back as "no vember", and a duplicated
+# clause ("I will be back and I will brief the board") survived dedup. 0.5s
+# covers a whole word while staying a small fraction of the chunk.
+DEFAULT_OVERLAP_SECONDS = float(os.getenv("TRANSLATOR_OVERLAP_SECONDS", "0.5"))
 # 0=lenient .. 3=aggressive speech/non-speech classification.
 VAD_AGGRESSIVENESS = int(os.getenv("TRANSLATOR_VAD_AGGRESSIVENESS", "2"))
 
