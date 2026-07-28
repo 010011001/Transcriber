@@ -64,7 +64,21 @@ class Settings:
     # user reads aloud, so latency is critical — a small instruct model
     # answers in ~1s vs 5-15s for the heavy summary model. This must NOT
     # be used for AI Studio summaries/synthesis (those stay on OLLAMA_MODEL).
-    OLLAMA_INTERVIEW_MODEL: str = os.getenv("OLLAMA_INTERVIEW_MODEL", "ministral-3:8b")
+    # 2026-07-28: was ministral-3:8b, which Ollama RETIRED on 2026-07-15. Every
+    # coaching call had failed silently since — _call_ollama_sync swallows the
+    # error and returns None, so users simply saw no suggestions for 13 days.
+    # See _coaching_model_alive in hermes/sentry/checks.py, added so a retirement
+    # pages instead of quietly deleting a paid feature.
+    #
+    # gemma4:31b chosen on measurement, not vibes (2026-07-28, 5 runs each):
+    #   gemma4:31b          1.0s median · 5/5 answered · 39 words · 0 fabrications
+    #   gpt-oss:20b         2.3s        · 0/5 answered — see below
+    #   nemotron-3-nano:30b 1.5s        · 0/5 answered — see below
+    # The gpt-oss/nemotron families are REASONING models: their thinking is
+    # billed against num_predict, so the coach's tight 160-token budget is spent
+    # before a single visible word is emitted. A non-reasoning model is the
+    # right tool for a latency-critical, short-answer job.
+    OLLAMA_INTERVIEW_MODEL: str = os.getenv("OLLAMA_INTERVIEW_MODEL", "gemma4:31b")
 
     # Ollama cloud key pool rate limits
     OLLAMA_RPM_LIMIT: int = int(os.getenv("OLLAMA_RPM_LIMIT", "10"))

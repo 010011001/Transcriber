@@ -391,3 +391,39 @@ def _worker_task_failures() -> Optional[Incident]:
     if new:
         alerting.send_worker_errors(new)
     return None
+
+
+@check("coaching_model_alive", "resource")
+def _coaching_model_alive() -> Optional[Incident]:
+    """Is the real-time coaching model still served?
+
+    Exists because ministral-3:8b was retired on 2026-07-15 and nobody noticed
+    for 13 days: coach_service swallows the error and returns None, so Interview,
+    Sales and Discovery just stopped suggesting anything while still looking
+    healthy from the outside. A model provider retiring something under us is
+    routine; discovering it from a customer is not.
+
+    Deliberately cheap — a 5-token generation, not a real prompt.
+    """
+    try:
+        from app.config import settings
+        from app.services.ollama_key_pool import get_ollama_key_pool
+
+        model = settings.OLLAMA_INTERVIEW_MODEL
+        client = get_ollama_key_pool().get_client(max_wait=10.0)
+        client.generate(model=model, prompt="ok", options={"num_predict": 5})
+        return None
+    except Exception as e:
+        detail = str(e)
+        # A retirement or an unknown model is permanent and silently breaks a
+        # paid feature; a 429 or a timeout is transient and self-heals.
+        permanent = any(t in detail.lower() for t in ("retired", "not found", "does not exist", "unknown model"))
+        if not permanent:
+            return None
+        return Incident(
+            "coaching_model_alive", "resource", "critical",
+            "Coaching model unavailable",
+            f"OLLAMA_INTERVIEW_MODEL={model} cannot be used: {detail[:200]}. "
+            f"Interview/Sales/Discovery suggestions are silently returning nothing.",
+            {"model": model},
+        )
