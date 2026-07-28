@@ -332,7 +332,15 @@ def _judge_and_translate_sync(
             text=text,
         )
         raw, _, _ = op._generate_with_model(
-            model, prompt, system, num_predict=512, temperature=0.2
+            # 1024, not 512: the buffer can hold SEVERAL sentences when parts
+            # arrive while a previous call is still running, and the reply
+            # carries the whole translation plus its JSON envelope. At 512 a
+            # multi-sentence buffer could be cut off — and because process()
+            # clears everything it judged, the truncated tail was simply lost
+            # (seen once in a scored run: a fully-transcribed sentence never
+            # reached the panel). Still under the _LIVE_BUDGET_CEILING of 1024,
+            # so this stays in the live Ollama lane.
+            model, prompt, system, num_predict=1024, temperature=0.2
         )
         complete, translation = parse_completeness_response(raw)
         if not complete:
