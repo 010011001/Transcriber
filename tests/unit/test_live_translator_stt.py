@@ -425,3 +425,32 @@ def test_dedup_spaced_scripts_unaffected_by_char_mode():
     prev = "sige na po salamat"
     new = "salamat ulit sa inyo"
     assert dedup_overlap_text(prev, new) == "salamat ulit sa inyo"
+
+
+# ── chunk/overlap pairing invariant (2026-07-28 regression) ─────────────
+#
+# These two constants are a PAIR. MAX_CHUNK_SECONDS was cut 8.0 -> 4.0 for
+# latency while DEFAULT_OVERLAP_SECONDS stayed at 2.5, which silently took the
+# overlap from 31% of each forced chunk to 62% — every forced chunk became
+# mostly RE-transcribed audio, the cross-chunk dedup had to strip far more text
+# per chunk, and live transcription accuracy visibly degraded. Guard the ratio
+# so tuning one without the other can't ship again.
+
+def test_overlap_is_a_small_fraction_of_the_chunk():
+    ratio = lts.DEFAULT_OVERLAP_SECONDS / lts.MAX_CHUNK_SECONDS
+    assert ratio <= 0.15, (
+        f"overlap is {ratio:.0%} of a forced chunk "
+        f"({lts.DEFAULT_OVERLAP_SECONDS}s / {lts.MAX_CHUNK_SECONDS}s). Above ~15% "
+        f"most of each chunk is re-transcribed audio and the dedup carries the "
+        f"whole accuracy burden. Tune MAX_CHUNK_SECONDS and "
+        f"DEFAULT_OVERLAP_SECONDS together."
+    )
+
+
+def test_forced_chunk_still_carries_mostly_new_audio():
+    """A forced cut must advance the transcript, not re-chew the last one."""
+    new_audio = lts.MAX_CHUNK_SECONDS - lts.DEFAULT_OVERLAP_SECONDS
+    assert new_audio >= 2.0, (
+        f"only {new_audio}s of new speech per forced chunk — the buffer is "
+        f"barely moving forward"
+    )

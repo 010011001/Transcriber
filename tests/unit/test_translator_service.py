@@ -288,3 +288,58 @@ def test_send_failure_swallowed(monkeypatch):
 
     # Must not raise.
     _run(ts.maybe_translate_segment(BoomWS(), "s", "Hello", "English", "Spanish"))
+
+
+# ── Ollama concurrency lanes (2026-07-28) ───────────────────────────────
+#
+# The live translator "stopped, then dumped a huge block": one process-global
+# Semaphore(4) was shared by every Ollama call, so four Studio AI cards
+# (num_predict up to 16000, TIMEOUT_SECONDS=600) could hold every slot for
+# minutes while the translator's judge call blocked on an untimed acquire and
+# segments piled up behind it. Live and batch now have separate lanes.
+
+def test_live_and_batch_use_separate_ollama_lanes():
+    from app.services.ollama_processor import (
+        _ollama_lane, _ollama_semaphore, _ollama_live_semaphore,
+    )
+    # Every interactive budget in the codebase: coach 160, agent 200/400,
+    # translator judge 512.
+    for budget in (160, 200, 400, 512):
+        assert _ollama_lane(budget) is _ollama_live_semaphore, budget
+    # Every batch budget: Studio AI _generate 4096, synthesis 16000.
+    for budget in (4096, 16000):
+        assert _ollama_lane(budget) is _ollama_semaphore, budget
+
+
+def test_batch_saturation_does_not_block_a_live_call():
+    """The actual regression: fill the batch lane, a live call must still pass."""
+    import threading
+    import time as _t
+    from app.services.ollama_processor import _ollama_lane, _ollama_semaphore
+
+    held = _ollama_semaphore._value
+    stop = threading.Event()
+    entered = threading.Semaphore(0)
+
+    def occupy():
+        with _ollama_lane(16000):      # batch lane
+            entered.release()
+            stop.wait(timeout=5)
+
+    threads = [threading.Thread(target=occupy, daemon=True) for _ in range(held)]
+    for t in threads:
+        t.start()
+    for _ in range(held):              # wait until the batch lane is full
+        assert entered.acquire(timeout=5)
+
+    try:
+        t0 = _t.time()
+        acquired = _ollama_lane(512).acquire(timeout=2)
+        waited = _t.time() - t0
+        assert acquired, "live call could not acquire while batch lane was full"
+        assert waited < 0.5, f"live call waited {waited:.2f}s behind batch work"
+        _ollama_lane(512).release()
+    finally:
+        stop.set()
+        for t in threads:
+            t.join(timeout=5)

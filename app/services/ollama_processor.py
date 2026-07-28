@@ -36,8 +36,38 @@ def _truncate_transcript(transcript: str, max_chars: int = _MAX_TRANSCRIPT_CHARS
         + transcript[-tail:]
     )
 
-# Limit concurrent Ollama calls to prevent rate limiting
+# Limit concurrent Ollama calls to prevent rate limiting.
+#
+# TWO LANES, added 2026-07-28. There used to be ONE semaphore of 4 shared by
+# every Ollama call in the process, and that is why the live translator
+# "stopped, then dumped a huge block of transcript at once":
+#
+#   Studio AI cards/summaries run at num_predict up to 16000 with
+#   TIMEOUT_SECONDS = 600. Four of those in flight take ALL FOUR slots, for
+#   minutes. Meanwhile a live translator judge call (num_predict 512) blocks
+#   on Semaphore.acquire() — which has no timeout — while segments keep piling
+#   into the TranslationAccumulator. When a slot finally frees, the judge runs
+#   against a buffer that is now far behind the speaker, and the whole backlog
+#   lands in one lump.
+#
+# A batch summarisation job must never be able to starve a live conversation,
+# so they no longer share a queue. The lane is chosen by token budget: every
+# interactive path in this codebase is small-budget (coach 160, voice/chat
+# 200-400, translator judge 512) and every batch path is large (4096-16000),
+# so the budget IS the signal — no call-site changes needed to benefit.
+_LIVE_BUDGET_CEILING = 1024
+
+# Batch lane: Studio AI synthesis, summaries, cards, proposals, briefs.
 _ollama_semaphore = threading.Semaphore(4)
+# Live lane: translator, coach, voice/chat agent. Wider because these calls are
+# short (sub-second to ~2s) — the cap is here to avoid hammering the provider,
+# not to ration a scarce resource.
+_ollama_live_semaphore = threading.Semaphore(12)
+
+
+def _ollama_lane(num_predict: int) -> threading.Semaphore:
+    """Pick the concurrency lane from the token budget (see the note above)."""
+    return _ollama_live_semaphore if num_predict <= _LIVE_BUDGET_CEILING else _ollama_semaphore
 
 
 class OllamaProcessor:
@@ -84,6 +114,8 @@ class OllamaProcessor:
         attempt = 0
         last_error = None
 
+        # Batch lane by definition (num_predict 4096) — this is Studio AI
+        # summarisation/cards, the work the live lane exists to be safe from.
         with _ollama_semaphore:
             while attempt < self.MAX_ATTEMPTS:
                 attempt += 1
@@ -213,69 +245,77 @@ class OllamaProcessor:
 
         attempt = 0
         last_error = None
+        # Live vs batch queue — a Studio AI card must not be able to stall a
+        # live translation. See the _ollama_lane note at the top of this file.
+        lane = _ollama_lane(num_predict)
 
-        with _ollama_semaphore:
-            while attempt < self.MAX_ATTEMPTS:
-                attempt += 1
-                backoff = 2 ** (attempt - 1)  # 2s, 4s, 8s
+        while attempt < self.MAX_ATTEMPTS:
+            attempt += 1
+            backoff = 2 ** (attempt - 1)  # 2s, 4s, 8s
 
-                # Thread-based timeout wrapper
-                result_holder = [None]  # [response] or [exception]
-                thread = threading.Thread(
-                    target=self._generate_impl,
-                    # model MUST be forwarded — omitting it silently routed every
-                    # "light model" call to the heavy self.MODEL default.
-                    args=(prompt, system, options, result_holder, model),
-                )
+            # Thread-based timeout wrapper
+            result_holder = [None]  # [response] or [exception]
+            thread = threading.Thread(
+                target=self._generate_impl,
+                # model MUST be forwarded — omitting it silently routed every
+                # "light model" call to the heavy self.MODEL default.
+                args=(prompt, system, options, result_holder, model),
+            )
+            # Hold a slot ONLY for the call itself. The lane used to wrap this
+            # entire loop, so a retrying call kept its slot through 2+4+8s of
+            # backoff sleeps, and a timed-out one kept it through an UNBOUNDED
+            # join — occupancy with no work being done either way.
+            with lane:
                 thread.start()
                 thread.join(timeout=self.TIMEOUT_SECONDS)
+                timed_out = thread.is_alive()
 
-                if thread.is_alive():
-                    # Timed out — the call is hung, raise immediately without retry
-                    logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
-                    thread.join()  # ensure thread terminates
-                    if attempt >= self.MAX_ATTEMPTS:
-                        raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
-                    logger.warning(f"Timeout detected. Retrying in {backoff}s...")
-                    import time as time_module
-                    time_module.sleep(backoff)
-                    continue
+            if timed_out:
+                # Slot released above before this unbounded join.
+                logger.error(f"Ollama generation timed out after {self.TIMEOUT_SECONDS}s (attempt {attempt}/{self.MAX_ATTEMPTS})")
+                thread.join()  # ensure thread terminates
+                if attempt >= self.MAX_ATTEMPTS:
+                    raise OllamaProcessorError(f"Summarization timed out after {self.TIMEOUT_SECONDS * self.MAX_ATTEMPTS // 60} minutes")
+                logger.warning(f"Timeout detected. Retrying in {backoff}s...")
+                import time as time_module
+                time_module.sleep(backoff)
+                continue
 
-                # Thread finished — check for exception
-                if isinstance(result_holder[0], Exception):
-                    error = result_holder[0]
-                    last_error = error
-                    error_str = str(error).lower()
+            # Thread finished — check for exception
+            if isinstance(result_holder[0], Exception):
+                error = result_holder[0]
+                last_error = error
+                error_str = str(error).lower()
 
-                    # Non-retryable errors — raise immediately without retry
-                    non_retryable = (
-                        isinstance(error, TypeError)  # unsupported keyword arg, bad argument, etc.
-                        or "unsupported keyword" in error_str
-                        or "invalid_request" in error_str
-                        or "bad request" in error_str
-                        or "unprocessable" in error_str
-                        or (isinstance(error, ValueError) and "invalid" in error_str)
-                    )
+                # Non-retryable errors — raise immediately without retry
+                non_retryable = (
+                    isinstance(error, TypeError)  # unsupported keyword arg, bad argument, etc.
+                    or "unsupported keyword" in error_str
+                    or "invalid_request" in error_str
+                    or "bad request" in error_str
+                    or "unprocessable" in error_str
+                    or (isinstance(error, ValueError) and "invalid" in error_str)
+                )
 
-                    if non_retryable:
-                        logger.error(f"Ollama generation error (non-retryable): {error}")
-                        raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+                if non_retryable:
+                    logger.error(f"Ollama generation error (non-retryable): {error}")
+                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
 
-                    # Retryable: connection, network, timeout-related
-                    if attempt >= self.MAX_ATTEMPTS:
-                        logger.error(f"Ollama generation failed after {self.MAX_ATTEMPTS} attempts: {error}")
-                        raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
+                # Retryable: connection, network, timeout-related
+                if attempt >= self.MAX_ATTEMPTS:
+                    logger.error(f"Ollama generation failed after {self.MAX_ATTEMPTS} attempts: {error}")
+                    raise OllamaProcessorError(f"Failed to generate response: {str(error)}")
 
-                    logger.warning(f"Ollama generation error (attempt {attempt}/{self.MAX_ATTEMPTS}): {error}. Retrying in {backoff}s...")
-                    import time as time_module
-                    time_module.sleep(backoff)
-                    continue
+                logger.warning(f"Ollama generation error (attempt {attempt}/{self.MAX_ATTEMPTS}): {error}. Retrying in {backoff}s...")
+                import time as time_module
+                time_module.sleep(backoff)
+                continue
 
-                # Success
-                return result_holder[0]
+            # Success
+            return result_holder[0]
 
-            # Should not reach here
-            raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
+        # Should not reach here
+        raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
 
     # ── Tool calling ─────────────────────────────────────────────────────
     # Everything above uses client.generate() — the COMPLETION api, which has
@@ -321,7 +361,9 @@ class OllamaProcessor:
         options = {"temperature": temperature, "num_predict": num_predict}
         attempt, last_error = 0, None
 
-        with _ollama_semaphore:
+        # Voice/chat turns are interactive by definition — same live lane as
+        # the translator and coach, never queued behind Studio AI batch work.
+        with _ollama_lane(num_predict):
             while attempt < self.MAX_ATTEMPTS:
                 attempt += 1
                 result_holder = [None]

@@ -36,8 +36,23 @@ TRANSLATOR_BUFFER_TIMEOUT_SECONDS = float(os.getenv("TRANSLATOR_BUFFER_TIMEOUT_S
 # is force-translated once the model has said "incomplete" this many times in
 # a row, or once it holds this many words, whichever comes first. Guarantees
 # the translation panel always progresses no matter what the judge says.
+#
+# 2026-07-28: MAX_WORDS 60 -> 25. 60 words is roughly 25 SECONDS of speech —
+# far too long to be a safety net for a live translator. Reported from live
+# use as the translator "stopping, then suddenly translating a huge chunk"
+# that had already fallen behind the conversation. 25 words (~10s) still
+# absorbs a judge that keeps answering "incomplete", without letting the panel
+# drift that far from what is being said.
+#
+# NOTE this cap is only the LAST resort. In normal use the buffer flushes on
+# whichever comes first: sentence-final punctuation (_ends_complete_thought —
+# the per-sentence behaviour), the judge returning "complete", the 4s quiet
+# timeout, or 2 consecutive "incomplete" verdicts. If you are hitting the word
+# cap regularly, something upstream is wrong — the most likely culprit is
+# Ollama lane starvation (see _ollama_lane in ollama_processor.py), which
+# stalls the judge call itself and lets segments pile up behind it.
 TRANSLATOR_BUFFER_MAX_INCOMPLETE = int(os.getenv("TRANSLATOR_BUFFER_MAX_INCOMPLETE", "2"))
-TRANSLATOR_BUFFER_MAX_WORDS = int(os.getenv("TRANSLATOR_BUFFER_MAX_WORDS", "60"))
+TRANSLATOR_BUFFER_MAX_WORDS = int(os.getenv("TRANSLATOR_BUFFER_MAX_WORDS", "25"))
 
 # Languages that USED to be routed to the heavy model (OLLAMA_MODEL) because
 # the light model then in use — ministral-3:8b — translated them poorly.
