@@ -303,7 +303,21 @@ Built the promise: new **`GET /auth/me/export`** returns the account's full pers
 
 Two removals were more than housekeeping: `celery_app.get_task_result` did `GET` on `task:{id}`, which is a **HASH** — dead *and* broken, it could never have worked; and `transcribe._is_trial_active` was a second, divergent copy of the trial predicate that `tiers.has_active_trial` declares canonical. `queue_monitor.get_all_task_keys` used `KEYS "task:*"`, a blocking O(N) command, and is gone.
 
-**Still open (operator declined for now):** tier 3 = the chunked-upload stack (~800 lines: `chunkedUpload.ts`, 4 `/transcribe/file/chunk/*` endpoints, `chunk_upload_service.py`, a beat job running every 30 min, nginx block) — the frontend moved to direct-to-R2 and nothing in-repo calls it, but they are PUBLIC endpoints and the nginx log window (~2 days) showed 0 hits on the live `/file/r2` path too, so it proves nothing. Tier 4 = 9 unreferenced `scripts/` one-offs. Also: `.env.bak.golive.20260724_053914`, 166 lines of plaintext live secrets in the repo root (gitignored, still on disk).
+**Tier 3 was done separately — see the entry below.** **Still open:** tier 4 = 9 unreferenced `scripts/` one-offs (several are smoke tests for shipped features and are arguably worth keeping as regression tools). ✅ `.env.bak.golive.20260724_053914` (166 lines of plaintext live secrets in the repo root) was **deleted 2026-07-28** — verified first that every key in it already existed in the live `.env`, so nothing was lost. The `.env.bak*` gitignore rule stays, so future backups still can't be committed.
+
+### Chunked-upload stack removed — 893 lines (`0fde567`, 2026-07-28) — DEPLOYED
+
+Superseded by direct-to-R2: the browser PUTs to a presigned R2 URL (`r2Upload.ts` ← `Processing.tsx`), clearing Cloudflare's 100MB request limit without the file touching the API. The old resumable path (cut into 5MB pieces, POST each, reassemble server-side) had had no caller for some time.
+
+Removed: `chunkedUpload.ts` (227), the four `/transcribe/file/chunk/*` endpoints (398), `chunk_upload_service.py` (161), `cleanup_abandoned_chunk_sessions` **plus the beat entry that ran it every 30 minutes scanning for temp files a dead feature never creates**, four config settings (`MAX_CHUNK_SIZE_MB`/`_BYTES`, `LARGE_FILE_THRESHOLD_MB`, `CHUNK_SESSION_TTL_HOURS`), and the nginx location block. Cascade chased until clean: `_sanitize_upload_filename`, dead `ProcessAction`/`TaskStatus`/`math` imports, and the `chunkProgress` state driving an "UPLOADING PART x OF y" label that could never render again (`setChunkProgress` was only ever called with `null` once the chunked path went).
+
+⚠️ **"chunk" means two different things in this repo.** `audio_chunker.py` and `step="chunking"` are Whisper's AUDIO splitting — alive, untouched, and unrelated to uploads. `audio_chunker` owns its own `CHUNK_DURATION_SEC = 750` and never read the upload settings, which is why removing them was safe. Check which meaning you're looking at before deleting anything named "chunk".
+
+⚠️ **Risk accepted knowingly.** These were PUBLIC endpoints. Nothing in-repo called them, but the nginx logs could NOT confirm no external caller — the window is ~2 days and showed zero hits on the LIVE `/file/r2` path too, so it evidenced nothing either way. The safer option offered was two weeks of usage logging first; the operator chose to remove now. **If an unknown client existed, it now gets 405 on `/transcribe/file/chunk/*`** (405, not 404 — that is the generic response for any unmatched POST at this layer; a made-up path returns the same). Detection: `docker compose logs nginx | grep "file/chunk"`.
+
+Verified: 795 passed, frontend lint + build clean, `nginx -t` OK in the running container, 163 routes (was 167 — exactly the four removed), 7 beat jobs (was 8), 13/13 healthy.
+
+📌 **Deploy-check gotcha:** `docker compose ps --format "{{.Status}}" | grep -cv healthy` returns 0 mid-recreate, because containers that do not exist yet are not listed — it reads "nothing unhealthy" when 10 of 13 are missing. Count `grep -c healthy == 13` against `docker compose ps -q | wc -l` instead.
 
 ### 🐢 Live translator was slow for THREE separate reasons (`978b928`, 2026-07-28) — DEPLOYED
 
