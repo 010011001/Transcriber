@@ -293,6 +293,32 @@ Built the promise: new **`GET /auth/me/export`** returns the account's full pers
 
 📌 **Doc drift noted, NOT addressed here:** this file has no entries for the 2026-07-26/27 work (support widget, Voice/Chat AI rebrand + tabs, tool runtime, webhook/Cal.com booking, idle guardrails, migrations 22–25). Those shipped and are live; Soundinkedcore is behind on them.
 
+### Dead-code sweep — tiers 1+2 (`16e355b`, 2026-07-28) — DEPLOYED
+
+307 lines removed: 21 orphaned symbols, each verified to appear **exactly once** in the repo (its own definition), plus the unused locals/imports around them. Biggest: `download_and_extract_audio` (62), `process_chunk` (93), `scan_tasks` (30).
+
+⚠️ **Method matters more than the result here.** Raw vulture reported **186 "unused functions"; 175 were false positives** — FastAPI routes, Celery tasks and `@check` handlers are invoked by decorator and never by name. They were filtered programmatically (walk back from the reported line, which for a decorated def is the DECORATOR line, not the `def`). Eyeballing that list would have deleted the API. Two hits survived the filter and were still wrong: `TranscriptionTask.on_failure` (a Celery hook the framework calls by name — deleting it silently stops failed tasks being marked failed) and `_session_id` (removing an attribute that mirrors a ctor param just moves the deadness onto the param).
+
+**Deliberately NOT removed — vulture's "unused variable" bucket contains API surface, not just locals:** unused *parameters* on credit functions (`basic_credits`, `pro_credits`, `paid_only` — a signature change on billing code for zero gain), unused *Pydantic response fields* (`email_confirmation_required`, `daily_limit_seconds`, `monthly_limit_seconds` — removing one changes the JSON every client receives), `einfo` ×2 (hook contract), and the 3 exception classes (plausible hierarchy surface).
+
+Two removals were more than housekeeping: `celery_app.get_task_result` did `GET` on `task:{id}`, which is a **HASH** — dead *and* broken, it could never have worked; and `transcribe._is_trial_active` was a second, divergent copy of the trial predicate that `tiers.has_active_trial` declares canonical. `queue_monitor.get_all_task_keys` used `KEYS "task:*"`, a blocking O(N) command, and is gone.
+
+**Still open (operator declined for now):** tier 3 = the chunked-upload stack (~800 lines: `chunkedUpload.ts`, 4 `/transcribe/file/chunk/*` endpoints, `chunk_upload_service.py`, a beat job running every 30 min, nginx block) — the frontend moved to direct-to-R2 and nothing in-repo calls it, but they are PUBLIC endpoints and the nginx log window (~2 days) showed 0 hits on the live `/file/r2` path too, so it proves nothing. Tier 4 = 9 unreferenced `scripts/` one-offs. Also: `.env.bak.golive.20260724_053914`, 166 lines of plaintext live secrets in the repo root (gitignored, still on disk).
+
+### 🐢 Live translator was slow for THREE separate reasons (`978b928`, 2026-07-28) — DEPLOYED
+
+Prod logs from a real Chinese session showed long runs of `{"complete": false}` with nothing on screen, then `FORCED verdict: incomplete/unparseable (raw 908 chars): '{"complete":true,"translation":"I heard Qiqi's heartfelt words today...'`. **That reply is not unparseable** — the model judged it complete AND returned the translation, and we discarded it. Three independent causes, each measured on prod before changing anything:
+
+1. **The greedy JSON regex threw away finished work.** `_JSON_BLOCK_RE = r"\{.*\}"` with DOTALL spans from the first brace to the **LAST** one in the reply, so trailing prose containing a brace, or a second JSON object, produced invalid JSON. Now `JSONDecoder.raw_decode` (stops at the end of the first complete object) plus a salvage path for a reply the token budget cut off mid-string. 7 previously-discarded shapes recover; all 5 genuinely-bad shapes still rejected.
+2. **Hard languages were routed to a model 2–3.4× slower for no gain.** `_HARD_LANGS` sent CJK/Arabic/etc to the heavy `OLLAMA_MODEL` **because the light model at the time was `ministral-3:8b`** — retired 2026-07-15. The light slot is now `gemma4:31b` (~4× the parameters), and head-to-head on prod the quality is equivalent: Chinese 3.0s→0.9s, Japanese 2.1s→0.9s, Korean 2.2s→0.8s, Arabic 2.7s→0.8s, Russian 1.6s→0.8s. **The routing premise died with the model it was written for.** ⚠️ General lesson: when a model is swapped, re-check every heuristic that was calibrated against the old one.
+3. **Every unfinished fragment cost a round trip that rendered nothing.** The judge answers "complete?" and "translation?" in one call, but terminal punctuation answers the first for free. Buffers ending in `.!?` or the CJK/Arabic/Devanagari equivalents now go straight to FORCED; unpunctuated fragments still ask.
+
+**Measured end-to-end, same 4-segment Chinese session, before vs after:** time to first translation on screen **2.6s → 1.7s**; total **9.3s → 3.8–5.6s**. Output also got *more coherent*, not just faster — the old path emitted 3 fragments ("I heard Qiqi today." / "Heartfelt words, Qiqi sister.") where the new one emits 2 whole sentences.
+
+⚠️ **A regression I introduced, caught by the existing tests:** removing the heavy branch made an unknown-source hard language fall through to `OllamaProcessor.translate()` → `_generate()` → the heavy model at **num_predict=4096, temperature 0.7**, a batch-summarisation profile with no business on a live segment and *slower than what it replaced*. All `_translate_sync` paths now use the light model at num_predict=256 / temp 0.2. **Never call `op.translate()` from a live path.**
+
+Four existing tests asserted the old routing: two obsolete (rewritten to pin the new behaviour), two with valid intent (no `from auto` clause; strip the `Translation in <lang>:` echo) rewritten to test that directly instead of via the removed fallback. 6 new tests. **795 green.**
+
 ---
 
 ## Architecture
