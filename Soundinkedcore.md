@@ -34,7 +34,7 @@ SoundInked is a distributed transcription platform with context-aware document s
 - **Celery + Redis** — **8 workers × `--pool=threads --concurrency=4` = 32 concurrent transcriptions max** (plus a separate `hermes-worker` concurrency 2 on the `hermes` queue, and `celery-beat`)
 - **Groq Whisper** (`whisper-large-v3`) — batch (file/URL) transcription engine
 - **AssemblyAI v3 real-time** — LIVE transcription engine (`/ws/live`), via an AssemblyAI **key pool** (`assemblyai_key_pool.py`). NOT Groq, NOT Celery.
-- **Ollama cloud** — multiple models: `OLLAMA_MODEL` (`gpt-oss:120b-cloud`) for heavy tasks (summaries/synthesis cards/translation/content-type); `OLLAMA_INTERVIEW_MODEL` (`ministral-3:8b`) for the live coach; and the **Hermes pool** (`minimax-m3:cloud`) for Hermes + the coaching-tips refresh job
+- **Ollama cloud** — multiple models: `OLLAMA_MODEL` (`gpt-oss:120b-cloud`) for heavy tasks (summaries/synthesis cards/translation/content-type); `OLLAMA_INTERVIEW_MODEL` (`gemma4:31b`) for the live coach + light translation; and the **Hermes pool** (`minimax-m3:cloud`) for Hermes + the coaching-tips refresh job
 - **FFmpeg + yt-dlp** — media ingestion and canonical ID extraction
 - **Supabase** — Auth, Postgres, Storage (service role server-side; ES256 JWKS for JWT)
 - **React 19 + Vite + TypeScript** frontend (`frontend/`)
@@ -46,10 +46,14 @@ SoundInked is a distributed transcription platform with context-aware document s
 | Model (env) | Default | Used for | Key pool |
 |---|---|---|---|
 | `OLLAMA_MODEL` | `gpt-oss:120b-cloud` | Heavy: summaries, synthesis cards, translation, content-type detect | `OllamaKeyPool` (`OLLAMA_KEY_*`) |
-| `OLLAMA_INTERVIEW_MODEL` | `ministral-3:8b` | Live coach answers (fast, low-latency) | `OllamaKeyPool` |
+| `OLLAMA_INTERVIEW_MODEL` | `gemma4:31b` | Live coach answers **AND the live translator's light path** (fast, low-latency) | `OllamaKeyPool` |
 | Hermes model (`hermes/config.yaml`) | `minimax-m3:cloud` | Hermes sentry/bug-report AND the daily coaching-tips refresh | `HermesKeyPool` (`HERMES_OLLAMA_KEY_*`) |
 
 `OLLAMA_MODEL` is the heavy default — but it is NOT the only model. The coach and the background coaching-tips job deliberately use lighter/separate models so they never contend with user-facing summary work.
+
+⚠️ **`OLLAMA_INTERVIEW_MODEL` is NOT coach-only** — the name lies. Three call sites share it, and a change to it hits all three: `coach_service.py:582` (all 3 coach modes), `translator_service.py:123` (`_translate_sync` light path — known source + non-hard target), and `translator_service.py:260` (`_judge_and_translate_sync` JSON verdict for non-hard languages). Hard languages route to `OLLAMA_MODEL` and are unaffected. This mis-scoping is exactly what hid the 2026-07-15 outage below — see [[ollama-model-retirement-silent-failure]].
+
+⚠️ **Reasoning models silently blow the token budget.** Ollama bills a reasoning model's `thinking` against `num_predict`. The coach's deliberately tight 160-token budget is consumed before one visible word is emitted, so `gpt-oss:20b` and `nemotron-3-nano:30b` return an **empty string** on the coach prompt (measured 0/5 answered), which the code reads as "no suggestion". **Never point `OLLAMA_INTERVIEW_MODEL` at a reasoning model** — it needs a non-reasoning model for short, latency-critical answers. (`OLLAMA_MODEL` is `gpt-oss:120b-cloud`, a reasoning model, but its budgets are 200–16000, so it has headroom.)
 
 ### Core Flow
 
@@ -274,6 +278,20 @@ Fixed: merged the duplicate sections, standardised on `support@` (12 uses across
 Built the promise: new **`GET /auth/me/export`** returns the account's full personal-data bundle as JSON (profile, transcripts, assistant profiles + knowledge, credit ledger, payments, notifications, consent logs, webhook settings, API key metadata) behind a **"Download my data"** button on Profile. ⚠️ Design constraints, all tested: strictly own-data (every query filters by the `user_id` from the verified JWT — no id parameter to tamper with); **API key HASHES never leave the server** (prefix + timestamps only); transcripts use an EXPLICIT column list so internal machinery (`search_vector`, engine bookkeeping) stays out of a user-facing file. `tests/unit/test_data_export.py` asserts another user's rows never appear and the key hash is absent from the response body. Full suite **603 green**; deployed + verified (endpoint present, **anonymous request → 401**, api healthy, privacy page 200).
 
 **Still requires actual counsel (NOT addressed here):** whether GDPR applies (lawful basis per purpose + an **Art. 27 EU representative** for a non-EU controller); the EU 13-vs-16 consent age (the code gate is 13, correct for PH/COPPA, possibly short for some member states); the EU 14-day withdrawal waiver at checkout (confirm whether Dodo captures it as MoR); and a DPA template for B2B buyers. Assets worth preserving: the jurisdiction-by-jurisdiction Recording Consent guide, and **zero tracking/analytics** — which is why no cookie-consent banner is legally required. Don't add analytics casually; it would inherit that requirement.
+
+### 🔥 Coaching + light translation were DEAD for 13 days — model retired upstream (`12f7ecb`, 2026-07-28) — DEPLOYED
+
+**Ollama retired `ministral-3:8b` on 2026-07-15.** `OLLAMA_INTERVIEW_MODEL` still pointed at it, so every call returned a hard error (`ministral-3:8b was retired at 2026-07-15 00:00:00 -0700 PDT`) for **13 days** before anyone looked. Nothing alerted, because all three call sites **swallow the exception**: `coach_service.py:582` logs a warning and returns `None` (no suggestion renders), `translator_service.py:123` returns `""` (translation silently dropped), `translator_service.py:260` returns `(False, "")` which the caller reads as "keep buffering". No user-visible error, no failed request, no red dashboard — the features just stopped producing output while looking healthy.
+
+**Blast radius was partial, which is precisely why it stayed invisible:** hard languages route to `OLLAMA_MODEL` and kept working, so translation only broke on *known source + non-hard target*; with an unknown source it fell through to `op.translate()` on the healthy default model. **Coaching had no fallback and was dead in all 3 modes.**
+
+**Fix — `OLLAMA_INTERVIEW_MODEL` → `gemma4:31b`**, chosen by measurement (5 runs each on a real coach prompt with a knowledge base): `gemma4:31b` **1.0s median / 5/5 answered / 39 words / 0 fabricated figures**; `gpt-oss:20b` 2.3s **0/5**; `nemotron-3-nano:30b` 1.5s **0/5**. The zeros are the reasoning-model budget trap documented under LLM Models above — not model quality. `deepseek-v4-flash`, `mistral-large-3:675b` and `glm-5.2` are subscription-gated on the free tier and were not options. Verified live in prod: all 3 coach modes answer; translator light path 3/3 (ES/FR/DE, 0.8–1.7s); JSON completeness verdict 3/3 correct; FORCED mode delivers.
+
+**The real defect was the silence, so that got fixed too:** new `coaching_model_alive` sentry check (`hermes/sentry/checks.py`, category `resource`) does a cheap 5-token generation against the configured model and raises **critical** ONLY on permanent failures (`retired` / `not found` / `does not exist` / `unknown model`), deliberately ignoring transient 429s and timeouts so it can't page on noise. Verified registered in `hermes-worker` (12 checks, was 11) and currently green.
+
+⚠️ **Studio AI temperature: hypothesis tested and REJECTED — do not "fix" this.** Every Studio feature runs through `_generate()` at hardcoded `temperature: 0.7` (`ollama_processor.py:80`) while the coach uses 0.1 and the translator 0.2, which looks like a bug. It measurably is not: 3 runs each at 0.7 vs 0.2 on a transcript with known figures gave **14/14 real figures retained and 3/3 JSON parsed at BOTH**. The numbers that first looked fabricated were correct arithmetic showing its working (`$1.1M uplift` = 4.2−3.1; `net +123 accounts` = 141−18; `~35% increase`). Lowering it would have looked like an improvement and delivered nothing. Studio AI and Voice/Chat AI (0/10 empty replies, 2.1–2.3s) are both healthy. Full suite **789 green**.
+
+📌 **Doc drift noted, NOT addressed here:** this file has no entries for the 2026-07-26/27 work (support widget, Voice/Chat AI rebrand + tabs, tool runtime, webhook/Cal.com booking, idle guardrails, migrations 22–25). Those shipped and are live; Soundinkedcore is behind on them.
 
 ---
 
@@ -540,7 +558,7 @@ Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./upload
 | `OLLAMA_KEY_1`…`OLLAMA_KEY_15`        | Ollama cloud key pool (pool scans 1–15; ~11 set in `.env`) — heavy + coach models |
 | `REDIS_URL`, `CELERY_BROKER_URL`      | Redis                                  |
 | `GROQ_API_KEY_1`…`GROQ_API_KEY_10`   | Batch Groq Whisper key pool (10 keys)  |
-| `OLLAMA_INTERVIEW_MODEL`              | Live-coach model (default `ministral-3:8b`) |
+| `OLLAMA_INTERVIEW_MODEL`              | Coach **+ light-translation** model (default `gemma4:31b`). Must be NON-reasoning — see LLM Models |
 | `ASSEMBLYAI_KEY_1`…`ASSEMBLYAI_KEY_5`, `ASSEMBLYAI_API_KEY` | Live transcription key pool (legacy single key = fallback) |
 | `HERMES_OLLAMA_KEY_*`                 | Hermes + coaching-tips Ollama pool (`minimax-m3:cloud`) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Database                         |
@@ -608,6 +626,8 @@ These are real, recurring failure modes. Check for them first before proposing f
 | Cross-env "logged out" confusion | Local (`localhost:5173`) and prod (`soundinked.com`) are different origins with **separate** `localStorage` tokens. A logout on one does NOT affect the other. A stale/idle prod tab showing "logged out" is unrelated to a local session. |
 | Orpheus TTS `model_terms_required` | Groq Orpheus (F2 voice / F3 replies) needs **per-Groq-account model-terms acceptance**. Un-accepted keys return HTTP 400 `model_terms_required`; since the key pool round-robins, TTS would fail ~randomly. `orpheus_service.synthesize()` retries across keys + long-cools (1h) terms-unaccepted keys, so it self-heals — but for **full TTS throughput, accept the Orpheus terms on ALL Groq accounts** at `console.groq.com/playground?model=canopylabs/orpheus-v1-english`. As of deploy, only ~4/10 keys were accepted. |
 | YT proxy tunnel zombie after home reboot (2026-07-05) | If the home server (`PlayGrounds`) reboots/drops uncleanly, EC2's sshd can keep the DEAD session's `172.17.0.1:8890` listener alive — the new autossh then loops "remote port forwarding failed for listen port 8890" while every yt-dlp call times out after 60s (URL transcriptions fail at `_get_video_title`). **Diagnose:** `journalctl --user -u yt-proxy-tunnel` on home + `sudo ss -tlnp \| grep 8890` on EC2 (an sshd older than the home uptime = zombie). **Fix:** `sudo kill <that sshd pid>` on EC2, then `systemctl --user restart yt-proxy-tunnel` on home. **Prevented 2026-07-05:** EC2 `/etc/ssh/sshd_config.d/99-tunnel-keepalive.conf` (`ClientAliveInterval 60`/`CountMax 3`) now reaps dead sessions in ~3 min, so post-reboot it self-heals on autossh's next retry. |
+| Upstream model retired → silent feature death | **Ollama retires cloud models on a schedule and the call just errors.** Every LLM call site here is wrapped in `except Exception` → `return None`/`""`, so a retirement does NOT crash anything — the feature silently stops producing output while every health check stays green. Cost 13 days on `ministral-3:8b` (2026-07-15 → 07-28). **Diagnose:** call the model directly (`client.generate(model=…, prompt="ok")`) — a retirement returns a plain-text `was retired at <date>` error. **Now guarded** by the `coaching_model_alive` sentry check for `OLLAMA_INTERVIEW_MODEL`; `OLLAMA_MODEL` and the Hermes model are **still unguarded**. ⚠️ When adding any new LLM-backed feature, assume its model will be retired and make the failure loud. |
+| Swallowed-exception blindness (general) | The pattern above is not model-specific. `except Exception → log warning → return None` appears across `coach_service`, `translator_service`, `voice_tools/registry`, widget billing and the sentry checks themselves. It is correct for resilience (a background failure must never break a user flow) but it means **outages are invisible by construction**. When a feature "just stops working" with no errors, grep for the swallow before assuming the logic is wrong. |
 | CSP blocks direct-to-R2 file uploads | The large-file upload flow XHR-PUTs to a **presigned `*.r2.cloudflarestorage.com` URL from the browser** (`r2Upload.ts` ← `Processing.tsx`); the Jun-29 CSP broke it silently ("Upload error: Network error during upload" + a connect-src violation in console). Fixed 2026-07-05 (6a4fe0e): `https://*.r2.cloudflarestorage.com` added to nginx `connect-src`. ⚠️ Like `blob:` for live, **this entry is LOAD-BEARING — never remove it from the CSP**, and test a large file upload after ANY CSP change. |
 
 ---
@@ -932,7 +952,9 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - Generic explanations or tutorials
 - Vague suggestions ("maybe consider…")
 - Overengineering — one extra abstraction layer = a red flag
-- Assuming `OLLAMA_MODEL` is the ONLY model — there are 3 (heavy `gpt-oss`, coach `ministral-3:8b`, Hermes/coaching-tips `minimax-m3:cloud`). See "LLM Models"
+- Assuming `OLLAMA_MODEL` is the ONLY model — there are 3 (heavy `gpt-oss`, coach + light-translation `gemma4:31b`, Hermes/coaching-tips `minimax-m3:cloud`). See "LLM Models"
+- Assuming `OLLAMA_INTERVIEW_MODEL` only affects the coach — it also drives the translator's light path (2 of its 3 call sites are in `translator_service.py`)
+- Assuming an LLM feature that produces nothing is a prompt/logic bug — check whether the **model still exists** first (retirements are silent here)
 - Documenting or modifying `static/` as the primary frontend
 - Touching the `folders` table — it's in schema but unused
 - Making destructive ops without explicit instruction (see Forbidden Operations)
