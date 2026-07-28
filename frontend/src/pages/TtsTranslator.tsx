@@ -75,7 +75,8 @@ export default function TtsTranslator() {
     // Translate the final text â€” this completes the capture and bills 1 credit.
     try {
       const targetName = languageByCode(targetLang)?.name || targetLang;
-      const translated = await translateText(cleaned, targetName);
+      const sourceName = languageByCode(sourceLang)?.name || '';
+      const translated = await translateText(cleaned, targetName, sourceName);
       setTranslatedText(translated);
       setPhase('done');
     } catch (err) {

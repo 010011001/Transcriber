@@ -3,12 +3,25 @@
 // translation; `code` is the ISO-639-1-ish code Groq Whisper accepts; `flag`
 // is a display emoji.
 //
-// Covers ALL 99 Groq-Whisper-supported languages. Flag convention: one
-// representative national flag per language where a natural association
-// exists (the convention major locale pickers use — e.g. Swahili 🇰🇪,
-// Arabic 🇸🇦). Regional/historical languages use the flag of their main
-// present-day region (Basque 🇪🇸, Breton 🇫🇷, Latin 🇻🇦, Sanskrit 🇮🇳, …)
-// so every entry shows a flag.
+// Covers all 100 codes Groq's whisper-large-v3 actually accepts (verified
+// 2026-07-28 against the API's own rejection message, which lists its full
+// allow-list). Two corrections from that check:
+//   - Javanese was 'jw' (the code OpenAI's own Whisper tokenizer uses) but
+//     Groq's hosted API rejects it with HTTP 400 and wants 'jv' instead — so
+//     every Javanese Live/TTS Translator session was silently capturing
+//     NOTHING (the failure is swallowed; the UI just never updates). Fixed.
+//   - Cantonese ('yue') was missing entirely — Groq supports it, we didn't
+//     offer it. Added below.
+// If Groq ever changes their allow-list, the failure mode is the same as the
+// Javanese bug: a session that connects fine and captures zero text, with no
+// error surfaced. Re-run the check (any code + language=<code> against
+// /openai/v1/audio/transcriptions) after a Groq API upgrade.
+//
+// Flag convention: one representative national flag per language where a
+// natural association exists (the convention major locale pickers use — e.g.
+// Swahili 🇰🇪, Arabic 🇸🇦). Regional/historical languages use the flag of
+// their main present-day region (Basque 🇪🇸, Breton 🇫🇷, Latin 🇻🇦, Sanskrit
+// 🇮🇳, …) so every entry shows a flag.
 //
 // `orpheusVoice: true` marks languages Groq Orpheus TTS can SPEAK (currently
 // English only) — used to enable/disable the voice button in Feature 2.
@@ -44,6 +57,7 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'br', name: 'Breton', flag: '🇫🇷' },
   { code: 'bg', name: 'Bulgarian', flag: '🇧🇬' },
   { code: 'my', name: 'Burmese', flag: '🇲🇲' },
+  { code: 'yue', name: 'Cantonese', flag: '🇭🇰' },
   { code: 'ca', name: 'Catalan', flag: '🇦🇩' },
   { code: 'zh', name: 'Chinese', flag: '🇨🇳' },
   { code: 'hr', name: 'Croatian', flag: '🇭🇷' },
@@ -71,7 +85,7 @@ export const LANGUAGES: LanguageOption[] = [
   { code: 'id', name: 'Indonesian', flag: '🇮🇩' },
   { code: 'it', name: 'Italian', flag: '🇮🇹' },
   { code: 'ja', name: 'Japanese', flag: '🇯🇵' },
-  { code: 'jw', name: 'Javanese', flag: '🇮🇩' },
+  { code: 'jv', name: 'Javanese', flag: '🇮🇩' },
   { code: 'kn', name: 'Kannada', flag: '🇮🇳' },
   { code: 'kk', name: 'Kazakh', flag: '🇰🇿' },
   { code: 'km', name: 'Khmer', flag: '🇰🇭' },

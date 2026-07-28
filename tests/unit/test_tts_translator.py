@@ -171,11 +171,14 @@ def _mock_trial_user(monkeypatch, paid=30.0):
 
 
 def test_translate_text_charges_capture_credit(client, monkeypatch):
-    """A successful capture (live-WS path) bills TTS_CAPTURE_CREDIT_COST."""
-    import app.services.ollama_processor as op
-    fake_op = MagicMock()
-    fake_op.translate.return_value = ("Hola mundo", 0, 0)
-    monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
+    """A successful capture (live-WS path) bills TTS_CAPTURE_CREDIT_COST.
+
+    2026-07-28: was OllamaProcessor().translate() (the heavy/batch model);
+    the route now calls translator_service._translate_sync — the same light-
+    model path the Live Translator uses. Mock moved accordingly.
+    """
+    import app.services.translator_service as ts
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "Hola mundo")
 
     charged = _mock_creator_user(monkeypatch)
 
@@ -186,12 +189,28 @@ def test_translate_text_charges_capture_credit(client, monkeypatch):
     assert charged["amt"] == ttsroute.settings.TTS_CAPTURE_CREDIT_COST
 
 
+def test_translate_text_passes_source_lang_through(client, monkeypatch):
+    """source_lang from the request reaches _translate_sync — the accuracy
+    half of the 2026-07-28 fix: a directed prompt instead of an ambiguous one."""
+    import app.services.translator_service as ts
+    captured = {}
+    def fake(text, tgt, src=""):
+        captured.update(text=text, tgt=tgt, src=src)
+        return "Hola mundo"
+    monkeypatch.setattr(ts, "_translate_sync", fake)
+    _mock_creator_user(monkeypatch)
+
+    resp = client.post("/api/tts-translator/translate-text",
+                       json={"text": "Hello world", "target_language": "Spanish",
+                             "source_lang": "English"})
+    assert resp.status_code == 200
+    assert captured == {"text": "Hello world", "tgt": "Spanish", "src": "English"}
+
+
 def test_translate_text_trial_user_allowed(client, monkeypatch):
     """Active-trial users get the full feature (trial pool pays)."""
-    import app.services.ollama_processor as op
-    fake_op = MagicMock()
-    fake_op.translate.return_value = ("Hola", 0, 0)
-    monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
+    import app.services.translator_service as ts
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "Hola")
 
     charged = _mock_trial_user(monkeypatch)
 
@@ -202,14 +221,14 @@ def test_translate_text_trial_user_allowed(client, monkeypatch):
 
 
 def test_translate_text_free_user_tier_locked_403(client, monkeypatch):
-    """Post-trial free user is tier-locked â€” 403, no Ollama call."""
+    """Post-trial free user is tier-locked â€” 403, no translate call."""
     import app.services.user_service as us
     monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "free"})
     monkeypatch.setattr(us, "get_paid_credits", lambda uid: 99.0)
 
-    import app.services.ollama_processor as op
-    monkeypatch.setattr(op, "OllamaProcessor",
-                        lambda: (_ for _ in ()).throw(AssertionError("should not translate")))
+    import app.services.translator_service as ts
+    monkeypatch.setattr(ts, "_translate_sync",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not translate")))
 
     resp = client.post("/api/tts-translator/translate-text",
                        json={"text": "Hi", "target_language": "Spanish"})
@@ -233,9 +252,9 @@ def test_translate_text_insufficient_credits_402(client, monkeypatch):
     monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "creator"})
     monkeypatch.setattr(us, "get_paid_credits", lambda uid: 0.0)
 
-    import app.services.ollama_processor as op
-    monkeypatch.setattr(op, "OllamaProcessor",
-                        lambda: (_ for _ in ()).throw(AssertionError("should not translate")))
+    import app.services.translator_service as ts
+    monkeypatch.setattr(ts, "_translate_sync",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not translate")))
 
     resp = client.post("/api/tts-translator/translate-text",
                        json={"text": "Hi", "target_language": "Spanish"})
@@ -244,10 +263,25 @@ def test_translate_text_insufficient_credits_402(client, monkeypatch):
 
 def test_translate_text_no_charge_on_failure(client, monkeypatch):
     """A failed translation never bills."""
-    import app.services.ollama_processor as op
-    fake_op = MagicMock()
-    fake_op.translate.side_effect = Exception("ollama down")
-    monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
+    import app.services.translator_service as ts
+    def boom(text, tgt, src=""):
+        raise RuntimeError("ollama down")
+    monkeypatch.setattr(ts, "_translate_sync", boom)
+
+    charged = _mock_creator_user(monkeypatch)
+
+    resp = client.post("/api/tts-translator/translate-text",
+                       json={"text": "Hi", "target_language": "Spanish"})
+    assert resp.status_code == 500
+    assert "amt" not in charged
+
+
+def test_translate_text_no_charge_on_empty_translation(client, monkeypatch):
+    """_translate_sync never raises on its own failures — it swallows and
+    returns "". That must still be treated as a failed capture: no charge,
+    no 200 with an empty translated_text."""
+    import app.services.translator_service as ts
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "")
 
     charged = _mock_creator_user(monkeypatch)
 
@@ -280,10 +314,16 @@ def test_process_transcribes_translates_and_charges(client, monkeypatch):
     monkeypatch.setattr(ss, "detect_transcript_language",
                         lambda t: {"language": "Spanish", "code": "es"})
 
-    import app.services.ollama_processor as op
-    fake_op = MagicMock()
-    fake_op.translate.return_value = ("Hello world", 0, 0)
-    monkeypatch.setattr(op, "OllamaProcessor", lambda: fake_op)
+    # 2026-07-28: was OllamaProcessor().translate() (heavy/batch model) — see
+    # translate-text above for why. /process ALSO now feeds the Whisper-
+    # detected source language into the light-model call for a directed
+    # prompt, which this test pins via the captured `src` argument.
+    import app.services.translator_service as ts
+    captured = {}
+    def fake_translate(text, tgt, src=""):
+        captured.update(text=text, tgt=tgt, src=src)
+        return "Hello world"
+    monkeypatch.setattr(ts, "_translate_sync", fake_translate)
 
     charged = _mock_creator_user(monkeypatch)
 
@@ -299,6 +339,33 @@ def test_process_transcribes_translates_and_charges(client, monkeypatch):
     assert body["source_language"] == "Spanish"
     assert body["target_language"] == "English"
     assert charged["amt"] == ttsroute.settings.TTS_CAPTURE_CREDIT_COST
+    assert captured == {"text": "Hola mundo", "tgt": "English", "src": "Spanish"}
+
+
+def test_process_no_charge_on_empty_translation(client, monkeypatch):
+    """Same swallow-vs-bill guard as translate-text: an empty translation
+    from _translate_sync must not be billed or returned as a 200."""
+    fake_whisper = MagicMock()
+    fake_whisper.transcribe_audio.return_value = [{"text": "Hola"}]
+    import app.services.groq_whisper as gw
+    monkeypatch.setattr(gw, "GroqWhisperService", lambda: fake_whisper)
+
+    import app.services.synthesis_service as ss
+    monkeypatch.setattr(ss, "detect_transcript_language",
+                        lambda t: {"language": "Spanish", "code": "es"})
+
+    import app.services.translator_service as ts
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, tgt, src="": "")
+
+    charged = _mock_creator_user(monkeypatch)
+
+    resp = client.post(
+        "/api/tts-translator/process",
+        files={"file": ("clip.webm", b"fakeaudiobytes", "audio/webm")},
+        data={"target_language": "English"},
+    )
+    assert resp.status_code == 500
+    assert "amt" not in charged
 
 
 def test_process_free_user_tier_locked_403(client, monkeypatch):

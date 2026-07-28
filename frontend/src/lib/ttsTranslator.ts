@@ -25,10 +25,18 @@ export async function processClip(
 
 // Translate already-transcribed text (from the live WS) to the target language.
 // Completes the capture — bills TTS_CAPTURE_CREDIT_COST (1) on success.
-export async function translateText(text: string, targetLanguageName: string): Promise<string> {
+// sourceLanguageName (English name, e.g. "Spanish") is optional but worth
+// sending when known — the backend uses it for a directed "from X to Y"
+// prompt instead of an ambiguous one, same accuracy path processClip() gets
+// for free from Whisper's own language detection.
+export async function translateText(
+  text: string,
+  targetLanguageName: string,
+  sourceLanguageName = '',
+): Promise<string> {
   const res = await api.post<{ translated_text: string }>(
     '/api/tts-translator/translate-text',
-    { text, target_language: targetLanguageName },
+    { text, target_language: targetLanguageName, source_lang: sourceLanguageName },
   );
   return res.data.translated_text;
 }

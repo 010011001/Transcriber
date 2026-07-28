@@ -20,10 +20,13 @@ accuracy measures:
     Whisper's `prompt` so each chunk is decoded with knowledge of what was
     just said (helps homophones/proper nouns across boundaries).
 
-Used ONLY by the `translator` live mode. All other live modes stay on
-AssemblyAI. Trade-off: ~utterance-length latency (a pause-cut chunk lands
+Used by BOTH the Live Translator (`translator` live mode) and the TTS
+Translator's live-preview WS (`/ws/tts-translator`) — everything else stays
+on AssemblyAI. Trade-off: ~utterance-length latency (a pause-cut chunk lands
 shortly after the speaker pauses) vs AAI's sub-second. Continuous speech with
-no pauses is force-cut at MAX_CHUNK_SECONDS.
+no pauses is force-cut at MAX_CHUNK_SECONDS — see the tuning note there;
+that cap, not the Whisper call itself, is the dominant latency source for a
+fluent speaker who doesn't pause.
 """
 import logging
 import os
@@ -51,7 +54,18 @@ _VAD_FRAME_BYTES = SAMPLE_RATE * SAMPLE_WIDTH * _VAD_FRAME_MS // 1000  # 960
 # of hangover after speech ends, so the effective real-world pause is ~+90ms.
 VAD_ENDPOINT_MS = int(os.getenv("TRANSLATOR_VAD_ENDPOINT_MS", "500"))
 # Continuous speech with no pause is force-cut at this length (latency cap).
-MAX_CHUNK_SECONDS = float(os.getenv("TRANSLATOR_MAX_CHUNK_SECONDS", "8.0"))
+#
+# 2026-07-28: was 8.0 — a fluent speaker who doesn't pause for 500ms got
+# NOTHING on screen for up to 8 full seconds, which is exactly what "the
+# translator is slow" looks like from the outside, even though the actual
+# STT+translate work is fast once triggered. Benchmarked on prod (Groq
+# whisper-large-v3, real speech, 2s/4s/6s/8s chunks): API latency was
+# ~0.15-0.20s FLAT across all four — audio duration in this range doesn't
+# meaningfully affect Groq's response time. So there is no real cost to
+# cutting sooner; halving this halves the worst-case "nothing is happening"
+# wait for continuous speech, for both the Live Translator and the TTS
+# Translator's live preview (both share this class).
+MAX_CHUNK_SECONDS = float(os.getenv("TRANSLATOR_MAX_CHUNK_SECONDS", "4.0"))
 # Tail of each chunk re-fed into the next so boundary words aren't clipped.
 DEFAULT_OVERLAP_SECONDS = float(os.getenv("TRANSLATOR_OVERLAP_SECONDS", "2.5"))
 # 0=lenient .. 3=aggressive speech/non-speech classification.

@@ -14,6 +14,7 @@ Endpoints (all require auth):
     POST /api/tts-translator/translate-text — live-WS capture  (TTS_CAPTURE_CREDIT_COST on success)
     POST /api/tts-translator/speak          — {text} -> WAV    (TTS_PRESS_CREDIT_COST on success)
 """
+import asyncio
 import logging
 import os
 import tempfile
@@ -51,6 +52,11 @@ class ProcessResponse(BaseModel):
 class TranslateTextRequest(BaseModel):
     text: str = Field(..., min_length=1)
     target_language: str = Field(..., min_length=1)
+    # English name (e.g. "Spanish") of the language the client already picked
+    # for the live capture — same value /process derives from Whisper detection.
+    # Optional/blank for old clients; a known source gets a directed prompt
+    # instead of an ambiguous one, same accuracy benefit /process always had.
+    source_lang: str = ""
 
 
 class TranslateTextResponse(BaseModel):
@@ -114,6 +120,15 @@ async def translate_text(body: TranslateTextRequest, user: dict = Depends(requir
     only AFTER a successful translation, so a failure never bills the user.
     Used by the live-streaming TTS Translator: the WS provides the live transcript,
     then this translates the final text once the user stops speaking.
+
+    2026-07-28: was OllamaProcessor().translate() — the batch/heavy-model path
+    (num_predict=4096, temperature=0.7), the same one flagged as wrong for any
+    live path when the Live Translator's judge+translate step was fixed. This
+    is exactly that mistake in a second place: measured on prod, the heavy
+    model runs 1.6-3.0s per call vs the light model's 0.8-0.9s for equivalent
+    output. Every OTHER translator surface (Live Translator, both STT engines)
+    already goes through translator_service._translate_sync — this endpoint
+    now does too, so "translate" means one thing in this codebase.
     """
     user_id = user["sub"]
     _require_tts_tier(user_id)
@@ -121,10 +136,12 @@ async def translate_text(body: TranslateTextRequest, user: dict = Depends(requir
     _require_credits(user_id, cost, "Audio capture")
 
     try:
-        from app.services.ollama_processor import OllamaProcessor
-        from app.services.translator_service import _clean_translation
-        raw, _, _ = OllamaProcessor().translate(body.text, body.target_language)
-        translated = _clean_translation(raw, body.target_language)
+        from app.services.translator_service import _translate_sync
+        translated = await asyncio.to_thread(
+            _translate_sync, body.text, body.target_language, body.source_lang
+        )
+        if not translated:
+            raise RuntimeError("empty translation")
     except Exception as e:
         logger.error(f"[tts-translator] translate-text failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to translate text")
@@ -143,6 +160,14 @@ async def process(
 
     Charges TTS_CAPTURE_CREDIT_COST — deducted only AFTER a successful
     transcribe+translate, so a failed capture never bills the user.
+
+    2026-07-28: every blocking call below now runs via asyncio.to_thread. It
+    didn't before — Whisper's network call, the language-detect Ollama call,
+    and the translate Ollama call were all made directly inside this `async
+    def`, which blocks the event loop for their FULL combined duration. On a
+    single worker process that stalls every OTHER request (any endpoint, any
+    user) hitting that worker for however long this transcribe+translate
+    takes — a live-feeling feature quietly degrading unrelated traffic.
     """
     user_id = user["sub"]
     _require_tts_tier(user_id)
@@ -170,27 +195,40 @@ async def process(
 
         from app.services.groq_whisper import GroqWhisperService
         whisper = GroqWhisperService()
-        segments = whisper.transcribe_audio(tmp_path, skip_lyrics_retry=True)
+        segments = await asyncio.to_thread(
+            whisper.transcribe_audio, tmp_path, skip_lyrics_retry=True
+        )
         source_text = " ".join(s.get("text", "") for s in segments).strip()
 
         if not source_text:
             raise HTTPException(status_code=422, detail="Could not transcribe any speech from the clip")
 
-        # Detect the source language (best-effort — display only).
+        # Detect the source language (best-effort — display only, but also
+        # fed into the translation below for a directed, more accurate prompt).
         from app.services.synthesis_service import detect_transcript_language
         try:
-            det = detect_transcript_language(source_text)
+            det = await asyncio.to_thread(detect_transcript_language, source_text)
             src_lang = det.get("language", "Unknown")
             src_code = det.get("code", "??")
         except Exception:
             src_lang, src_code = "Unknown", "??"
 
-        # Translate to the requested target language via Ollama, reusing the
-        # translator service's output cleaner so the prompt echo is stripped.
-        from app.services.ollama_processor import OllamaProcessor
-        from app.services.translator_service import _clean_translation
-        raw, _, _ = OllamaProcessor().translate(source_text, target_language)
-        translated = _clean_translation(raw, target_language)
+        # Light model, tight budget — same path every other translator surface
+        # uses. Was OllamaProcessor().translate(): the heavy/batch model at
+        # num_predict=4096, temperature=0.7, ~2-3x slower for no quality gain
+        # on a short spoken utterance (see translate-text above for the
+        # measurements this is based on).
+        from app.services.translator_service import _translate_sync
+        translated = await asyncio.to_thread(
+            _translate_sync, source_text, target_language,
+            src_lang if src_lang != "Unknown" else "",
+        )
+        if not translated:
+            # _translate_sync never raises — it swallows and returns "" so a
+            # translator hiccup can't crash a live WS session. That guarantee
+            # is wrong for THIS endpoint: a capture that "succeeds" with an
+            # empty translation must not be billed or reported as done.
+            raise HTTPException(status_code=500, detail="Failed to translate the captured audio")
 
         # Successful capture — bill it.
         _charge(user_id, cost)
