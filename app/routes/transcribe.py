@@ -3,7 +3,6 @@ import html
 import logging
 import os
 import re
-import time
 from typing import Optional
 from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request, Depends, BackgroundTasks
@@ -134,18 +133,9 @@ def _sanitize_upload_filename(name: Optional[str]) -> str:
     return base[:200]
 
 
-def _is_trial_active(profile: dict) -> bool:
-    from datetime import datetime, timezone
-    trial_ends_at = profile.get("trial_ends_at")
-    if not trial_ends_at:
-        return False
-    try:
-        trial_dt = datetime.fromisoformat(
-            str(trial_ends_at).replace("Z", "+00:00")
-        )
-        return datetime.now(timezone.utc) < trial_dt
-    except Exception:
-        return False
+# Trial checks live in app.services.tiers.has_active_trial — THE trial
+# predicate every gate and billing path agrees with. A local copy used to sit
+# here and was free to drift from it.
 
 
 def _validate_file_extension(filename: str) -> None:
@@ -750,19 +740,16 @@ def upload_chunk(
     # 6. Write chunk bytes to an individual chunk file
     temp_path = session["temp_file_path"]
     chunk_file_path = f"{temp_path}_{chunk_index}"
-    t1 = time.perf_counter()
     try:
         with open(chunk_file_path, "wb") as f:
             shutil.copyfileobj(chunk.file, f)
     except OSError as e:
         raise HTTPException(status_code=500, detail=str(e))
-    t_file_write = time.perf_counter() - t1
 
     # 7. Record receipt in Redis
-    t2 = time.perf_counter()
     record_chunk_received(session_id, chunk_index)
-    t_redis_update = time.perf_counter() - t2
-    
+
+
     received.add(chunk_index)
 
     logger.info(

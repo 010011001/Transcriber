@@ -327,7 +327,6 @@ async def voice_agent_ws(websocket: WebSocket):
         get_user_profile,
         get_available_credits,
         get_paid_credits,
-        has_active_trial,
     )
     try:
         profile = get_user_profile(user_id)
@@ -338,7 +337,6 @@ async def voice_agent_ws(websocket: WebSocket):
         return
     # 2026-07-16 billing: Voice AI draws trial → sub → addon (never the daily
     # file/URL pool) — get_paid_credits covers all three, trial included.
-    on_trial = has_active_trial(profile)
     balance = get_paid_credits(user_id)
     if balance < settings.VOICE_AGENT_CREDITS_PER_BLOCK:
         await websocket.close(code=4003, reason="No credits available")

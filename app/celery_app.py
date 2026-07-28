@@ -172,25 +172,3 @@ def health_check(self):
         "status": "healthy",
         "worker": self.request.hostname,
     }
-
-
-def get_task_result(task_id: str) -> dict:
-    """Get task result from Redis.
-
-    Args:
-        task_id: The task identifier.
-
-    Returns:
-        Dictionary with task result or None if not found.
-    """
-    try:
-        import redis
-        import json
-        redis_url = os.getenv("CELERY_RESULT_BACKEND", "redis://127.0.0.1:6379/0")
-        client = redis.from_url(redis_url)
-        data = client.get(f"task:{task_id}")
-        if data:
-            return json.loads(data)
-    except Exception as e:
-        logger.error(f"Failed to get task result from Redis: {e}")
-    return None

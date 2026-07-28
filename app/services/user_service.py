@@ -66,17 +66,6 @@ def expire_stale_trial_credits(profile: dict, user_id: str, client=None) -> dict
     return profile
 
 
-def is_premium_or_trial(profile: dict) -> bool:
-    """Return True if user has access to premium features.
-
-    Premium = any paid subscription tier, or free with active trial.
-    """
-    tier = profile.get("subscription_tier", "free")
-    if tier in PAID_TIERS:
-        return True
-    return has_active_trial(profile)
-
-
 def sub_credits_for_tier(tier: str) -> float:
     """Monthly subscription-credit allowance for a paid tier."""
     from app.config import settings
@@ -875,7 +864,6 @@ def update_user_profile(user_id: str, update_data: Dict[str, Any]) -> Dict[str, 
 def upload_user_avatar(user_id: str, content: bytes, content_type: str, filename: str) -> str:
     """Upload user avatar to Supabase Storage."""
     ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
-    AVATAR_BUCKET = "avatars"
 
     # Validate MIME type
     if content_type not in ALLOWED_MIME_TYPES:

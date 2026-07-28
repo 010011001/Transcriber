@@ -277,11 +277,6 @@ def get_user_active_session(user_id: str) -> Optional[str]:
     return None
 
 
-def can_start_session() -> bool:
-    """Check if we have capacity for a new live session."""
-    return get_active_session_count() < settings.MAX_LIVE_SESSIONS
-
-
 def create_session(
     user_id: str,
     coach_mode: str = "off",
@@ -730,94 +725,6 @@ def is_silent_chunk(wav_data: bytes, rms_threshold: float = -45.0) -> bool:
     except Exception as e:
         logger.warning(f"Silence detection failed: {e}")
         return False  # Fail open
-
-
-
-def process_chunk(session_id: str, audio_bytes: bytes) -> Dict[str, Any]:
-    """Process a single audio chunk: convert → transcribe → store segments.
-    
-    Returns:
-        Dict with text, segments, elapsed_seconds.
-    """
-    session = get_session(session_id)
-    if not session:
-        raise ProcessingError("Session not found")
-    if session.get("status") != "recording":
-        raise ProcessingError("Session is not recording")
-    
-    started_at = float(session["started_at"])
-    chunk_count = int(session.get("chunk_count", 0))
-    
-    # Check max duration
-    elapsed = time.time() - started_at
-    if elapsed > settings.LIVE_MAX_DURATION_SEC:
-        raise ProcessingError("Maximum session duration reached")
-    
-    # Convert WebM → WAV
-    wav_data = convert_webm_to_wav(audio_bytes)
-    
-    # Skip silent chunks to prevent Whisper hallucination
-    if is_silent_chunk(wav_data):
-        logger.info(f"[LiveWS] Skipping silent chunk for session {session_id}")
-        return {"text": "", "segments": [], "elapsed_seconds": elapsed, "silent": True}
-    
-    # Write to temp file for Groq (it needs a file path)
-    tmp_dir = settings.UPLOAD_DIR / "live_chunks"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    chunk_file = tmp_dir / f"{session_id}_chunk_{chunk_count}.wav"
-    
-    try:
-        chunk_file.write_bytes(wav_data)
-        
-        # Calculate time offset for segment timestamps
-        time_offset = chunk_count * settings.LIVE_CHUNK_DURATION_SEC
-        
-        # Build context prompt from previous chunk for continuity
-        context_prompt = session.get("last_text") or None
-
-        # Transcribe via Groq
-        whisper = GroqWhisperService()
-        segments = whisper.transcribe_audio(
-            str(chunk_file),
-            time_offset=time_offset,
-            context_prompt=context_prompt,
-            skip_lyrics_retry=True,
-        )
-        
-        # Store segments in Redis
-        redis_client = get_redis_client()
-        segments_key = f"{SEGMENTS_PREFIX}{session_id}"
-        
-        sentence_segments = expand_segments_to_sentences(segments) if segments else []
-
-        if sentence_segments:
-            for seg in sentence_segments:
-                redis_client.rpush(segments_key, json.dumps(seg))
-            redis_client.expire(segments_key, settings.LIVE_MAX_DURATION_SEC + 300)
-
-        text = " ".join(s["text"] for s in sentence_segments) if sentence_segments else ""
-
-        # Update chunk count and store last text for Whisper context
-        last_text = text[-200:] if text else ""  # last 200 chars as context
-        redis_client.hset(
-            f"{SESSION_PREFIX}{session_id}",
-            mapping={
-                "chunk_count": str(chunk_count + 1),
-                "last_text": last_text,
-            },
-        )
-        
-        return {
-            "text": text,
-            "segments": sentence_segments,
-            "elapsed_seconds": round(elapsed, 1),
-        }
-    finally:
-        # Clean up temp file
-        try:
-            chunk_file.unlink(missing_ok=True)
-        except Exception:
-            pass
 
 
 def get_all_segments(session_id: str) -> List[Dict]:

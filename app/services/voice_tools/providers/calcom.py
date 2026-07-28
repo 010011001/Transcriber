@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 CALCOM_BASE = "https://api.cal.com/v2"
 DEFAULT_SLOTS_VERSION = "2024-09-04"
 DEFAULT_BOOKINGS_VERSION = "2024-08-13"
-DEFAULT_DURATION_MIN = 30
 
 # How far either side of the requested time to look when suggesting
 # alternatives. Wide enough to be useful, narrow enough to stay fast.

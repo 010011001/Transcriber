@@ -28,68 +28,6 @@ class AudioExtractor:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def download_and_extract_audio(self, url: str, output_path: str) -> str:
-        """Download video from URL and extract audio as WAV.
-
-        Args:
-            url: URL of the video to download.
-            output_path: Path where the WAV file should be saved.
-
-        Returns:
-            Path to the extracted audio file.
-
-        Raises:
-            ProcessingError: If download or extraction fails.
-        """
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Remove file extension for yt-dlp format specification
-        base_path = str(output_path.with_suffix(""))
-
-        logger.info(f"Downloading and extracting audio from URL: {url}")
-
-        # yt-dlp command to download and extract audio
-        cmd = [
-            "yt-dlp",
-            "--format", "bestaudio/best",
-            "--extract-audio",
-            "--audio-format", "wav",
-            "--audio-quality", "0",
-            "--output", base_path,
-            "--no-playlist",
-            url
-        ]
-
-        try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=600  # 10 minute timeout for download
-            )
-            logger.info(f"yt-dlp output: {result.stdout}")
-        except subprocess.TimeoutExpired:
-            raise ProcessingError(f"Download timed out for URL: {url}")
-        except subprocess.CalledProcessError as e:
-            logger.error(f"yt-dlp error: {e.stderr}")
-            raise ProcessingError(f"Failed to download video: {e.stderr}")
-        except FileNotFoundError:
-            raise ProcessingError("yt-dlp not found. Please ensure it is installed.")
-
-        # Verify the file was created
-        if not output_path.exists():
-            # yt-dlp might have used a different extension, find the file
-            potential_files = list(output_path.parent.glob(f"{output_path.stem}.*"))
-            if not potential_files:
-                raise ProcessingError(f"Expected audio file not found at {output_path}")
-            output_path = potential_files[0]
-
-        # Convert to proper WAV format if needed (16kHz, mono, 16-bit)
-        wav_path = self._ensure_proper_wav_format(str(output_path), output_path.stem)
-        return wav_path
-
     def extract_audio_from_file(self, file_path: str, output_path: str) -> str:
         """Extract audio from a local video/audio file and convert to WAV.
 

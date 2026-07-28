@@ -9,21 +9,6 @@ from app.services.transcript_stitcher import segments_to_plain_text
 logger = logging.getLogger(__name__)
 
 
-def get_transcription_by_task_id(task_id: str) -> Optional[Dict[str, Any]]:
-    """Get a transcription record by task_id."""
-    try:
-        client = get_supabase_client()
-        result = client.table("transcriptions").select("*").eq(
-            "task_id", task_id
-        ).limit(1).execute()
-        if result.data:
-            return result.data[0]
-        return None
-    except Exception as e:
-        logger.error(f"Failed to get transcription by task_id {task_id}: {e}")
-        return None
-
-
 def save_transcription(user_id: str, task_id: str, data: Dict[str, Any]) -> Optional[str]:
     """Save transcription data to Supabase transcriptions table.
     

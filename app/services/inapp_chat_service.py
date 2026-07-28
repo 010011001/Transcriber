@@ -36,7 +36,9 @@ HISTORY_PREFIX = "inappchat:hist:"
 
 SESSION_TTL_SEC = 7200        # 2h ceiling, matching the other conversation paths
 STALE_GRACE_SEC = 900         # 15 min idle -> the sweep finalises it
-MAX_HISTORY = 20
+# NOTE: prompt history depth is NOT set here — build_prompt trims to
+# voice_agent_service.CHAT_HISTORY_TURNS. A MAX_HISTORY constant used to sit
+# here, unused, advertising a different limit than the one actually applied.
 MAX_MESSAGE_CHARS = 4000
 
 

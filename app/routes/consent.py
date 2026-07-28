@@ -51,7 +51,7 @@ async def log_session_consent(
 
     try:
         client = get_supabase_client()
-        insert_resp = (
+        (
             client.from_("session_consent_logs")
             .insert({
                 "user_id": user_id,

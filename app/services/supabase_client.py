@@ -52,9 +52,4 @@ def get_auth_client():
     )
 
 
-def get_supabase():
-    """Legacy alias. Use get_supabase_client() for new code."""
-    return get_supabase_client()
-
-
 supabase = None

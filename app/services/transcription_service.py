@@ -4,13 +4,10 @@ import os
 import uuid
 from pathlib import Path
 from typing import Optional, Dict, Any
-import aiofiles
 import redis
 import asyncio
 import random
 from datetime import datetime, timezone
-
-import httpx
 
 from app.config import settings
 from app.models import TaskStatus, ProcessAction
@@ -22,7 +19,6 @@ from app.services.exceptions import (
     ProcessingError,
     NetworkError,
     StorageError,
-    ConfigurationError
 )
 import subprocess
 import hashlib
@@ -560,25 +556,3 @@ def process_transcript(
     except Exception as e:
         logger.error(f"Ollama processing error: {e}")
         raise ProcessingError(f"Failed to process transcript: {str(e)}")
-
-
-async def delete_assemblyai_transcript(transcript_id: str) -> None:
-    """
-    Delete a transcript from AssemblyAI's servers after we have
-    successfully saved the result to our own database.
-    Fire-and-forget — never called before saving to Supabase.
-    Never raises — deletion failure is logged but not critical.
-    """
-    try:
-        async with httpx.AsyncClient() as client:
-            response = await client.delete(
-                f"https://api.assemblyai.com/v2/transcript/{transcript_id}",
-                headers={"Authorization": settings.ASSEMBLYAI_API_KEY},
-                timeout=10.0
-            )
-            if response.status_code not in (200, 204, 404):
-                logger.info(f"[assemblyai] Unexpected delete status {response.status_code} for {transcript_id}")
-            else:
-                logger.info(f"[assemblyai] Transcript {transcript_id} deleted from AssemblyAI servers")
-    except Exception as e:
-        logger.info(f"[assemblyai] Failed to delete transcript {transcript_id}: {e}")

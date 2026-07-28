@@ -55,12 +55,6 @@ class TranscribeResponse(BaseModel):
     estimated_seconds: Optional[int] = None
 
 
-class HistoryItem(BaseModel):
-    """One row in the history listing — title only."""
-    source_name: str
-    created_at: str
-
-
 class HistoryDetailResponse(BaseModel):
     """Full transcript for a specific history entry."""
     source_name: str

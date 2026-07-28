@@ -40,28 +40,6 @@ def get_redis_client() -> redis.Redis:
     return _redis_client
 
 
-def get_all_task_keys() -> list:
-    """Get all task keys from Redis."""
-    client = get_redis_client()
-    return [k.decode('utf-8') for k in client.keys("task:*")]
-
-
-def get_task_data(task_id: str) -> Optional[dict]:
-    """Get raw task data from Redis hash."""
-    client = get_redis_client()
-    task_key = f"task:{task_id}"
-    raw = client.hgetall(task_key)
-    if not raw:
-        return None
-
-    result = {}
-    for key, value in raw.items():
-        key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-        value_str = value.decode('utf-8') if isinstance(value, bytes) else value
-        result[key_str] = value_str
-    return result
-
-
 def get_queue_size() -> int:
     """Number of in-flight tasks (pending + processing).
 

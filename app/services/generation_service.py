@@ -3,7 +3,7 @@ import logging
 from contextlib import contextmanager
 from typing import Optional, Dict, Any, List
 
-from app.config.prompts import ACTION_PROMPTS, CONTENT_TYPE_ACTIONS
+from app.config.prompts import ACTION_PROMPTS
 from app.models import (
     AnalysisResult,
     GenerationType,

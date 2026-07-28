@@ -336,36 +336,6 @@ def update_task(
         return False
 
 
-def scan_tasks(pattern: str = "task:*", exclude_patterns: List[str] = None) -> List[str]:
-    """Scan Redis for task keys matching pattern.
-
-    Args:
-        pattern: Redis scan pattern (default: "task:*")
-        exclude_patterns: List of patterns to exclude (e.g., [":generated:", ":analysis"])
-
-    Returns:
-        List of task keys
-    """
-    try:
-        client = get_redis_client()
-        exclude_patterns = exclude_patterns or []
-        keys = []
-
-        for key in client.scan_iter(pattern):
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-
-            # Skip keys matching exclude patterns
-            if any(exclude_pattern in key_str for exclude_pattern in exclude_patterns):
-                continue
-
-            keys.append(key_str)
-
-        return keys
-    except Exception as e:
-        logger.error(f"Failed to scan tasks in Redis: {e}")
-        return []
-
-
 def initialize_task(task_id: str, source_name: Optional[str] = None) -> bool:
     """Initialize a new task in Redis storage.
 
