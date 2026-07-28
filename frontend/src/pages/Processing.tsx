@@ -24,8 +24,6 @@ export default function Processing() {
     id === 'uploading' ? 'uploading' : null
   );
   const [uploadProgress, setUploadProgress] = useState(0);
-  // Chunk-level progress tracking (only populated during chunked uploads)
-  const [chunkProgress, setChunkProgress] = useState<{ done: number; total: number } | null>(null);
   const [realTaskId, setRealTaskId] = useState<string | null>(id === 'uploading' ? null : id || null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -51,13 +49,11 @@ export default function Processing() {
     const doUpload = async () => {
       // Server has FFmpeg installed — it handles video-to-audio extraction
       // automatically, so we just upload the original file directly.
-      // For files over LARGE_FILE_THRESHOLD_BYTES we use the chunked path to
-      // bypass Cloudflare's 100 MB single-request limit.  Files under the
-      // threshold continue to use the existing single-request /file endpoint.
+      // Every upload goes straight to R2 on a presigned URL, which sidesteps
+      // Cloudflare's 100 MB single-request limit without a server round trip.
 
       setUploadPhase('uploading');
       setUploadProgress(0);
-      setChunkProgress(null);
 
       try {
         let taskId: string;
@@ -161,12 +157,7 @@ export default function Processing() {
     if (uploadPhase === 'uploading') {
       progress = Math.round(uploadProgress * 0.4); // 0-40%
       activeStep = 0;
-      // Show chunk-level label when in chunked mode
-      if (chunkProgress) {
-        stepLabel = `UPLOADING PART ${chunkProgress.done + 1} OF ${chunkProgress.total}`;
-      } else {
-        stepLabel = 'UPLOADING';
-      }
+      stepLabel = 'UPLOADING';
     } else if (uploadPhase === 'processing') {
       progress = 40;
       activeStep = 1;

@@ -9,7 +9,6 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request, D
 from pydantic import BaseModel
 
 from app.models import (
-    ProcessAction,
     ProcessRequest,
     ProcessResponse,
     TranscriptionResponse,
@@ -55,10 +54,10 @@ def _insufficient_credits_response(
     extra_fields: Optional[dict] = None,
 ):
     """The shared pre-flight credit gate for all four submission endpoints
-    (file upload, URL, R2 init, chunk init).
+    (file upload, URL, R2 init).
 
     Returns a 402 JSONResponse if the user can't afford the estimate, else
-    None. `notify` also drops an in-app notification (the file/URL/chunk
+    None. `notify` also drops an in-app notification (the file/URL
     endpoints do; R2 init historically didn't).
     """
     from fastapi.responses import JSONResponse
@@ -116,21 +115,6 @@ def _sanitize_source_name(name: Optional[str]) -> Optional[str]:
     clean = html.escape(clean)
     # Limit length
     return clean[:MAX_SOURCE_NAME_LEN]
-
-
-def _sanitize_upload_filename(name: Optional[str]) -> str:
-    """Reduce a user-supplied filename to a safe basename for path construction.
-
-    Strips any directory components (defeats ../ path traversal) and keeps only a
-    conservative character set. Used for chunked uploads where the filename is
-    later joined into a filesystem path (see finalize). Mirrors the os.path.basename
-    hardening already applied to the direct /file upload path.
-    """
-    base = os.path.basename(name or "")
-    # Drop anything that isn't alphanumeric, dot, dash, underscore or space.
-    base = re.sub(r"[^A-Za-z0-9._ -]", "_", base)
-    base = base.strip(". ") or "upload"
-    return base[:200]
 
 
 # Trial checks live in app.services.tiers.has_active_trial — THE trial
@@ -203,7 +187,6 @@ def transcribe_file(
         safe_source_name = _sanitize_source_name(source_name)
 
         # Pre-flight Credit Check
-        import math
         from fastapi.responses import JSONResponse
 
         file.file.seek(0, 2)
@@ -304,7 +287,6 @@ def transcribe_url(
         safe_source_name = _sanitize_source_name(api_request.source_name)
         
         # Pre-flight Credit Check
-        import math
         import subprocess
         from fastapi.responses import JSONResponse
 
@@ -503,7 +485,6 @@ def finalize_r2_upload(
     user: dict = Depends(require_auth),
 ):
     from app.worker.tasks import download_and_process_r2_file
-    from app.models import TaskStatus
     from app.services.transcription_service import _get_priority_for_user
     from app.services.redis_service import get_redis_client
 
@@ -530,401 +511,3 @@ def finalize_r2_upload(
         "task_id": request_data.task_id,
         "status": "pending",
     }
-
-
-# ─── Chunked Upload Endpoints ─────────────────────────────────────────────────
-#
-# These four endpoints implement a resumable chunked upload flow for files that
-# exceed Cloudflare's 100MB single-request limit. They are deliberately additive:
-# the existing /file endpoint is untouched and continues to serve files ≤ threshold.
-#
-# Flow:
-#   1. POST /file/chunk/init        → reserve task_id, create Redis session
-#   2. POST /file/chunk/{sid}       → append each chunk to a .tmp file on disk
-#   3. POST /file/chunk/{sid}/finalize → rename .tmp, fire process_file_task
-#   4. DELETE /file/chunk/{sid}     → cancel and clean up mid-upload
-#
-# Once finalize fires process_file_task, the pipeline is 100% identical to the
-# existing /file flow — no Celery worker changes required.
-
-
-@router.post("/file/chunk/init")
-def init_chunked_upload(
-    request: Request,
-    filename: str = Form(...),
-    total_size: int = Form(...),
-    total_chunks: int = Form(...),
-    source_name: Optional[str] = Form(None),
-    user: dict = Depends(require_auth),
-):
-    """Start a chunked upload session for a large file.
-
-    Creates a Redis session that tracks which chunks have been received and
-    pre-allocates the task_id used throughout the pipeline.
-
-    Returns:
-        session_id: Opaque token used for subsequent chunk POSTs.
-        task_id:    The task UUID; the client can poll /status/{task_id}
-                    immediately — it will show 'pending/uploading' until
-                    finalize submits it to Celery.
-        chunk_size_limit_mb: Hard per-chunk limit enforced by the server.
-        large_file_threshold_mb: The threshold the frontend should use to
-                    decide whether to invoke this chunked path.
-    """
-    from fastapi.responses import JSONResponse
-    import uuid
-    from app.services.chunk_upload_service import create_session
-    from app.services.transcription_service import (
-        create_task_in_redis,
-        check_concurrent_limit,
-        _get_priority_for_user,
-    )
-
-    user_id = user["sub"]
-
-    # 1. Validate file extension, then reduce to a safe basename. The sanitized
-    #    name is what gets stored in the session and later joined into the final
-    #    filesystem path at finalize — this closes the path-traversal vector.
-    try:
-        _validate_file_extension(filename)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    filename = _sanitize_upload_filename(filename)
-
-    # 2. Validate basic sanity on chunk plan
-    if total_chunks < 1 or total_chunks > 10000:
-        raise HTTPException(status_code=400, detail="total_chunks must be between 1 and 10000.")
-    if total_size < 1:
-        raise HTTPException(status_code=400, detail="total_size must be positive.")
-
-    # 3. Pre-flight credit check.
-    #    total_size is unbounded here (no MAX_FILE_SIZE_BYTES check — the ceiling
-    #    is server disk space). We use the same 1MB≈1min heuristic as /file so
-    #    that the credit check is consistent.  For large video files this will
-    #    over-estimate (video container > audio duration), which is intentional —
-    #    better to reject early than let a worker run out of credits mid-job.
-    #    Actual billing uses the real FFmpeg-measured duration, same as today.
-    try:
-        balance_profile = get_user_profile(user_id)
-
-        total_size_mb       = total_size / (1024 * 1024)
-        estimated_minutes   = max(1.0, total_size_mb)   # 1MB ≈ 1 min (same as /file)
-
-        gate = _insufficient_credits_response(
-            user_id, balance_profile, estimated_minutes, notify=True
-        )
-        if gate:
-            return gate
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Credit check failed: {e}")
-
-    # 4. Concurrent task limit check (same tiers as /file)
-    tier = balance_profile.get("subscription_tier", "free")
-    try:
-        check_concurrent_limit(user_id, tier)
-    except ValueError as e:
-        return JSONResponse(status_code=429, content={
-            "error": "concurrent_limit",
-            "message": str(e),
-        })
-
-    # 5. Reserve task_id and create Redis task hash (status=pending/uploading).
-    #    This is the same call the existing /file endpoint makes.
-    task_id = str(uuid.uuid4())
-    safe_source_name = _sanitize_source_name(source_name)
-    create_task_in_redis(task_id, safe_source_name, user_id)
-
-    # 6. Create chunk session in Redis
-    session_id = create_session(
-        user_id=user_id,
-        task_id=task_id,
-        filename=filename,
-        total_size=total_size,
-        total_chunks=total_chunks,
-        source_name=safe_source_name,
-    )
-
-    logger.info(
-        f"[ChunkUpload] Init: session={session_id} task={task_id} "
-        f"user={user_id} file={filename} size={total_size} chunks={total_chunks}"
-    )
-
-    return {
-        "session_id": session_id,
-        "task_id": task_id,
-        "chunk_size_limit_mb": settings.MAX_CHUNK_SIZE_MB,
-        "large_file_threshold_mb": settings.LARGE_FILE_THRESHOLD_MB,
-    }
-
-
-@router.post("/file/chunk/{session_id}")
-def upload_chunk(
-    session_id: str,
-    chunk_index: int = Form(...),
-    chunk: UploadFile = File(...),
-    user: dict = Depends(require_auth),
-):
-    """Receive one chunk of a chunked upload and append it to the temp file.
-
-    Idempotent: if chunk_index is already recorded as received (e.g. a retry
-    after a lost response), the chunk bytes are NOT re-appended to disk and
-    the same success response is returned immediately. This makes frontend
-    retry-with-backoff safe.
-
-    Args:
-        session_id: Returned by /file/chunk/init.
-        chunk_index: Zero-based index of this chunk.
-        chunk: Binary file field containing the chunk bytes.
-    """
-    import shutil
-    from app.services.chunk_upload_service import (
-        get_session,
-        get_received_indexes,
-        record_chunk_received,
-    )
-
-    user_id = user["sub"]
-
-    # 1. Load session — 404 if expired or never created
-    session = get_session(session_id)
-    if session is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Upload session not found or expired. Please start a new upload."
-        )
-
-    # 2. Verify ownership
-    if session.get("user_id") != user_id:
-        raise HTTPException(status_code=403, detail="Not your upload session.")
-
-    # 3. Validate chunk_index range
-    total_chunks = int(session["total_chunks"])
-    if chunk_index < 0 or chunk_index >= total_chunks:
-        raise HTTPException(
-            status_code=400,
-            detail=f"chunk_index {chunk_index} is out of range (0–{total_chunks - 1})."
-        )
-
-    # 4. Idempotency: if this chunk was already received, skip all I/O
-    received = get_received_indexes(session)
-    if chunk_index in received:
-        logger.info(
-            f"[ChunkUpload] Duplicate chunk {chunk_index} for session {session_id} — "
-            f"returning cached success (no disk write)."
-        )
-        return {
-            "received": chunk_index,
-            "chunks_received": len(received),
-            "total_chunks": total_chunks,
-        }
-
-    # 5. Validate chunk size (only for non-duplicate chunks)
-    try:
-        chunk.file.seek(0, 2)
-        chunk_size = chunk.file.tell()
-        chunk.file.seek(0)
-    except Exception:
-        chunk_size = 0
-
-    if chunk_size > settings.MAX_CHUNK_SIZE_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=(
-                f"Chunk {chunk_index} is {chunk_size / (1024**2):.1f}MB, "
-                f"which exceeds the {settings.MAX_CHUNK_SIZE_MB}MB per-chunk limit."
-            ),
-        )
-    if chunk_size == 0:
-        raise HTTPException(status_code=400, detail=f"Chunk {chunk_index} is empty.")
-
-    # 6. Write chunk bytes to an individual chunk file
-    temp_path = session["temp_file_path"]
-    chunk_file_path = f"{temp_path}_{chunk_index}"
-    try:
-        with open(chunk_file_path, "wb") as f:
-            shutil.copyfileobj(chunk.file, f)
-    except OSError as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-    # 7. Record receipt in Redis
-    record_chunk_received(session_id, chunk_index)
-
-
-    received.add(chunk_index)
-
-    logger.info(
-        f"[ChunkUpload] Chunk {chunk_index}/{total_chunks - 1} written for "
-        f"session {session_id} ({chunk_size / (1024**2):.1f}MB)"
-    )
-
-    return {
-        "received": chunk_index,
-        "chunks_received": len(received),
-        "total_chunks": total_chunks,
-    }
-
-
-@router.post("/file/chunk/{session_id}/finalize")
-def finalize_chunked_upload(
-    session_id: str,
-    request: Request,
-    user: dict = Depends(require_auth),
-):
-    """Verify all chunks are present, rename the assembled file, and submit to Celery.
-
-    After this call the pipeline is identical to the existing /file endpoint:
-    process_file_task receives the same (task_id, file_path, ...) arguments
-    and the Celery workers are completely unmodified.
-
-    Returns the same shape as POST /file — { task_id, status: "pending" }.
-    """
-    import shutil
-    from app.models import TaskStatus
-    from app.services.chunk_upload_service import (
-        get_session,
-        get_received_indexes,
-        is_complete,
-        delete_session,
-    )
-    from app.services.transcription_service import _get_priority_for_user
-
-    user_id = user["sub"]
-    client_ip = request.client.host if request.client else "Unknown"
-
-    # 1. Load and validate session
-    session = get_session(session_id)
-    if session is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Upload session not found or expired."
-        )
-    if session.get("user_id") != user_id:
-        raise HTTPException(status_code=403, detail="Not your upload session.")
-
-    # 2. Verify all chunks arrived
-    total = int(session["total_chunks"])
-    if not is_complete(session):
-        received = get_received_indexes(session)
-        missing = sorted(set(range(total)) - received)
-        raise HTTPException(
-            status_code=409,
-            detail=f"Upload incomplete. Missing chunk indexes: {missing[:20]}"
-                   + (" (and more)" if len(missing) > 20 else ""),
-        )
-
-    # 3. Assemble final file from individual per-chunk files (order-independent upload)
-    task_id      = session["task_id"]
-    # Defense-in-depth: re-sanitize even though init already did. Guards against
-    # pre-existing sessions and any future code path that bypasses init.
-    original_fn  = _sanitize_upload_filename(session["filename"])
-    source_name  = session.get("source_name") or None
-    temp_path    = session["temp_file_path"]
-    final_path   = settings.UPLOAD_DIR / f"{task_id}_{original_fn}"
-
-    try:
-        with open(final_path, "wb") as outfile:
-            for i in range(total):
-                chunk_file = f"{temp_path}_{i}"
-                with open(chunk_file, "rb") as infile:
-                    shutil.copyfileobj(infile, outfile)
-                os.remove(chunk_file)  # Delete immediately to minimise peak disk usage
-    except Exception as e:
-        # Clean up any partial final file so it doesn't look like a valid upload
-        try:
-            if os.path.exists(final_path):
-                os.remove(final_path)
-        except OSError:
-            pass
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to assemble final file: {e}"
-        )
-
-    # 4. Submit to Celery — identical call to the existing /file endpoint
-    try:
-        from app.worker.tasks import process_file_task
-        process_file_task.apply_async(
-            args=[task_id, str(final_path), source_name, client_ip, user_id],
-            priority=_get_priority_for_user(user_id),
-        )
-    except Exception as e:
-        # Roll back: remove assembled file so it doesn't leave an orphaned large file
-        try:
-            os.remove(final_path)
-        except OSError:
-            pass
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to submit transcription task: {e}"
-        )
-
-    # 5. Clean up Redis session (task hash in Redis is preserved for polling)
-    delete_session(session_id)
-
-    logger.info(
-        f"[ChunkUpload] Finalized: session={session_id} task={task_id} "
-        f"file={final_path} user={user_id}"
-    )
-
-    return {
-        "task_id": task_id,
-        "status": TaskStatus.PENDING,
-        "transcript": None,
-        "summary": None,
-        "output_folder": None,
-    }
-
-
-@router.delete("/file/chunk/{session_id}")
-def cancel_chunked_upload(
-    session_id: str,
-    user: dict = Depends(require_auth),
-):
-    """Cancel an in-progress chunked upload and clean up temp files.
-
-    Safe to call at any point before finalize. After finalize, the session is
-    already gone — cancelling the submitted Celery task uses the existing
-    /api/transcripts/{task_id}/cancel endpoint instead.
-    """
-    from app.services.chunk_upload_service import get_session, delete_session
-
-    user_id = user["sub"]
-
-    session = get_session(session_id)
-    if session is None:
-        # Already expired or finalised — treat as success (idempotent)
-        return {"cancelled": True, "note": "Session already gone."}
-
-    if session.get("user_id") != user_id:
-        raise HTTPException(status_code=403, detail="Not your upload session.")
-
-    # Delete all per-chunk fragment files for this session
-    temp_path = session.get("temp_file_path", "")
-    if temp_path:
-        import glob as _glob
-        chunk_files = _glob.glob(f"{temp_path}_*")
-        for chunk_file in chunk_files:
-            try:
-                os.remove(chunk_file)
-            except OSError as e:
-                logger.warning(f"[ChunkUpload] Cancel: could not delete {chunk_file}: {e}")
-        logger.info(
-            f"[ChunkUpload] Cancelled: deleted {len(chunk_files)} chunk file(s) "
-            f"matching {temp_path}_*"
-        )
-
-    # Delete Redis task hash (task was never submitted to Celery)
-    task_id = session.get("task_id")
-    if task_id:
-        try:
-            import redis as redis_lib
-            r = redis_lib.from_url(settings.REDIS_URL)
-            r.delete(f"task:{task_id}")
-        except Exception as e:
-            logger.warning(f"[ChunkUpload] Cancel: could not delete task:{task_id}: {e}")
-
-    # Delete the session itself
-    delete_session(session_id)
-
-    logger.info(f"[ChunkUpload] Session {session_id} cancelled by user {user_id}")
-    return {"cancelled": True}

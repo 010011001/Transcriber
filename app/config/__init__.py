@@ -102,15 +102,6 @@ class Settings:
     MAX_FILE_SIZE_MB: int = int(os.getenv("MAX_FILE_SIZE_MB", "500"))
     MAX_FILE_SIZE_BYTES: int = MAX_FILE_SIZE_MB * 1024 * 1024
 
-    # Chunked upload configuration
-    # Max size per individual chunk request (must stay under Cloudflare's 100MB limit)
-    MAX_CHUNK_SIZE_MB: int = int(os.getenv("MAX_CHUNK_SIZE_MB", "80"))
-    MAX_CHUNK_SIZE_BYTES: int = MAX_CHUNK_SIZE_MB * 1024 * 1024
-    # File size threshold above which the frontend should switch to chunked upload
-    LARGE_FILE_THRESHOLD_MB: int = int(os.getenv("LARGE_FILE_THRESHOLD_MB", "20"))
-    # How long a chunked upload session lives in Redis before expiry
-    CHUNK_SESSION_TTL_HOURS: int = int(os.getenv("CHUNK_SESSION_TTL_HOURS", "24"))
-
     # Groq API key for cloud Whisper transcription
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
 

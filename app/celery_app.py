@@ -114,14 +114,6 @@ def _hermes_record_task_failure(sender=None, task_id=None, exception=None, einfo
 
 # Periodic task schedule (requires celery beat running alongside workers)
 celery_app.conf.beat_schedule = {
-    # Every 30 minutes: scan UPLOAD_DIR for chunk_session_*.tmp files whose
-    # filesystem mtime exceeds CHUNK_SESSION_TTL_HOURS and delete them.
-    # This is Redis-independent by design — session keys will have already
-    # expired by the time files are old enough to clean up.
-    "cleanup-abandoned-chunk-sessions": {
-        "task": "app.worker.tasks.cleanup_abandoned_chunk_sessions",
-        "schedule": 1800.0,  # 30 minutes
-    },
     # Hermes sentry: proactive health sweep (every 2 min) + low/medium digest (hourly).
     "hermes-sentry-sweep": {
         "task": "app.worker.tasks.hermes_sentry_sweep",
