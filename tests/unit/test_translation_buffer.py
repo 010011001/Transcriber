@@ -504,3 +504,73 @@ def test_cancel_while_still_sleeping_flushes_nothing(monkeypatch):
     b = run(scenario())
     assert ws.sent == [], "nothing should have been flushed"
     assert b._parts == ["十萬就十萬 但是"], "text must remain buffered"
+
+
+# ── finished sentences must not wait for an unfinished one (2026-07-29) ───
+#
+# The buffer was judged as ONE unit. A 6s STT chunk gets cut mid-sentence, so
+# the buffer reads "[3 finished sentences] + [half a sentence]" and the judge
+# correctly answered "not complete" — so NOTHING was shown, the incomplete
+# streak climbed, and a starvation cap eventually dumped the whole backlog at
+# once. Reported twice from live use as "stops, then goes lump sum".
+
+def test_finished_sentences_go_out_without_waiting_for_the_fragment(monkeypatch):
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "They settled it.")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0)
+        # One chunk: two finished sentences plus a half-spoken third.
+        b.append("Nag-arreglo naman sila. Wala pa noon dati. Pinagkamalan po ng",
+                 1.0, mid_sentence=True)
+        await b.process()
+        b._cancel_timer()
+        return b
+
+    b = run(scenario())
+    # Judged ONLY the finished part, and as FORCED — punctuation already
+    # proves completeness, so no verdict is needed on it.
+    assert len(judge.calls) == 1
+    assert judge.calls[0]["text"] == "Nag-arreglo naman sila. Wala pa noon dati."
+    assert judge.calls[0]["mode"] == "FORCED"
+    # Shown immediately rather than held for the cap.
+    assert [p["translated_text"] for p in ws.sent] == ["They settled it."]
+    # Only the genuine fragment stays behind.
+    assert b._parts == ["Pinagkamalan po ng"]
+
+
+def test_a_lone_fragment_still_waits(monkeypatch):
+    """No terminal punctuation anywhere -> nothing is finished, so the old
+    judge path must still handle it rather than emitting half a sentence."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(False, "")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0)
+        b.append("Kasi ako habang lady guard nagsasideline po ako", 1.0)
+        await b.process()
+        b._cancel_timer()
+        return b
+
+    b = run(scenario())
+    assert ws.sent == []
+    assert b._parts == ["Kasi ako habang lady guard nagsasideline po ako"]
+
+
+def test_unspaced_script_splits_on_its_own_terminators(monkeypatch):
+    """CJK has no word spaces and uses 。！？ — the split must follow that."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "This is the agreement. Six months.")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0)
+        b.append("這個是臨時結婚協議書。為期半年。簽了以後 表面上我們是", 1.0,
+                 mid_sentence=True)
+        await b.process()
+        b._cancel_timer()
+        return b
+
+    b = run(scenario())
+    assert judge.calls[0]["text"] == "這個是臨時結婚協議書。為期半年。"
+    assert b._parts == ["簽了以後 表面上我們是"]
+    assert len(ws.sent) == 1

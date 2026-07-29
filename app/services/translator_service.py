@@ -180,6 +180,43 @@ def is_already_target_language(
     return True
 
 
+def _split_finished_sentences(text: str) -> Tuple[str, str]:
+    """Split a buffer into (sentences that are FINISHED, trailing fragment).
+
+    This is what makes the translation panel keep pace with the speaker. The
+    buffer used to be judged as ONE unit: a 6s STT chunk gets cut mid-sentence,
+    so the buffer reads "[3 finished sentences] + [half a sentence]", and the
+    judge — correctly — answered "not complete". Nothing was shown at all, the
+    incomplete streak climbed, and when a starvation cap finally fired the whole
+    backlog arrived as one block. Reported twice from live use as the translator
+    "stopping, then going lump sum".
+
+    Splitting lets the finished part go out NOW (we can see it ends in terminal
+    punctuation — no need to ask a model) while only the genuine fragment waits
+    for its continuation.
+
+    Returns ("", text) when nothing is finished yet, so callers fall through to
+    the existing judge path unchanged.
+    """
+    t = (text or "").strip()
+    if not t:
+        return "", ""
+    # Reuse the STT's splitter: it knows CJK/Thai/Burmese terminators (。！？ ။
+    # ។ …) which need no trailing space, and won't split "3.14".
+    from app.services.live_translator_stt import _split_sentences, _is_unspaced
+
+    char_mode = _is_unspaced(t)
+    sents = [s for s in _split_sentences(t, char_mode) if s.strip()]
+    if not sents:
+        return "", t
+    joiner = "" if char_mode else " "
+    if _ends_complete_thought(t):
+        return joiner.join(sents).strip(), ""
+    if len(sents) < 2:
+        return "", t          # one unfinished fragment — nothing to send yet
+    return joiner.join(sents[:-1]).strip(), sents[-1].strip()
+
+
 def _ends_complete_thought(text: str) -> bool:
     """True if the buffer visibly ends a sentence.
 
@@ -539,6 +576,35 @@ class TranslationAccumulator:
                     # asking whether it is finished.
                     or _ends_complete_thought(text)
                 )
+
+                # ── Send the sentences that are already finished ──────────
+                # Terminal punctuation is proof of completeness, so the finished
+                # part needs no verdict — only the trailing fragment does. This
+                # is what keeps the panel in step with the speaker instead of
+                # withholding 3 good sentences because a 4th is half-spoken and
+                # then dumping all of them at once.
+                if not caps_hit:
+                    finished, trailing = _split_finished_sentences(text)
+                    if finished:
+                        _, translation = await asyncio.to_thread(
+                            _judge_and_translate_sync,
+                            finished, self._target_lang, self._source_lang, "FORCED",
+                        )
+                        if translation:
+                            # Drop exactly what was judged, then put the unfinished
+                            # tail back at the front. Parts that arrived during the
+                            # call are preserved after it.
+                            del self._parts[:len(snapshot)]
+                            if trailing:
+                                self._parts.insert(0, trailing)
+                            self._incomplete_streak = 0
+                            self._tail_is_mid_sentence = bool(trailing)
+                            await self._send(finished, translation)
+                            if self._parts:
+                                self._arm_timer()
+                            return
+                        # Translation failed — fall through to the normal path
+                        # rather than losing the buffer.
 
                 # The STT's latency cap sliced this chunk mid-speech rather than
                 # at a pause, so the rest of the sentence is already being
