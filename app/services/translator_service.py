@@ -498,12 +498,31 @@ class TranslationAccumulator:
     async def _timeout_worker(self) -> None:
         """Speaker went quiet with an 'incomplete' buffer: force-translate it.
         Deliberately much longer than the VAD pause threshold — it answers
-        'was the thought abandoned', not 'did speech pause'."""
+        'was the thought abandoned', not 'did speech pause'.
+
+        ⚠️ THE FLUSH MUST NOT BE CANCELLABLE ONCE IT STARTS. process() calls
+        _cancel_timer() on every incoming segment, and this used to be a plain
+        `await self._flush_forced()`. _flush_forced clears the buffer BEFORE
+        translating, so a cancellation landing between the clear and the send
+        destroyed the text outright — and `except CancelledError: pass` below
+        swallowed every trace of it.
+
+        That is how whole sentences vanished from the panel in live use: the
+        forced translation SUCCEEDED, then the next segment arrived, cancelled
+        this task mid-flight, and the finished translation was discarded with
+        the source it came from. Cancelling while still SLEEPING is fine and
+        expected — nothing has been taken from the buffer yet.
+        """
         try:
             await asyncio.sleep(self._timeout)
-            await self._flush_forced()
         except asyncio.CancelledError:
-            pass  # new segment arrived — process() took over
+            return  # superseded before we touched anything — nothing to save
+        try:
+            # Shielded: a cancel arriving now raises here, but the flush itself
+            # runs to completion and delivers what it already pulled out.
+            await asyncio.shield(self._flush_forced())
+        except asyncio.CancelledError:
+            pass  # the shielded flush is still finishing on its own
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[TranslatorService] accumulator timeout error (swallowed): {e}")
 

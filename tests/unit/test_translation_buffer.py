@@ -450,3 +450,57 @@ def test_forced_flush_logs_when_speech_is_really_lost(monkeypatch, caplog):
     assert b._parts == []
     assert any("no translation" in r.message and "這個是臨時結婚協議書" in r.message
                for r in caplog.records), "a dropped sentence must be logged"
+
+
+def test_forced_flush_survives_being_cancelled_mid_translation(monkeypatch):
+    """THE vanishing-sentence bug.
+
+    process() cancels the pending timer on every new segment. _flush_forced
+    clears the buffer BEFORE translating, so a cancel landing between the clear
+    and the send destroyed the speech — the translation had already succeeded.
+    The flush is shielded now: it must still deliver.
+    """
+    ws = FakeWS()
+    started = asyncio.Event()
+
+    def slow_judge(text, target, source, mode):
+        return (True, f"translated::{text}")
+
+    async def scenario():
+        monkeypatch.setattr(ts, "_judge_and_translate_sync", slow_judge)
+        b = TranslationAccumulator(
+            websocket=ws, session_id="s1", source_lang="Chinese",
+            target_lang="English", timeout_seconds=0.05,
+        )
+        b.append("這個是臨時結婚協議書", 1.0)
+        b._arm_timer()
+        await asyncio.sleep(0.12)        # let the worker wake and start flushing
+        b._cancel_timer()                 # exactly what the next segment does
+        await asyncio.sleep(0.4)          # give the shielded flush time to land
+        return b
+
+    b = run(scenario())
+    assert [p["source_text"] for p in ws.sent] == ["這個是臨時結婚協議書"], (
+        "a cancel must not discard a translation the flush already produced"
+    )
+    assert b._parts == []
+
+
+def test_cancel_while_still_sleeping_flushes_nothing(monkeypatch):
+    """The normal case must be unchanged: superseded before any work started,
+    so the text stays buffered for the segment that superseded it."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "should not run")])
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=5.0)
+        b.append("十萬就十萬 但是", 1.0)
+        b._arm_timer()
+        await asyncio.sleep(0.05)         # still sleeping
+        b._cancel_timer()
+        await asyncio.sleep(0.1)
+        return b
+
+    b = run(scenario())
+    assert ws.sent == [], "nothing should have been flushed"
+    assert b._parts == ["十萬就十萬 但是"], "text must remain buffered"
