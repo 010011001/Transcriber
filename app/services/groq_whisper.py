@@ -108,6 +108,10 @@ class GroqWhisperService:
             api_key: Ignored (kept for backward compat). Pool manages keys.
         """
         self._pool = GroqKeyPool()
+        # Language Whisper detected on the most recent call (lowercase, as the
+        # API reports it — e.g. "english", "chinese"). Empty until the first
+        # transcription. See the note where it is set.
+        self.last_detected_language = ""
 
     def transcribe_audio(
         self,
@@ -210,6 +214,16 @@ class GroqWhisperService:
                     create_kwargs["prompt"] = prompt
 
                 response = client.audio.transcriptions.create(**create_kwargs)
+
+                # What language Whisper actually HEARD. Only meaningful when we
+                # let it auto-detect (forcing `language` makes it echo the force
+                # back). The Live Translator reads this to tell "the speaker is
+                # talking in the target language" from "this needs translating",
+                # so English speech in a Chinese->English session isn't sent
+                # through the translator to come back as itself.
+                self.last_detected_language = str(
+                    getattr(response, "language", "") or ""
+                ).strip().lower()
 
                 # response is an object with .segments (list of segment objects)
                 segments: List[Dict] = []

@@ -381,22 +381,33 @@ async def live_transcription_ws(websocket: WebSocket):
             elif coach_mode == "translator":
                 sid = session_id or ""
                 if translator_accum is not None:
-                    # Whisper path: buffer fragments; translate complete
-                    # thoughts (append is sync so the buffer never races the
-                    # task scheduling; process() judges + translates in one
-                    # Ollama call and swallows all errors).
-                    #
-                    # last_cut_forced tells the accumulator this chunk was
-                    # sliced by the STT latency cap while the speaker was still
-                    # mid-sentence, so it should wait for the rest instead of
-                    # translating half a sentence on its own.
-                    translator_accum.append(
-                        text, elapsed,
-                        mid_sentence=bool(
-                            translator_stt is not None and translator_stt.last_cut_forced
-                        ),
-                    )
-                    asyncio.create_task(translator_accum.process())
+                    # The speaker is already talking in the target language —
+                    # nothing to translate. Without this, a →English session in
+                    # which someone speaks English produced a panel entry whose
+                    # "translation" was an exact copy of its own source text,
+                    # one Ollama call per line. The transcript panel already
+                    # shows the words; the translation panel stays quiet.
+                    if translator_stt is not None and translator_service.is_already_target_language(
+                        translator_stt.last_detected_language, translator_target
+                    ):
+                        pass
+                    else:
+                        # Whisper path: buffer fragments; translate complete
+                        # thoughts (append is sync so the buffer never races the
+                        # task scheduling; process() judges + translates in one
+                        # Ollama call and swallows all errors).
+                        #
+                        # last_cut_forced tells the accumulator this chunk was
+                        # sliced by the STT latency cap while the speaker was
+                        # still mid-sentence, so it should wait for the rest
+                        # instead of translating half a sentence on its own.
+                        translator_accum.append(
+                            text, elapsed,
+                            mid_sentence=bool(
+                                translator_stt is not None and translator_stt.last_cut_forced
+                            ),
+                        )
+                        asyncio.create_task(translator_accum.process())
                 else:
                     # AAI-routed translator languages: unchanged direct path.
                     asyncio.create_task(translator_service.maybe_translate_segment(

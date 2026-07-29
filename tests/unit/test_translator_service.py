@@ -343,3 +343,25 @@ def test_batch_saturation_does_not_block_a_live_call():
         stop.set()
         for t in threads:
             t.join(timeout=5)
+
+
+# ── don't translate speech that is already the target language (2026-07-29) ──
+
+def test_target_language_speech_is_recognised_and_skipped():
+    f = ts.is_already_target_language
+    assert f("english", "English") is True
+    assert f("English", "english") is True
+    # Whisper's vocabulary vs ours.
+    assert f("mandarin", "Chinese") is True
+    assert f("castilian", "Spanish") is True
+    assert f("filipino", "Tagalog") is True
+
+
+def test_genuine_translation_work_is_never_skipped():
+    f = ts.is_already_target_language
+    assert f("chinese", "English") is False
+    assert f("spanish", "English") is False
+    # Conservative: an unknown/empty detection must translate, not skip.
+    assert f("", "English") is False
+    assert f("english", "") is False
+    assert f(None, "English") is False

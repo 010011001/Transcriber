@@ -88,6 +88,40 @@ _SENTENCE_END = ("." , "!", "?", "。", "！", "？", "…", "؟", "۔", "।", 
 _HAS_CONTENT_RE = re.compile(r"[^\W_]", re.UNICODE)
 
 
+# Whisper reports a language NAME ("english", "chinese"); the translator is
+# configured with an English language name too, so they compare directly. These
+# are the cases where the two vocabularies disagree on the same language.
+_LANG_ALIASES = {
+    "mandarin": "chinese", "cantonese": "chinese", "yue": "chinese",
+    "castilian": "spanish", "flemish": "dutch", "farsi": "persian",
+    "filipino": "tagalog", "brazilian portuguese": "portuguese",
+    "moldavian": "romanian", "bosnian": "serbian",
+}
+
+
+def _canon_language(name: str) -> str:
+    n = (name or "").strip().lower()
+    return _LANG_ALIASES.get(n, n)
+
+
+def is_already_target_language(detected_language: str, target_language: str) -> bool:
+    """True when the speech Whisper heard is ALREADY the target language.
+
+    A Chinese→English session is a statement about intent, not a promise about
+    what will be said: people demo things, quote things, code-switch, or simply
+    pick the wrong source. When the speaker talks English in a →English session
+    there is nothing to translate, and sending it through anyway produced a
+    panel entry whose "translation" was a byte-for-byte copy of its source —
+    one wasted LLM call per line, and visual noise beside every one.
+
+    Conservative on purpose: an unknown or empty detection returns False, so the
+    default is still to translate. Only a confident match skips.
+    """
+    d = _canon_language(detected_language)
+    t = _canon_language(target_language)
+    return bool(d) and bool(t) and d == t
+
+
 def _ends_complete_thought(text: str) -> bool:
     """True if the buffer visibly ends a sentence.
 

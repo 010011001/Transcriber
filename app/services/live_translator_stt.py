@@ -102,6 +102,29 @@ DEFAULT_OVERLAP_SECONDS = float(os.getenv("TRANSLATOR_OVERLAP_SECONDS", "0.5"))
 # 0=lenient .. 3=aggressive speech/non-speech classification.
 VAD_AGGRESSIVENESS = int(os.getenv("TRANSLATOR_VAD_AGGRESSIVENESS", "2"))
 
+# Whether the user's chosen source language is passed to Whisper as a hard
+# `language=` lock, or left to auto-detect.
+#
+# 2026-07-29: default flipped to OFF (auto-detect). Forcing it is actively
+# harmful the moment the speaker says something in another language, which in a
+# translator is not an edge case — people demo it, quote things, code-switch, or
+# simply pick the wrong source in the dropdown. Whisper handed audio that does
+# not match its forced `language` does not transcribe it; it TRANSLATES it into
+# that language. Reported live from a Chinese->English session where the speaker
+# was talking English and the transcript panel filled with Chinese renderings of
+# their own words ("這個包括了不只LLEAGUE CLASSIC的PASS…"). It was also
+# unstable rather than consistently wrong — earlier lines in the same session
+# came out correctly in English — which is exactly what a mismatched language
+# lock looks like.
+#
+# Auto-detect is not unguarded: every chunk still carries the rolling
+# `context_prompt` (the tail of the transcript so far), so a conversation that
+# really is in the chosen language keeps biasing Whisper toward it, while a
+# speaker who switches is followed instead of being mistranslated.
+#
+# Set TRANSLATOR_FORCE_SOURCE_LANG=true to restore the hard lock.
+FORCE_SOURCE_LANGUAGE = os.getenv("TRANSLATOR_FORCE_SOURCE_LANG", "").strip().lower() in ("1", "true", "yes")
+
 # Flush a smaller buffer if we've been idle (no new audio) this long, so a
 # short final utterance isn't stranded in the buffer.
 IDLE_FLUSH_SECONDS = 1.5
@@ -366,9 +389,17 @@ class LiveTranslatorSTT:
         language_code: Optional[str] = None,
         chunk_seconds: float = MAX_CHUNK_SECONDS,
         overlap_seconds: float = DEFAULT_OVERLAP_SECONDS,
+        force_language: bool = FORCE_SOURCE_LANGUAGE,
     ):
-        # ISO-639-1 code for Whisper's `language=` (e.g. "tl", "es"). None = auto-detect.
+        # ISO-639-1 code the user picked as the source (e.g. "zh", "tl").
         self._language = (language_code or "").strip() or None
+        # Whether that code is HANDED TO WHISPER as a hard lock, or kept only
+        # as context. Default is off — see FORCE_SOURCE_LANGUAGE.
+        self._force_language = bool(force_language)
+        # Language Whisper reported for the most recent flush, lowercase as the
+        # API gives it ("english", "chinese"). Only meaningful while
+        # auto-detecting; a forced language is just echoed back.
+        self.last_detected_language = ""
         # Forced-cut cap for pause-free continuous speech.
         self._chunk_bytes = int(chunk_seconds * _BYTES_PER_SEC)
         # Tail of each flushed chunk re-fed into the next one so a word split
@@ -521,8 +552,14 @@ class LiveTranslatorSTT:
             segments = self._whisper.transcribe_audio(
                 tmp_path,
                 skip_lyrics_retry=True,
-                language=self._language,
+                # None = auto-detect. Passing the user's pick as a hard lock
+                # makes Whisper TRANSLATE mismatched speech instead of
+                # transcribing it — see FORCE_SOURCE_LANGUAGE.
+                language=self._language if self._force_language else None,
                 context_prompt=self._context_text or None,
+            )
+            self.last_detected_language = getattr(
+                self._whisper, "last_detected_language", ""
             )
             return " ".join(s.get("text", "") for s in segments).strip()
         except Exception as e:  # noqa: BLE001 — never propagate into the session

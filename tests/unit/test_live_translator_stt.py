@@ -158,12 +158,39 @@ def test_flush_wraps_wav_and_calls_whisper_with_language():
 
     assert text == "Kumusta ka?"
     call = b._whisper.calls[0]
-    assert call["language"] == "tl"
+    # 2026-07-29: the source language is NOT handed to Whisper as a lock any
+    # more. Forcing it makes Whisper TRANSLATE mismatched speech into that
+    # language instead of transcribing what was actually said — a Chinese→
+    # English session filled its transcript with Chinese renderings of the
+    # speaker's English. Auto-detect, biased by the rolling context prompt.
+    assert call["language"] is None
     assert call["skip"] is True
     assert call["prompt"] is None  # first chunk: no context yet
     assert captured["rate"] == 16000
     assert captured["channels"] == 1
     assert captured["width"] == 2
+
+
+def test_force_language_opt_in_still_locks_whisper():
+    """The hard lock remains available via TRANSLATOR_FORCE_SOURCE_LANG."""
+    b = _stt(language_code="tl", force_language=True)
+    b._whisper = FakeWhisper(["Kumusta ka?"])
+    b.add_audio(_speech(1.0))
+    b.flush()
+    assert b._whisper.calls[0]["language"] == "tl"
+
+
+def test_detected_language_is_exposed_after_flush():
+    """live.py reads this to skip translating speech that is already in the
+    target language."""
+    class DetectingWhisper(FakeWhisper):
+        last_detected_language = "english"
+
+    b = _stt(language_code="zh")
+    b._whisper = DetectingWhisper(["Hello there"])
+    b.add_audio(_speech(1.0))
+    b.flush()
+    assert b.last_detected_language == "english"
 
 
 def test_flush_clears_pending():
