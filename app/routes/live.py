@@ -388,7 +388,7 @@ async def live_transcription_ws(websocket: WebSocket):
                     # one Ollama call per line. The transcript panel already
                     # shows the words; the translation panel stays quiet.
                     if translator_stt is not None and translator_service.is_already_target_language(
-                        translator_stt.last_detected_language, translator_target
+                        translator_stt.last_detected_language, translator_target, text
                     ):
                         pass
                     else:

@@ -104,7 +104,34 @@ def _canon_language(name: str) -> str:
     return _LANG_ALIASES.get(n, n)
 
 
-def is_already_target_language(detected_language: str, target_language: str) -> bool:
+# Letters that simply cannot be part of a Latin-script language. Used to
+# overrule a language detection that the text itself contradicts.
+_NON_LATIN_SCRIPT = re.compile(
+    "["
+    "぀-ヿ"   # kana
+    "㐀-䶿一-鿿豈-﫿"   # CJK
+    "가-힯"   # Hangul
+    "Ѐ-ӿ"   # Cyrillic
+    "؀-ۿ"   # Arabic
+    "֐-׿"   # Hebrew
+    "ऀ-ॿ"   # Devanagari
+    "฀-๿"   # Thai
+    "က-႟"   # Myanmar
+    "]"
+)
+_LATIN_SCRIPT_LANGUAGES = frozenset({
+    "english", "spanish", "french", "german", "italian", "portuguese", "dutch",
+    "polish", "romanian", "turkish", "indonesian", "malay", "tagalog",
+    "vietnamese", "swahili", "czech", "danish", "swedish", "norwegian",
+    "finnish", "hungarian", "catalan", "croatian", "slovak", "slovenian",
+    "estonian", "latvian", "lithuanian", "welsh", "icelandic", "albanian",
+    "afrikaans",
+})
+
+
+def is_already_target_language(
+    detected_language: str, target_language: str, text: str = ""
+) -> bool:
     """True when the speech Whisper heard is ALREADY the target language.
 
     A Chinese→English session is a statement about intent, not a promise about
@@ -114,12 +141,25 @@ def is_already_target_language(detected_language: str, target_language: str) -> 
     panel entry whose "translation" was a byte-for-byte copy of its source —
     one wasted LLM call per line, and visual noise beside every one.
 
-    Conservative on purpose: an unknown or empty detection returns False, so the
-    default is still to translate. Only a confident match skips.
+    ⚠️ `text` is not optional in spirit: language detection on a SHORT chunk is
+    unreliable, and a false "english" here silently drops a translation. Scored
+    against a real Chinese video, 1 chunk in 15 came back as "english" — the
+    two-character utterance 結婚 — which would have been skipped and never
+    translated. So a detection that the script contradicts is overruled: text
+    containing CJK/Cyrillic/Arabic/etc. is not English no matter what the
+    detector says.
+
+    Conservative throughout: unknown detection, empty target, or a script
+    mismatch all return False, and False means "translate it". Only a confident,
+    self-consistent match skips.
     """
     d = _canon_language(detected_language)
     t = _canon_language(target_language)
-    return bool(d) and bool(t) and d == t
+    if not d or not t or d != t:
+        return False
+    if t in _LATIN_SCRIPT_LANGUAGES and _NON_LATIN_SCRIPT.search(text or ""):
+        return False
+    return True
 
 
 def _ends_complete_thought(text: str) -> bool:

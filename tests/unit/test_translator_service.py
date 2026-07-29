@@ -365,3 +365,21 @@ def test_genuine_translation_work_is_never_skipped():
     assert f("", "English") is False
     assert f("english", "") is False
     assert f(None, "English") is False
+
+
+def test_script_overrules_a_wrong_language_detection():
+    """Detection on a SHORT chunk is unreliable and a false 'english' silently
+    drops a translation. Measured against a real Chinese video: 1 chunk in 15
+    came back 'english' — the two-character utterance 結婚. Text full of CJK is
+    not English no matter what the detector claims."""
+    f = ts.is_already_target_language
+    assert f("english", "English", "結婚") is False
+    assert f("english", "English", "我都表演這麼大人物了") is False
+    assert f("english", "English", "Привет") is False
+    assert f("english", "English", "مرحبا") is False
+    # A genuine English chunk still skips.
+    assert f("english", "English", "This includes all of the bundles.") is True
+    # No text supplied -> falls back to the language match alone.
+    assert f("english", "English") is True
+    # Non-Latin TARGET is unaffected by the guard (zh text in a ->Chinese session).
+    assert f("chinese", "Chinese", "這個是臨時結婚協議書") is True
