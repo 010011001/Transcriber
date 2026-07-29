@@ -130,7 +130,8 @@ _LATIN_SCRIPT_LANGUAGES = frozenset({
 
 
 def is_already_target_language(
-    detected_language: str, target_language: str, text: str = ""
+    detected_language: str, target_language: str, text: str = "",
+    source_language: str = "",
 ) -> bool:
     """True when the speech Whisper heard is ALREADY the target language.
 
@@ -149,15 +150,32 @@ def is_already_target_language(
     containing CJK/Cyrillic/Arabic/etc. is not English no matter what the
     detector says.
 
-    Conservative throughout: unknown detection, empty target, or a script
-    mismatch all return False, and False means "translate it". Only a confident,
-    self-consistent match skips.
+    ⚠️ The script check only works when the two languages USE different scripts.
+    Chinese→English can be corroborated (Chinese text is visibly not English);
+    Tagalog→English cannot — both are Latin, so "Kumusta ka na kaibigan"
+    misdetected as English looks exactly like English to any script test and
+    would be skipped and lost. A same-script pair therefore never skips: we act
+    only on a detection we can independently verify.
+
+    That costs the optimisation for pairs like Spanish→English (someone
+    speaking English there still gets a redundant identical entry), which is
+    the right trade. The two failure directions are not equal — wrongly skipping
+    DELETES a sentence the user needed; wrongly translating merely repeats one
+    they can already read.
+
+    Conservative throughout: unknown detection, empty target, a script mismatch,
+    or an unverifiable same-script pair all return False, and False means
+    "translate it". Only a confident, corroborated match skips.
     """
     d = _canon_language(detected_language)
     t = _canon_language(target_language)
     if not d or not t or d != t:
         return False
     if t in _LATIN_SCRIPT_LANGUAGES and _NON_LATIN_SCRIPT.search(text or ""):
+        return False
+    s = _canon_language(source_language)
+    if s and (s in _LATIN_SCRIPT_LANGUAGES) == (t in _LATIN_SCRIPT_LANGUAGES):
+        # Same script family — nothing to corroborate the detection against.
         return False
     return True
 

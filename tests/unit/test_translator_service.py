@@ -383,3 +383,19 @@ def test_script_overrules_a_wrong_language_detection():
     assert f("english", "English") is True
     # Non-Latin TARGET is unaffected by the guard (zh text in a ->Chinese session).
     assert f("chinese", "Chinese", "這個是臨時結婚協議書") is True
+
+
+def test_same_script_pair_never_skips(monkeypatch):
+    """Tagalog->English and Spanish->English are BOTH Latin, so a detection of
+    'english' cannot be corroborated by script. Misdetected Tagalog would be
+    deleted rather than translated, so these pairs never skip at all."""
+    f = ts.is_already_target_language
+    assert f("english", "English", "Kumusta ka na kaibigan", "Tagalog") is False
+    assert f("english", "English", "Selamat pagi semua", "Indonesian") is False
+    assert f("english", "English", "This is genuinely English", "Spanish") is False
+    # Different scripts -> corroborated -> the optimisation still applies.
+    assert f("english", "English", "This is genuinely English", "Chinese") is True
+    assert f("english", "English", "This is genuinely English", "Japanese") is True
+    # Unknown source falls back to the script test alone.
+    assert f("english", "English", "This is genuinely English", "") is True
+    assert f("english", "English", "結婚", "") is False
