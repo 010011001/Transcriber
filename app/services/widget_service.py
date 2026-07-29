@@ -449,6 +449,16 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
     if not reply:
         raise WidgetError("Sorry — something went wrong. Please try again.", 502, "generation_failed")
 
+    # Did the assistant decide the conversation is over? The marker is stripped
+    # here so it never reaches the visitor's screen. Without this a finished
+    # chat stayed open until the idle sweep, so "Have a wonderful day!" was
+    # followed by "Are you still there?", and a visitor who asked to close was
+    # told "ending the chat now" and then nudged anyway.
+    reply, ended = va.split_end_signal(reply)
+    if not reply:
+        # Marker with no farewell around it — say something rather than nothing.
+        reply = "Thanks for chatting. Have a great day!"
+
     _append_history(visitor_id, "user", text)
     _append_history(visitor_id, "assistant", reply)
 
@@ -471,7 +481,24 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
         credits=credits_charged,
     )
 
-    return {"reply": reply, "messages_remaining": max(0, settings.WIDGET_MAX_MESSAGES_PER_SESSION - (sent + 1))}
+    if ended:
+        # Close for real — persist the transcript if the owner opted in, and
+        # stop the idle sweep from nudging a conversation that is over.
+        # Deliberately AFTER billing and stats so a hang-up still counts as the
+        # conversation it was.
+        try:
+            close_session(visitor_id)
+        except Exception as e:  # noqa: BLE001 — never fail a delivered reply
+            logger.warning(f"[Widget] assistant-initiated close failed (swallowed): {e}")
+        logger.info(f"[Widget] assistant ended the conversation for visitor {visitor_id[:8]}")
+
+    return {
+        "reply": reply,
+        "messages_remaining": max(0, settings.WIDGET_MAX_MESSAGES_PER_SESSION - (sent + 1)),
+        # The widget uses this to show the farewell, then disable the composer
+        # instead of leaving a dead input box that 401s on the next message.
+        "ended": ended,
+    }
 
 
 def _bill_conversation(owner_id: str, widget_id: str, visitor_id: str) -> float:

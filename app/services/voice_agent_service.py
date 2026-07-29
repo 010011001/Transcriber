@@ -11,7 +11,8 @@ app/routes/voice_agent.py.
 """
 import asyncio
 import logging
-from typing import List, Dict, Optional
+import re
+from typing import List, Dict, Optional, Tuple
 
 from app.config import settings
 from app.services.redis_service import get_redis_client
@@ -75,6 +76,47 @@ _CHAT_FRAMING = (
     "persona, say so briefly and honestly instead of guessing, and offer to "
     "pass the question on to a person."
 )
+
+# ── Letting the assistant hang up ─────────────────────────────────────────
+# Without this, a finished conversation just sat open until the idle watchdog
+# fired, so a visitor who said "bye for now" got "Have a wonderful day!"
+# followed by "Are you still there?" — and someone who explicitly asked to
+# close the chat was told "ending the chat now" and then nudged twice anyway.
+# The model already knows the conversation is over; it just had no way to say so.
+#
+# A token rather than a tool: it works identically on the voice socket, the
+# widget and the in-app chat, needs no tool-calling round trip, and costs
+# nothing extra. The rule is deliberately narrow about WHEN, because a false
+# positive hangs up on a live visitor — and it fails safe, since omitting the
+# token just leaves the old timeout behaviour.
+END_MARKER = "[[END_CHAT]]"
+# Tolerant of the variations models actually produce (spacing, case, END CHAT).
+_END_MARKER_RE = re.compile(r"\[\[\s*END[\s_-]?CHAT\s*\]\]", re.IGNORECASE)
+
+_CLOSING_RULE = (
+    "ENDING THE CONVERSATION: if the person has clearly finished — they say "
+    "goodbye, say they will call or drop by, thank you and sign off, or ask you "
+    "to close the chat — give your short farewell and then put the exact token "
+    f"{END_MARKER} at the very end of your reply. Use it for nothing else: not "
+    "when you have asked a question, not while you are waiting for an answer, "
+    "and not when they have merely gone quiet. If you are not sure the "
+    "conversation is over, leave it out."
+)
+
+
+def split_end_signal(reply: str) -> Tuple[str, bool]:
+    """Split a reply into (text to show, did the assistant hang up).
+
+    The marker is stripped so it never reaches a screen or the TTS. Absent
+    marker -> (reply, False), i.e. nothing changes for a normal turn.
+    """
+    if not reply:
+        return reply or "", False
+    if not _END_MARKER_RE.search(reply):
+        return reply, False
+    clean = _END_MARKER_RE.sub("", reply).strip()
+    return clean, True
+
 
 # Default persona budget for the in-app Voice AI. The widget overrides this:
 # half a page cannot hold a real business's opening hours, location, pricing
@@ -204,7 +246,7 @@ def build_prompt(
     Returns (system_prompt, user_prompt).
     """
     is_chat = channel == CHAT_CHANNEL
-    system_parts = [_CHAT_FRAMING if is_chat else _VOICE_FRAMING]
+    system_parts = [_CHAT_FRAMING if is_chat else _VOICE_FRAMING, _CLOSING_RULE]
 
     # Anchor the model in real time.
     #

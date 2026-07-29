@@ -183,6 +183,12 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
     if not reply:
         raise ChatError("The assistant couldn't reply just then. Try again.", 502, "generation_failed")
 
+    # The assistant can close a finished conversation itself; the marker never
+    # reaches the screen. Same rule as the widget — see va.split_end_signal.
+    reply, ended = va.split_end_signal(reply)
+    if not reply:
+        reply = "Thanks for chatting. Have a great day!"
+
     _append(session_id, "user", text)
     _append(session_id, "assistant", reply)
 
@@ -194,7 +200,15 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
     if first_reply:
         charged = _bill(user_id, session_id)
 
-    return {"reply": reply, "credits_charged": charged}
+    if ended:
+        # Finalise AFTER billing so a hang-up still counts as the conversation
+        # it was, and the transcript lands in Transcripts as usual.
+        try:
+            end_session(session_id, user_id=user_id)
+        except Exception as e:  # noqa: BLE001 — never fail a delivered reply
+            logger.warning(f"[InAppChat] assistant-initiated close failed (swallowed): {e}")
+
+    return {"reply": reply, "credits_charged": charged, "ended": ended}
 
 
 def _bill(user_id: str, session_id: str) -> float:

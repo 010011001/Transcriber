@@ -831,3 +831,77 @@ def test_watchdog_survives_a_send_failure(monkeypatch):
             pass
 
     _a.run(_scenario())   # must not raise
+
+
+# ── the assistant can hang up (2026-07-29) ───────────────────────────────
+#
+# A finished conversation used to sit open until the idle watchdog fired, so a
+# visitor who said "bye for now" got "Have a wonderful day!" followed by "Are
+# you still there?" — and one who asked to close was told "ending the chat now"
+# and then nudged twice anyway. The model already knew; it had no way to say so.
+
+def test_end_marker_is_stripped_and_detected():
+    import app.services.voice_agent_service as va
+    f = va.split_end_signal
+    # Both real cases from the reported screenshot.
+    assert f("Have a wonderful day! [[END_CHAT]]") == ("Have a wonderful day!", True)
+    assert f("Sure, ending the chat now.[[END_CHAT]]") == ("Sure, ending the chat now.", True)
+    # Tolerant of the variations models actually emit.
+    assert f("Bye. [[ end chat ]]")[1] is True
+    assert f("Bye. [[END-CHAT]]")[1] is True
+    # An ordinary turn is untouched — no false hang-ups.
+    assert f("Our hours are nine to five. Anything else?") == (
+        "Our hours are nine to five. Anything else?", False)
+    assert f("") == ("", False)
+    assert f(None) == ("", False)
+
+
+def test_marker_never_leaks_into_the_visible_reply():
+    """It must not reach a screen or the TTS — nobody should hear a caller be
+    read the literal token."""
+    import app.services.voice_agent_service as va
+    for raw in ("Goodbye! [[END_CHAT]]", "[[END_CHAT]]", "Bye [[ END_CHAT ]] "):
+        text, _ = va.split_end_signal(raw)
+        assert "END_CHAT" not in text.upper()
+        assert "[[" not in text
+
+
+def test_closing_rule_is_in_both_channels():
+    import app.services.voice_agent_service as va
+    for ch in (va.VOICE_CHANNEL, va.CHAT_CHANNEL):
+        system, _ = va.build_prompt("hello", [], "You are a receptionist.", channel=ch)
+        assert va.END_MARKER in system, ch
+
+
+def test_watchdog_hangs_up_after_the_farewell_finishes(monkeypatch):
+    """ended_by_agent must wait for the goodbye to PLAY, then close — not nudge,
+    and not sit until the idle timeout."""
+    import asyncio as _a
+    import time as _t
+    vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1, nudges=2)
+
+    closed = []
+
+    class _WS(FakeWS):
+        async def close(self, code=1000):
+            closed.append(code)
+
+    ws2 = _WS()
+    ctrl.state = vr.TurnState.LISTENING
+    ctrl.ended_by_agent = True
+    ctrl.speaking_until = _t.time() + 0.25    # farewell still playing
+
+    async def _scenario():
+        task = _a.create_task(vr.run_idle_watchdog(ctrl, ws2))
+        await _a.sleep(0.5)                   # tick before, tick after playback
+        for _ in range(30):
+            if closed:
+                break
+            await _a.sleep(0.05)
+        task.cancel()
+
+    _a.run(_scenario())
+    assert closed, "a finished conversation was never closed"
+    assert said == [], f"nudged a conversation that had already ended: {said}"
+    kinds = [m.get("type") for m in ws2.sent if isinstance(m, dict)]
+    assert "session_ending" in kinds

@@ -413,6 +413,19 @@
     post('chat', { token: state.token, message: text }).then(function (data) {
       typing(false);
       addMsg(data.reply, 'a');
+      // The assistant decided the conversation is finished (visitor said
+      // goodbye, or asked to close). Show the farewell, then close for real —
+      // the server has already ended the session, so leaving the composer live
+      // would just 401 on the next message. Also stops the idle timer, which
+      // used to ask "Are you still there?" straight after a goodbye.
+      if (data.ended) {
+        state.closed = true;
+        clearIdle();
+        input.disabled = true;
+        sendBtn.disabled = true;
+        stopVoice();
+        offerRestart();
+      }
     }).catch(function (err) {
       typing(false);
       addMsg(err.message || 'Sorry — something went wrong.', 'e');

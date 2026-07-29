@@ -120,6 +120,11 @@ class VoiceTurnController:
         # there even though no turn has finalised yet.
         self.last_heard = time.time()
         self.idle_nudges = 0
+        # Set when the assistant itself decided the conversation is over (see
+        # va.split_end_signal). The watchdog closes the socket once the farewell
+        # has finished playing, instead of leaving a finished call open to be
+        # asked "Are you still there?".
+        self.ended_by_agent = False
         # Wall-clock time the audio we have SENT will finish playing.
         #
         # The state machine returns to LISTENING as soon as the server has
@@ -217,6 +222,15 @@ class VoiceTurnController:
         )
         if not reply:
             return
+        # The assistant can decide the conversation is finished. Strip the marker
+        # before it reaches the screen or the TTS — nobody should hear a caller
+        # be read "[[END_CHAT]]" — and remember to hang up after the farewell
+        # has actually played.
+        reply, ended = va.split_end_signal(reply)
+        if not reply:
+            reply = "Thanks for calling. Goodbye!"
+        self.ended_by_agent = ended
+
         self.history.append({"role": "agent", "text": reply})
         reply_elapsed = round(time.time() - self.session_start, 2)
         self.turns.append({"role": "assistant", "start": reply_elapsed, "end": reply_elapsed, "text": reply})
@@ -270,6 +284,17 @@ async def run_idle_watchdog(controller: "VoiceTurnController", websocket: WebSoc
         while True:
             await asyncio.sleep(1)
             now = time.time()
+            # The assistant said goodbye. Wait for the farewell to finish
+            # playing, then hang up — no nudges, no waiting out the timeout.
+            if getattr(controller, "ended_by_agent", False):
+                if now < controller.speaking_until:
+                    continue
+                await _safe_send(websocket, {"type": "session_ending", "reason": "completed"})
+                try:
+                    await websocket.close(code=1000)
+                except Exception:
+                    pass
+                return
             if not controller.listening or now < controller.speaking_until:
                 # Mid-reply, or the reply is still playing: not silence, just
                 # their turn to listen. Push the clock forward so the nudge
