@@ -396,3 +396,57 @@ def test_punctuation_only_translation_is_not_shown(monkeypatch):
 
     run(scenario())
     assert ws.sent == [], "punctuation-only translation should be suppressed"
+
+
+# ── forced flush must not silently swallow speech (2026-07-29) ───────────
+#
+# _flush_forced clears the buffer BEFORE translating and used to send only
+# `if translation:`. An empty forced translation therefore discarded the user's
+# words with no output and no log. Reproduced live on a Chinese session: 3 of
+# 12 transcribed lines never reached the panel, every one of them a line the
+# judge had answered "incomplete" (which parks text on exactly this path).
+
+def test_forced_flush_retries_before_giving_up(monkeypatch):
+    """Judge path returns nothing -> fall back to the plain translator rather
+    than dropping speech that is already out of the buffer."""
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "")])          # forced call yields nothing
+    calls = []
+
+    def fake_translate(text, target, source=""):
+        calls.append(text)
+        return "rescued translation"
+
+    monkeypatch.setattr(ts, "_translate_sync", fake_translate)
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0)
+        b.append("十萬就十萬 但是", 1.0)
+        await b._flush_forced()
+        return b
+
+    b = run(scenario())
+    assert calls == ["十萬就十萬 但是"], "must retry on the plain translator"
+    assert [p["translated_text"] for p in ws.sent] == ["rescued translation"]
+    assert b._parts == []
+
+
+def test_forced_flush_logs_when_speech_is_really_lost(monkeypatch, caplog):
+    """If BOTH attempts fail the words are gone — but it must be visible."""
+    import logging
+    ws = FakeWS()
+    judge = ScriptedJudge([(True, "")])
+    monkeypatch.setattr(ts, "_translate_sync", lambda text, target, source="": "")
+
+    async def scenario():
+        b = _accum(ws, judge, monkeypatch, timeout=60.0)
+        b.append("這個是臨時結婚協議書", 1.0)
+        with caplog.at_level(logging.WARNING):
+            await b._flush_forced()
+        return b
+
+    b = run(scenario())
+    assert ws.sent == []
+    assert b._parts == []
+    assert any("no translation" in r.message and "這個是臨時結婚協議書" in r.message
+               for r in caplog.records), "a dropped sentence must be logged"

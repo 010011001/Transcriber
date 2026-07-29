@@ -508,20 +508,50 @@ class TranslationAccumulator:
             logger.warning(f"[TranslatorService] accumulator timeout error (swallowed): {e}")
 
     async def _flush_forced(self) -> None:
+        """Force-translate the buffer and clear it. Never raises.
+
+        ⚠️ This is where whole sentences used to VANISH. The buffer is cleared
+        BEFORE the translate call (deliberately — see below), and the result was
+        only sent `if translation:`. So whenever the forced call came back
+        empty, the user's words were already gone from the buffer: never shown,
+        never retried, and not even logged. Reproduced against a real Chinese
+        session at 3 lost lines out of 12 — every one of them a line the judge
+        had answered "incomplete", which parks text here for exactly this path.
+
+        The clear-up-front is still right: this text is now THIS call's
+        responsibility, and leaving it buffered would let it be re-prepended to
+        whatever the speaker says next. What was missing is a second chance and
+        a way to find out when even that fails.
+        """
         async with self._lock:
             if not self._parts or not self._target_lang:
                 return
             text = " ".join(self._parts)
-            # Cleared regardless of outcome — a failed forced call must not
-            # leave stale text to be re-prepended to future speech.
             self._parts.clear()
             self._incomplete_streak = 0
+
             _, translation = await asyncio.to_thread(
                 _judge_and_translate_sync,
                 text, self._target_lang, self._source_lang, "FORCED",
             )
+            if not translation:
+                # The judge path returned nothing — a malformed or truncated
+                # JSON envelope, or a transient provider failure (both of which
+                # _judge_and_translate_sync swallows into ""). Retry on the
+                # plain translator: no JSON to malform, and the pool hands out
+                # a different key, so a transient failure can genuinely clear.
+                translation = await asyncio.to_thread(
+                    _translate_sync, text, self._target_lang, self._source_lang,
+                )
             if translation:
                 await self._send(text, translation)
+            else:
+                # Both attempts failed. The speech is lost either way, but it
+                # must not be lost SILENTLY — this log is the only trace.
+                logger.warning(
+                    f"[TranslatorService] FORCED flush produced no translation; "
+                    f"dropping {len(text)} chars of speech: {text[:120]!r}"
+                )
 
     # ── output ───────────────────────────────────────────────────────
     async def _send(self, source_text: str, translated_text: str) -> None:
