@@ -339,6 +339,33 @@ export default function Help() {
               ending it when you're done is the cheapest habit.
             </p>
 
+            <h3 className="text-base font-bold text-on-surface pt-2">Live Translator</h3>
+            <p>
+              Turn on Translator before starting a live session and you get two panels side by side: the
+              speaker's own words on the left, and a running translation on the right. It covers around
+              100 spoken languages.
+            </p>
+            <p>
+              <span className="font-semibold text-on-surface">How fast it feels depends on the language.</span>{' '}
+              English, Spanish, French, German, Italian and Portuguese stream word by word and appear
+              almost instantly. Every other language — Chinese, Japanese, Tagalog, Thai, Arabic and the
+              rest — is handled in short segments: it waits for a natural pause before translating, so you
+              get whole sentences instead of half-finished fragments. That's a deliberate trade. Translating
+              every fragment the moment it arrives is faster but reads badly, because a sentence's meaning
+              often isn't clear until it ends. Expect translated text for those languages a few seconds
+              behind the speech.
+            </p>
+            <p>
+              It follows the language actually being spoken rather than locking to the one you picked, so
+              if someone switches languages mid-conversation the transcript keeps up. If you speak your
+              target language, that line simply isn't translated — there's nothing to translate.
+            </p>
+            <p className="bg-surface-container border-l-2 border-primary rounded-lg px-4 py-3">
+              Translation is built for following a conversation as it happens, and it's good at that — but
+              it's machine translation. Give it a read before you forward it on, and don't use it where a
+              certified translation is required.
+            </p>
+
             <h3 className="text-base font-bold text-on-surface pt-2">AI Assistant</h3>
             <p>
               During a live session the assistant listens and suggests what to say next, working from a

@@ -47,6 +47,29 @@ async def _safe_send(websocket: WebSocket, payload: dict) -> None:
         logger.warning(f"[VoiceAgentWS] send '{payload.get('type', '?')}' failed: {e}")
 
 
+def _wav_duration_seconds(audio: bytes) -> float:
+    """Playback length of a WAV clip, from its own header. 0.0 if unreadable.
+
+    Used to hold the idle countdown while the assistant is still talking. Reads
+    the header rather than assuming a sample rate, because Orpheus has changed
+    its output rate before and a hardcoded divisor would silently drift.
+    """
+    if not audio:
+        return 0.0
+    try:
+        import io
+        import wave
+        with wave.open(io.BytesIO(audio), "rb") as wf:
+            rate = wf.getframerate() or 0
+            if rate <= 0:
+                return 0.0
+            return wf.getnframes() / float(rate)
+    except Exception:
+        # Not a parseable WAV — better to not stall the watchdog at all than to
+        # guess a duration and risk holding a dead session open.
+        return 0.0
+
+
 # Soft cap on one agent reply (Ollama text + Orpheus TTS). On expiry the
 # turn is truncated, the browser gets an error, and the mic reopens — the
 # session itself survives.
@@ -97,11 +120,34 @@ class VoiceTurnController:
         # there even though no turn has finalised yet.
         self.last_heard = time.time()
         self.idle_nudges = 0
+        # Wall-clock time the audio we have SENT will finish playing.
+        #
+        # The state machine returns to LISTENING as soon as the server has
+        # finished SENDING a reply, but the client then plays that audio for
+        # several more seconds. Measuring idleness from `last_heard` alone
+        # therefore started the countdown while the assistant was still
+        # talking, and a long reply got interrupted by "Are you still there?"
+        # — reported from the widget. The user cannot answer during that window
+        # and should not be judged for not answering.
+        self.speaking_until = 0.0
 
     def note_heard(self) -> None:
         """Called on any speech from the user. Resets the idle countdown."""
         self.last_heard = time.time()
         self.idle_nudges = 0
+
+    def note_speaking(self, audio: bytes) -> float:
+        """Record that `audio` was sent, so the idle clock waits it out.
+
+        Returns the clip's duration in seconds. The server knows this exactly —
+        it is holding the WAV — so nothing has to be guessed or round-tripped
+        from the client.
+        """
+        duration = _wav_duration_seconds(audio)
+        # +0.5s for the hop to the browser and the gap before someone starts
+        # replying to what they just finished hearing.
+        self.speaking_until = max(self.speaking_until, time.time() + duration + 0.5)
+        return duration
 
     @property
     def listening(self) -> bool:
@@ -151,6 +197,9 @@ class VoiceTurnController:
         try:
             from app.services.orpheus_service import synthesize
             audio = await asyncio.to_thread(synthesize, message)
+            # Hold the idle clock for as long as this plays — a nudge must not
+            # be able to talk over itself.
+            self.note_speaking(audio)
             await _safe_send(self.websocket, {
                 "type": "agent_audio",
                 "audio_b64": base64.b64encode(audio).decode("ascii"),
@@ -180,6 +229,10 @@ class VoiceTurnController:
             from app.services.orpheus_service import synthesize
             audio = await asyncio.to_thread(synthesize, reply)
             b64 = base64.b64encode(audio).decode("ascii")
+            # The idle countdown must start when this FINISHES playing, not when
+            # we finish sending it — otherwise a long reply gets interrupted by
+            # "Are you still there?" while the user is still listening to it.
+            self.note_speaking(audio)
             await _safe_send(self.websocket, {"type": "agent_audio", "audio_b64": b64, "format": "wav"})
         except Exception as e:
             logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
@@ -202,19 +255,29 @@ async def run_idle_watchdog(controller: "VoiceTurnController", websocket: WebSoc
 
     Never fires while the agent is speaking: the user is not idle, they are
     listening. Runs as its own task and is cancelled on teardown.
+
+    "Speaking" means UNTIL THE AUDIO FINISHES PLAYING, not until we finish
+    sending it. The state machine flips back to LISTENING the moment the reply
+    is on the wire, so the `not listening` check below covers only the time
+    spent generating — the seconds the clip then spends playing in the browser
+    looked exactly like a silent user. A long reply therefore got cut off by
+    "Are you still there?", reported from the widget. `speaking_until` closes
+    that window using the clip's real duration.
     """
     idle_seconds = max(5, settings.VOICE_IDLE_SECONDS)
     limit = max(0, settings.VOICE_IDLE_NUDGES)
     try:
         while True:
             await asyncio.sleep(1)
-            if not controller.listening:
-                # Mid-reply: not silence, just their turn to listen. Push the
-                # clock forward so the nudge lands after they have had a chance
-                # to answer, not the instant the agent stops talking.
-                controller.last_heard = time.time()
+            now = time.time()
+            if not controller.listening or now < controller.speaking_until:
+                # Mid-reply, or the reply is still playing: not silence, just
+                # their turn to listen. Push the clock forward so the nudge
+                # lands after they have had a chance to answer, not the instant
+                # the agent stops talking.
+                controller.last_heard = now
                 continue
-            if time.time() - controller.last_heard < idle_seconds:
+            if now - controller.last_heard < idle_seconds:
                 continue
 
             if controller.idle_nudges < limit:
@@ -228,8 +291,10 @@ async def run_idle_watchdog(controller: "VoiceTurnController", websocket: WebSoc
 
             await controller.speak_aside(IDLE_GOODBYE)
             await _safe_send(websocket, {"type": "session_ending", "reason": "idle"})
-            # Give the goodbye a moment to actually play before the socket goes.
-            await asyncio.sleep(2.5)
+            # Let the goodbye actually finish before the socket goes. Was a flat
+            # 2.5s guess; speak_aside now records the clip's real duration, so
+            # wait that out instead of cutting the farewell off mid-word.
+            await asyncio.sleep(max(0.0, controller.speaking_until - time.time()) or 2.5)
             try:
                 await websocket.close(code=1000)
             except Exception:

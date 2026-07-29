@@ -695,6 +695,98 @@ def test_watchdog_does_not_nudge_while_the_agent_is_speaking(monkeypatch):
     assert said == [], f"nudged while the agent was talking: {said}"
 
 
+def _wav(seconds: float, rate: int = 24000) -> bytes:
+    """A silent WAV of a known length, for the speaking-clock tests."""
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * int(seconds * rate))
+    return buf.getvalue()
+
+
+def test_wav_duration_is_read_from_the_header():
+    """Not a hardcoded sample-rate divisor — Orpheus has changed its output
+    rate before, and a guessed divisor would drift silently."""
+    import app.routes.voice_agent as vr
+    assert abs(vr._wav_duration_seconds(_wav(5.0)) - 5.0) < 0.05
+    assert abs(vr._wav_duration_seconds(_wav(5.0, rate=16000)) - 5.0) < 0.05
+    # Unparseable input must return 0.0, never a guess: a wrong non-zero here
+    # would hold the idle watchdog open on a dead session.
+    assert vr._wav_duration_seconds(b"not a wav") == 0.0
+    assert vr._wav_duration_seconds(b"") == 0.0
+
+
+def test_watchdog_waits_for_the_reply_to_FINISH_PLAYING(monkeypatch):
+    """THE widget bug: "Are you still there?" interrupted the agent mid-sentence.
+
+    `state` flips back to LISTENING as soon as the server has finished SENDING
+    the reply, but the browser then plays that audio for several more seconds.
+    Measuring idleness from last_heard alone started the countdown during
+    playback, so a long reply got talked over. The user cannot answer while
+    still listening and must not be judged for not answering.
+    """
+    import asyncio as _a
+    import time as _t
+    vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1)
+
+    # Exactly the post-send state: listening again, but 8s of audio still playing.
+    ctrl.state = vr.TurnState.LISTENING
+    ctrl.speaking_until = _t.time() + 8.0
+
+    async def _scenario():
+        task = _a.create_task(vr.run_idle_watchdog(ctrl, ws))
+        for _ in range(20):
+            ctrl.last_heard = 0          # look maximally idle
+            await _a.sleep(0.05)
+        task.cancel()
+
+    _a.run(_scenario())
+    assert said == [], f"nudged while its own reply was still playing: {said}"
+
+
+def test_watchdog_nudges_once_the_audio_has_finished(monkeypatch):
+    """The flip side — the hold must EXPIRE, or a silent caller is never
+    released and keeps billing while holding an AssemblyAI slot."""
+    import asyncio as _a
+    import time as _t
+    vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1, nudges=1)
+
+    ctrl.state = vr.TurnState.LISTENING
+    ctrl.speaking_until = _t.time() - 1.0   # playback already over
+
+    async def _scenario():
+        task = _a.create_task(vr.run_idle_watchdog(ctrl, ws))
+        for _ in range(30):
+            ctrl.last_heard = 0
+            await _a.sleep(0.05)
+            if said:
+                break
+        task.cancel()
+
+    _a.run(_scenario())
+    assert said, "a genuinely silent caller was never nudged"
+
+
+def test_note_speaking_holds_the_clock_for_the_clip_length(monkeypatch):
+    import time as _t
+    vr, ctrl, ws, said = _idle_controller(monkeypatch)
+
+    before = _t.time()
+    duration = ctrl.note_speaking(_wav(6.0))
+    assert abs(duration - 6.0) < 0.05
+    # Held for the clip plus a small allowance for the network hop.
+    assert ctrl.speaking_until >= before + 6.0
+
+    # A later, SHORTER clip must not pull the deadline back in.
+    held = ctrl.speaking_until
+    ctrl.note_speaking(_wav(0.5))
+    assert ctrl.speaking_until >= held
+
+
 def test_nudges_stay_out_of_history_and_transcript(monkeypatch):
     """'Are you still there?' is stage direction. Feeding it back would
     pollute the conversation the model reasons from, and it is not content

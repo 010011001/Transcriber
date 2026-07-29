@@ -319,6 +319,63 @@ Verified: 795 passed, frontend lint + build clean, `nginx -t` OK in the running 
 
 📌 **Deploy-check gotcha:** `docker compose ps --format "{{.Status}}" | grep -cv healthy` returns 0 mid-recreate, because containers that do not exist yet are not listed — it reads "nothing unhealthy" when 10 of 13 are missing. Count `grep -c healthy == 13` against `docker compose ps -q | wc -l` instead.
 
+### 🔬 Live Translator overhaul — measured, not guessed (2026-07-28/29) — DEPLOYED
+
+Eight commits driven by live user reports. **Read this section before touching `live_translator_stt.py` or `translator_service.py`** — most of it is counter-intuitive and I got several of these wrong on the first try.
+
+**Measured state (real references, not self-assessment):**
+| | Result | How |
+|---|---|---|
+| English accuracy | **94.3%** (WER) | controlled TTS→STT with known ground truth |
+| Chinese accuracy | **85.3%** (CER) | vs this video's *human-authored* zh-Hant subs (`pw3GbjCxOW8`) |
+| Lag behind speech | **~2.5s** | last panel entry vs end of audio |
+| Throughput | 70s audio in 4s | keeps up with real time comfortably |
+
+⚠️ Use **CER** (character error rate) for Chinese/Japanese/Thai — no word boundaries, so WER is meaningless. And when scoring against SRT files, **collapse consecutive duplicate cues first**: cues overlap and repeat lines that were spoken once, which penalises you for *not* hallucinating the repeat (80.2% raw → 85.3% deduped on the same audio).
+
+**🔴 SHORTENING `MAX_CHUNK_SECONDS` MAKES THE TRANSLATOR SLOWER.** This is the trap. I cut 8.0 → 4.0 → 3.0 chasing latency and made both accuracy AND latency worse. Same audio, four settings:
+
+| chunk/overlap | accuracy | forced cuts | final lag |
+|---|---|---|---|
+| 3.0 / 0.2 | 79.2% | 6 | 9.1s |
+| 5.0 / 0.4 | 94.3% | 1 | 4.3s |
+| **6.0 / 0.5** | **94.3%** | 1 | **2.5s** ← current |
+| 8.0 / 0.6 | 94.3% | 0 | 2.2s |
+
+End-to-end lag is dominated by **how often we cut mid-sentence**, not by chunk length — the Groq call is ~0.15–0.20s flat from 2s to 8s of audio. A mid-sentence chunk is held for its continuation, and those holds cascade. Short chunks also damage text at the seams (`"no vember 12th"`, `$4.2 million` → `4.2%`). ⚠️ `MAX_CHUNK_SECONDS` and `DEFAULT_OVERLAP_SECONDS` are a **PAIR** — the 4.0/2.5 combination left overlap at 62% of every chunk. Guarded by `test_overlap_is_a_small_fraction_of_the_chunk`.
+
+**🔴 Whole sentences were vanishing (~40% of lines).** Two bugs, found by tracing every buffer mutation:
+1. `_timeout_worker` was `await self._flush_forced()`, and `process()` calls `_cancel_timer()` on every new segment. `_flush_forced` clears the buffer BEFORE translating, so a cancel landing between the clear and the send destroyed text whose translation had **already succeeded** — and `except CancelledError: pass` erased the evidence. The busier the speaker the more it fired. Now the sleep and the flush have *different* cancellation semantics: cancelled while sleeping → return (nothing taken yet); cancelled while flushing → `asyncio.shield`, it owns the text and must finish.
+2. `_flush_forced` sent only `if translation:`, silently dropping speech on an empty result. Now retries via `_translate_sync` and **logs what was lost** if both fail. That log would have found bug #1 far sooner.
+
+**🔴 Never force Whisper's `language=`.** Handed audio that doesn't match its forced language, Whisper doesn't transcribe it — it **TRANSLATES** it into that language. A user speaking English in a zh→en session got a transcript full of Chinese renderings of their own words, *inconsistently* (some lines fine), which is the signature. `FORCE_SOURCE_LANGUAGE` now defaults off; the rolling `context_prompt` still biases toward the ongoing language while letting a speaker who switches be followed. `TRANSLATOR_FORCE_SOURCE_LANG=true` reverts.
+
+**⚠️ Skipping "already the target language" needs corroboration.** Groq reports its detected language; a chunk detected as the target skips translation (English was being "translated" to English, one Ollama call per line for a byte-identical copy). But detection is unreliable on short chunks — measured 1 in 15 on real Chinese audio: the 2-char `結婚` came back `"english"` and would have been **deleted**. Two guards: script must agree (CJK/Cyrillic/Arabic/… isn't English whatever the detector says), and **same-script pairs never skip at all** (Tagalog→English can't be corroborated — both Latin). Costs the optimisation for Spanish→English; correct trade, because wrongly skipping *deletes* a sentence while wrongly translating just repeats one.
+
+**Other fixes:** Ollama lane starvation (see `_ollama_lane` — one global `Semaphore(4)` let Studio AI batch work stall live translation, causing "stops then dumps"); the greedy `r"\{.*\}"` JSON regex that discarded finished translations; a punctuation-only `"."` reaching the panel; judge budget 512 → 1024; accumulator word cap 60 → 25; `jw` → `jv` for Javanese (**Groq rejects `jw` — that language captured nothing, silently**) and Cantonese `yue` added; the TTS Translator's two REST routes moved off the heavy batch model and onto `asyncio.to_thread`.
+
+**Stop-and-save "error" on success:** the client gave the server 10s after `stop`, but shutdown (tail flush → forced translate → content detect → save) measured 14–73s in prod. It showed a red error while the transcript saved fine, and the server's own sends then died with `Cannot call "send" once a close message has been sent`. Server now ACKs `{type:"saving"}` immediately; client re-arms its deadline on any server message (10s → 45s).
+
+📌 **Architectural ceiling, not a bug:** the ~2.5s lag is inherent to chunked Whisper. Only the 6 AssemblyAI streaming languages get sub-second. Genuine improvement means a streaming STT provider with wider language coverage (Deepgram/Speechmatics), not more tuning. Terms §9.3 and the Help "Live Translator" section now set this expectation for users.
+
+📌 **Only Chinese and English are measured.** Whisper is materially weaker on low-resource languages (Tagalog, Swahili, Burmese, Lao). Do not quote 85% as a general figure — score the specific language against authored subtitles using the method above.
+
+**User-facing expectations were updated to match (2026-07-29):** Terms §9.2–9.4 and a new "Live Translator" section in `Help.tsx` now state the streaming-vs-buffered split, why the buffered path waits for a pause, and that detection follows the language actually spoken. ⚠️ Deliberately **no accuracy percentages in the Terms** — a number there becomes a representation you are held to. The measured figures stay in this document.
+
+### 🗣️ Voice AI idle nudge interrupted the agent mid-sentence (2026-07-29) — DEPLOYED
+
+Reported from the widget: the assistant was still speaking when "Are you still there?" cut across it.
+
+`run_idle_watchdog` already tried to avoid this — it holds the clock while `not controller.listening`. But `state` returns to `LISTENING` the instant the server finishes **SENDING** the reply, while the browser then plays that audio for several more seconds. So the `not listening` guard covered only reply *generation*; the playback window looked exactly like a silent user, and `VOICE_IDLE_SECONDS=15` expired part-way through any longer reply.
+
+Fix: `VoiceTurnController.speaking_until`, set by `note_speaking(audio)` from the clip's **real duration read out of the WAV header** (`_wav_duration_seconds`) plus 0.5s for the network hop. The watchdog now treats `now < speaking_until` the same as mid-reply. Called from both audio send sites — `_reply` and `speak_aside` — so tool fillers and nudges can't talk over themselves either.
+
+⚠️ Duration comes from the header, **not** a hardcoded sample-rate divisor: Orpheus has changed its output rate before and a fixed divisor would drift silently. Unparseable audio returns `0.0` (no hold) rather than a guess — a wrong non-zero would keep a dead session open, billing.
+
+Also replaced the flat `sleep(2.5)` before the idle goodbye with the farewell's actual length, which was cutting it off mid-word.
+
+📌 **The widget needed no separate change.** `widget_voice.py` imports `VoiceTurnController` wholesale and owns no audio path of its own, so `/ws/voice-agent` and `/ws/widget-voice` are fixed by the same commit. Keep it that way — forking the controller would double every fix like this one.
+
 ### 🐢 Live translator was slow for THREE separate reasons (`978b928`, 2026-07-28) — DEPLOYED
 
 Prod logs from a real Chinese session showed long runs of `{"complete": false}` with nothing on screen, then `FORCED verdict: incomplete/unparseable (raw 908 chars): '{"complete":true,"translation":"I heard Qiqi's heartfelt words today...'`. **That reply is not unparseable** — the model judged it complete AND returned the translation, and we discarded it. Three independent causes, each measured on prod before changing anything:
