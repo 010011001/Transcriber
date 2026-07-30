@@ -3,6 +3,7 @@
 import time
 import fakeredis
 import app.services.live_transcription_service as live_svc
+from app.config import settings
 
 # 2026-07-16 pool model shape. Prod incident 2026-07-18: this mock carried
 # the RETIRED free/basic/pro keys, so preflight_check's KeyError on the real
@@ -37,8 +38,9 @@ def test_preflight_works_with_the_REAL_credit_info_shape(monkeypatch):
     pf = live_svc.preflight_check("userA")   # KeyError before the fix
     assert pf["can_start"] is True
     assert pf["credit_type"] == "sub"
-    # live-spendable minutes = 2000 sub credits x 5 min (daily pool excluded)
-    assert pf["minutes_available"] == 10000
+    # live-spendable minutes = 2000 sub credits x CREDIT_UNIT_MINUTES
+    # (daily free pool excluded — it is file/URL only)
+    assert pf["minutes_available"] == 2000 * settings.CREDIT_UNIT_MINUTES
 
 
 def _seed_recording(r, sid, user):

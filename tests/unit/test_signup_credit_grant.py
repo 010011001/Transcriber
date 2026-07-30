@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app.routes.auth as auth_routes
+from app.config import settings
 from app.middleware.auth import require_auth
 
 
@@ -90,11 +91,11 @@ def me_client(monkeypatch):
 
 def _assert_granted(response, store):
     assert response.status_code == 200
-    assert response.json()["free_credits"] == 6.0
+    assert response.json()["free_credits"] == settings.DAILY_FREE_CREDITS
     grant_updates = [u for u in store["updates"] if "signup_credits_granted" in u]
     # 2026-07-16: the grant now also seeds the 30-credit trial welcome pass.
     assert grant_updates == [{
-        "free_credits": 6.0,
+        "free_credits": settings.DAILY_FREE_CREDITS,
         "trial_credits": 30.0,
         "signup_credits_granted": True,
     }]

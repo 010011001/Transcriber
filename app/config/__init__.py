@@ -224,12 +224,26 @@ class Settings:
     # Starter tier: AI-assistant preview sessions per ISO week (Creator upsell).
     STARTER_COACH_PREVIEWS_PER_WEEK: int = int(os.getenv("STARTER_COACH_PREVIEWS_PER_WEEK", "5"))
     # ── 2026-07-16 credit redesign: 1 credit = 5 minutes (live/voice) ──
-    CREDIT_UNIT_MINUTES: int = int(os.getenv("CREDIT_UNIT_MINUTES", "5"))
+    # 2026-07-30 (rev 3): live is now 1 credit per 3 minutes. At the measured
+    # AssemblyAI universal-streaming-multilingual rate (£0.15/hr = $0.003335/min)
+    # the old 5-min unit sold live transcription BELOW cost on every tier
+    # (-11% Starter … -20% Pro). 3 min restores roughly +28% gross margin.
+    # NOTE: this is the LIVE unit only — Voice AI keeps its own separate
+    # VOICE_AGENT_BLOCK_MINUTES / _CREDITS_PER_BLOCK pair below.
+    CREDIT_UNIT_MINUTES: int = int(os.getenv("CREDIT_UNIT_MINUTES", "3"))
     # 2026-07-16 (rev 2): file/URL transcription is cheaper — 1 credit covers
     # up to 10 minutes (batch Groq Whisper costs far less than live AAI).
-    FILE_CREDIT_UNIT_MINUTES: int = int(os.getenv("FILE_CREDIT_UNIT_MINUTES", "10"))
+    # 2026-07-30 (rev 4): 10 -> 5. Batch Whisper v3 Turbo is $0.04/hr
+    # ($0.000667/min), so this lifts file margin +52% -> +76% at Pro.
+    FILE_CREDIT_UNIT_MINUTES: int = int(os.getenv("FILE_CREDIT_UNIT_MINUTES", "5"))
     # Daily free credits (file/URL transcription ONLY), all tiers.
-    DAILY_FREE_CREDITS: float = float(os.getenv("DAILY_FREE_CREDITS", "6"))
+    # 2026-07-30 (rev 4): 6 -> 12. Paired with the file unit halving above, so
+    # the free allowance in MINUTES is unchanged (6 x 10 == 12 x 5 == 60 min/day)
+    # and platform cost is flat at ~$0.04/day per fully-active free user.
+    # ⚠️ The lazy reset in consume_credits reads profiles.max_free_credits FIRST
+    # and only falls back to this. Migration 26 moves that column 6 -> 12; without
+    # it, existing users would stay on 6 while the nightly bulk job wrote 12.
+    DAILY_FREE_CREDITS: float = float(os.getenv("DAILY_FREE_CREDITS", "12"))
     # 7-day welcome-pass pool granted at signup (spendable on ALL services).
     TRIAL_CREDITS: float = float(os.getenv("TRIAL_CREDITS", "30"))
     # Monthly subscription credits per tier (reset in full on each renewal).

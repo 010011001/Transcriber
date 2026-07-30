@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # ── 2026-07-16 billing redesign ──────────────────────────────────────────────
 # Tiers are STORED subscription state (Dodo auto-renew), no longer derived from
-# credit balances. Pools: free_credits (daily 6, file/URL only) · sub_credits
+# credit balances. Pools: free_credits (daily 12, file/URL only) · sub_credits
 # (monthly, reset on renewal, no rollover) · addon_credits (never expire) ·
 # trial_credits (7-day welcome pass, all services).
 # See docs/superpowers/specs/2026-07-16-billing-redesign-subscriptions-design.md
@@ -377,10 +377,12 @@ def estimate_transcription_credits(
     """
     Estimate credits required for a transcription (matches consume_transcription_credit).
 
-    2026-07-16 redesign (rev 2): file/URL transcription bills 1 credit per
-    started FILE_CREDIT_UNIT_MINUTES (10 min) — no matter which pool pays.
-    The legacy pool args are accepted and ignored so old call sites don't
-    break. (Live/voice features bill at the 5-min unit separately.)
+    2026-07-30 (rev 4): file/URL transcription bills 1 credit per started
+    FILE_CREDIT_UNIT_MINUTES (5 min) — no matter which pool pays. The legacy
+    pool args are accepted and ignored so old call sites don't break.
+    (Live bills at CREDIT_UNIT_MINUTES = 3 min; Voice AI at its own
+    VOICE_AGENT_BLOCK_MINUTES = 5 min / 2 credits. Three separate units —
+    do not assume one is derivable from another.)
     """
     import math
     from app.config import settings
@@ -1109,14 +1111,17 @@ def _total_output_size(output_dir: Path) -> int:
 
 
 def reset_all_free_credits() -> int:
-    """Reset free_credits to DAILY_FREE_CREDITS (6) for ALL users and reset
+    """Reset free_credits to DAILY_FREE_CREDITS (12) for ALL users and reset
     ai_cards_used_today for ALL tiers (every tier has a daily card allowance
     as of 2026-07-16) daily at 12:00 PM UTC.
 
-    KNOWN LIMITATION: this bulk reset writes the flat default (6); it does NOT
+    KNOWN LIMITATION: this bulk reset writes the flat default (12); it does NOT
     honor a per-row `max_free_credits` (the lazy reset in consume_credits does).
-    No divergence today — every row's max_free_credits == 6 and nothing sets a
-    custom value. If a custom daily allowance is ever introduced, switch this to
+    No divergence today — migration 26 moved every row's max_free_credits to 12
+    to match, and nothing sets a custom value. That pairing is load-bearing: if
+    the two ever drift, a user's daily pool depends on whether they transcribed
+    before or after noon UTC. If a custom daily allowance is ever introduced,
+    switch this to
     a raw `UPDATE ... SET free_credits = max_free_credits` (the supabase client
     can't do a column-to-column update) so the nightly job stops clobbering it."""
     import logging

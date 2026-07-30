@@ -392,6 +392,77 @@ Four existing tests asserted the old routing: two obsolete (rewritten to pin the
 
 ---
 
+### 💰 Live transcription was sold BELOW COST — repricing to 1 credit / 3 min (2026-07-30)
+
+Unit-economics audit triggered by "how many concurrent TTS users can 4 Groq keys support, and what's my margin?" Every input below is measured or vendor-published — nothing estimated.
+
+**Provider cost per minute** (GBP/USD 1.3340, 30 Jul 2026):
+
+| Provider | Rate | $/min |
+|---|---|---|
+| AssemblyAI `universal-streaming-multilingual` | £0.15/hr | **0.003335** |
+| Groq Whisper v3 Turbo (files + translator chunks) | $0.04/hr | 0.000667 |
+| Groq Orpheus TTS | $22/M chars × 235 chars/min *(measured, `widget-f2dad920baa173ae`)* | 0.005170 |
+| Ollama Cloud | flat subscription ($0/$20/$100 tiers) | 0 marginal — it is a FIXED cost, never per-minute |
+
+**Dodo is merchant-of-record, not a processor:** 4% + 0.5% subscription + 1.5% international + $0.40 fixed ⇒ ~6% + $0.40 on a typical subscription. A Pro credit is worth **$0.013895 net**, not the $0.014995 gross the plan table implies. Any margin maths that skips this is wrong by ~7%.
+
+**The finding:** at 1 credit / 5 min, live transcription cost $0.003335/min and earned $0.002779/min on Pro — **−20% margin, and negative on every tier**. It had been that way since the 2026-07-16 redesign. Nobody noticed because blended utilisation stayed under the break-even point.
+
+**Fix — `CREDIT_UNIT_MINUTES` 5 → 3** (live only; Voice AI keeps its own `VOICE_AGENT_BLOCK_MINUTES`/`_CREDITS_PER_BLOCK` pair):
+
+| | before | after |
+|---|---|---|
+| Live margin, Starter/Creator/Pro | −11.3% / −17.9% / −20.0% | **+33.2% / +29.3% / +28.0%** |
+| Live translator (same unit, Whisper-backed) | +74–76% | **+84–86%** |
+| Pro subscriber, all 2000 cr on live | −$5.56 | **+$7.78** |
+| Break-even utilisation, live-heavy Pro | 97% ⚠️ | **>100% safe** |
+
+**Mega pack 3000 → 2700 credits at $45.** It was the largest single-purchase exposure on the platform. 2700 is the *deepest* cut that keeps Mega the best per-credit add-on ($0.016667/cr, tied with Plus) — below that the biggest pack becomes worse value than the mid packs, which is a product regression. All-credits-on-live goes **−$7.90 → +$15.11**; all-credits-on-voice **−$21.66 → −$15.28**.
+
+⚠️ **STILL OPEN — Voice AI is loss-making and was deliberately NOT repriced.** TTS $0.005170 + AAI STT $0.003335 = **$0.008505/min** against $0.005558/min revenue at 2 cr/5 min ⇒ **−53% on Pro**. A voice-heavy subscriber goes negative at 89% utilisation. Options measured: 3 cr/5 min = −2%, **4 cr/5 min = +23.5%**, 5 cr/5 min = +38.8%. Owner decision pending.
+
+**Capacity ceilings (unchanged by this work):** Groq free tier is **100 TTS requests/day/key** — confirmed from `x-ratelimit-*` headers (8 used ⇒ reset 6912s = 8 × 864s; 86400/100 = 864). 4 Orpheus-accepted keys = 400 req/day ≈ **197 voice-minutes/day platform-wide**. 6 of 10 Groq keys still need Orpheus model terms accepted (free, would take it to 1,000/day). AssemblyAI: 5 keys × 5 streams = 25 concurrent. **100 concurrent voice costs $51.03/hr against $33.35/hr revenue** — do not scale voice before repricing it.
+
+**Biggest structural lever, not yet taken:** the Whisper-chunked translator path costs **4.6× less** than AssemblyAI for the same job ($0.000722 vs $0.003335/min) and already measures 94.3% EN / 85.3% ZH at ~2.5s lag. Making it the default live engine, with AAI as a paid low-latency upgrade, converts the worst-margin feature into the best.
+
+`CREDIT_UNIT_MINUTES` and the Mega credit count are **not set in `.env`** — the code defaults in `app/config/__init__.py` and `app/routes/payments.py` are what ship. Frontend mirrors live in `frontend/src/lib/plans.ts` (`RATES.liveMinutesPerCredit`, `PLANS[*].liveHours`, `ADDONS`); copy in Pricing/Terms/Home/Transcripts. Two tests asserted the old rate as a literal and now derive it from `settings.CREDIT_UNIT_MINUTES`. **835 green; frontend typecheck unchanged at 42 pre-existing errors.**
+
+---
+
+### 💰 File unit 10 → 5 min + daily free 6 → 12 credits (2026-07-30, rev 4) — migration 26
+
+Second half of the repricing. Two changes that look similar and are not:
+
+**1. `FILE_CREDIT_UNIT_MINUTES` 10 → 5 — this genuinely doubles what users pay for file/URL transcription.** Batch Whisper v3 Turbo is $0.04/hr ($0.000667/min), so file was already the healthiest feature; this makes it the second-best after the translator.
+
+| File/URL margin | before | after |
+|---|---|---|
+| Starter / Creator / Pro | +55.5% / +52.9% / +52.0% | **+77.8% / +76.4% / +76.0%** |
+| Pro, all 2000 cr on file | +$14.46 (20,000 min) | **+$21.12 (10,000 min)** |
+
+**2. `DAILY_FREE_CREDITS` 6 → 12 — this costs nothing.** It is a *unit re-denomination*, not a giveaway: 6 × 10 min and 12 × 5 min are both **60 free minutes/day**. Platform cost is identical at $0.0400/day = **$1.20/month** per fully-active free user. It exists so the free tier still reads as "1 hour/day" now that a credit buys 5 minutes.
+
+⚠️ **`DAILY_FREE_CREDITS` alone is NOT enough — this needed `db/migrations/26_daily_free_credits_12.sql`.** Two reset paths disagree by design:
+- `consume_credits()` — lazy per-user reset, reads **`profiles.max_free_credits`** and only falls back to `settings.DAILY_FREE_CREDITS`
+- `reset_all_free_credits()` — noon-UTC bulk job, writes the **flat settings value**
+
+Migration 18 stamped `max_free_credits = 6` onto every row, so shipping the config change alone would have split them: a user got 6 or 12 purely depending on whether they transcribed before or after noon UTC. Migration 26 moves the column default to 12 and updates rows still on the old default (`WHERE max_free_credits = 6` — deliberately narrower than migration 18's blanket `<> 6`, so a future admin-set custom allowance survives).
+
+**There are now THREE independent billing units.** Do not assume one is derivable from another:
+
+| Feature | Unit | Cost/credit |
+|---|---|---|
+| File / URL | `FILE_CREDIT_UNIT_MINUTES` = 5 | $0.003333 |
+| Live + translator | `CREDIT_UNIT_MINUTES` = 3 | $0.010005 / $0.002167 |
+| Voice AI | `VOICE_AGENT_BLOCK_MINUTES` = 5 @ 2 credits | **$0.021263** |
+
+**Pro break-even utilisation is now >100% (safe at any usage) for file-heavy, balanced AND live-heavy mixes.** Only voice-heavy is still exposed, at 91% — up from 81% before this repricing round, and the last remaining hole.
+
+`plans.ts` fileHours recomputed (Starter 100→50, Creator 216→108, Pro 333→166; add-ons 25/60/100/450 → 12.5/30/50/225). **Home.tsx was hardcoding every plan number instead of importing `plans.ts`** — exactly the drift that file's own header warns about — so it now renders from `PLANS`/`FREE_TIER`/`RATES` and cannot go stale again.
+
+---
+
 ## Architecture
 
 ```

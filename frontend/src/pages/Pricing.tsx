@@ -130,8 +130,8 @@ export default function Pricing() {
         )}
 
         <div className="flex gap-6 justify-center mt-4 mb-8 text-sm text-gray-500">
-          <span>⏱ <strong>1 credit = 10 min</strong> of file/URL transcription · <strong>5 min</strong> live</span>
-          <span>🆓 <strong>6 free credits/day</strong> (1 hour of file &amp; URL transcription), on every plan</span>
+          <span>⏱ <strong>1 credit = 5 min</strong> of file/URL transcription · <strong>3 min</strong> live</span>
+          <span>🆓 <strong>12 free credits/day</strong> (1 hour of file &amp; URL transcription), on every plan</span>
         </div>
 
         <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 text-center mb-10 max-w-2xl mx-auto w-full">
@@ -146,7 +146,7 @@ export default function Pricing() {
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Free</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$0</div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">6 credits/day (1 hour) — resets daily at noon UTC</p>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">12 credits/day (1 hour) — resets daily at noon UTC</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Perfect for trying it out</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -174,7 +174,7 @@ export default function Pricing() {
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.starter.name}</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.starter.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + 6 free daily credits</p>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + 12 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Real-time transcription in 100+ languages</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -215,7 +215,7 @@ export default function Pricing() {
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">{PLANS.creator.name}</h4>
             <div className="text-4xl font-extrabold text-white tracking-tight mb-2">{PLANS.creator.price}<span className="text-base font-semibold text-white/60">/mo</span></div>
-            <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + 6 free daily credits</p>
+            <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + 12 free daily credits</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
@@ -253,7 +253,7 @@ export default function Pricing() {
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.pro.name}</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.pro.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + 6 free daily credits</p>
+            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + 12 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
@@ -357,8 +357,8 @@ export default function Pricing() {
           </div>
           <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
             {[
-              ["Transcription (file & URL)", "1 credit per 10 minutes — daily free credits apply here"],
-              ["Live Transcription", "1 credit per 5 minutes"],
+              ["Transcription (file & URL)", "1 credit per 5 minutes — daily free credits apply here"],
+              ["Live Transcription", "1 credit per 3 minutes"],
               ["AI assistant (Interview, Sales, Discovery)", "FREE — included in every live session (Creator+; 5 previews/week on Starter)"],
               ["Live Translator", "regular live rate — no surcharge"],
               ["TTS Translator", "1 credit per capture — voice playback included"],

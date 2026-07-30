@@ -585,7 +585,7 @@ CREATE TABLE public.profiles (
     dodo_subscription_id text,
     coach_previews_used integer DEFAULT 0 NOT NULL,
     coach_previews_week text,
-    max_free_credits double precision DEFAULT 6 NOT NULL,
+    max_free_credits double precision DEFAULT 12 NOT NULL,
     CONSTRAINT profiles_sub_status_check CHECK ((sub_status = ANY (ARRAY['none'::text, 'active'::text, 'cancelled'::text, 'past_due'::text, 'grandfathered'::text, 'expired'::text]))),
     CONSTRAINT profiles_subscription_tier_check CHECK (((subscription_tier)::text = ANY ((ARRAY['free'::character varying, 'starter'::character varying, 'creator'::character varying, 'pro'::character varying])::text[])))
 );

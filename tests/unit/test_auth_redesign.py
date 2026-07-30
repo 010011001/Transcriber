@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 
 import app.middleware.auth as mw
 import app.routes.auth as auth_routes
+from app.config import settings
 from app.middleware.auth import ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE
 
 
@@ -435,8 +436,9 @@ def test_callback_for_new_user_creates_profile_with_terms_accepted(ctx):
     patch = next(u for f, u in ctx.svc.updates if ("id", "g-new") in f.items())
     assert patch["terms_accepted"] is True
     # Google emails arrive verified → credits granted right away
-    # (2026-07-16: 6 daily credits + the 30-credit trial welcome pass)
-    assert patch["free_credits"] == 6.0
+    # (daily free pool + the 30-credit trial welcome pass; the pool moved
+    # 6 -> 12 on 2026-07-30, so read it from config rather than pinning it)
+    assert patch["free_credits"] == settings.DAILY_FREE_CREDITS
     assert patch["trial_credits"] == 30.0
     assert patch["signup_credits_granted"] is True
     # onboarding still pending

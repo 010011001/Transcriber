@@ -62,7 +62,13 @@ ADDONS = {
     "boost":    {"product_id_setting": "DODO_PRODUCT_ADDON_BOOST",    "credits": 150.0,  "label": "Boost Pack",    "amount_usd": 3.00},
     "standard": {"product_id_setting": "DODO_PRODUCT_ADDON_STANDARD", "credits": 360.0,  "label": "Standard Pack", "amount_usd": 6.00},
     "plus":     {"product_id_setting": "DODO_PRODUCT_ADDON_PLUS",     "credits": 600.0,  "label": "Plus Pack",     "amount_usd": 10.00},
-    "mega":     {"product_id_setting": "DODO_PRODUCT_ADDON_MEGA",     "credits": 3000.0, "label": "Mega Pack",     "amount_usd": 45.00},
+    # 2026-07-30: Mega trimmed 3000 -> 2700. It was the largest single-purchase
+    # exposure on the platform (3000 credits spent entirely on Voice AI cost
+    # $63.79 against $42.13 net — a $21.66 loss per purchase). 2700 is the
+    # deepest cut that keeps Mega the best per-credit add-on ($0.0167/cr, tied
+    # with Plus); below that the biggest pack would be worse value than the
+    # mid packs. Does NOT fully close the gap — Voice AI pricing is the real fix.
+    "mega":     {"product_id_setting": "DODO_PRODUCT_ADDON_MEGA",     "credits": 2700.0, "label": "Mega Pack",     "amount_usd": 45.00},
 }
 
 # Legacy bundle ids still accepted from older clients (pre-2026-07-16 UI).

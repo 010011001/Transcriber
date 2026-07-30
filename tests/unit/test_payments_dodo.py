@@ -272,7 +272,7 @@ def test_addon_purchase_grants_addon_credits_no_tier_change(profile_store, captu
     p = _payment({"user_id": "u1", "addon": "mega"})
     run(pay._handle_successful_payment(p, event_id="evt_mega"))
     prof = profile_store["profile"]
-    assert prof["addon_credits"] == 3010.0
+    assert prof["addon_credits"] == 2710.0   # 10 existing + Mega 2700
     assert prof["subscription_tier"] == "starter"   # add-ons never change tier
 
 

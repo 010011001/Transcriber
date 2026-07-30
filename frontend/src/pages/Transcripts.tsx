@@ -262,9 +262,9 @@ export default function Transcripts() {
     if (!user) return '';
     const tier = user.subscription_tier;
     if (tier === 'starter' || tier === 'creator' || tier === 'pro') {
-      return `You have ${totalCredits} credits — 1 credit = 10 min file · 5 min live · plan credits reset at renewal`;
+      return `You have ${totalCredits} credits — 1 credit = 5 min file · 3 min live · plan credits reset at renewal`;
     }
-    return `You have ${totalCredits} credits — daily free credits reset at 12:00 PM UTC · 1 credit = 10 min of file/URL transcription`;
+    return `You have ${totalCredits} credits — daily free credits reset at 12:00 PM UTC · 1 credit = 5 min of file/URL transcription`;
   };
 
   return (

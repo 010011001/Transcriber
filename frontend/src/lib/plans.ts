@@ -6,8 +6,8 @@
  * config + Dodo dashboard) — Pricing, Home, PaymentSuccess, Profile and
  * AppLayout all render from this file, so they can no longer drift apart.
  *
- * Rates (2026-07-16 rev 2): 1 credit = 10 min of file/URL transcription,
- * 5 min of live; Voice AI 2 credits / 5-min block.
+ * Rates (2026-07-30 rev 4): 1 credit = 5 min of file/URL transcription,
+ * 3 min of live; Voice AI 2 credits / 5-min block.
  */
 
 export type PaidTier = 'starter' | 'creator' | 'pro';
@@ -21,31 +21,31 @@ export interface PlanInfo {
   monthlyCredits: number;
   cardsPerDay: number;
   concurrent: number;
-  fileHours: number;    // monthlyCredits × 10 min
-  liveHours: number;    // monthlyCredits × 5 min
+  fileHours: number;    // monthlyCredits × 5 min
+  liveHours: number;    // monthlyCredits × 3 min
 }
 
 export const PLANS: Record<PaidTier, PlanInfo> = {
   starter: {
     id: 'starter', name: 'Starter', price: '$9.99', priceMonthly: 9.99,
     monthlyCredits: 600, cardsPerDay: 20, concurrent: 2,
-    fileHours: 100, liveHours: 50,
+    fileHours: 50, liveHours: 30,
   },
   creator: {
     id: 'creator', name: 'Creator', price: '$19.99', priceMonthly: 19.99,
     monthlyCredits: 1300, cardsPerDay: 50, concurrent: 3,
-    fileHours: 216, liveHours: 108,
+    fileHours: 108, liveHours: 65,
   },
   pro: {
     id: 'pro', name: 'Pro', price: '$29.99', priceMonthly: 29.99,
     monthlyCredits: 2000, cardsPerDay: 100, concurrent: 7,
-    fileHours: 333, liveHours: 166,
+    fileHours: 166, liveHours: 100,
   },
 };
 
 export const FREE_TIER = {
-  dailyCredits: 6,       // file/URL only, resets daily at noon UTC
-  dailyFileMinutes: 60,  // 6 credits × 10 min
+  dailyCredits: 12,      // file/URL only, resets daily at noon UTC
+  dailyFileMinutes: 60,  // 12 credits × 5 min — same hour/day as the old 6 × 10
   cardsPerDay: 0,        // 2026-07-20: free gets NO complimentary Studio AI cards
   concurrent: 1,
 };
@@ -68,8 +68,8 @@ export const TRIAL = {
  *   translate*            -> tiered price in routes/generate.py
  */
 export const RATES = {
-  fileMinutesPerCredit: 10,
-  liveMinutesPerCredit: 5,
+  fileMinutesPerCredit: 5,
+  liveMinutesPerCredit: 3,
   voiceCreditsPerBlock: 2,
   voiceBlockMinutes: 5,
   ttsCapture: 1,
@@ -98,17 +98,17 @@ export interface AddonInfo {
   name: string;
   credits: number;
   price: string;
-  fileHours: number;  // credits × 10 min
-  liveHours: number;  // credits × 5 min
+  fileHours: number;  // credits × 5 min
+  liveHours: number;  // credits × 3 min
 }
 
 /** One-time add-on packs — subscriber-only, credits never expire.
  * Copy mirrors the Dodo checkout descriptions. */
 export const ADDONS: AddonInfo[] = [
-  { id: 'boost',    name: 'Boost',    credits: 150,  price: '$3',  fileHours: 25,  liveHours: 12.5 },
-  { id: 'standard', name: 'Standard', credits: 360,  price: '$6',  fileHours: 60,  liveHours: 30 },
-  { id: 'plus',     name: 'Plus',     credits: 600,  price: '$10', fileHours: 100, liveHours: 50 },
-  { id: 'mega',     name: 'Mega',     credits: 3000, price: '$45', fileHours: 500, liveHours: 250 },
+  { id: 'boost',    name: 'Boost',    credits: 150,  price: '$3',  fileHours: 12.5, liveHours: 7.5 },
+  { id: 'standard', name: 'Standard', credits: 360,  price: '$6',  fileHours: 30,   liveHours: 18 },
+  { id: 'plus',     name: 'Plus',     credits: 600,  price: '$10', fileHours: 50,   liveHours: 30 },
+  { id: 'mega',     name: 'Mega',     credits: 2700, price: '$45', fileHours: 225,  liveHours: 135 },
 ];
 
 /** Daily Studio AI card allowance for any tier value.
