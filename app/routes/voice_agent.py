@@ -61,9 +61,21 @@ def _wav_duration_seconds(audio: bytes) -> float:
         import wave
         with wave.open(io.BytesIO(audio), "rb") as wf:
             rate = wf.getframerate() or 0
+            width = wf.getsampwidth() or 2
+            channels = wf.getnchannels() or 1
+            frames = wf.getnframes()
             if rate <= 0:
                 return 0.0
-            return wf.getnframes() / float(rate)
+            by_header = frames / float(rate)
+            # ⚠️ Never trust nframes alone. Groq's raw TTS response carries
+            # nframes = 2147483647 (INT32_MAX) as a streaming placeholder, which
+            # would compute to ~89000 SECONDS. speaking_until would then sit a
+            # day in the future: the idle watchdog could never fire and an
+            # agent-initiated close could never complete, holding the session
+            # open and billing. The byte count cannot lie, so it wins whenever
+            # the header claims more audio than the payload can hold.
+            by_bytes = max(0, len(audio) - 44) / float(rate * width * channels)
+            return min(by_header, by_bytes) if by_bytes > 0 else by_header
     except Exception:
         # Not a parseable WAV — better to not stall the watchdog at all than to
         # guess a duration and risk holding a dead session open.

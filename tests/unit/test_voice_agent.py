@@ -1026,3 +1026,32 @@ def test_a_dropped_user_turn_is_logged(monkeypatch, caplog):
 
     assert any("dropped a user turn" in r.message for r in caplog.records)
     assert any("Ray Mark" in r.message for r in caplog.records)
+
+
+def test_wav_duration_ignores_a_bogus_nframes_header():
+    """Groq's raw TTS response carries nframes = INT32_MAX as a streaming
+    placeholder, which computes to ~89,000 SECONDS. speaking_until would then
+    sit a day in the future, so the idle watchdog could never fire and an
+    agent-initiated close could never complete — holding the session open and
+    billing. The byte count cannot lie."""
+    import io
+    import struct
+    import wave
+    import app.routes.voice_agent as vr
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\x00\x00" * 24000)      # exactly 1.0s of audio
+    data = bytearray(buf.getvalue())
+
+    honest = vr._wav_duration_seconds(bytes(data))
+    assert abs(honest - 1.0) < 0.05
+
+    # Forge nframes to INT32_MAX, as the raw endpoint does.
+    idx = data.find(b"data")
+    struct.pack_into("<I", data, idx + 4, 0x7FFFFFFF)
+    lied = vr._wav_duration_seconds(bytes(data))
+    assert lied < 2.0, f"believed a bogus header: {lied}s would stall the watchdog"
