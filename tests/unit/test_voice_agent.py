@@ -939,3 +939,37 @@ def test_watchdog_hangs_up_after_the_farewell_finishes(monkeypatch):
     assert said == [], f"nudged a conversation that had already ended: {said}"
     kinds = [m.get("type") for m in ws2.sent if isinstance(m, dict)]
     assert "session_ending" in kinds
+
+
+def test_a_plain_refusal_closes_even_if_the_model_forgets_END():
+    """Observed live: after a clean check-in the visitor said "No that's all,
+    thanks!" and the model ASKED AGAIN — a check-in loop. Step 2 is about what
+    the VISITOR said, so it must not depend on the model emitting END."""
+    import app.services.voice_agent_service as va
+    text, asked, close = va.split_end_signal(
+        "You're welcome! Please let me know if there's anything else.",
+        already_asked=True, user_text="No that's all, thanks!",
+    )
+    assert close is True, "looped on the check-in instead of closing"
+    assert asked is True
+
+
+def test_a_refusal_before_any_check_in_does_not_close():
+    """visitor_declined only applies AFTER step 1 — it cannot end a
+    conversation on its own."""
+    import app.services.voice_agent_service as va
+    _, _, close = va.split_end_signal(
+        "Sure, what can I help with?", already_asked=False, user_text="no")
+    assert close is False
+
+
+def test_refusals_that_actually_continue_are_not_refusals():
+    import app.services.voice_agent_service as va
+    d = va.visitor_declined
+    for yes in ("no", "nope", "No thanks!", "No that's all, thanks!",
+                "nothing else", "that's everything", "all good", "I'm good"):
+        assert d(yes) is True, yes
+    for no in ("no, but one more thing", "nope - actually, is parking free?",
+               "No. What time do you open?", "How much is a cleaning?",
+               "no idea, can you check the calendar for Thursday please", ""):
+        assert d(no) is False, no

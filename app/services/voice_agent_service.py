@@ -113,23 +113,71 @@ _CLOSING_RULE = (
     "\"that's all\", \"nope\") give your short farewell and put "
     f"{END_MARKER} at the very end of that reply. "
     "If they raise anything new instead, just carry on normally and use neither "
-    "token. Never use either token at any other time."
+    "token. Never use either token at any other time. "
+    "Never ask the check-in twice in a row: if your previous reply already asked "
+    "it and they have now said there is nothing else, close — do not ask again."
+)
+
+# Step 2 must not depend on the model reliably emitting END. Observed live: after
+# a clean check-in the visitor answered "No that's all, thanks!" and the model
+# ASKED AGAIN instead of closing — a check-in loop, which is the exact thing the
+# operator wanted removed. The operator's rule is about what the VISITOR said
+# ("if user said none then close"), so once the check-in has been made a plain
+# refusal closes the session whatever the model emitted.
+#
+# Deliberately narrow: anchored at the start, short messages only, and abandoned
+# the moment the message looks like it continues ("no, but…", "nope — actually").
+# A missed match just means one more polite exchange; a false match hangs up on
+# someone mid-thought.
+_DECLINE_RE = re.compile(
+    r"^\s*(no+|nope|nah|none|nothing|nada|"
+    r"that'?s? (all|it|everything|fine)|thats (all|it)|"
+    r"all good|i'?m good|we'?re good|i'?m all set|all set|"
+    r"no,? (thanks|thank you)|that (will|would) be all)"
+    r"\b",
+    re.IGNORECASE,
+)
+_CONTINUES_RE = re.compile(
+    r"\b(but|actually|wait|also|although|except|however|one more|another|"
+    r"quick question|can you|could you|how|what|when|where|why|who)\b",
+    re.IGNORECASE,
 )
 
 
-def split_end_signal(reply: str, already_asked: bool = False) -> Tuple[str, bool, bool]:
+def visitor_declined(message: str) -> bool:
+    """True when a reply to "anything else?" is a plain no.
+
+    Only consulted AFTER the check-in has been made, so it cannot end a
+    conversation on its own.
+    """
+    t = (message or "").strip()
+    if not t or "?" in t:
+        return False
+    if len(t.split()) > 8:          # a real sentence, not a refusal
+        return False
+    if _CONTINUES_RE.search(t):     # "no, but..." / "nope, actually..."
+        return False
+    return bool(_DECLINE_RE.match(t))
+
+
+def split_end_signal(
+    reply: str, already_asked: bool = False, user_text: str = ""
+) -> Tuple[str, bool, bool]:
     """Split a reply into (text to show, wrap-up asked, close the session).
 
     Markers are stripped so they never reach a screen or the TTS.
 
-    `already_asked` is the session's memory of step 1. The session may only
-    close when step 1 has happened, which is what makes the check-in a
-    guarantee rather than something the model might skip:
+    `already_asked` is the session's memory of step 1. A session may only close
+    once step 1 has happened, which is what makes the check-in a guarantee
+    rather than something the model might skip:
 
-      - ASK marker            -> (text, True, False)   ask, stay open
-      - END marker, asked     -> (text, True, True)     confirmed, close
-      - END marker, NOT asked -> (text + fallback question, True, False)
-      - neither marker        -> (text, False, False)   and the flag RESETS,
+      - ASK marker              -> (text, True, False)  ask, stay open
+      - END marker, asked       -> (text, True, True)    confirmed, close
+      - END marker, NOT asked   -> (text + fallback question, True, False)
+      - asked AND `user_text` is
+        a plain refusal          -> (text, True, True)   close even if the model
+        forgot END, which it does — see visitor_declined
+      - neither                  -> (text, False, False) and the flag RESETS,
         because a turn with no marker means the person had more to say, so any
         earlier check-in is stale and the next close needs a fresh one.
     """
@@ -139,6 +187,10 @@ def split_end_signal(reply: str, already_asked: bool = False) -> Tuple[str, bool
     has_ask = bool(_ASK_MARKER_RE.search(reply))
     has_end = bool(_END_MARKER_RE.search(reply))
     clean = _END_MARKER_RE.sub("", _ASK_MARKER_RE.sub("", reply)).strip()
+
+    # Step 2 by the visitor's own words: they were asked, and they said no.
+    if already_asked and visitor_declined(user_text):
+        return clean, True, True
 
     if has_end:
         if already_asked:

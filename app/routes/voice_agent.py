@@ -231,7 +231,7 @@ class VoiceTurnController:
         # whether there is anything else, and may only hang up once the caller
         # says there isn't. wrap_asked is that memory for this call.
         reply, self.wrap_asked, ended = va.split_end_signal(
-            reply, already_asked=self.wrap_asked
+            reply, already_asked=self.wrap_asked, user_text=user_text,
         )
         if not reply:
             reply = "Thanks for calling. Goodbye!"

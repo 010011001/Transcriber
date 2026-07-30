@@ -455,7 +455,7 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
     # says there isn't — `wrap_asked` on the session is that memory, so the
     # check-in is guaranteed rather than left to the model to remember.
     reply, wrap_asked, ended = va.split_end_signal(
-        reply, already_asked=session.get("wrap_asked") == "1"
+        reply, already_asked=session.get("wrap_asked") == "1", user_text=text,
     )
     if not reply:
         # Marker with no farewell around it — say something rather than nothing.

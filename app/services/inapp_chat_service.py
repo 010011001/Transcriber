@@ -188,7 +188,7 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
     # close once the answer is no. Same rule as the widget.
     sess = _load(session_id) or {}
     reply, wrap_asked, ended = va.split_end_signal(
-        reply, already_asked=sess.get("wrap_asked") == "1"
+        reply, already_asked=sess.get("wrap_asked") == "1", user_text=text,
     )
     if not reply:
         reply = "Thanks for chatting. Have a great day!"
