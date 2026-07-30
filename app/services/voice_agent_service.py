@@ -89,33 +89,67 @@ _CHAT_FRAMING = (
 # nothing extra. The rule is deliberately narrow about WHEN, because a false
 # positive hangs up on a live visitor — and it fails safe, since omitting the
 # token just leaves the old timeout behaviour.
+# TWO steps, because closing on the first farewell is too eager: someone who
+# says "ok thanks bye" often has one more question, and hanging up on them is
+# worse than one extra exchange. So the assistant must ASK whether there is
+# anything else, and may only close after they say there isn't.
+ASK_MARKER = "[[ASK_IF_DONE]]"
 END_MARKER = "[[END_CHAT]]"
-# Tolerant of the variations models actually produce (spacing, case, END CHAT).
+# Tolerant of the variations models actually produce (spacing, case, hyphens).
+_ASK_MARKER_RE = re.compile(r"\[\[\s*ASK[\s_-]?IF[\s_-]?DONE\s*\]\]", re.IGNORECASE)
 _END_MARKER_RE = re.compile(r"\[\[\s*END[\s_-]?CHAT\s*\]\]", re.IGNORECASE)
 
+# Used only if the model reaches for END without having asked first — it still
+# gets a check-in rather than hanging up on someone.
+_FALLBACK_ASK = "Is there anything else I can help you with?"
+
 _CLOSING_RULE = (
-    "ENDING THE CONVERSATION: if the person has clearly finished — they say "
-    "goodbye, say they will call or drop by, thank you and sign off, or ask you "
-    "to close the chat — give your short farewell and then put the exact token "
-    f"{END_MARKER} at the very end of your reply. Use it for nothing else: not "
-    "when you have asked a question, not while you are waiting for an answer, "
-    "and not when they have merely gone quiet. If you are not sure the "
-    "conversation is over, leave it out."
+    "ENDING THE CONVERSATION — two steps, and never skip the first. "
+    "(1) When the person seems finished — they say goodbye, say they will call "
+    "or drop by, thank you and sign off, or ask you to close the chat — do NOT "
+    "sign off yet. Ask in your own words whether there is anything else you can "
+    f"help with, and put {ASK_MARKER} at the very end of that reply. "
+    "(2) Only once they answer that there is nothing else (\"no thanks\", "
+    "\"that's all\", \"nope\") give your short farewell and put "
+    f"{END_MARKER} at the very end of that reply. "
+    "If they raise anything new instead, just carry on normally and use neither "
+    "token. Never use either token at any other time."
 )
 
 
-def split_end_signal(reply: str) -> Tuple[str, bool]:
-    """Split a reply into (text to show, did the assistant hang up).
+def split_end_signal(reply: str, already_asked: bool = False) -> Tuple[str, bool, bool]:
+    """Split a reply into (text to show, wrap-up asked, close the session).
 
-    The marker is stripped so it never reaches a screen or the TTS. Absent
-    marker -> (reply, False), i.e. nothing changes for a normal turn.
+    Markers are stripped so they never reach a screen or the TTS.
+
+    `already_asked` is the session's memory of step 1. The session may only
+    close when step 1 has happened, which is what makes the check-in a
+    guarantee rather than something the model might skip:
+
+      - ASK marker            -> (text, True, False)   ask, stay open
+      - END marker, asked     -> (text, True, True)     confirmed, close
+      - END marker, NOT asked -> (text + fallback question, True, False)
+      - neither marker        -> (text, False, False)   and the flag RESETS,
+        because a turn with no marker means the person had more to say, so any
+        earlier check-in is stale and the next close needs a fresh one.
     """
     if not reply:
-        return reply or "", False
-    if not _END_MARKER_RE.search(reply):
-        return reply, False
-    clean = _END_MARKER_RE.sub("", reply).strip()
-    return clean, True
+        return "", already_asked, False
+
+    has_ask = bool(_ASK_MARKER_RE.search(reply))
+    has_end = bool(_END_MARKER_RE.search(reply))
+    clean = _END_MARKER_RE.sub("", _ASK_MARKER_RE.sub("", reply)).strip()
+
+    if has_end:
+        if already_asked:
+            return clean, True, True
+        # Skipped the check-in. Deliver the reply WITH the question appended and
+        # wait for an answer rather than hanging up unasked.
+        joined = (clean + " " + _FALLBACK_ASK).strip() if clean else _FALLBACK_ASK
+        return joined, True, False
+    if has_ask:
+        return clean, True, False
+    return clean, False, False
 
 
 # Default persona budget for the in-app Voice AI. The widget overrides this:

@@ -449,12 +449,14 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
     if not reply:
         raise WidgetError("Sorry — something went wrong. Please try again.", 502, "generation_failed")
 
-    # Did the assistant decide the conversation is over? The marker is stripped
-    # here so it never reaches the visitor's screen. Without this a finished
-    # chat stayed open until the idle sweep, so "Have a wonderful day!" was
-    # followed by "Are you still there?", and a visitor who asked to close was
-    # told "ending the chat now" and then nudged anyway.
-    reply, ended = va.split_end_signal(reply)
+    # Did the assistant decide the conversation is over? Markers are stripped
+    # here so they never reach the visitor's screen. Two steps: it must first
+    # ask whether there is anything else, and may only close after the visitor
+    # says there isn't — `wrap_asked` on the session is that memory, so the
+    # check-in is guaranteed rather than left to the model to remember.
+    reply, wrap_asked, ended = va.split_end_signal(
+        reply, already_asked=session.get("wrap_asked") == "1"
+    )
     if not reply:
         # Marker with no farewell around it — say something rather than nothing.
         reply = "Thanks for chatting. Have a great day!"
@@ -466,6 +468,10 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
     client.hset(f"{SESSION_PREFIX}{visitor_id}", mapping={
         "messages": str(sent + 1),
         "last_seen": str(_now()),
+        # Step 1 of the close. Resets to "0" on any turn without a marker, so a
+        # visitor who says "actually, one more thing" gets a fresh check-in
+        # before the assistant may close.
+        "wrap_asked": "1" if wrap_asked else "0",
     })
     client.expire(f"{SESSION_PREFIX}{visitor_id}", settings.WIDGET_SESSION_TTL_SEC)
 

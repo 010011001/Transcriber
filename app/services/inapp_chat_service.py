@@ -183,9 +183,13 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
     if not reply:
         raise ChatError("The assistant couldn't reply just then. Try again.", 502, "generation_failed")
 
-    # The assistant can close a finished conversation itself; the marker never
-    # reaches the screen. Same rule as the widget — see va.split_end_signal.
-    reply, ended = va.split_end_signal(reply)
+    # The assistant can close a finished conversation itself; markers never
+    # reach the screen. Two steps — ask whether there is anything else, and only
+    # close once the answer is no. Same rule as the widget.
+    sess = _load(session_id) or {}
+    reply, wrap_asked, ended = va.split_end_signal(
+        reply, already_asked=sess.get("wrap_asked") == "1"
+    )
     if not reply:
         reply = "Thanks for chatting. Have a great day!"
 
@@ -193,7 +197,11 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
     _append(session_id, "assistant", reply)
 
     client = get_redis_client()
-    client.hset(_skey(session_id), "last_seen", str(time.time()))
+    client.hset(_skey(session_id), mapping={
+        "last_seen": str(time.time()),
+        # Step 1 of the close; resets on any turn without a marker.
+        "wrap_asked": "1" if wrap_asked else "0",
+    })
     client.expire(_skey(session_id), SESSION_TTL_SEC)
 
     charged = 0.0

@@ -125,6 +125,9 @@ class VoiceTurnController:
         # has finished playing, instead of leaving a finished call open to be
         # asked "Are you still there?".
         self.ended_by_agent = False
+        # Whether the "anything else I can help with?" check-in has been made.
+        # A call may only be closed after it has — see split_end_signal.
+        self.wrap_asked = False
         # Wall-clock time the audio we have SENT will finish playing.
         #
         # The state machine returns to LISTENING as soon as the server has
@@ -222,11 +225,14 @@ class VoiceTurnController:
         )
         if not reply:
             return
-        # The assistant can decide the conversation is finished. Strip the marker
-        # before it reaches the screen or the TTS — nobody should hear a caller
-        # be read "[[END_CHAT]]" — and remember to hang up after the farewell
-        # has actually played.
-        reply, ended = va.split_end_signal(reply)
+        # The assistant can decide the conversation is finished. Markers are
+        # stripped before anything reaches the screen or the TTS — nobody should
+        # hear a caller be read "[[END_CHAT]]". Two steps: it must first ask
+        # whether there is anything else, and may only hang up once the caller
+        # says there isn't. wrap_asked is that memory for this call.
+        reply, self.wrap_asked, ended = va.split_end_signal(
+            reply, already_asked=self.wrap_asked
+        )
         if not reply:
             reply = "Thanks for calling. Goodbye!"
         self.ended_by_agent = ended

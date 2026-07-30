@@ -840,30 +840,63 @@ def test_watchdog_survives_a_send_failure(monkeypatch):
 # you still there?" — and one who asked to close was told "ending the chat now"
 # and then nudged twice anyway. The model already knew; it had no way to say so.
 
-def test_end_marker_is_stripped_and_detected():
+def test_end_requires_the_wrap_up_check_in_first():
+    """Two steps, and the second cannot happen without the first.
+
+    Closing on the FIRST farewell was too eager — someone who says "ok thanks
+    bye" often has one more question, and hanging up on them is worse than one
+    extra exchange. The session's memory of step 1 is what makes the check-in a
+    guarantee rather than something the model might skip.
+    """
     import app.services.voice_agent_service as va
     f = va.split_end_signal
-    # Both real cases from the reported screenshot.
-    assert f("Have a wonderful day! [[END_CHAT]]") == ("Have a wonderful day!", True)
-    assert f("Sure, ending the chat now.[[END_CHAT]]") == ("Sure, ending the chat now.", True)
-    # Tolerant of the variations models actually emit.
-    assert f("Bye. [[ end chat ]]")[1] is True
-    assert f("Bye. [[END-CHAT]]")[1] is True
-    # An ordinary turn is untouched — no false hang-ups.
-    assert f("Our hours are nine to five. Anything else?") == (
-        "Our hours are nine to five. Anything else?", False)
-    assert f("") == ("", False)
-    assert f(None) == ("", False)
+
+    # Step 1: seems finished -> ask, stay open.
+    text, asked, close = f("Anything else I can help with? " + va.ASK_MARKER)
+    assert (asked, close) == (True, False)
+    assert text == "Anything else I can help with?"
+
+    # Step 2: they confirm -> close.
+    text, asked, close = f("Have a wonderful day! " + va.END_MARKER, already_asked=True)
+    assert (asked, close) == (True, True)
+    assert text == "Have a wonderful day!"
+
+    # END without step 1 -> must NOT close; the question is appended instead.
+    text, asked, close = f("Have a wonderful day! " + va.END_MARKER, already_asked=False)
+    assert close is False, "hung up without ever asking"
+    assert asked is True
+    assert "anything else" in text.lower()
 
 
-def test_marker_never_leaks_into_the_visible_reply():
-    """It must not reach a screen or the TTS — nobody should hear a caller be
-    read the literal token."""
+def test_a_further_question_resets_the_check_in():
+    """They said "actually, one more thing" — the earlier check-in is stale, so
+    the next close needs a fresh one."""
     import app.services.voice_agent_service as va
-    for raw in ("Goodbye! [[END_CHAT]]", "[[END_CHAT]]", "Bye [[ END_CHAT ]] "):
-        text, _ = va.split_end_signal(raw)
-        assert "END_CHAT" not in text.upper()
+    text, asked, close = va.split_end_signal(
+        "Sure, we open at nine on Tuesdays.", already_asked=True)
+    assert (asked, close) == (False, False)
+    assert text == "Sure, we open at nine on Tuesdays."
+
+
+def test_ordinary_turns_are_untouched():
+    import app.services.voice_agent_service as va
+    f = va.split_end_signal
+    assert f("Our hours are nine to five. Anything else?") == (
+        "Our hours are nine to five. Anything else?", False, False)
+    assert f("") == ("", False, False)
+    assert f(None) == ("", False, False)
+
+
+def test_markers_never_leak_into_the_visible_reply():
+    """Neither may reach a screen or the TTS — nobody should hear a caller be
+    read a literal token."""
+    import app.services.voice_agent_service as va
+    for raw in ("Goodbye! " + va.END_MARKER, "Anything else? " + va.ASK_MARKER,
+                "Bye [[ end chat ]] ", "Well? [[ASK-IF-DONE]]"):
+        text, _, _ = va.split_end_signal(raw, already_asked=True)
         assert "[[" not in text
+        assert "END_CHAT" not in text.upper()
+        assert "ASK_IF_DONE" not in text.upper()
 
 
 def test_closing_rule_is_in_both_channels():
@@ -871,6 +904,7 @@ def test_closing_rule_is_in_both_channels():
     for ch in (va.VOICE_CHANNEL, va.CHAT_CHANNEL):
         system, _ = va.build_prompt("hello", [], "You are a receptionist.", channel=ch)
         assert va.END_MARKER in system, ch
+        assert va.ASK_MARKER in system, ch
 
 
 def test_watchdog_hangs_up_after_the_farewell_finishes(monkeypatch):
