@@ -167,9 +167,23 @@ class VoiceTurnController:
     async def handle_turn(self, user_text: str) -> None:
         """Run one full agent turn for a completed user utterance."""
         if not self.listening:
-            return  # straggler final that slipped past the callback gate
+            # A whole utterance is being thrown away here. That is intended for a
+            # straggler final arriving microseconds after a turn starts, but when
+            # the agent turn ran long (see the TTS ceiling in _reply) it silently
+            # ate THREE consecutive visitor messages — the transcript recorded
+            # them with no reply and the visitor asked "why you no longer
+            # responding". Log it: this must never be invisible again.
+            logger.warning(
+                f"[VoiceAgentWS] dropped a user turn while agent was replying: "
+                f"{(user_text or '')[:60]!r}"
+            )
+            return
         async with self.reply_lock:
             if not self.listening:
+                logger.warning(
+                    f"[VoiceAgentWS] dropped a user turn at the lock: "
+                    f"{(user_text or '')[:60]!r}"
+                )
                 return
             # Promote the finished user utterance to the final user turn.
             elapsed = round(time.time() - self.session_start, 2)
@@ -245,15 +259,32 @@ class VoiceTurnController:
         # Synthesize English speech (Orpheus). Best-effort — a TTS failure
         # still leaves the text reply on screen. A TTS *hang* is cancelled
         # by the turn timeout above (CancelledError is not caught here).
+        # ⚠️ The turn stays REPLYING until this returns, and user speech is
+        # DISCARDED for that whole window. So TTS gets a hard ceiling of its own:
+        # orpheus_service retries across up to 10 keys, and with keys missing
+        # Groq's model-terms acceptance that ran for tens of seconds — long
+        # enough that three consecutive visitor messages were dropped while the
+        # widget showed "Speaking…". The reply text is already delivered above,
+        # so abandoning the audio costs a spoken sentence; NOT abandoning it
+        # costs the rest of the conversation.
         try:
             from app.services.orpheus_service import synthesize
-            audio = await asyncio.to_thread(synthesize, reply)
+            audio = await asyncio.wait_for(
+                asyncio.to_thread(synthesize, reply),
+                timeout=settings.VOICE_TTS_TIMEOUT_SEC,
+            )
             b64 = base64.b64encode(audio).decode("ascii")
             # The idle countdown must start when this FINISHES playing, not when
             # we finish sending it — otherwise a long reply gets interrupted by
             # "Are you still there?" while the user is still listening to it.
             self.note_speaking(audio)
             await _safe_send(self.websocket, {"type": "agent_audio", "audio_b64": b64, "format": "wav"})
+        except asyncio.TimeoutError:
+            # Give the mic back NOW. Text-only is a working conversation.
+            logger.warning(
+                f"[VoiceAgentWS] TTS exceeded {settings.VOICE_TTS_TIMEOUT_SEC}s — "
+                f"delivering text only and reopening the mic"
+            )
         except Exception as e:
             logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
 

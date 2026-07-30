@@ -973,3 +973,56 @@ def test_refusals_that_actually_continue_are_not_refusals():
                "No. What time do you open?", "How much is a cleaning?",
                "no idea, can you check the calendar for Thursday please", ""):
         assert d(no) is False, no
+
+
+def test_tts_timeout_reopens_the_mic_and_still_delivers_text(monkeypatch):
+    """The turn stays REPLYING until TTS returns, and user speech is DISCARDED
+    for that whole window. Orpheus retrying across 10 keys ran long enough to
+    swallow three consecutive visitor messages, so TTS now has its own ceiling:
+    the text still arrives, the audio is abandoned, the mic reopens."""
+    import asyncio as _a
+    ws = FakeWS()
+    ctrl = _make_controller(ws)
+
+    async def fake_reply(user_text, history, persona, user_name="", **kw):
+        return "Our last appointment slot is at four."
+
+    _patch_reply(monkeypatch, fake_reply)
+    monkeypatch.setattr(wsmod.settings, "VOICE_TTS_TIMEOUT_SEC", 1, raising=False)
+
+    import app.services.orpheus_service as orpheus
+
+    def hang(text, voice=None):
+        time.sleep(30)          # what a full key-rotation looks like
+        return b"NEVER"
+
+    monkeypatch.setattr(orpheus, "synthesize", hang)
+
+    async def _scenario():
+        await _a.wait_for(ctrl.handle_turn("I'd like to come at five"), timeout=15)
+
+    _a.run(_scenario())
+
+    kinds = ws.types()
+    assert "agent_reply" in kinds, "text must still be delivered"
+    assert "agent_audio" not in kinds, "audio should have been abandoned"
+    # The mic is handed back: last turn_state is the user's.
+    states = [p.get("state") for p in ws.sent if p.get("type") == "turn_state"]
+    assert states and states[-1] == "user_turn", states
+    assert ctrl.listening is True
+
+
+def test_a_dropped_user_turn_is_logged(monkeypatch, caplog):
+    """Silently discarding a whole utterance is how three messages vanished with
+    no trace. It must at least be visible."""
+    import asyncio as _a
+    import logging
+    ws = FakeWS()
+    ctrl = _make_controller(ws)
+    ctrl.state = wsmod.TurnState.REPLYING      # mid agent turn
+
+    with caplog.at_level(logging.WARNING):
+        _a.run(ctrl.handle_turn("my name is Ray Mark"))
+
+    assert any("dropped a user turn" in r.message for r in caplog.records)
+    assert any("Ray Mark" in r.message for r in caplog.records)

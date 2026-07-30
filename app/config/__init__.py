@@ -316,6 +316,17 @@ class Settings:
     # Hard per-tool HTTP timeout. Deliberately short and un-retried: a slow
     # calendar should become a spoken "I couldn't check", not a hung turn.
     VOICE_TOOL_TIMEOUT_SEC: int = int(os.getenv("VOICE_TOOL_TIMEOUT_SEC", "6"))
+    # Hard ceiling on ONE reply's speech synthesis. The reply TEXT is already on
+    # the visitor's screen before TTS starts, so this only bounds how long the
+    # audio may take — and the turn stays REPLYING for its whole duration, which
+    # means user speech is discarded while it runs.
+    #
+    # 2026-07-30: orpheus_service retries across up to 10 keys, cooling each for
+    # an hour. With most keys missing Groq's model-terms acceptance that took
+    # tens of seconds, the turn never reopened, and THREE consecutive visitor
+    # messages were silently dropped while the widget sat on "Speaking…". Losing
+    # the audio is a far smaller failure than going deaf mid-conversation.
+    VOICE_TTS_TIMEOUT_SEC: int = int(os.getenv("VOICE_TTS_TIMEOUT_SEC", "10"))
     # A tool turn is LLM + filler TTS + tool HTTP + LLM + TTS. The 30s budget in
     # voice_agent.py was sized for one LLM and one TTS, so tool turns get their
     # own, larger ceiling; the no-tools path keeps the original exactly.
