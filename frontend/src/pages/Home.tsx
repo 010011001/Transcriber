@@ -656,7 +656,7 @@ export default function Home() {
           1 credit = {RATES.fileMinutesPerCredit} min of file transcription ({RATES.liveMinutesPerCredit} min live). Cancel anytime — add-on credits never expire.
           <br />
           <span className="text-xs text-on-surface-variant/70">
-            Prices in USD, excluding tax. VAT/GST/sales tax is added at checkout where it applies.
+            Prices set in USD, excluding tax. Your local currency and any VAT/GST/sales tax are shown at checkout.
           </span>
         </p>
         <p className="text-xs font-semibold text-primary text-center mb-12">

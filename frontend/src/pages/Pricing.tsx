@@ -4,7 +4,7 @@ import { Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotificationContext } from '../contexts/NotificationContext';
 import { api } from '../lib/api';
-import { PLANS, ADDONS, type Tier } from '../lib/plans';
+import { PLANS, ADDONS, type Tier, type PaidTier } from '../lib/plans';
 
 export default function Pricing() {
   const { user } = useAuth();
@@ -12,10 +12,17 @@ export default function Pricing() {
   const { pushLocalNotification } = useNotificationContext();
   const [isProcessing, setIsProcessing] = useState<string | null>(null);
   const cancelledNotified = useRef(false);
-  // Annual = 2 months free. Hidden entirely until the annual Dodo products
-  // exist, so the toggle can never send a buyer to a checkout that 400s.
-  const [annual, setAnnual] = useState(false);
+  // Cadence is PER CARD, not per page: a buyer comparing monthly Starter
+  // against annual Pro should be able to see both at once. Hidden entirely
+  // until the annual Dodo products exist, so the toggle can never send
+  // someone to a checkout that 400s.
+  const [annualBy, setAnnualBy] = useState<Record<PaidTier, boolean>>({
+    starter: false, creator: false, pro: false,
+  });
   const [annualAvailable, setAnnualAvailable] = useState(false);
+  const isAnnual = (t: PaidTier) => annualAvailable && annualBy[t];
+  const setCadence = (t: PaidTier, v: boolean) =>
+    setAnnualBy((prev) => ({ ...prev, [t]: v }));
 
   useEffect(() => {
     api.get('/api/payments/config')
@@ -24,11 +31,15 @@ export default function Pricing() {
   }, []);
 
 
-  // One place decides what a card shows, so the toggle can't desync the
+  // One place decides what a card shows, so a toggle can't desync the
   // headline price from the plan the button actually buys.
-  const priceLabel = (t: 'starter' | 'creator' | 'pro') =>
-    annual ? `$${PLANS[t].priceAnnualMonthly.toFixed(2)}` : PLANS[t].price;
-  const periodLabel = annual ? '/mo, billed yearly' : '/mo';
+  const priceLabel = (t: PaidTier) =>
+    isAnnual(t) ? `$${PLANS[t].priceAnnualMonthly.toFixed(2)}` : PLANS[t].price;
+  const periodLabel = (t: PaidTier) => (isAnnual(t) ? '/mo' : '/mo');
+  // Savings are derived, never hardcoded: 12 monthly payments vs the annual
+  // price. If either price moves, this moves with it.
+  const savingPct = (t: PaidTier) =>
+    Math.round((1 - PLANS[t].priceAnnual / (PLANS[t].priceMonthly * 12)) * 100);
 
   const cancelled = new URLSearchParams(window.location.search).get('cancelled');
 
@@ -55,8 +66,9 @@ export default function Pricing() {
 
     try {
       // The backend takes 'pro' or 'pro_annual' — the suffix IS the cadence.
+      const wantsAnnual = isAnnual(planId as PaidTier);
       const res = await api.post('/api/payments/checkout/session', {
-        pack: annual ? `${planId}_annual` : planId
+        pack: wantsAnnual ? `${planId}_annual` : planId
       });
 
       // Redirect to Dodo checkout page
@@ -98,6 +110,29 @@ export default function Pricing() {
     }
   };
 
+
+  /** Monthly | Annual pill that lives INSIDE a plan card (Claude-style), so
+   *  each plan can be priced independently. Renders nothing until the annual
+   *  Dodo products are configured. `dark` styles it for the Creator card. */
+  const CadenceToggle = ({ tier, dark = false }: { tier: PaidTier; dark?: boolean }) => {
+    if (!annualAvailable) return null;
+    const on = isAnnual(tier);
+    const base = 'px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors';
+    const active = dark ? 'bg-white text-[#5a55d1]' : 'bg-primary text-white';
+    const idle = dark ? 'text-white/70 hover:text-white' : 'text-on-surface-variant hover:text-on-surface';
+    return (
+      <div className="flex items-center gap-1.5 mb-3">
+        <div className={`inline-flex items-center gap-0.5 rounded-full p-0.5 ${dark ? 'bg-white/15' : 'bg-surface-container'}`}>
+          <button type="button" onClick={() => setCadence(tier, false)} className={`${base} ${!on ? active : idle}`}>Monthly</button>
+          <button type="button" onClick={() => setCadence(tier, true)} className={`${base} ${on ? active : idle}`}>Annual</button>
+        </div>
+        <span className={`text-[11px] font-bold ${dark ? 'text-white/80' : 'text-primary'}`}>
+          Save {savingPct(tier)}%
+        </span>
+      </div>
+    );
+  };
+
   // Helper for plan-card CTA. Purely ordinal (free < starter < creator < pro):
   //   - logged out → "Get started free" / "Get started"
   //   - same tier  → "Current plan"
@@ -132,17 +167,17 @@ export default function Pricing() {
         <header className="text-center mb-8 mt-8">
           <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
           <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
-            Simple monthly plans, honest credits
+            Simple plans, honest credits
           </h1>
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
-            Subscriptions auto-renew monthly — cancel anytime. Add-on credits never expire.
+            Subscriptions auto-renew — cancel anytime. Add-on credits never expire.
           </p>
           {/* Stated up front, not buried in Terms: an EU/UK buyer sees VAT added
               at checkout, and "you advertised $30 and charged me $36" is the
               complaint this one line prevents. */}
           <p className="text-xs text-on-surface-variant/70 mt-3">
-            All prices in USD and exclude tax. Any VAT, GST or sales tax due in your
-            country is calculated and shown at checkout.
+            Prices are set in USD and exclude tax. Your local currency, and any VAT,
+            GST or sales tax due in your country, are shown at checkout.
           </p>
         </header>
 
@@ -158,30 +193,6 @@ export default function Pricing() {
           <span>⏱ <strong>1 credit = 3 min</strong> of file/URL transcription · <strong>2 min</strong> live</span>
           <span>🆓 <strong>20 free credits/day</strong> (1 hour of file &amp; URL transcription), on every plan</span>
         </div>
-
-        {annualAvailable && (
-          <div className="flex items-center justify-center gap-3 mb-8">
-            <button
-              type="button"
-              onClick={() => setAnnual(false)}
-              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${
-                !annual ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'
-              }`}
-            >
-              Monthly
-            </button>
-            <button
-              type="button"
-              onClick={() => setAnnual(true)}
-              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${
-                annual ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'
-              }`}
-            >
-              Annual
-            </button>
-            <span className="text-xs font-bold text-primary">2 months free</span>
-          </div>
-        )}
 
         <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 text-center mb-10 max-w-2xl mx-auto w-full">
           <p className="text-sm font-semibold text-primary">
@@ -222,7 +233,9 @@ export default function Pricing() {
           {/* Starter Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.starter.name}</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{priceLabel('starter')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel}</span></div>
+            <CadenceToggle tier="starter" />
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-1">{priceLabel('starter')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel('starter')}</span></div>
+            <p className="text-[11px] text-[#9ca3af] mb-2">{isAnnual('starter') ? `billed annually — $${PLANS.starter.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + 20 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Real-time transcription in 100+ languages</p>
             <div className="space-y-3 mb-8 flex-1">
@@ -263,7 +276,9 @@ export default function Pricing() {
               MOST POPULAR
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">{PLANS.creator.name}</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">{priceLabel('creator')}<span className="text-base font-semibold text-white/60">{periodLabel}</span></div>
+            <CadenceToggle tier="creator" dark />
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-1">{priceLabel('creator')}<span className="text-base font-semibold text-white/60">{periodLabel('creator')}</span></div>
+            <p className="text-[11px] text-white/60 mb-2">{isAnnual('creator') ? `billed annually — $${PLANS.creator.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
             <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + 20 free daily credits</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
@@ -301,7 +316,9 @@ export default function Pricing() {
           {/* Pro Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.pro.name}</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{priceLabel('pro')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel}</span></div>
+            <CadenceToggle tier="pro" />
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-1">{priceLabel('pro')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel('pro')}</span></div>
+            <p className="text-[11px] text-[#9ca3af] mb-2">{isAnnual('pro') ? `billed annually — $${PLANS.pro.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + 20 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">
@@ -368,6 +385,7 @@ export default function Pricing() {
                   <p className="text-sm text-gray-500 mt-1">{addon.credits.toLocaleString()} credits</p>
                   <p className="text-xs text-gray-400 mt-1">{addon.fileHours} hrs file · {addon.liveHours} hrs live</p>
                   <p className="text-[11px] font-medium text-primary/80 mt-1">Never expires</p>
+                  <p className="text-[10px] text-gray-400">excl. tax</p>
                   {canBuyAddons ? (
                     <button
                       className="mt-3 w-full py-1.5 border border-primary text-primary rounded-lg text-sm font-semibold hover:bg-primary hover:text-white transition-all"

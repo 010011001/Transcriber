@@ -57,8 +57,9 @@ export default function Terms() {
                 SoundInked operates on monthly auto-renewing subscriptions with a credit-based
                 usage system. One credit covers up to 3 minutes of file/URL transcription, or
                 2 minutes of real-time features, on every plan and every pool.
-                All prices are shown in US dollars and <strong>exclude tax</strong> — any VAT,
-                GST or sales tax due in your country is added at checkout.
+                All prices are set in US dollars and <strong>exclude tax</strong>. Your local
+                currency, and any VAT, GST or sales tax due in your country, are shown
+                at checkout before you pay.
               </p>
 
               <div className="space-y-4">

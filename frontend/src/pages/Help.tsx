@@ -210,8 +210,9 @@ export default function Help() {
             </p>
             <p className="text-sm">
               One credit is <span className="font-semibold text-on-surface">one US cent</span> —
-              a $10 plan is 1,000 credits, a $30 plan is 3,000. Plan prices exclude tax; any
-              VAT, GST or sales tax due where you are is added at checkout.
+              a $10 plan is 1,000 credits, a $30 plan is 3,000. Plan prices are set in USD and
+              exclude tax; your local currency and any VAT, GST or sales tax due where
+              you are is shown at checkout.
             </p>
             <Table
               head={['What you\'re doing', 'What it costs']}
