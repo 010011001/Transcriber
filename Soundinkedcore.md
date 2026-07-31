@@ -529,6 +529,39 @@ Deliberately NOT changed: subscription prices, add-on prices, credit allocations
 
 ---
 
+### 💰💰 THE PRICING REWORK — annual + cent credit + voice to £0.03/min (2026-07-31, 3 phases)
+
+Triggered by "this seems overpriced based on other services". Research said the **opposite**: SoundInked Pro was ~$0.18/hr of file transcription against Otter Business $0.30, Otter Pro $0.85, Sonix $5, Rev $15 — and **below what competitors pay WHOLESALE** for raw STT (Speechmatics $0.129/hr, AssemblyAI $0.15, Deepgram $0.26–0.46, ElevenLabs Scribe $0.22–0.48). Voice AI was 7× under Retell. The "overpriced" feeling came from **no annual option** (competitors advertise annual: Otter $8.33, Fireflies $10, against our monthly $29.99) and from credits being illegible next to "unlimited".
+
+**PHASE 1 — Annual billing (`2f4fff5`, migration 27).** Starter $100/yr · Creator $200/yr · Pro $300/yr (2 months free). ⚠️ **The pool stays MONTHLY** — paying yearly buys 12 monthly pools, not one 12× pool, or a subscriber burns a year in week one and holds the plan for 11 more months. Dodo fires `subscription.renewed` once a YEAR, so the top-up is lazy in `normalize_profile_row`, keyed on a **calendar-month** change (exactly 12/year, no drift). Monthly plans are never touched by that path — the webhook owns them, and running both double-grants. past_due gets nothing; cancelled still gets its paid months. `subscription_tier` is never `pro_annual` — `plan_tier()` maps keys to tiers. **Shipped dormant**: hidden until the three `DODO_PRODUCT_SUB_*_ANNUAL` ids exist, because a toggle that 400s is worse than no toggle.
+
+**PHASE 2 — The CENT CREDIT (`f54b90e`, migration 28).** A credit used to be worth **$0.01665 on Starter but $0.01500 on Pro**, so a fixed per-minute price was *unexpressible* — it would have been three prices. Tiers repriced to round dollars ($10/$20/$30 → 1000/2000/3000) so **1 credit = $0.01 exactly, everywhere**. File 1cr/5min→1cr/3min, live 1cr/3min→1cr/2min, free 12→20, trial 30→50, add-ons $5/400 · $10/900 · $25/2400 · $50/5000.
+
+⚠️ **Voice went 2→3 cr/block here and that was NOT a rise** — the cent conversion would otherwise have *cut* voice to $0.0067/min against $0.0085 cost. 3cr/3min = $0.0100/min = exactly the old price. **Any credit-value change silently reprices every feature; check each one for regression before shipping.**
+
+⚠️ **Migration 28 multiplies every balance ×1.67** or users are robbed (500 credits was $7.50, would become $5.00). Factor is the **Starter** case — the most generous of the three — so nobody loses; Creator/Pro holders are over-credited on purpose. Per-tier factors are impossible: a balance is one pooled number accumulated across plans and packs, so there is no honest attribution. **Audited on prod: 47,230 → 78,874 credits (×1.670), 27 users holding a balance, ZERO lost value.** Carries a `schema_migrations` guard row — a re-run would compound ×1.67 again.
+
+**PHASE 3 — Voice to £0.03/min (`f9b4685`).** 12 credits / 3-min block = 4.0 cr/min = $0.0400/min = **£0.0300/min**, **+78.7%** margin against the measured $0.008505/min. Still **43% under Retell** ($0.07), 71% under Vapi. Only expressible because of Phase 2.
+
+**Result — nothing on the platform sells below cost:**
+
+| Feature | Rate | $/min | Margin |
+|---|---|---|---|
+| Live translator | 1 cr / 2 min | $0.005000 | **+85.6%** |
+| File / URL | 1 cr / 3 min | $0.003333 | **+80.0%** |
+| **Voice AI** | **12 cr / 3 min** | **$0.040000** | **+78.7%** |
+| Live transcript | 1 cr / 2 min | $0.005000 | +33.3% |
+
+⚠️ **Behaviour change nobody asks about until it bites:** the voice WS precheck needs one full block up front, so the **minimum balance to START a call moved 2 → 12 credits**. A user on 3–11 credits gets "No credits available". Correct, but reads as a bug. Softened by the ×1.67 migration and larger pools. Follow-up: bill a partial balance, or say "you need 12 credits for a voice call".
+
+**TWELVE hardcoded rate literals** across the test suite broke over these three phases. Every one is now derived from `settings`/`PLANS`/`ADDONS`. **If a test hardcodes a price, it is a landmine, not a test.**
+
+⚠️ Two traps that cost real time: `io.open(p,"w").write(io.open(p).read())` **truncates the file before the read runs** — it zeroed Terms.tsx, caught only by the typecheck going 42→43. And `profiles.max_free_credits` is read FIRST by the lazy daily reset, so `DAILY_FREE_CREDITS` alone is never enough (third time this trap has appeared — see migrations 26 and 28).
+
+**Still owner-side:** create Dodo products at the new prices (existing subscriptions keep charging $9.99/$19.99/$29.99 and receive the larger pools — a small gift, not a bug), and confirm the real AssemblyAI `universal-streaming-english` rate, since every margin above uses the multilingual £0.15/hr.
+
+---
+
 ## Architecture
 
 ```
