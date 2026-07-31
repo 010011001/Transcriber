@@ -517,23 +517,16 @@ async def voice_agent_ws(websocket: WebSocket):
         profile_id = raw_pid.strip() if isinstance(raw_pid, str) and raw_pid.strip() else None
         persona = await va.get_persona(profile_id)
 
-        # ── Acquire the STT engine ─────────────────────────────────────
-        # VOICE_STT_ENGINE picks between AssemblyAI streaming and VAD-endpointed
-        # Groq Whisper. The Whisper path holds no key and no concurrent-stream
-        # slot, so it skips the pool entirely — that is most of why it is
-        # cheaper (AAI bills the whole session; Whisper bills only speech).
-        use_groq_stt = settings.VOICE_STT_ENGINE == "groq"
+        # ── Acquire AssemblyAI streaming key ───────────────────────────
         from app.services.assemblyai_service import AssemblyAIRealtimeSession
         from app.services.assemblyai_key_pool import get_assemblyai_key_pool
         aai_pool = get_assemblyai_key_pool()
-        aai_key = None
-        if not use_groq_stt:
-            try:
-                aai_key, aai_key_label = aai_pool.acquire_key()
-            except RuntimeError:
-                await _safe_send(websocket, {"type": "error", "message": "Voice AI is busy right now. Please try again shortly."})
-                await websocket.close(code=4003)
-                return
+        try:
+            aai_key, aai_key_label = aai_pool.acquire_key()
+        except RuntimeError:
+            await _safe_send(websocket, {"type": "error", "message": "Voice AI is busy right now. Please try again shortly."})
+            await websocket.close(code=4003)
+            return
 
         loop = asyncio.get_event_loop()
 
@@ -557,34 +550,23 @@ async def voice_agent_ws(websocket: WebSocket):
 
         def on_aai_error(msg: str):
             lowered = (msg or "").lower()
-            if aai_key_label is not None and any(
-                t in lowered for t in ("401", "403", "unauthorized", "forbidden", "limit", "exceed")
-            ):
+            if any(t in lowered for t in ("401", "403", "unauthorized", "forbidden", "limit", "exceed")):
                 aai_pool.report_auth_failure(aai_key_label)
             asyncio.run_coroutine_threadsafe(
                 _safe_send(websocket, {"type": "error", "message": msg}), loop
             )
 
-        if use_groq_stt:
-            from app.services.voice_agent_whisper_stt import VoiceAgentWhisperSTT
-            aai_session = VoiceAgentWhisperSTT(
-                on_partial=on_partial,
-                on_final=on_final,
-                on_error=on_aai_error,
-            )
-        else:
-            aai_session = AssemblyAIRealtimeSession(
-                on_partial=on_partial,
-                on_final=on_final,
-                on_error=on_aai_error,
-                api_key=aai_key,
-            )
+        aai_session = AssemblyAIRealtimeSession(
+            on_partial=on_partial,
+            on_final=on_final,
+            on_error=on_aai_error,
+            api_key=aai_key,
+        )
         ok = await aai_session.connect()
         if not ok:
             await _safe_send(websocket, {"type": "error", "message": "Could not connect to speech service."})
             await websocket.close(code=1011)
             return
-        logger.info("[VoiceAgentWS] STT engine=%s", settings.VOICE_STT_ENGINE)
 
         await _safe_send(websocket, {"type": "ready"})
         await controller.announce_state()  # turn_state: user_turn — mic open

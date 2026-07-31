@@ -490,7 +490,7 @@ Latency is nearly 3× worse and the caller sees no text while speaking. The cost
 
 ⚠️ **`.env` pins `ASSEMBLYAI_LIVE_MODEL=universal-streaming-english`, NOT multilingual.** Voice AI and English live transcripts run English-only; `stt_routing.aai_speech_model_for()` swaps to `universal-streaming-multilingual` only for es/fr/de/it/pt. **The £0.15/hr figure behind every margin number in the entries above is the MULTILINGUAL rate — the English-only rate is unconfirmed, so Voice AI's real cost may be lower than modelled.**
 
-The Groq engine stays in the tree, dormant and tested (10 tests), for if the cost picture changes.
+**The Groq engine was REMOVED on 2026-07-31** (`app/services/voice_agent_whisper_stt.py`, its 10 tests, the `VOICE_STT_ENGINE` flag and both route branches) — dormant dual-path code in the turn loop is a conflict risk that buys nothing while the decision stands. It is recoverable from `81c5065` if the cost picture ever changes; the measurements above are the reason it would need re-justifying first.
 
 ---
 
