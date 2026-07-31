@@ -356,7 +356,7 @@ export default function Pricing() {
         </div>
 
         <p className="text-center text-xs text-gray-400 mt-6 max-w-2xl">
-          Plans renew automatically each month and your monthly credits reset in full at renewal (unused monthly credits don't roll over).
+          Plans renew automatically — monthly, or yearly if you pick Annual. Either way your monthly credits reset in full each month (unused monthly credits don't roll over).
           Cancel anytime — your plan stays active until the end of the paid period, and add-on credits are yours forever.
         </p>
 

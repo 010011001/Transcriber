@@ -121,7 +121,7 @@ export default function Terms() {
 
               <p className="mt-4 font-semibold text-on-surface">Payment and renewal terms:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2">
-                <li><strong>Subscriptions renew automatically each month</strong> on your billing date, and your payment method is charged the plan price until you cancel</li>
+                <li><strong>Subscriptions renew automatically</strong> on your billing date — monthly, or yearly if you chose an annual plan — and your payment method is charged the plan price until you cancel. <strong>Annual plans still refresh your credit pool every month</strong>, not once a year.</li>
                 <li><strong>You can cancel anytime</strong> from your account. Cancellation takes effect at the end of the current billing period — you keep your plan's features and remaining subscription credits until then. No partial-month refunds.</li>
                 <li>Changing plans takes effect immediately: you receive the new plan's full monthly credits and a new billing date, and your previous subscription is cancelled</li>
                 <li>Add-on credit packs are one-time purchases — no automatic renewal — and their credits never expire</li>

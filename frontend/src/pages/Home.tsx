@@ -650,7 +650,7 @@ export default function Home() {
       {!user && <section className="w-full max-w-4xl py-24">
         <p className="text-[10px] font-bold text-primary uppercase tracking-widest text-center mb-4">Pricing</p>
         <h2 className="text-3xl sm:text-4xl font-extrabold text-on-surface font-display text-center mb-3 tracking-tight">
-          Simple monthly plans, honest credits
+          Simple plans, honest credits
         </h2>
         <p className="text-sm text-on-surface-variant text-center mb-4 max-w-sm mx-auto">
           1 credit = {RATES.fileMinutesPerCredit} min of file transcription ({RATES.liveMinutesPerCredit} min live). Cancel anytime — add-on credits never expire.
