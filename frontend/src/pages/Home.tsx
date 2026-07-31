@@ -663,7 +663,7 @@ export default function Home() {
           {/* Starter */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Starter</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$9.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.starter.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + {FREE_TIER.dailyCredits} free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Live transcription in 100+ languages</p>
             <div className="space-y-3 mb-8 flex-1">
@@ -694,7 +694,7 @@ export default function Home() {
               Most popular
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">Creator</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">$19.99<span className="text-base font-semibold text-white/60">/mo</span></div>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">{PLANS.creator.price}<span className="text-base font-semibold text-white/60">/mo</span></div>
             <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + {FREE_TIER.dailyCredits} free daily credits</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
@@ -725,7 +725,7 @@ export default function Home() {
           {/* Pro */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">$29.99<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.pro.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + {FREE_TIER.dailyCredits} free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">

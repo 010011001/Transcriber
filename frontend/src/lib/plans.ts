@@ -6,8 +6,9 @@
  * config + Dodo dashboard) — Pricing, Home, PaymentSuccess, Profile and
  * AppLayout all render from this file, so they can no longer drift apart.
  *
- * Rates (2026-07-30 rev 4): 1 credit = 5 min of file/URL transcription,
- * 3 min of live; Voice AI 2 credits / 3-min block.
+ * Rates (2026-07-31 rev 6 — the CENT CREDIT): 1 credit = $0.01 exactly on
+ * every tier. 1 credit = 3 min of file/URL, 2 min of live; Voice AI 3 credits
+ * per 3-min block. Tiers are priced at round dollars so the equivalence holds.
  */
 
 export type PaidTier = 'starter' | 'creator' | 'pro';
@@ -16,50 +17,50 @@ export type Tier = 'free' | PaidTier;
 export interface PlanInfo {
   id: PaidTier;
   name: string;
-  price: string;        // "$9.99"
-  priceMonthly: number; // 9.99
+  price: string;        // "$30"
+  priceMonthly: number; // 30
   // Annual = 2 months free. Same MONTHLY credit pool — paying yearly buys 12
   // monthly pools, not one 12x pool (see db/migrations/27).
-  priceAnnual: number;      // 99.90
+  priceAnnual: number;      // 300
   priceAnnualMonthly: number; // 8.33 — what the annual plan works out to per month
   monthlyCredits: number;
   cardsPerDay: number;
   concurrent: number;
-  fileHours: number;    // monthlyCredits × 5 min
-  liveHours: number;    // monthlyCredits × 3 min
+  fileHours: number;    // monthlyCredits × 3 min
+  liveHours: number;    // monthlyCredits × 2 min
 }
 
 export const PLANS: Record<PaidTier, PlanInfo> = {
   starter: {
-    id: 'starter', name: 'Starter', price: '$9.99', priceMonthly: 9.99,
-    priceAnnual: 99.90, priceAnnualMonthly: 8.33,
-    monthlyCredits: 600, cardsPerDay: 20, concurrent: 2,
-    fileHours: 50, liveHours: 30,
+    id: 'starter', name: 'Starter', price: '$10', priceMonthly: 10,
+    priceAnnual: 100, priceAnnualMonthly: 8.33,
+    monthlyCredits: 1000, cardsPerDay: 20, concurrent: 2,
+    fileHours: 50, liveHours: 33,
   },
   creator: {
-    id: 'creator', name: 'Creator', price: '$19.99', priceMonthly: 19.99,
-    priceAnnual: 199.90, priceAnnualMonthly: 16.66,
-    monthlyCredits: 1300, cardsPerDay: 50, concurrent: 3,
-    fileHours: 108, liveHours: 65,
+    id: 'creator', name: 'Creator', price: '$20', priceMonthly: 20,
+    priceAnnual: 200, priceAnnualMonthly: 16.66,
+    monthlyCredits: 2000, cardsPerDay: 50, concurrent: 3,
+    fileHours: 100, liveHours: 66,
   },
   pro: {
-    id: 'pro', name: 'Pro', price: '$29.99', priceMonthly: 29.99,
-    priceAnnual: 299.90, priceAnnualMonthly: 24.99,
-    monthlyCredits: 2000, cardsPerDay: 100, concurrent: 7,
-    fileHours: 166, liveHours: 100,
+    id: 'pro', name: 'Pro', price: '$30', priceMonthly: 30,
+    priceAnnual: 300, priceAnnualMonthly: 25,
+    monthlyCredits: 3000, cardsPerDay: 100, concurrent: 7,
+    fileHours: 150, liveHours: 100,
   },
 };
 
 export const FREE_TIER = {
-  dailyCredits: 12,      // file/URL only, resets daily at noon UTC
-  dailyFileMinutes: 60,  // 12 credits × 5 min — same hour/day as the old 6 × 10
+  dailyCredits: 20,      // file/URL only, resets daily at noon UTC
+  dailyFileMinutes: 60,  // 20 credits × 3 min — still one hour a day
   cardsPerDay: 0,        // 2026-07-20: free gets NO complimentary Studio AI cards
   concurrent: 1,
 };
 
 export const TRIAL = {
   days: 7,
-  credits: 30,           // welcome pass, all services
+  credits: 50,           // welcome pass, all services
   cardsPerDay: 3,        // an ACTIVE trial keeps a daily Studio AI allowance
 };
 
@@ -75,9 +76,9 @@ export const TRIAL = {
  *   translate*            -> tiered price in routes/generate.py
  */
 export const RATES = {
-  fileMinutesPerCredit: 5,
-  liveMinutesPerCredit: 3,
-  voiceCreditsPerBlock: 2,
+  fileMinutesPerCredit: 3,
+  liveMinutesPerCredit: 2,
+  voiceCreditsPerBlock: 3,
   voiceBlockMinutes: 3,
   ttsCapture: 1,
   cardOverflow: 1,
@@ -105,17 +106,17 @@ export interface AddonInfo {
   name: string;
   credits: number;
   price: string;
-  fileHours: number;  // credits × 5 min
-  liveHours: number;  // credits × 3 min
+  fileHours: number;  // credits × 3 min
+  liveHours: number;  // credits × 2 min
 }
 
 /** One-time add-on packs — subscriber-only, credits never expire.
  * Copy mirrors the Dodo checkout descriptions. */
 export const ADDONS: AddonInfo[] = [
-  { id: 'boost',    name: 'Boost',    credits: 150,  price: '$3',  fileHours: 12.5, liveHours: 7.5 },
-  { id: 'standard', name: 'Standard', credits: 360,  price: '$6',  fileHours: 30,   liveHours: 18 },
-  { id: 'plus',     name: 'Plus',     credits: 600,  price: '$10', fileHours: 50,   liveHours: 30 },
-  { id: 'mega',     name: 'Mega',     credits: 2700, price: '$45', fileHours: 225,  liveHours: 135 },
+  { id: 'boost',    name: 'Boost',    credits: 400,  price: '$5',  fileHours: 20,  liveHours: 13 },
+  { id: 'standard', name: 'Standard', credits: 900,  price: '$10', fileHours: 45,  liveHours: 30 },
+  { id: 'plus',     name: 'Plus',     credits: 2400, price: '$25', fileHours: 120, liveHours: 80 },
+  { id: 'mega',     name: 'Mega',     credits: 5000, price: '$50', fileHours: 250, liveHours: 166 },
 ];
 
 /** Daily Studio AI card allowance for any tier value.

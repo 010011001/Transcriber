@@ -436,10 +436,11 @@ def test_callback_for_new_user_creates_profile_with_terms_accepted(ctx):
     patch = next(u for f, u in ctx.svc.updates if ("id", "g-new") in f.items())
     assert patch["terms_accepted"] is True
     # Google emails arrive verified → credits granted right away
-    # (daily free pool + the 30-credit trial welcome pass; the pool moved
-    # 6 -> 12 on 2026-07-30, so read it from config rather than pinning it)
+    # Daily free pool + the trial welcome pass. BOTH have been re-denominated
+    # more than once (free 6 -> 12 -> 20, trial 30 -> 50), so read them from
+    # config rather than pinning literals that go stale on every reprice.
     assert patch["free_credits"] == settings.DAILY_FREE_CREDITS
-    assert patch["trial_credits"] == 30.0
+    assert patch["trial_credits"] == settings.TRIAL_CREDITS
     assert patch["signup_credits_granted"] is True
     # onboarding still pending
     assert patch.get("profile_completed") is not True

@@ -585,7 +585,7 @@ CREATE TABLE public.profiles (
     dodo_subscription_id text,
     coach_previews_used integer DEFAULT 0 NOT NULL,
     coach_previews_week text,
-    max_free_credits double precision DEFAULT 12 NOT NULL,
+    max_free_credits double precision DEFAULT 20 NOT NULL,
     sub_period text DEFAULT 'monthly'::text NOT NULL,
     sub_credits_refreshed_at timestamp with time zone,
     CONSTRAINT profiles_sub_period_check CHECK ((sub_period = ANY (ARRAY['monthly'::text, 'annual'::text]))),
@@ -1644,3 +1644,14 @@ CREATE POLICY user_webhooks_service_only ON public.user_webhooks TO service_role
 
 \unrestrict kj6SdnOnsBvwsNL7TbFvTcK1BL5ZdG67yrcBNv1aHrRwuuXh7O7Fde4JQUWm66s
 
+
+
+--
+-- Name: schema_migrations; Type: TABLE; Schema: public
+-- Guard table for migrations that are CATASTROPHIC to re-run (e.g. 28, which
+-- multiplies every credit balance by 1.67).
+--
+CREATE TABLE IF NOT EXISTS public.schema_migrations (
+    name text PRIMARY KEY,
+    applied_at timestamp with time zone DEFAULT now() NOT NULL
+);

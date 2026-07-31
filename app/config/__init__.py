@@ -235,7 +235,12 @@ class Settings:
     # minutes — precisely the ones losing money — pay more. 4cr/5min would have
     # doubled the price for a 90-second caller too.
     VOICE_AGENT_BLOCK_MINUTES: int = int(os.getenv("VOICE_AGENT_BLOCK_MINUTES", "3"))
-    VOICE_AGENT_CREDITS_PER_BLOCK: float = float(os.getenv("VOICE_AGENT_CREDITS_PER_BLOCK", "2"))
+    # 2026-07-31 PHASE 2: 2 -> 3, and this is NOT a price rise. The cent-credit
+    # conversion drops a credit from ~$0.015 to $0.010, so holding 2cr/3min
+    # would have CUT voice from $0.0100/min to $0.0067/min — back below the
+    # $0.008505/min it costs. 3cr/3min = 1.0 cr/min = $0.0100/min = exactly
+    # what it was. Phase 3 takes it to 12cr/3min (GBP 0.03/min).
+    VOICE_AGENT_CREDITS_PER_BLOCK: float = float(os.getenv("VOICE_AGENT_CREDITS_PER_BLOCK", "3"))
     # AI-assisted live modes (interview/sales/discovery/translator) are FREE as
     # of the 2026-07-16 redesign — the surcharge is retired (Ollama free cloud
     # models absorb the cost). Kept as a kill-switch: >0 re-enables a surcharge.
@@ -249,12 +254,18 @@ class Settings:
     # (-11% Starter … -20% Pro). 3 min restores roughly +28% gross margin.
     # NOTE: this is the LIVE unit only — Voice AI keeps its own separate
     # VOICE_AGENT_BLOCK_MINUTES / _CREDITS_PER_BLOCK pair below.
-    CREDIT_UNIT_MINUTES: int = int(os.getenv("CREDIT_UNIT_MINUTES", "3"))
+    # 2026-07-31 PHASE 2 (rev 6): 3 -> 2 min. Paired with the cent-credit
+    # conversion this is REVENUE-NEUTRAL: 1cr/3min at $0.015 and 1cr/2min at
+    # $0.010 are both $0.0050/min ($0.30/hr).
+    CREDIT_UNIT_MINUTES: int = int(os.getenv("CREDIT_UNIT_MINUTES", "2"))
     # 2026-07-16 (rev 2): file/URL transcription is cheaper — 1 credit covers
     # up to 10 minutes (batch Groq Whisper costs far less than live AAI).
     # 2026-07-30 (rev 4): 10 -> 5. Batch Whisper v3 Turbo is $0.04/hr
     # ($0.000667/min), so this lifts file margin +52% -> +76% at Pro.
-    FILE_CREDIT_UNIT_MINUTES: int = int(os.getenv("FILE_CREDIT_UNIT_MINUTES", "5"))
+    # 2026-07-31 PHASE 2 (rev 6): 5 -> 3 min, with the cent credit. $0.0033/min
+    # ($0.20/hr) vs $0.0030 before — a shade higher, and FAIRER: 3-min blocks
+    # round a 9-minute file to 9 minutes where 5-min blocks charged for 10.
+    FILE_CREDIT_UNIT_MINUTES: int = int(os.getenv("FILE_CREDIT_UNIT_MINUTES", "3"))
     # Daily free credits (file/URL transcription ONLY), all tiers.
     # 2026-07-30 (rev 4): 6 -> 12. Paired with the file unit halving above, so
     # the free allowance in MINUTES is unchanged (6 x 10 == 12 x 5 == 60 min/day)
@@ -262,13 +273,25 @@ class Settings:
     # ⚠️ The lazy reset in consume_credits reads profiles.max_free_credits FIRST
     # and only falls back to this. Migration 26 moves that column 6 -> 12; without
     # it, existing users would stay on 6 while the nightly bulk job wrote 12.
-    DAILY_FREE_CREDITS: float = float(os.getenv("DAILY_FREE_CREDITS", "12"))
+    # 2026-07-31 PHASE 2: 12 -> 20, again a re-denomination not a giveaway.
+    # 12 x 5min and 20 x 3min are both 60 free minutes/day, same $0.04/day cost.
+    # ⚠️ profiles.max_free_credits is read FIRST by the lazy reset — migration
+    # 28 moves that column to 20 too. Changing this alone splits the two paths.
+    DAILY_FREE_CREDITS: float = float(os.getenv("DAILY_FREE_CREDITS", "20"))
     # 7-day welcome-pass pool granted at signup (spendable on ALL services).
-    TRIAL_CREDITS: float = float(os.getenv("TRIAL_CREDITS", "30"))
+    # 2026-07-31 PHASE 2: 30 -> 50 to hold the welcome pass at roughly its old
+    # dollar value (30 x $0.015 = $0.45; 50 x $0.010 = $0.50).
+    TRIAL_CREDITS: float = float(os.getenv("TRIAL_CREDITS", "50"))
     # Monthly subscription credits per tier (reset in full on each renewal).
-    SUB_CREDITS_STARTER: float = float(os.getenv("SUB_CREDITS_STARTER", "600"))
-    SUB_CREDITS_CREATOR: float = float(os.getenv("SUB_CREDITS_CREATOR", "1300"))
-    SUB_CREDITS_PRO: float = float(os.getenv("SUB_CREDITS_PRO", "2000"))
+    # 2026-07-31 PHASE 2 — THE CENT CREDIT. Tiers are priced at round dollars
+    # so 1 credit = $0.01 EXACTLY on every tier. Before this a credit was worth
+    # $0.01665 on Starter but $0.01500 on Pro, which meant a fixed per-minute
+    # price (e.g. GBP 0.03/min for voice) could not be expressed in credits at
+    # all — it would have been three different prices. Credits are now cents
+    # with a friendlier name.
+    SUB_CREDITS_STARTER: float = float(os.getenv("SUB_CREDITS_STARTER", "1000"))
+    SUB_CREDITS_CREATOR: float = float(os.getenv("SUB_CREDITS_CREATOR", "2000"))
+    SUB_CREDITS_PRO: float = float(os.getenv("SUB_CREDITS_PRO", "3000"))
     # Credits per Studio AI card beyond the daily tier allowance (lowered 2 → 1
     # on 2026-07-20; the live EC2 .env already sets 1 — this keeps the code
     # default in sync so a fresh environment bills the same).

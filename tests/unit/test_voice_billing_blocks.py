@@ -4,9 +4,10 @@ Billing lives in THREE places that must never disagree (in-app WS, public API,
 widget voice). These pin the arithmetic against the config so a block-size
 change cannot silently reprice one surface and not the others.
 
-2026-07-31: block 5 -> 3 min. The property that made this the right lever is
-asserted below — a call under 3 minutes still costs exactly 2 credits, so the
-increase lands only on the longer calls that were losing money.
+2026-07-31 rev 6: 3 credits per 3-min block under the CENT CREDIT. This is a
+neutral restatement, not a rise — the cent conversion dropped a credit from
+~$0.015 to $0.010, so 2cr/3min would have CUT voice to $0.0067/min against a
+$0.0085/min cost. 3cr/3min = $0.0100/min = exactly the old price.
 """
 import math
 
@@ -20,43 +21,42 @@ def _credits(elapsed_minutes: float) -> float:
     return blocks * settings.VOICE_AGENT_CREDITS_PER_BLOCK
 
 
-def test_block_is_three_minutes_at_two_credits():
+def test_block_is_three_minutes_at_three_credits():
     assert settings.VOICE_AGENT_BLOCK_MINUTES == 3
-    assert settings.VOICE_AGENT_CREDITS_PER_BLOCK == 2
+    assert settings.VOICE_AGENT_CREDITS_PER_BLOCK == 3
 
 
 def test_started_block_rounds_up():
-    assert _credits(0.1) == 2      # a few seconds still starts a block
-    assert _credits(1.0) == 2
-    assert _credits(2.9) == 2
-    assert _credits(3.0) == 2      # exactly one full block
-    assert _credits(3.01) == 4     # one second over -> second block starts
-    assert _credits(5.2) == 4
-    assert _credits(6.0) == 4
-    assert _credits(6.01) == 6
-    assert _credits(9.0) == 6
-    assert _credits(10.0) == 8
+    assert _credits(0.1) == 3      # a few seconds still starts a block
+    assert _credits(1.0) == 3
+    assert _credits(2.9) == 3
+    assert _credits(3.0) == 3      # exactly one full block
+    assert _credits(3.01) == 6     # one second over -> second block starts
+    assert _credits(5.2) == 6
+    assert _credits(6.0) == 6
+    assert _credits(6.01) == 9
+    assert _credits(9.0) == 9
+    assert _credits(10.0) == 12
 
 
-def test_short_calls_are_unchanged_by_the_reprice():
-    """The whole point of shrinking the BLOCK instead of raising the credits:
-    anything under 3 minutes bills exactly what it did at 2cr/5min."""
+def test_short_calls_all_cost_exactly_one_block():
+    """Anything inside the first 3-minute block costs one block, full stop —
+    the property that made the block the right lever rather than the rate."""
     for mins in (0.5, 1.0, 2.0, 2.5, 2.99):
-        old = max(1, math.ceil(mins / 5)) * 2
-        assert _credits(mins) == old == 2
+        assert _credits(mins) == settings.VOICE_AGENT_CREDITS_PER_BLOCK
 
 
-def test_longer_calls_now_cost_more():
-    """Calls over 3 minutes are the ones that were loss-making."""
-    for mins in (4.0, 5.0, 8.0, 10.0, 15.0):
-        old = max(1, math.ceil(mins / 5)) * 2
-        assert _credits(mins) > old, "%.1f min should cost more now" % mins
+def test_longer_calls_cost_proportionally_more():
+    """A call spanning N blocks costs N x the block price — no volume break,
+    because cost to us is strictly linear in minutes."""
+    for mins, blocks in ((4.0, 2), (5.0, 2), (8.0, 3), (10.0, 4), (15.0, 5)):
+        assert _credits(mins) == blocks * settings.VOICE_AGENT_CREDITS_PER_BLOCK
 
 
 def test_a_zero_length_session_still_starts_one_block():
     """Guarded by max(1, ...) — but an EMPTY session (no user turns) is
     discarded before billing, which is a separate check in the routes."""
-    assert _credits(0.0) == 2
+    assert _credits(0.0) == settings.VOICE_AGENT_CREDITS_PER_BLOCK
 
 
 def test_all_three_surfaces_use_the_same_config():

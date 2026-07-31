@@ -38,8 +38,8 @@ PLANS = {
         "product_id_setting": "DODO_PRODUCT_SUB_STARTER",
         "monthly_credits": settings.SUB_CREDITS_STARTER,
         "label": "Starter Plan",
-        "price": "$9.99/mo",
-        "amount_usd": 9.99,
+        "price": "$10/mo",
+        "amount_usd": 10.00,
         "tier": "starter",
         "period": "monthly",
     },
@@ -47,8 +47,8 @@ PLANS = {
         "product_id_setting": "DODO_PRODUCT_SUB_CREATOR",
         "monthly_credits": settings.SUB_CREDITS_CREATOR,
         "label": "Creator Plan",
-        "price": "$19.99/mo",
-        "amount_usd": 19.99,
+        "price": "$20/mo",
+        "amount_usd": 20.00,
         "tier": "creator",
         "period": "monthly",
     },
@@ -56,8 +56,8 @@ PLANS = {
         "product_id_setting": "DODO_PRODUCT_SUB_PRO",
         "monthly_credits": settings.SUB_CREDITS_PRO,
         "label": "Pro Plan",
-        "price": "$29.99/mo",
-        "amount_usd": 29.99,
+        "price": "$30/mo",
+        "amount_usd": 30.00,
         "tier": "pro",
         "period": "monthly",
     },
@@ -71,8 +71,8 @@ PLANS = {
         "product_id_setting": "DODO_PRODUCT_SUB_STARTER_ANNUAL",
         "monthly_credits": settings.SUB_CREDITS_STARTER,
         "label": "Starter Plan (annual)",
-        "price": "$99.90/yr",
-        "amount_usd": 99.90,
+        "price": "$100/yr",
+        "amount_usd": 100.00,
         "tier": "starter",
         "period": "annual",
     },
@@ -80,8 +80,8 @@ PLANS = {
         "product_id_setting": "DODO_PRODUCT_SUB_CREATOR_ANNUAL",
         "monthly_credits": settings.SUB_CREDITS_CREATOR,
         "label": "Creator Plan (annual)",
-        "price": "$199.90/yr",
-        "amount_usd": 199.90,
+        "price": "$200/yr",
+        "amount_usd": 200.00,
         "tier": "creator",
         "period": "annual",
     },
@@ -89,8 +89,8 @@ PLANS = {
         "product_id_setting": "DODO_PRODUCT_SUB_PRO_ANNUAL",
         "monthly_credits": settings.SUB_CREDITS_PRO,
         "label": "Pro Plan (annual)",
-        "price": "$299.90/yr",
-        "amount_usd": 299.90,
+        "price": "$300/yr",
+        "amount_usd": 300.00,
         "tier": "pro",
         "period": "annual",
     },
@@ -120,16 +120,14 @@ def annual_available() -> bool:
 
 # ── Add-on credit packs (one-time; credits never expire) ──────────────
 ADDONS = {
-    "boost":    {"product_id_setting": "DODO_PRODUCT_ADDON_BOOST",    "credits": 150.0,  "label": "Boost Pack",    "amount_usd": 3.00},
-    "standard": {"product_id_setting": "DODO_PRODUCT_ADDON_STANDARD", "credits": 360.0,  "label": "Standard Pack", "amount_usd": 6.00},
-    "plus":     {"product_id_setting": "DODO_PRODUCT_ADDON_PLUS",     "credits": 600.0,  "label": "Plus Pack",     "amount_usd": 10.00},
-    # 2026-07-30: Mega trimmed 3000 -> 2700. It was the largest single-purchase
-    # exposure on the platform (3000 credits spent entirely on Voice AI cost
-    # $63.79 against $42.13 net — a $21.66 loss per purchase). 2700 is the
-    # deepest cut that keeps Mega the best per-credit add-on ($0.0167/cr, tied
-    # with Plus); below that the biggest pack would be worse value than the
-    # mid packs. Does NOT fully close the gap — Voice AI pricing is the real fix.
-    "mega":     {"product_id_setting": "DODO_PRODUCT_ADDON_MEGA",     "credits": 2700.0, "label": "Mega Pack",     "amount_usd": 45.00},
+    # 2026-07-31 PHASE 2: rebuilt for the cent credit. The BIGGEST pack matches
+    # the subscription rate exactly ($0.01/credit); smaller packs carry a
+    # convenience premium. Dodo's flat $0.40 per transaction is why a $3 pack
+    # no longer makes sense — it was 13% of the sale.
+    "boost":    {"product_id_setting": "DODO_PRODUCT_ADDON_BOOST",    "credits": 400.0,  "label": "Boost Pack",    "amount_usd": 5.00},
+    "standard": {"product_id_setting": "DODO_PRODUCT_ADDON_STANDARD", "credits": 900.0,  "label": "Standard Pack", "amount_usd": 10.00},
+    "plus":     {"product_id_setting": "DODO_PRODUCT_ADDON_PLUS",     "credits": 2400.0, "label": "Plus Pack",     "amount_usd": 25.00},
+    "mega":     {"product_id_setting": "DODO_PRODUCT_ADDON_MEGA",     "credits": 5000.0, "label": "Mega Pack",     "amount_usd": 50.00},
 }
 
 # Legacy bundle ids still accepted from older clients (pre-2026-07-16 UI).

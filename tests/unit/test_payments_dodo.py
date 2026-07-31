@@ -131,7 +131,7 @@ def test_subscription_active_sets_tier_and_full_pool(profile_store, capture_inse
     prof = profile_store["profile"]
     assert prof["subscription_tier"] == "creator"
     assert prof["sub_status"] == "active"
-    assert prof["sub_credits"] == 1300.0
+    assert prof["sub_credits"] == pay.PLANS["creator"]["monthly_credits"]
     assert prof["dodo_subscription_id"] == "sub_123"
     # Activation grants credits/tier only — it must NOT write a payment-history
     # row (the separate payment.succeeded charge is the single money record).
@@ -216,7 +216,7 @@ def test_subscription_active_replaces_old_subscription(profile_store, capture_in
     prof = profile_store["profile"]
     # Mid-cycle upgrade: full NEW pool immediately, old sub cancelled.
     assert prof["subscription_tier"] == "pro"
-    assert prof["sub_credits"] == 2000.0
+    assert prof["sub_credits"] == pay.PLANS["pro"]["monthly_credits"]
     assert prof["dodo_subscription_id"] == "sub_NEW"
     assert no_dodo_cancel == ["sub_OLD"]
 
@@ -229,7 +229,7 @@ def test_subscription_renewed_resets_pool_no_rollover(profile_store, capture_ins
     s = _subscription({"user_id": "u1", "plan": "starter"})
     run(pay._handle_subscription_event("subscription.renewed", s, "evt_renew"))
     prof = profile_store["profile"]
-    assert prof["sub_credits"] == 600.0  # RESET to the plan amount, not 642
+    assert prof["sub_credits"] == pay.PLANS["starter"]["monthly_credits"]  # RESET, no rollover
     assert prof["sub_status"] == "active"
 
 
@@ -272,7 +272,7 @@ def test_addon_purchase_grants_addon_credits_no_tier_change(profile_store, captu
     p = _payment({"user_id": "u1", "addon": "mega"})
     run(pay._handle_successful_payment(p, event_id="evt_mega"))
     prof = profile_store["profile"]
-    assert prof["addon_credits"] == 2710.0   # 10 existing + Mega 2700
+    assert prof["addon_credits"] == 10.0 + pay.ADDONS["mega"]["credits"]   # existing + Mega
     assert prof["subscription_tier"] == "starter"   # add-ons never change tier
 
 
@@ -297,7 +297,7 @@ def test_subscription_cycle_charge_records_but_does_not_credit(profile_store, ca
     assert prof["sub_credits"] == 0.0     # balance NOT changed by the charge row
     assert prof["addon_credits"] == 0.0
     assert capture_inserts[0]["type"] == "subscription"
-    assert capture_inserts[0]["credits_added"] == 2000  # Pro monthly (display only)
+    assert capture_inserts[0]["credits_added"] == pay.PLANS["pro"]["monthly_credits"]  # display only
 
 
 # ── idempotency: the insert gate blocks double-crediting ────────────
@@ -308,7 +308,7 @@ def test_duplicate_event_does_not_double_credit(profile_store, capture_inserts):
     run(pay._handle_successful_payment(p, event_id="evt_dup"))
     run(pay._handle_successful_payment(p, event_id="evt_dup"))   # retry
     # credited exactly once (second insert returns False → early return)
-    assert profile_store["profile"]["addon_credits"] == 150.0
+    assert profile_store["profile"]["addon_credits"] == pay.ADDONS["boost"]["credits"]
 
 
 # ── missing user_id is a no-op (no crash) ───────────────────────────

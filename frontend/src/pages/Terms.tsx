@@ -55,23 +55,23 @@ export default function Terms() {
               <h2 className="text-lg font-bold text-on-surface mb-3">4. Subscriptions, Credits and Payments</h2>
               <p className="mb-3">
                 SoundInked operates on monthly auto-renewing subscriptions with a credit-based
-                usage system. One credit covers up to 5 minutes of file/URL transcription, or
-                3 minutes of real-time features, on every plan and every pool.
+                usage system. One credit covers up to 3 minutes of file/URL transcription, or
+                2 minutes of real-time features, on every plan and every pool.
               </p>
 
               <div className="space-y-4">
                 <div className="bg-surface-container rounded-xl p-4">
                   <p className="font-semibold text-on-surface mb-1">Free</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>12 free credits per day (1 hour of file/URL transcription), resetting daily at 12:00 PM UTC</li>
+                    <li>20 free credits per day (1 hour of file/URL transcription), resetting daily at 12:00 PM UTC</li>
                     <li>Studio AI cards are not included on Free (3 per day during the 7-day trial; on paid plans they carry a daily allowance) — outside an allowance each card costs 1 credit</li>
-                    <li>Premium features (Live Transcription, AI assistant, TTS Translator, Voice AI, API) are not included, but all are unlocked during the 7-day free trial for new accounts (30 trial credits)</li>
+                    <li>Premium features (Live Transcription, AI assistant, TTS Translator, Voice AI, API) are not included, but all are unlocked during the 7-day free trial for new accounts (50 trial credits)</li>
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
-                  <p className="font-semibold text-on-surface mb-1">Starter ($9.99/month, auto-renews)</p>
+                  <p className="font-semibold text-on-surface mb-1">Starter ($10/month, auto-renews)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>600 subscription credits per month + 12 free daily credits</li>
+                    <li>1,000 subscription credits per month + 20 free daily credits</li>
                     <li>Live Transcription and Live Translator</li>
                     <li>5 AI-assistant preview sessions per week (resets weekly)</li>
                     <li>20 free Studio AI cards per day · 2 concurrent services</li>
@@ -79,17 +79,17 @@ export default function Terms() {
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
-                  <p className="font-semibold text-on-surface mb-1">Creator ($19.99/month, auto-renews)</p>
+                  <p className="font-semibold text-on-surface mb-1">Creator ($20/month, auto-renews)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>1,300 subscription credits per month + 12 free daily credits</li>
+                    <li>2,000 subscription credits per month + 20 free daily credits</li>
                     <li>Everything in Starter, plus unlimited AI assistant (Interview, Sales &amp; Discovery — no per-session charge), TTS Translator, and public API + webhooks (Voice AI API not included)</li>
                     <li>50 free Studio AI cards per day · 3 concurrent services · higher queue priority</li>
                   </ul>
                 </div>
                 <div className="bg-surface-container rounded-xl p-4">
-                  <p className="font-semibold text-on-surface mb-1">Pro ($29.99/month, auto-renews)</p>
+                  <p className="font-semibold text-on-surface mb-1">Pro ($30/month, auto-renews)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
-                    <li>2,000 subscription credits per month + 12 free daily credits</li>
+                    <li>3,000 subscription credits per month + 20 free daily credits</li>
                     <li>Everything in Creator, plus Voice AI (via the public API) and full API access</li>
                     <li>100 free Studio AI cards per day · up to 7 concurrent services · top queue priority and highest API rate limits</li>
                   </ul>
@@ -98,19 +98,19 @@ export default function Terms() {
 
               <p className="mt-4 font-semibold text-on-surface">How credits work:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
-                <li><strong>Daily free credits</strong> (12/day, all plans) can be spent on file and URL transcription only, and reset daily at 12:00 PM UTC — they do not accumulate.</li>
+                <li><strong>Daily free credits</strong> (20/day, all plans) can be spent on file and URL transcription only, and reset daily at 12:00 PM UTC — they do not accumulate.</li>
                 <li><strong>Subscription credits</strong> reset to your plan's full monthly amount at each renewal. Unused subscription credits do NOT roll over.</li>
                 <li><strong>Add-on pack credits never expire.</strong> They are spent only after your subscription credits run out, and they remain in your account even if your subscription ends.</li>
-                <li><strong>Trial credits</strong> (30 for new accounts) work on every feature and expire 7 days after signup.</li>
+                <li><strong>Trial credits</strong> (50 for new accounts) work on every feature and expire 7 days after signup.</li>
                 <li>Spend order: daily free credits (file/URL only) → trial credits → subscription credits → add-on credits.</li>
               </ul>
 
               <p className="mt-4 font-semibold text-on-surface">Per-feature credit rates:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
-                <li>File and URL transcription: 1 credit per started 5 minutes of audio</li>
-                <li>Live Transcription: 1 credit per 3 minutes; the AI assistant and Live Translator add NO extra charge</li>
+                <li>File and URL transcription: 1 credit per started 3 minutes of audio</li>
+                <li>Live Transcription: 1 credit per 2 minutes; the AI assistant and Live Translator add NO extra charge</li>
                 <li>TTS Translator: 1 credit per successful audio capture (record, transcribe &amp; translate) — voice playback included at no extra charge</li>
-                <li>Voice AI (Pro, via API): 2 credits per started 3 minutes of conversation, metered at session end; sessions with no user speech are free</li>
+                <li>Voice AI (Pro, via API): 3 credits per started 3 minutes of conversation, metered at session end; sessions with no user speech are free</li>
                 <li>Studio AI cards: free within your plan's daily allowance, then 1 credit per additional card</li>
                 <li>Transcript translation: 3 credits for recordings under 30 minutes, 6 credits for longer recordings</li>
               </ul>

@@ -96,7 +96,7 @@ def _assert_granted(response, store):
     # 2026-07-16: the grant now also seeds the 30-credit trial welcome pass.
     assert grant_updates == [{
         "free_credits": settings.DAILY_FREE_CREDITS,
-        "trial_credits": 30.0,
+        "trial_credits": settings.TRIAL_CREDITS,
         "signup_credits_granted": True,
     }]
     assert store["profile"]["signup_credits_granted"] is True

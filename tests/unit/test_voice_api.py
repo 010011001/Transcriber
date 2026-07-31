@@ -60,9 +60,9 @@ def test_start_session_creates_state(redis, monkeypatch):
     monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: "prof-1")
     result = _start(redis)
     sid = result["session_id"]
-    # 2026-07-16 billing: 2 credits per started 5-min block.
+    # 2026-07-31: 3 credits per started 3-min block (cent credit).
     assert result["block_minutes"] >= 1
-    assert result["credits_per_block"] == 2
+    assert result["credits_per_block"] == settings.VOICE_AGENT_CREDITS_PER_BLOCK
     session = vapi._get_session(sid)
     assert session["user_id"] == "user-1"
     assert session["status"] == "active"
@@ -162,7 +162,7 @@ def test_end_bills_elapsed_and_saves(redis, monkeypatch):
     result = vapi.end_session(sid, "user-1")
     # Derived from config so a block-size change reprices the test with the
     # product instead of silently failing it: 17 min / 3-min blocks = 6 blocks
-    # x 2 credits = 12.
+    # x the per-block credits.
     expected = math.ceil(17 / settings.VOICE_AGENT_BLOCK_MINUTES) * settings.VOICE_AGENT_CREDITS_PER_BLOCK
     assert billed["amount"] == expected
     assert result["credits_used"] == expected
@@ -177,7 +177,7 @@ def test_sweep_ends_idle_session_billed_to_last_activity(redis, monkeypatch):
 
     # 30-min-old session, last active 16 min ago (past the 10-min grace):
     # billable time is 14 min, NOT the full 30 — that is the point of the test.
-    # 14 min / 3-min blocks = 5 blocks x 2 = 10 credits (was 6 at 5-min blocks).
+    # 14 min / 3-min blocks = 5 started blocks, priced from config.
     now = time.time()
     redis.hset(vapi._session_key(sid), mapping={
         "started_at": str(now - 30 * 60),
