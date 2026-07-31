@@ -235,12 +235,23 @@ class Settings:
     # minutes — precisely the ones losing money — pay more. 4cr/5min would have
     # doubled the price for a 90-second caller too.
     VOICE_AGENT_BLOCK_MINUTES: int = int(os.getenv("VOICE_AGENT_BLOCK_MINUTES", "3"))
-    # 2026-07-31 PHASE 2: 2 -> 3, and this is NOT a price rise. The cent-credit
+    # 2026-07-31 PHASE 2: 2 -> 3, which was NOT a price rise. The cent-credit
     # conversion drops a credit from ~$0.015 to $0.010, so holding 2cr/3min
     # would have CUT voice from $0.0100/min to $0.0067/min — back below the
-    # $0.008505/min it costs. 3cr/3min = 1.0 cr/min = $0.0100/min = exactly
-    # what it was. Phase 3 takes it to 12cr/3min (GBP 0.03/min).
-    VOICE_AGENT_CREDITS_PER_BLOCK: float = float(os.getenv("VOICE_AGENT_CREDITS_PER_BLOCK", "3"))
+    # $0.008505/min it costs. 3cr/3min restored exactly the old price.
+    #
+    # 2026-07-31 PHASE 3: 3 -> 12. THIS is the real reprice.
+    #   12 cr / 3 min = 4.0 cr/min = $0.0400/min = GBP 0.0300/min
+    #   cost $0.008505/min  ->  +78.7% margin
+    # Voice AI had been the only loss-making feature on the platform (-53% at
+    # the original 2cr/5min). Market context: Retell $0.07/min, Bland
+    # $0.11-0.14, Vapi $0.14-0.33 for a basic setup — so this still lands 43%
+    # under the cheapest credible competitor while finally paying for itself.
+    #
+    # Expressing an exact GBP-per-minute price is ONLY possible because of the
+    # cent credit: before Phase 2 a credit was worth $0.01665 on Starter and
+    # $0.01500 on Pro, so one per-minute price would have been three prices.
+    VOICE_AGENT_CREDITS_PER_BLOCK: float = float(os.getenv("VOICE_AGENT_CREDITS_PER_BLOCK", "12"))
     # AI-assisted live modes (interview/sales/discovery/translator) are FREE as
     # of the 2026-07-16 redesign — the surcharge is retired (Ollama free cloud
     # models absorb the cost). Kept as a kill-switch: >0 re-enables a surcharge.

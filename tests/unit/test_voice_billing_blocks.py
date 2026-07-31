@@ -4,10 +4,10 @@ Billing lives in THREE places that must never disagree (in-app WS, public API,
 widget voice). These pin the arithmetic against the config so a block-size
 change cannot silently reprice one surface and not the others.
 
-2026-07-31 rev 6: 3 credits per 3-min block under the CENT CREDIT. This is a
-neutral restatement, not a rise — the cent conversion dropped a credit from
-~$0.015 to $0.010, so 2cr/3min would have CUT voice to $0.0067/min against a
-$0.0085/min cost. 3cr/3min = $0.0100/min = exactly the old price.
+2026-07-31 PHASE 3: 12 credits per 3-min block = 4.0 cr/min = $0.0400/min =
+GBP 0.03/min, +78.7% margin against the measured $0.008505/min cost. Voice was
+the last loss-making feature. Still 43% under Retell ($0.07/min), the cheapest
+credible competitor.
 """
 import math
 
@@ -21,22 +21,22 @@ def _credits(elapsed_minutes: float) -> float:
     return blocks * settings.VOICE_AGENT_CREDITS_PER_BLOCK
 
 
-def test_block_is_three_minutes_at_three_credits():
+def test_block_is_three_minutes_at_twelve_credits():
     assert settings.VOICE_AGENT_BLOCK_MINUTES == 3
-    assert settings.VOICE_AGENT_CREDITS_PER_BLOCK == 3
+    assert settings.VOICE_AGENT_CREDITS_PER_BLOCK == 12
 
 
 def test_started_block_rounds_up():
-    assert _credits(0.1) == 3      # a few seconds still starts a block
-    assert _credits(1.0) == 3
-    assert _credits(2.9) == 3
-    assert _credits(3.0) == 3      # exactly one full block
-    assert _credits(3.01) == 6     # one second over -> second block starts
-    assert _credits(5.2) == 6
-    assert _credits(6.0) == 6
-    assert _credits(6.01) == 9
-    assert _credits(9.0) == 9
-    assert _credits(10.0) == 12
+    assert _credits(0.1) == 12     # a few seconds still starts a block
+    assert _credits(1.0) == 12
+    assert _credits(2.9) == 12
+    assert _credits(3.0) == 12     # exactly one full block
+    assert _credits(3.01) == 24    # one second over -> second block starts
+    assert _credits(5.2) == 24
+    assert _credits(6.0) == 24
+    assert _credits(6.01) == 36
+    assert _credits(9.0) == 36
+    assert _credits(10.0) == 48
 
 
 def test_short_calls_all_cost_exactly_one_block():

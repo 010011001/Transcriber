@@ -15,6 +15,7 @@ import app.middleware.auth as mw
 import app.routes.auth as auth_routes
 from app.middleware.auth import ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, require_auth
 from app.services import ws_ticket_service as wst
+from app.config import settings
 
 
 # ── Fakes ──────────────────────────────────────────────────────────────────────
@@ -320,8 +321,12 @@ def test_voice_agent_ws_accepts_valid_ticket(monkeypatch, fake_redis):
     import app.services.assemblyai_key_pool as pool
 
     monkeypatch.setattr(us, "get_user_profile", lambda uid: {"subscription_tier": "pro"})
-    monkeypatch.setattr(us, "get_paid_credits", lambda uid: 10.0)
-    monkeypatch.setattr(us, "get_available_credits", lambda uid: 10.0)
+    # Must clear ONE voice block or the WS precheck closes with 4003.
+    # Derived from config: the minimum to start a session moved 2 -> 12
+    # credits when voice was repriced to GBP 0.03/min (2026-07-31).
+    _bal = float(settings.VOICE_AGENT_CREDITS_PER_BLOCK) * 5
+    monkeypatch.setattr(us, "get_paid_credits", lambda uid: _bal)
+    monkeypatch.setattr(us, "get_available_credits", lambda uid: _bal)
     monkeypatch.setattr(
         us, "consume_transcription_credit",
         lambda uid, amount=1.0, paid_only=False: None,

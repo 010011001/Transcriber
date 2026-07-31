@@ -626,7 +626,7 @@ async def voice_agent_ws(websocket: WebSocket):
         if not user_turns:
             logger.info("[VoiceAgentWS] session ended EMPTY — no transcript, no charge")
         else:
-            # ── Credit metering: 2 credits per STARTED 3-min block ─────
+            # ── Credit metering: 12 credits per STARTED 3-min block ────
             # A session with user turns has started a block by definition, so
             # bill at least one (also guards Windows' coarse clock where a
             # very short session can measure exactly 0.0s elapsed).

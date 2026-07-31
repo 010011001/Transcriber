@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # ── 2026-07-16 billing redesign ──────────────────────────────────────────────
 # Tiers are STORED subscription state (Dodo auto-renew), no longer derived from
-# credit balances. Pools: free_credits (daily 12, file/URL only) · sub_credits
+# credit balances. Pools: free_credits (daily 20, file/URL only) · sub_credits
 # (monthly, reset on renewal, no rollover) · addon_credits (never expire) ·
 # trial_credits (7-day welcome pass, all services).
 # See docs/superpowers/specs/2026-07-16-billing-redesign-subscriptions-design.md
@@ -52,8 +52,8 @@ def expire_stale_trial_credits(profile: dict, user_id: str, client=None) -> dict
     trial_credits_available() and consume_credits() already treat expired trial
     credits as unspendable (both gate on has_active_trial), so this is NOT a
     credit leak — but the raw column lingered and inflated the DISPLAYED balance
-    (/auth/me returns it verbatim), so an expired-trial account showed "30 Trial
-    credits" it could never spend. Write-on-read, idempotent, no cron — mirrors
+    (/auth/me returns it verbatim), so an expired-trial account showed trial
+    credits it could never spend. Write-on-read, idempotent, no cron — mirrors
     the lazy subscription-expiry in get_user_profile. Mutates + returns profile.
     """
     if float(profile.get("trial_credits", 0.0) or 0.0) > 0 and not has_active_trial(profile):
@@ -427,11 +427,11 @@ def estimate_transcription_credits(
     """
     Estimate credits required for a transcription (matches consume_transcription_credit).
 
-    2026-07-30 (rev 4): file/URL transcription bills 1 credit per started
-    FILE_CREDIT_UNIT_MINUTES (5 min) — no matter which pool pays. The legacy
+    2026-07-31 (rev 6): file/URL transcription bills 1 credit per started
+    FILE_CREDIT_UNIT_MINUTES (3 min) — no matter which pool pays. The legacy
     pool args are accepted and ignored so old call sites don't break.
-    (Live bills at CREDIT_UNIT_MINUTES = 3 min; Voice AI at its own
-    VOICE_AGENT_BLOCK_MINUTES = 3 min / 2 credits. Three separate units —
+    (Live bills at CREDIT_UNIT_MINUTES = 2 min; Voice AI at its own
+    VOICE_AGENT_BLOCK_MINUTES = 3 min / 12 credits. Three separate units —
     do not assume one is derivable from another.)
     """
     import math

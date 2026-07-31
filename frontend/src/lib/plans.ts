@@ -7,8 +7,9 @@
  * AppLayout all render from this file, so they can no longer drift apart.
  *
  * Rates (2026-07-31 rev 6 — the CENT CREDIT): 1 credit = $0.01 exactly on
- * every tier. 1 credit = 3 min of file/URL, 2 min of live; Voice AI 3 credits
- * per 3-min block. Tiers are priced at round dollars so the equivalence holds.
+ * every tier. 1 credit = 3 min of file/URL, 2 min of live; Voice AI 12 credits
+ * per 3-min block (GBP 0.03/min). Tiers are priced at round dollars so the
+ * equivalence holds.
  */
 
 export type PaidTier = 'starter' | 'creator' | 'pro';
@@ -78,7 +79,7 @@ export const TRIAL = {
 export const RATES = {
   fileMinutesPerCredit: 3,
   liveMinutesPerCredit: 2,
-  voiceCreditsPerBlock: 3,
+  voiceCreditsPerBlock: 12,
   voiceBlockMinutes: 3,
   ttsCapture: 1,
   cardOverflow: 1,

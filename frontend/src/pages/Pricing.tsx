@@ -302,7 +302,7 @@ export default function Pricing() {
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Voice/Chat AI — voice agent + embeddable website chat (3 credits / 3 min voice · 1 credit per chat)
+                <span className="text-[#5a55d1] text-xs">✓</span> Voice/Chat AI — voice agent + embeddable website chat (12 credits / 3 min voice · 1 credit per chat)
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Full API incl. Voice/Chat AI endpoints
@@ -404,7 +404,7 @@ export default function Pricing() {
               ["AI assistant (Interview, Sales, Discovery)", "FREE — included in every live session (Creator+; 5 previews/week on Starter)"],
               ["Live Translator", "regular live rate — no surcharge"],
               ["TTS Translator", "1 credit per capture — voice playback included"],
-              ["Voice/Chat AI (Pro only)", "voice: 3 credits per 3 minutes · chat: 1 credit per conversation"],
+              ["Voice/Chat AI (Pro only)", "voice: 12 credits per 3 minutes · chat: 1 credit per conversation"],
               ["Studio AI cards", "free daily allowance (20 / 50 / 100 by plan · 3/day on the free trial · none on Free), then 1 credit per card"],
               ["Transcript translation", "3 credits under 30 min · 6 credits above"],
             ].map(([feature, rate]) => (

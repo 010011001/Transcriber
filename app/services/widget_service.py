@@ -887,7 +887,7 @@ def finish_voice_session(widget_id: str, owner_id: str, turns: List[Dict],
                          duration_seconds: float) -> float:
     """Bill and record a finished spoken conversation.
 
-    Billed at the VOICE rate (2 credits per started 3-minute block), not the
+    Billed at the VOICE rate (12 credits per started 3-minute block), not the
     flat 1-credit chat rate — a spoken minute genuinely costs several times a
     typed one. Empty-session guard matches every other path: no user turns
     means no charge.
