@@ -463,6 +463,37 @@ Migration 18 stamped `max_free_credits = 6` onto every row, so shipping the conf
 
 ---
 
+### 🎙️ Voice AI STT: Groq+VAD built, benchmarked, and NOT adopted (2026-07-30/31, `81c5065`)
+
+Voice AI is the last loss-making feature (−53% on Pro). AssemblyAI streaming bills the **whole session wall-clock** — silence and the agent's own speech included — while Groq Whisper bills only audio sent. Built `app/services/voice_agent_whisper_stt.py` as a duck-typed drop-in (same `connect`/`send_audio`/`terminate`), selected by `VOICE_STT_ENGINE`. **Shipped defaulting to `assemblyai`; never flipped in prod.**
+
+**The part that is not a transcriber swap:** AssemblyAI does *two* jobs. Its FINAL turn event drives the strict turn-taking lock, so replacing it means replacing the endpointer. The new engine ends a turn after 700ms of webrtcvad silence (deliberately > the translator's 500ms: there a bad cut costs a seam, here it interrupts the caller and the agent answers half a sentence).
+
+**Decision: stay on AssemblyAI.** Measured on prod, same LibriSpeech utterance, both engines:
+
+| | AssemblyAI | Groq VAD+Whisper |
+|---|---|---|
+| end-of-turn latency | **0.35s** | 0.96s (700ms VAD + ~260ms call) |
+| live partials | yes | **none** — Whisper cannot stream |
+| transcript | 100% | 100% |
+
+Latency is nearly 3× worse and the caller sees no text while speaking. The cost saving did not justify that.
+
+⚠️ **THE BENCHMARK BURNED THREE HARNESSES BEFORE PRODUCING A VALID AAI NUMBER.** Every failure looked like "AssemblyAI is bad" and every one was mine:
+1. **One websocket per segment → `1008 Too many concurrent sessions`.** 47/60 turns empty, scored as total failure → "88.8%". Fix: ONE session for the run (also how production works).
+2. **TED cut at subtitle-cue boundaries starts turns MID-FLOW.** A streaming engine clips that abrupt onset; Whisper sees the whole clip and doesn't. TED had **6 of 190** turns with any real pause — a rehearsed monologue is the worst possible material for turn-onset behaviour. Fix: LibriSpeech test-clean (complete utterances, exact human transcripts, clean onsets).
+3. **Inter-turn gap 2.0s < `ASSEMBLYAI_MAX_TURN_SILENCE` 2400ms.** Turns physically could not end, so adjacent utterances merged and starved the next window → 11 empty, "78.80%".
+
+**Lesson: when a streaming engine scores badly, suspect the harness before the vendor.** The tell is `empty > 0` — a real engine mis-hears, it does not return nothing. Whisper's numbers never moved across any of it (`large-v3` 97.89%, `turbo` 97.46% on 120 turn-length utterances), which is what exposed the AAI figures as artifacts.
+
+`whisper-large-v3`, not `-turbo`: turbo's errors skew toward dropping whole clauses (`"the ransom Christ the Son of God indicates this"` → `"the ransom indicates this"`), which in a voice agent means confidently answering a question nobody asked.
+
+⚠️ **`.env` pins `ASSEMBLYAI_LIVE_MODEL=universal-streaming-english`, NOT multilingual.** Voice AI and English live transcripts run English-only; `stt_routing.aai_speech_model_for()` swaps to `universal-streaming-multilingual` only for es/fr/de/it/pt. **The £0.15/hr figure behind every margin number in the entries above is the MULTILINGUAL rate — the English-only rate is unconfirmed, so Voice AI's real cost may be lower than modelled.**
+
+The Groq engine stays in the tree, dormant and tested (10 tests), for if the cost picture changes.
+
+---
+
 ## Architecture
 
 ```
