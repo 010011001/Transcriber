@@ -15,6 +15,8 @@ import fakeredis
 import pytest
 
 import app.services.voice_api_service as vapi
+import math
+from app.config import settings
 
 
 def _run(coro):
@@ -142,10 +144,10 @@ def test_end_bills_elapsed_and_saves(redis, monkeypatch):
     monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: None)
     sid = _start(redis)["session_id"]
 
-    # Simulate an 18-minute-old session with one exchange. (Not a multiple of
-    # the 5-min block so the seconds that elapse during the test can't tip
-    # the ceil() over a block boundary.)
-    redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 18 * 60))
+    # Simulate a 17-minute-old session with one exchange. 17 is deliberately
+    # NOT a multiple of the block size (3 min as of 2026-07-31, 5 before), so
+    # the seconds that elapse during the test can't tip ceil() over a boundary.
+    redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 17 * 60))
     vapi._append_turn(sid, {"role": "user", "start": 1, "end": 1, "text": "hi"})
     vapi._append_turn(sid, {"role": "assistant", "start": 2, "end": 2, "text": "hello"})
 
@@ -158,9 +160,12 @@ def test_end_bills_elapsed_and_saves(redis, monkeypatch):
     monkeypatch.setattr(va, "save_voice_ai_transcript", lambda **k: saved.update(k))
 
     result = vapi.end_session(sid, "user-1")
-    # 18 min at 2 credits per 5-min block => 4 blocks × 2 = 8 credits.
-    assert billed["amount"] == 8.0
-    assert result["credits_used"] == 8
+    # Derived from config so a block-size change reprices the test with the
+    # product instead of silently failing it: 17 min / 3-min blocks = 6 blocks
+    # x 2 credits = 12.
+    expected = math.ceil(17 / settings.VOICE_AGENT_BLOCK_MINUTES) * settings.VOICE_AGENT_CREDITS_PER_BLOCK
+    assert billed["amount"] == expected
+    assert result["credits_used"] == expected
     assert result["transcript_saved"] is True
     assert saved["user_id"] == "user-1"
     assert len(saved["turns"]) == 2
@@ -171,7 +176,8 @@ def test_sweep_ends_idle_session_billed_to_last_activity(redis, monkeypatch):
     sid = _start(redis)["session_id"]
 
     # 30-min-old session, last active 16 min ago (past the 10-min grace):
-    # billable time is 14 min => 3 blocks × 2 = 6 credits, not 30 min => 12.
+    # billable time is 14 min, NOT the full 30 — that is the point of the test.
+    # 14 min / 3-min blocks = 5 blocks x 2 = 10 credits (was 6 at 5-min blocks).
     now = time.time()
     redis.hset(vapi._session_key(sid), mapping={
         "started_at": str(now - 30 * 60),
@@ -188,7 +194,10 @@ def test_sweep_ends_idle_session_billed_to_last_activity(redis, monkeypatch):
 
     ended = vapi.sweep_stale_voice_api_sessions()
     assert ended == 1
-    assert billed["amount"] == 6.0
+    assert billed["amount"] == (
+        math.ceil(14 / settings.VOICE_AGENT_BLOCK_MINUTES)
+        * settings.VOICE_AGENT_CREDITS_PER_BLOCK
+    )
     assert vapi._get_session(sid) is None
 
 
@@ -218,8 +227,8 @@ def test_concurrent_end_bills_and_saves_exactly_once(redis, monkeypatch):
 
     monkeypatch.setattr(vapi, "_get_active_voice_profile_id", lambda uid: None)
     sid = _start(redis)["session_id"]
-    # 4 min old (inside one 5-min block, off the boundary so elapsed seconds
-    # during the race can't add a block).
+    # 4 min old — off any block boundary (3 or 5 min) so the seconds elapsing
+    # during the race can't add a block and mask a double-bill.
     redis.hset(vapi._session_key(sid), "started_at", str(time.time() - 4 * 60))
     vapi._append_turn(sid, {"role": "user", "start": 1, "end": 1, "text": "hi"})
     vapi._append_turn(sid, {"role": "assistant", "start": 2, "end": 2, "text": "hello"})
@@ -295,8 +304,13 @@ def test_concurrent_end_bills_and_saves_exactly_once(redis, monkeypatch):
     assert save_count["n"] == 1, f"saved {save_count['n']} times (expected 1)"
     assert len(oks) == 1, f"{len(oks)} settlements returned 200 (expected 1)"
     assert oks[0]["transcript_saved"] is True
-    # 4-min session => 1 block × 2 credits (2026-07-16 billing).
-    assert oks[0]["credits_used"] == 2
+    # 4-min session => 2 blocks x 2 = 4 credits at the 3-min block (was 1 block
+    # = 2 at 5-min). The POINT here is that it is billed ONCE whatever the
+    # rate, so derive it rather than hardcoding.
+    assert oks[0]["credits_used"] == (
+        math.ceil(4 / settings.VOICE_AGENT_BLOCK_MINUTES)
+        * settings.VOICE_AGENT_CREDITS_PER_BLOCK
+    )
     assert all(code == 404 for code in errs), f"non-404 losers: {errs}"
     assert len(errs) == N - 1
 

@@ -152,9 +152,15 @@ def test_billed_at_the_voice_rate_per_started_block(env):
 
 
 def test_longer_call_bills_more_blocks(env):
+    """A 7-minute call spans multiple STARTED blocks: 3 at the 3-min block
+    (2026-07-31), 2 at the old 5-min one. Derived from config so a rate change
+    reprices the test with the product instead of failing it."""
+    import math
     turns = [{"role": "user", "text": "hi"}]
     credits = ws.finish_voice_session(WIDGET_ID, OWNER_ID, turns, duration_seconds=7 * 60)
-    assert credits == 2 * float(ws.settings.VOICE_AGENT_CREDITS_PER_BLOCK)
+    blocks = math.ceil(7 / max(1, ws.settings.VOICE_AGENT_BLOCK_MINUTES))
+    assert blocks >= 2, "7 min must span more than one block at any sane rate"
+    assert credits == blocks * float(ws.settings.VOICE_AGENT_CREDITS_PER_BLOCK)
 
 
 def test_voice_costs_more_than_a_text_chat(env):

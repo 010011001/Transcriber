@@ -494,6 +494,41 @@ Latency is nearly 3× worse and the caller sees no text while speaking. The cost
 
 ---
 
+### 💰 Voice AI 2cr/5min → 2cr/3min — the last loss-maker closed (2026-07-31, rev 5)
+
+Voice AI was the only feature on the platform selling below cost: $0.008505/min (Orpheus TTS $0.005170 + AssemblyAI streaming $0.003335) against $0.005558/min of revenue at Pro — **−53%**, and the only mix that could push a subscriber negative (voice-heavy broke even at 91% credit utilisation).
+
+**`VOICE_AGENT_BLOCK_MINUTES` 5 → 3, credits per block unchanged at 2.**
+
+| | 2cr/5min (was) | **2cr/3min (now)** | 4cr/5min (rejected) |
+|---|---|---|---|
+| credits/min | 0.4000 | **0.6667** | 0.8000 |
+| Pro margin | −53.0% | **+8.2%** | +23.5% |
+| pure-voice Pro subscriber | −$14.73 | **+$2.28** | +$6.53 |
+
+Break-even needs **≥ 0.6121 credits/min**; 2cr/3min clears it, 3cr/5min (0.60) does *not*.
+
+⚠️ **Why the BLOCK shrank rather than the credits rising — this is the whole point.** Billing is per **STARTED** block, so block size decides *who* absorbs the increase:
+
+| call | 2cr/5min | 2cr/3min | 4cr/5min |
+|---|---|---|---|
+| 1.0 min | 2 cr | **2 cr** (unchanged) | 4 cr (doubled) |
+| 2.5 min | 2 cr | **2 cr** (unchanged) | 4 cr (doubled) |
+| 4.0 min | 2 cr (−22%) | **4 cr (+39%)** | 4 cr |
+| 10.0 min | 4 cr (−53%) | **8 cr (+23%)** | 8 cr |
+
+Every call **under 3 minutes bills exactly what it did before**. The measured real session (`widget-f2dad920baa173ae`, 148s) is unchanged. 4cr/5min would have doubled the price for a 90-second caller who was already profitable at +69%.
+
+**Margin position after this change — nothing is loss-making:** translator +84.4% · file +76.0% · live +28.0% · **voice +8.2%** (Pro, at 100% utilisation). Every blended mix, voice-heavy included, is now safe at full utilisation.
+
+Voice billing lives in **three** places — `routes/voice_agent.py` (in-app WS), `services/voice_api_service.py` (public API, which also echoes `block_minutes` to developers), `services/widget_service.py` (widget voice). All three read the config; `tests/unit/test_voice_billing_blocks.py` pins the ceil arithmetic, asserts short calls are unchanged, and asserts `frontend/src/lib/plans.ts` still mirrors the backend so Pricing/Terms/Help can't start lying.
+
+⚠️ **Standing caveat on every margin figure in these entries:** they use the **multilingual** AssemblyAI rate (£0.15/hr) the owner quoted, but `.env` pins `ASSEMBLYAI_LIVE_MODEL=universal-streaming-english` for Voice AI and English live transcripts. If English-only bills lower, voice margin is better than +8.2%. **Unverified — needs the actual invoice.**
+
+Deliberately NOT changed: subscription prices, add-on prices, credit allocations. Three of four features already ran +28% to +85% at full utilisation, SoundInked Pro is ~$0.18/hr of file transcription against Otter's $0.30–0.85, and file pricing had just changed the day before — a second move that soon would read as instability.
+
+---
+
 ## Architecture
 
 ```

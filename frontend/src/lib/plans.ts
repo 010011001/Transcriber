@@ -7,7 +7,7 @@
  * AppLayout all render from this file, so they can no longer drift apart.
  *
  * Rates (2026-07-30 rev 4): 1 credit = 5 min of file/URL transcription,
- * 3 min of live; Voice AI 2 credits / 5-min block.
+ * 3 min of live; Voice AI 2 credits / 3-min block.
  */
 
 export type PaidTier = 'starter' | 'creator' | 'pro';
@@ -71,7 +71,7 @@ export const RATES = {
   fileMinutesPerCredit: 5,
   liveMinutesPerCredit: 3,
   voiceCreditsPerBlock: 2,
-  voiceBlockMinutes: 5,
+  voiceBlockMinutes: 3,
   ttsCapture: 1,
   cardOverflow: 1,
   translateShort: 3,

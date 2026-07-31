@@ -110,7 +110,7 @@ export default function Terms() {
                 <li>File and URL transcription: 1 credit per started 5 minutes of audio</li>
                 <li>Live Transcription: 1 credit per 3 minutes; the AI assistant and Live Translator add NO extra charge</li>
                 <li>TTS Translator: 1 credit per successful audio capture (record, transcribe &amp; translate) — voice playback included at no extra charge</li>
-                <li>Voice AI (Pro, via API): 2 credits per started 5 minutes of conversation, metered at session end; sessions with no user speech are free</li>
+                <li>Voice AI (Pro, via API): 2 credits per started 3 minutes of conversation, metered at session end; sessions with no user speech are free</li>
                 <li>Studio AI cards: free within your plan's daily allowance, then 1 credit per additional card</li>
                 <li>Transcript translation: 3 credits for recordings under 30 minutes, 6 credits for longer recordings</li>
               </ul>

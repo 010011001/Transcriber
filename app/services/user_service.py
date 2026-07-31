@@ -381,7 +381,7 @@ def estimate_transcription_credits(
     FILE_CREDIT_UNIT_MINUTES (5 min) — no matter which pool pays. The legacy
     pool args are accepted and ignored so old call sites don't break.
     (Live bills at CREDIT_UNIT_MINUTES = 3 min; Voice AI at its own
-    VOICE_AGENT_BLOCK_MINUTES = 5 min / 2 credits. Three separate units —
+    VOICE_AGENT_BLOCK_MINUTES = 3 min / 2 credits. Three separate units —
     do not assume one is derivable from another.)
     """
     import math

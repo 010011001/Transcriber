@@ -215,7 +215,19 @@ class Settings:
     VOICE_AGENT_MODEL: str = os.getenv("VOICE_AGENT_MODEL", "") or os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
     # 2026-07-16 billing redesign: Voice AI bills 2 credits per started 5-min
     # block (it costs ~2× a plain transcription minute in LLM+TTS).
-    VOICE_AGENT_BLOCK_MINUTES: int = int(os.getenv("VOICE_AGENT_BLOCK_MINUTES", "5"))
+    #
+    # 2026-07-31 (rev 5): block 5 -> 3 min. At 2cr/5min voice earned
+    # $0.005558/min against a measured $0.008505/min (Orpheus TTS $0.005170 +
+    # AssemblyAI streaming $0.003335) — **-53% margin, the only loss-making
+    # feature on the platform**. Break-even needs >= 0.6121 credits/min;
+    # 2cr/3min = 0.6667, giving +8.2% at Pro.
+    #
+    # Why the BLOCK shrank instead of raising CREDITS_PER_BLOCK to 4: billing is
+    # per STARTED block, so a 3-min block leaves every call under 3 minutes
+    # costing exactly what it did before (still 2 credits) while calls over 3
+    # minutes — precisely the ones losing money — pay more. 4cr/5min would have
+    # doubled the price for a 90-second caller too.
+    VOICE_AGENT_BLOCK_MINUTES: int = int(os.getenv("VOICE_AGENT_BLOCK_MINUTES", "3"))
     VOICE_AGENT_CREDITS_PER_BLOCK: float = float(os.getenv("VOICE_AGENT_CREDITS_PER_BLOCK", "2"))
     # AI-assisted live modes (interview/sales/discovery/translator) are FREE as
     # of the 2026-07-16 redesign — the surcharge is retired (Ollama free cloud
