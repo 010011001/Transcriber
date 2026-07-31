@@ -84,17 +84,22 @@ async def widget_voice_ws(websocket: WebSocket):
             admitted["profile_id"], max_chars=settings.WIDGET_PERSONA_MAX_CHARS
         )
 
+        # VOICE_STT_ENGINE selects the transcriber; the Whisper path needs no
+        # key and occupies no concurrent-stream slot. See voice_agent.py.
+        use_groq_stt = settings.VOICE_STT_ENGINE == "groq"
         from app.services.assemblyai_service import AssemblyAIRealtimeSession
         from app.services.assemblyai_key_pool import get_assemblyai_key_pool
         pool = get_assemblyai_key_pool()
-        try:
-            aai_key, aai_lease = pool.acquire_key()
-        except RuntimeError:
-            # Soft failure on purpose: the visitor still has text chat, which
-            # needs none of this.
-            await _safe_send(websocket, {"type": "voice_unavailable", "reason": "busy"})
-            await websocket.close(code=4003)
-            return
+        aai_key = None
+        if not use_groq_stt:
+            try:
+                aai_key, aai_lease = pool.acquire_key()
+            except RuntimeError:
+                # Soft failure on purpose: the visitor still has text chat, which
+                # needs none of this.
+                await _safe_send(websocket, {"type": "voice_unavailable", "reason": "busy"})
+                await websocket.close(code=4003)
+                return
 
         loop = asyncio.get_event_loop()
 
@@ -118,16 +123,24 @@ async def widget_voice_ws(websocket: WebSocket):
 
         def on_aai_error(msg: str):
             lowered = (msg or "").lower()
-            if any(t in lowered for t in ("401", "403", "unauthorized", "forbidden", "limit", "exceed")):
+            if aai_lease is not None and any(
+                t in lowered for t in ("401", "403", "unauthorized", "forbidden", "limit", "exceed")
+            ):
                 pool.report_auth_failure(aai_lease)
             asyncio.run_coroutine_threadsafe(
                 _safe_send(websocket, {"type": "error", "message": msg}), loop
             )
 
-        aai_session = AssemblyAIRealtimeSession(
-            on_partial=on_partial, on_final=on_final,
-            on_error=on_aai_error, api_key=aai_key,
-        )
+        if use_groq_stt:
+            from app.services.voice_agent_whisper_stt import VoiceAgentWhisperSTT
+            aai_session = VoiceAgentWhisperSTT(
+                on_partial=on_partial, on_final=on_final, on_error=on_aai_error,
+            )
+        else:
+            aai_session = AssemblyAIRealtimeSession(
+                on_partial=on_partial, on_final=on_final,
+                on_error=on_aai_error, api_key=aai_key,
+            )
         if not await aai_session.connect():
             await _safe_send(websocket, {"type": "voice_unavailable", "reason": "busy"})
             await websocket.close(code=1011)

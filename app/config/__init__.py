@@ -341,6 +341,16 @@ class Settings:
     # messages were silently dropped while the widget sat on "Speaking…". Losing
     # the audio is a far smaller failure than going deaf mid-conversation.
     VOICE_TTS_TIMEOUT_SEC: int = int(os.getenv("VOICE_TTS_TIMEOUT_SEC", "10"))
+    # Which STT drives the Voice AI turn loop.
+    #   "assemblyai" — true streaming, sub-second partials, bills the WHOLE
+    #                  session wall-clock (silence and agent speech included).
+    #   "groq"       — VAD-endpointed Whisper, bills only audio actually sent,
+    #                  but NO live partials (Whisper cannot stream).
+    # Cost: AAI $0.003335/min of session vs Whisper $0.000667/min of speech.
+    # Accuracy on 120 turn-length LibriSpeech utterances: whisper-large-v3
+    # 97.89%, AssemblyAI streaming measured alongside it. Default stays
+    # assemblyai until the swap is validated on real traffic.
+    VOICE_STT_ENGINE: str = os.getenv("VOICE_STT_ENGINE", "assemblyai").strip().lower()
     # A tool turn is LLM + filler TTS + tool HTTP + LLM + TTS. The 30s budget in
     # voice_agent.py was sized for one LLM and one TTS, so tool turns get their
     # own, larger ceiling; the no-tools path keeps the original exactly.
