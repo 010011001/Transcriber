@@ -179,7 +179,57 @@ def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) ->
     # 3. Lazy trial expiry: zero welcome-pass credits once trial_ends_at passes,
     #    so the stored/displayed balance agrees with trial_credits_available (0).
     expire_stale_trial_credits(profile, user_id, client)
+
+    # 4. Annual plans: MONTHLY credit top-up (2026-07-31).
+    #    Paying yearly buys 12 monthly pools, not one 12x pool. Dodo fires
+    #    subscription.renewed once a YEAR for these, so the webhook cannot do
+    #    it — this is the only thing that refreshes an annual subscriber's
+    #    credits in months 2-12.
+    refresh_annual_monthly_pool(profile, user_id, client)
     return profile
+
+
+def refresh_annual_monthly_pool(profile: Dict[str, Any], user_id: str, client=None) -> None:
+    """Top an ANNUAL subscriber's monthly pool up once per calendar month.
+
+    Calendar month, not a 30-day window: that gives exactly 12 top-ups a year
+    with no drift, and is trivial to reason about when a customer asks why
+    their credits changed on the 1st.
+
+    Monthly subscribers are untouched — the Dodo renewal webhook already
+    resets their pool, and running both would double-grant.
+    Idempotent and best-effort; a failure here must never block a profile read.
+    """
+    if profile.get("sub_period") != "annual":
+        return
+    tier = profile.get("subscription_tier")
+    if tier not in PAID_TIERS:
+        return
+    if profile.get("sub_status") not in ("active", "cancelled"):
+        # past_due / expired must NOT be handed a fresh pool.
+        return
+
+    now = datetime.now(timezone.utc)
+    last = _parse_iso_dt(profile.get("sub_credits_refreshed_at"))
+    if last is not None and (last.year, last.month) == (now.year, now.month):
+        return  # already topped up this calendar month
+
+    pool = sub_credits_for_tier(tier)
+    update = {"sub_credits": pool, "sub_credits_refreshed_at": now.isoformat()}
+    try:
+        (client or get_supabase_client()).from_("profiles").update(
+            update).eq("id", user_id).execute()
+    except Exception as e:  # noqa: BLE001 — never block a profile read
+        logger.warning(f"annual monthly refresh failed for {user_id}: {e}")
+        return
+    profile.update(update)
+    try:
+        from app.services.credit_ledger_service import record_transaction
+        record_transaction(user_id, pool, "annual_monthly_refresh",
+                           metadata={"tier": tier})
+    except Exception:
+        pass
+    logger.info(f"Annual monthly pool refreshed: user={user_id} tier={tier} -> {pool}")
 
 
 def get_user_profile(user_id: str) -> Dict[str, Any]:
@@ -572,12 +622,18 @@ def consume_transcription_credit(
 # ── Subscription lifecycle (called by the Dodo webhook) ───────────────────
 
 def apply_subscription_activation(
-    user_id: str, tier: str, renews_at: Optional[str], subscription_id: Optional[str]
+    user_id: str, tier: str, renews_at: Optional[str], subscription_id: Optional[str],
+    period: str = "monthly",
 ) -> Dict[str, Any]:
     """Activate (or switch to) a paid tier: full monthly pool, new period end.
 
     Mid-cycle plan changes go through here too — the pool is set to the NEW
     tier's full amount immediately (operator decision: upgrades feel instant).
+
+    `period` is the BILLING cadence ('monthly' | 'annual'), not the credit
+    cadence — credits are monthly either way. On an annual plan Dodo only
+    fires renewed once a year, so sub_credits_refreshed_at starts the clock
+    that normalize_profile_row uses to top the pool up each month.
     """
     if tier not in PAID_TIERS:
         raise ValidationError(f"Unknown subscription tier: {tier}")
@@ -586,6 +642,8 @@ def apply_subscription_activation(
         "sub_status": "active",
         "sub_credits": sub_credits_for_tier(tier),
         "sub_renews_at": renews_at,
+        "sub_period": period if period in ("monthly", "annual") else "monthly",
+        "sub_credits_refreshed_at": datetime.now(timezone.utc).isoformat(),
         "dodo_subscription_id": subscription_id,
         # Subscribing ENDS the free trial: clear any leftover trial credits and
         # close the trial window (operator decision 2026-07-18). Trial credits
@@ -611,8 +669,15 @@ def apply_subscription_activation(
     return updated
 
 
-def apply_subscription_renewal(user_id: str, tier: str, renews_at: Optional[str]) -> Dict[str, Any]:
-    """Renewal: RESET the monthly pool to the tier amount (no rollover)."""
+def apply_subscription_renewal(user_id: str, tier: str, renews_at: Optional[str],
+                               period: str = "monthly") -> Dict[str, Any]:
+    """Renewal: RESET the monthly pool to the tier amount (no rollover).
+
+    Fires monthly for monthly plans and ANNUALLY for annual ones — which is
+    exactly why annual plans also get the lazy monthly top-up in
+    normalize_profile_row. Resetting the refresh clock here keeps the two
+    paths from double-granting in the same month.
+    """
     if tier not in PAID_TIERS:
         raise ValidationError(f"Unknown subscription tier: {tier}")
     update = {
@@ -620,6 +685,8 @@ def apply_subscription_renewal(user_id: str, tier: str, renews_at: Optional[str]
         "sub_status": "active",
         "sub_credits": sub_credits_for_tier(tier),
         "sub_renews_at": renews_at,
+        "sub_period": period if period in ("monthly", "annual") else "monthly",
+        "sub_credits_refreshed_at": datetime.now(timezone.utc).isoformat(),
     }
     updated = update_user_profile(user_id, update)
     try:

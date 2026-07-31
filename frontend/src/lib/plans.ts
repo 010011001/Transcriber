@@ -18,6 +18,10 @@ export interface PlanInfo {
   name: string;
   price: string;        // "$9.99"
   priceMonthly: number; // 9.99
+  // Annual = 2 months free. Same MONTHLY credit pool — paying yearly buys 12
+  // monthly pools, not one 12x pool (see db/migrations/27).
+  priceAnnual: number;      // 99.90
+  priceAnnualMonthly: number; // 8.33 — what the annual plan works out to per month
   monthlyCredits: number;
   cardsPerDay: number;
   concurrent: number;
@@ -28,16 +32,19 @@ export interface PlanInfo {
 export const PLANS: Record<PaidTier, PlanInfo> = {
   starter: {
     id: 'starter', name: 'Starter', price: '$9.99', priceMonthly: 9.99,
+    priceAnnual: 99.90, priceAnnualMonthly: 8.33,
     monthlyCredits: 600, cardsPerDay: 20, concurrent: 2,
     fileHours: 50, liveHours: 30,
   },
   creator: {
     id: 'creator', name: 'Creator', price: '$19.99', priceMonthly: 19.99,
+    priceAnnual: 199.90, priceAnnualMonthly: 16.66,
     monthlyCredits: 1300, cardsPerDay: 50, concurrent: 3,
     fileHours: 108, liveHours: 65,
   },
   pro: {
     id: 'pro', name: 'Pro', price: '$29.99', priceMonthly: 29.99,
+    priceAnnual: 299.90, priceAnnualMonthly: 24.99,
     monthlyCredits: 2000, cardsPerDay: 100, concurrent: 7,
     fileHours: 166, liveHours: 100,
   },

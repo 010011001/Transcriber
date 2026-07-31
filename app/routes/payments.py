@@ -40,6 +40,8 @@ PLANS = {
         "label": "Starter Plan",
         "price": "$9.99/mo",
         "amount_usd": 9.99,
+        "tier": "starter",
+        "period": "monthly",
     },
     "creator": {
         "product_id_setting": "DODO_PRODUCT_SUB_CREATOR",
@@ -47,6 +49,8 @@ PLANS = {
         "label": "Creator Plan",
         "price": "$19.99/mo",
         "amount_usd": 19.99,
+        "tier": "creator",
+        "period": "monthly",
     },
     "pro": {
         "product_id_setting": "DODO_PRODUCT_SUB_PRO",
@@ -54,8 +58,65 @@ PLANS = {
         "label": "Pro Plan",
         "price": "$29.99/mo",
         "amount_usd": 29.99,
+        "tier": "pro",
+        "period": "monthly",
+    },
+    # ── Annual (2026-07-31): 2 months free ────────────────────────────
+    # `monthly_credits` is deliberately the SAME as the monthly plan. Paying
+    # yearly buys 12 monthly pools, not one 12x pool — otherwise a subscriber
+    # could spend a year's allowance in week one and still hold the plan for
+    # 11 months. Dodo fires subscription.renewed once a YEAR for these, so the
+    # monthly top-up is done lazily on profile read (normalize_profile_row).
+    "starter_annual": {
+        "product_id_setting": "DODO_PRODUCT_SUB_STARTER_ANNUAL",
+        "monthly_credits": settings.SUB_CREDITS_STARTER,
+        "label": "Starter Plan (annual)",
+        "price": "$99.90/yr",
+        "amount_usd": 99.90,
+        "tier": "starter",
+        "period": "annual",
+    },
+    "creator_annual": {
+        "product_id_setting": "DODO_PRODUCT_SUB_CREATOR_ANNUAL",
+        "monthly_credits": settings.SUB_CREDITS_CREATOR,
+        "label": "Creator Plan (annual)",
+        "price": "$199.90/yr",
+        "amount_usd": 199.90,
+        "tier": "creator",
+        "period": "annual",
+    },
+    "pro_annual": {
+        "product_id_setting": "DODO_PRODUCT_SUB_PRO_ANNUAL",
+        "monthly_credits": settings.SUB_CREDITS_PRO,
+        "label": "Pro Plan (annual)",
+        "price": "$299.90/yr",
+        "amount_usd": 299.90,
+        "tier": "pro",
+        "period": "annual",
     },
 }
+
+
+def plan_tier(plan_key: str) -> str:
+    """The TIER a plan key grants ('pro_annual' -> 'pro').
+
+    The webhook must never write 'pro_annual' into subscription_tier — every
+    access check compares against the three tier names.
+    """
+    return (PLANS.get(plan_key) or {}).get("tier", plan_key)
+
+
+def plan_period(plan_key: str) -> str:
+    return (PLANS.get(plan_key) or {}).get("period", "monthly")
+
+
+def annual_available() -> bool:
+    """True only when every annual Dodo product is configured. Showing an
+    annual toggle that 400s at checkout is worse than not showing one."""
+    return all(
+        _product_id(PLANS[k]["product_id_setting"])
+        for k in ("starter_annual", "creator_annual", "pro_annual")
+    )
 
 # ── Add-on credit packs (one-time; credits never expire) ──────────────
 ADDONS = {
@@ -94,7 +155,8 @@ def _product_id(setting_name: str) -> str:
 
 
 class CheckoutRequest(BaseModel):
-    pack: str  # "starter" | "creator" | "pro"
+    # "starter" | "creator" | "pro", or the "_annual" variant of each
+    pack: str
 
 
 class CheckoutSessionResponse(BaseModel):
@@ -123,16 +185,24 @@ async def create_checkout_session(
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
 
+    # Accepts 'starter' | 'creator' | 'pro' and their '_annual' variants.
     plan_key = body.pack.lower()
     plan = PLANS.get(plan_key)
     if not plan:
         raise HTTPException(
             status_code=400,
-            detail="Invalid plan. Choose 'starter', 'creator' or 'pro'."
+            detail="Invalid plan. Choose starter, creator or pro (optionally _annual)."
         )
 
     product_id = _product_id(plan["product_id_setting"])
     if not product_id:
+        # An unconfigured ANNUAL product is the likely case — say so plainly
+        # rather than leaving the buyer at a dead checkout.
+        if plan_period(plan_key) == "annual":
+            raise HTTPException(
+                status_code=400,
+                detail="Annual billing isn't available yet — please choose monthly.",
+            )
         raise HTTPException(status_code=400, detail="Product not configured")
 
     profile = get_user_profile(user_id)
@@ -442,6 +512,10 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str, backgr
 
     plan = PLANS[plan_key]
     sub_id = fields["subscription_id"]
+    # 'pro_annual' is a PLAN key, not a tier. subscription_tier must always be
+    # one of starter/creator/pro — every access check compares against those.
+    tier = plan_tier(plan_key)
+    period = plan_period(plan_key)
 
     try:
         if event_type == "subscription.active":
@@ -457,7 +531,7 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str, backgr
                 pass
 
             updated = apply_subscription_activation(
-                user_id, plan_key, fields["next_billing_date"], sub_id
+                user_id, tier, fields["next_billing_date"], sub_id, period=period
             )
             _notify_subscription(background_tasks, updated, plan,
                                  fields["next_billing_date"], event_id, renewed=False)
@@ -472,7 +546,9 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str, backgr
             logger.info(f"Subscription ACTIVE: user={user_id} plan={plan_key} sub={sub_id}")
 
         elif event_type == "subscription.renewed":
-            updated = apply_subscription_renewal(user_id, plan_key, fields["next_billing_date"])
+            updated = apply_subscription_renewal(
+                user_id, tier, fields["next_billing_date"], period=period
+            )
             _notify_subscription(background_tasks, updated, plan,
                                  fields["next_billing_date"], event_id, renewed=True)
             logger.info(f"Subscription RENEWED: user={user_id} plan={plan_key} "
@@ -804,8 +880,13 @@ async def get_payment_config():
     """Return payment provider info to the frontend.
 
     Dodo uses a hosted-redirect checkout, so there is no publishable key.
+
+    `annual_available` gates the monthly/annual toggle on the Pricing page:
+    the annual Dodo products are created by hand in the dashboard, so until
+    those IDs are in the environment the toggle stays hidden rather than
+    sending buyers to a checkout that 400s.
     """
-    return {"provider": "dodo"}
+    return {"provider": "dodo", "annual_available": annual_available()}
 
 
 @router.get("/history")

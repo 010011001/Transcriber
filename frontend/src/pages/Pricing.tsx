@@ -12,6 +12,23 @@ export default function Pricing() {
   const { pushLocalNotification } = useNotificationContext();
   const [isProcessing, setIsProcessing] = useState<string | null>(null);
   const cancelledNotified = useRef(false);
+  // Annual = 2 months free. Hidden entirely until the annual Dodo products
+  // exist, so the toggle can never send a buyer to a checkout that 400s.
+  const [annual, setAnnual] = useState(false);
+  const [annualAvailable, setAnnualAvailable] = useState(false);
+
+  useEffect(() => {
+    api.get('/api/payments/config')
+      .then((r) => setAnnualAvailable(Boolean(r.data?.annual_available)))
+      .catch(() => setAnnualAvailable(false));
+  }, []);
+
+
+  // One place decides what a card shows, so the toggle can't desync the
+  // headline price from the plan the button actually buys.
+  const priceLabel = (t: 'starter' | 'creator' | 'pro') =>
+    annual ? `$${PLANS[t].priceAnnualMonthly.toFixed(2)}` : PLANS[t].price;
+  const periodLabel = annual ? '/mo, billed yearly' : '/mo';
 
   const cancelled = new URLSearchParams(window.location.search).get('cancelled');
 
@@ -37,8 +54,9 @@ export default function Pricing() {
     setIsProcessing(planId);
 
     try {
+      // The backend takes 'pro' or 'pro_annual' — the suffix IS the cadence.
       const res = await api.post('/api/payments/checkout/session', {
-        pack: planId
+        pack: annual ? `${planId}_annual` : planId
       });
 
       // Redirect to Dodo checkout page
@@ -134,6 +152,30 @@ export default function Pricing() {
           <span>🆓 <strong>12 free credits/day</strong> (1 hour of file &amp; URL transcription), on every plan</span>
         </div>
 
+        {annualAvailable && (
+          <div className="flex items-center justify-center gap-3 mb-8">
+            <button
+              type="button"
+              onClick={() => setAnnual(false)}
+              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${
+                !annual ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              onClick={() => setAnnual(true)}
+              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${
+                annual ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'
+              }`}
+            >
+              Annual
+            </button>
+            <span className="text-xs font-bold text-primary">2 months free</span>
+          </div>
+        )}
+
         <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 text-center mb-10 max-w-2xl mx-auto w-full">
           <p className="text-sm font-semibold text-primary">
             ✦ New accounts get a 7-day free trial: 30 credits with every feature unlocked — Studio AI, Live Transcription, translators, Voice/Chat AI, and API access
@@ -173,7 +215,7 @@ export default function Pricing() {
           {/* Starter Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.starter.name}</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.starter.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{priceLabel('starter')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel}</span></div>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + 12 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">Real-time transcription in 100+ languages</p>
             <div className="space-y-3 mb-8 flex-1">
@@ -214,7 +256,7 @@ export default function Pricing() {
               MOST POPULAR
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">{PLANS.creator.name}</h4>
-            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">{PLANS.creator.price}<span className="text-base font-semibold text-white/60">/mo</span></div>
+            <div className="text-4xl font-extrabold text-white tracking-tight mb-2">{priceLabel('creator')}<span className="text-base font-semibold text-white/60">{periodLabel}</span></div>
             <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + 12 free daily credits</p>
             <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
             <div className="space-y-3 mb-8 flex-1">
@@ -252,7 +294,7 @@ export default function Pricing() {
           {/* Pro Plan */}
           <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.pro.name}</h4>
-            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.pro.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
+            <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{priceLabel('pro')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel}</span></div>
             <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + 12 free daily credits</p>
             <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
             <div className="space-y-3 mb-8 flex-1">

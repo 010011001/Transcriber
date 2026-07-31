@@ -586,6 +586,9 @@ CREATE TABLE public.profiles (
     coach_previews_used integer DEFAULT 0 NOT NULL,
     coach_previews_week text,
     max_free_credits double precision DEFAULT 12 NOT NULL,
+    sub_period text DEFAULT 'monthly'::text NOT NULL,
+    sub_credits_refreshed_at timestamp with time zone,
+    CONSTRAINT profiles_sub_period_check CHECK ((sub_period = ANY (ARRAY['monthly'::text, 'annual'::text]))),
     CONSTRAINT profiles_sub_status_check CHECK ((sub_status = ANY (ARRAY['none'::text, 'active'::text, 'cancelled'::text, 'past_due'::text, 'grandfathered'::text, 'expired'::text]))),
     CONSTRAINT profiles_subscription_tier_check CHECK (((subscription_tier)::text = ANY ((ARRAY['free'::character varying, 'starter'::character varying, 'creator'::character varying, 'pro'::character varying])::text[])))
 );

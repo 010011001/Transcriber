@@ -153,6 +153,13 @@ class Settings:
     DODO_PRODUCT_SUB_STARTER: str = os.getenv("DODO_PRODUCT_SUB_STARTER", "")
     DODO_PRODUCT_SUB_CREATOR: str = os.getenv("DODO_PRODUCT_SUB_CREATOR", "")
     DODO_PRODUCT_SUB_PRO: str = os.getenv("DODO_PRODUCT_SUB_PRO", "")
+    # 2026-07-31: annual variants (2 months free). SEPARATE Dodo products —
+    # a Dodo subscription product carries its own billing interval, so yearly
+    # cannot be a flag on the monthly one. Until these IDs are filled in, the
+    # annual option is hidden rather than broken (see payments.available_periods).
+    DODO_PRODUCT_SUB_STARTER_ANNUAL: str = os.getenv("DODO_PRODUCT_SUB_STARTER_ANNUAL", "")
+    DODO_PRODUCT_SUB_CREATOR_ANNUAL: str = os.getenv("DODO_PRODUCT_SUB_CREATOR_ANNUAL", "")
+    DODO_PRODUCT_SUB_PRO_ANNUAL: str = os.getenv("DODO_PRODUCT_SUB_PRO_ANNUAL", "")
     # Add-on credit packs (one-time; never-expiring credits). Fall back to the
     # legacy bundle product envs so existing Dodo products keep working.
     DODO_PRODUCT_ADDON_BOOST: str = os.getenv("DODO_PRODUCT_ADDON_BOOST", "") or os.getenv("DODO_PRODUCT_STARTER", "")
