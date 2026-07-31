@@ -137,6 +137,13 @@ export default function Pricing() {
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
             Subscriptions auto-renew monthly — cancel anytime. Add-on credits never expire.
           </p>
+          {/* Stated up front, not buried in Terms: an EU/UK buyer sees VAT added
+              at checkout, and "you advertised $30 and charged me $36" is the
+              complaint this one line prevents. */}
+          <p className="text-xs text-on-surface-variant/70 mt-3">
+            All prices in USD and exclude tax. Any VAT, GST or sales tax due in your
+            country is calculated and shown at checkout.
+          </p>
         </header>
 
         {cancelled && (

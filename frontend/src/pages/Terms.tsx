@@ -12,7 +12,7 @@ export default function Terms() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Terms of Service</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: July 5, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: July 31, 2026</p>
           </div>
 
           <div className="space-y-8 text-on-surface-variant leading-relaxed">
@@ -57,6 +57,8 @@ export default function Terms() {
                 SoundInked operates on monthly auto-renewing subscriptions with a credit-based
                 usage system. One credit covers up to 3 minutes of file/URL transcription, or
                 2 minutes of real-time features, on every plan and every pool.
+                All prices are shown in US dollars and <strong>exclude tax</strong> — any VAT,
+                GST or sales tax due in your country is added at checkout.
               </p>
 
               <div className="space-y-4">
@@ -122,7 +124,8 @@ export default function Terms() {
                 <li><strong>You can cancel anytime</strong> from your account. Cancellation takes effect at the end of the current billing period — you keep your plan's features and remaining subscription credits until then. No partial-month refunds.</li>
                 <li>Changing plans takes effect immediately: you receive the new plan's full monthly credits and a new billing date, and your previous subscription is cancelled</li>
                 <li>Add-on credit packs are one-time purchases — no automatic renewal — and their credits never expire</li>
-                <li>Payments are processed by Dodo Payments</li>
+                <li><strong>All prices shown are exclusive of tax.</strong> Any VAT, GST, sales tax or similar duty that applies where you are is calculated at checkout, shown to you in full before you pay, and added to the amount charged. The price on your invoice may therefore be higher than the price on this page.</li>
+                <li>Payments are processed by Dodo Payments, who act as merchant of record and are responsible for collecting and remitting any applicable tax</li>
                 <li>All sales are final — no refunds except where required by law</li>
                 <li>Credits are non-transferable between accounts</li>
                 <li>If your subscription ends, unused add-on credits remain in your account and stay usable for file and URL transcription; subscription credits and plan features end with the subscription</li>

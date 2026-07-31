@@ -12,7 +12,7 @@ export default function Privacy() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Privacy Policy</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: July 5, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: July 31, 2026</p>
           </div>
 
           <div className="prose prose-sm max-w-none space-y-8 text-on-surface-variant leading-relaxed">
@@ -44,7 +44,7 @@ export default function Privacy() {
                 <li>Device information</li>
               </ul>
               <p className="font-semibold text-on-surface mt-4 mb-2">Payment information:</p>
-              <p>Payments are processed by Dodo Payments. We never see or store your full card details. Dodo Payments may collect billing name and email.</p>
+              <p>Payments are processed by Dodo Payments. We never see or store your full card details. Dodo Payments may collect billing name, email and billing country — the country is required because Dodo acts as merchant of record and must determine, collect and remit the VAT, GST or sales tax that applies where you are.</p>
             </section>
 
             <section>
@@ -83,7 +83,7 @@ export default function Privacy() {
                       ["Groq", "Audio transcription and voice synthesis (text-to-speech)", "Audio files, text to be spoken"],
                       ["AssemblyAI", "Live transcription", "Live audio streams"],
                       ["Ollama", "AI card generation, translations, AI assistant and Voice AI replies", "Transcript text"],
-                      ["Dodo Payments", "Payment processing (merchant of record)", "Email, payment info"],
+                      ["Dodo Payments", "Payment processing and tax compliance (merchant of record)", "Email, payment info, billing country"],
                       ["Supabase", "Database hosting and authentication", "All account data"],
                       ["Cloudflare", "Security, DNS, and temporary storage of large uploads (R2)", "IP address, web traffic, uploaded media"],
                       ["Amazon Web Services", "Server hosting (EC2)", "All data in transit and processing"],

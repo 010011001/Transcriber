@@ -208,6 +208,11 @@ export default function Help() {
               Everything runs on one shared credit balance — you don't buy minutes for each tool
               separately. These are the rates:
             </p>
+            <p className="text-sm">
+              One credit is <span className="font-semibold text-on-surface">one US cent</span> —
+              a $10 plan is 1,000 credits, a $30 plan is 3,000. Plan prices exclude tax; any
+              VAT, GST or sales tax due where you are is added at checkout.
+            </p>
             <Table
               head={['What you\'re doing', 'What it costs']}
               rows={[

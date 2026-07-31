@@ -654,6 +654,10 @@ export default function Home() {
         </h2>
         <p className="text-sm text-on-surface-variant text-center mb-4 max-w-sm mx-auto">
           1 credit = {RATES.fileMinutesPerCredit} min of file transcription ({RATES.liveMinutesPerCredit} min live). Cancel anytime — add-on credits never expire.
+          <br />
+          <span className="text-xs text-on-surface-variant/70">
+            Prices in USD, excluding tax. VAT/GST/sales tax is added at checkout where it applies.
+          </span>
         </p>
         <p className="text-xs font-semibold text-primary text-center mb-12">
           ✦ Every new account starts with a 7-day free trial — all features unlocked
