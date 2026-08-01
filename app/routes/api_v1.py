@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from app.config import settings
 from app.middleware.auth import require_api_key, require_auth, enforce_browser_origin
+from app.services.access_control import require_service, Service
 from app.services.transcription_service import (
     transcribe_url as service_transcribe_url,
     transcribe_file as service_transcribe_file,
@@ -436,8 +437,16 @@ async def api_voice_ai_end(session_id: str, user=Depends(require_api_key)):
 # ── 6. Webhook Settings ───────────────────────────────────────
 
 @router.get("/settings/webhook")
-def get_webhook_settings(user=Depends(require_auth)):
-    """Get current webhook configuration for the authenticated user."""
+def get_webhook_settings(user=Depends(require_service(Service.API_ACCESS))):
+    """Get current webhook configuration for the authenticated user.
+
+    Gated on API_ACCESS like every other developer feature. These two routes
+    used to take bare require_auth, so a free account could read and write a
+    webhook config that the Integration page told them was locked — and
+    webhook_service.deliver_webhook then honoured it forever (verified on prod
+    2026-08-01: a lapsed subscriber, and a never-paid account, both still had
+    deliveries fire). The gate belongs on BOTH the config and the delivery.
+    """
     from app.services.supabase_client import get_supabase_client
     user_id = user["sub"]
     client = get_supabase_client()
@@ -462,7 +471,7 @@ def get_webhook_settings(user=Depends(require_auth)):
 @router.post("/settings/webhook", dependencies=[Depends(enforce_browser_origin)])
 def update_webhook_settings(
     body: dict,
-    user=Depends(require_auth),
+    user=Depends(require_service(Service.API_ACCESS)),
 ):
     """
     Update webhook configuration.

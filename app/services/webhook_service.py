@@ -44,6 +44,29 @@ def _get_user_webhook_config(user_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _may_receive_webhooks(user_id: str) -> bool:
+    """Does this account still hold API access (Creator/Pro/active trial)?
+
+    Webhooks are a developer feature sold with API access, and the plan gate
+    has to live HERE as well as on the config route: the config row survives a
+    downgrade (nothing deletes it), so a lapsed subscriber's URL is still on
+    file. Without this check their pipeline kept receiving events forever —
+    verified on production 2026-08-01, deliveries fired identically before and
+    after the plan lapsed. Reuses Service.API_ACCESS so the delivery gate can
+    never drift from the /settings/webhook gate.
+
+    Fails CLOSED on an unreadable profile: a delivery skipped in error is
+    recoverable, a paid feature handed out for free is not.
+    """
+    try:
+        from app.services.access_control import can_access, Service
+        from app.services.user_service import get_user_profile
+        return can_access(get_user_profile(user_id), Service.API_ACCESS)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Webhook access check failed for user {user_id}: {e}")
+        return False
+
+
 def deliver_webhook(
     user_id: str,
     event: str,
@@ -59,7 +82,8 @@ def deliver_webhook(
         voice_chat.saved
 
     Returns True if delivery succeeded, False otherwise.
-    Silently no-ops if webhook is not configured or disabled for this event.
+    Silently no-ops if webhook is not configured, disabled for this event, or
+    the account no longer holds API access.
     """
     config = _get_user_webhook_config(user_id)
     if not config:
@@ -67,6 +91,16 @@ def deliver_webhook(
 
     webhook_url = config.get("webhook_url")
     if not webhook_url:
+        return False
+
+    # Plan gate BEFORE any outbound work — checked only once a URL is actually
+    # configured, so the overwhelmingly common case (no webhook at all) still
+    # costs zero extra profile reads.
+    if not _may_receive_webhooks(user_id):
+        logger.info(
+            f"Webhook skipped — user {user_id} no longer has API access "
+            f"(event={event}). Webhooks require Creator, Pro, or an active trial."
+        )
         return False
 
     # SSRF guard: never POST to an internal/non-public address even if the user
