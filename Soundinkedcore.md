@@ -1044,11 +1044,15 @@ UI-level verification (each account walked Dashboard / AI Assistant / Live Trans
 
 Gating was already *enforced* correctly (2026-06-30 above). What was wrong was **expectation**: a free user saw an unmarked nav, clicked into a feature, and only learned it was out of reach when the request 403'd. Three commits closed that, verified on production against five real accounts.
 
-`a76ee3c` — **padlock the nav.** `AppLayout` nav items carry a `gate` key; a row whose `user.access_summary[gate] === false` renders dimmed with a `<Lock>` and a tooltip naming the plan. Desktop sidebar *and* the mobile "More" sheet. Locked rows stay **clickable** — that was a deliberate call by the owner: the user still lands on the page and sees the offer, rather than hitting a dead nav item with no explanation. Same commit stopped `/assistant` firing `GET /api/assistant/profiles` when `!canAccessCoach`, which had been surfacing a raw 403 error toast to every free user.
+`a76ee3c` — **padlock the nav** (later reverted, see `fdf5dd8`). `AppLayout` nav items carried a `gate` key; a row whose `user.access_summary[gate] === false` rendered dimmed with a `<Lock>`. Locked rows stayed **clickable** — a deliberate call: land on the page and see the offer, don't hit a dead link. The lasting half of this commit is that `/assistant` stopped firing `GET /api/assistant/profiles` when `!canAccessCoach`, which had been surfacing a raw 403 error toast to every free user.
 
 `d24430c` — **`planGate()` in `frontend/src/lib/plans.ts`.** Locked surfaces used to say "paid plan required" to *everyone*, including a Starter subscriber who is paying and just needs Creator. `SERVICE_MIN_TIER` (mirrors `access_control.SERVICE_POLICY` — **change both**) maps each service to the lowest tier that grants it; `planGate(service, currentTier)` returns `{need, badge, sentence, cta}` phrased against the plan the user *already holds*. Only a free user sees the generic wording.
 
 `814e72b` — **`/live` gates the whole page.** It was the last page rendering its full UI (device picker, language selects, record button) with the lock only inline; users configured a session they could never start. Now it returns the same lock panel as `/tts-translator` and `/voice-agent`. Same commit **removed the padlocks from the AI-assistant mode selector**: `LIVE_COACH` and `LIVE_TRANSCRIPTION` share one gate, so anyone who reaches the page can use every mode — the locks were unreachable UI advertising a restriction that does not exist. (Starter's 5-preview-sessions/week cap is *admission*, enforced by the live WS at session start, not access.)
+
+`fdf5dd8` — **the nav padlocks came back out.** Once every gated page had a real lock panel, the padlock was redundant signal for the same message. It read worst on the mobile "More" sheet (a 3-across icon grid): a free account saw four of six tiles greyed with lock badges before reading a word about what any of them do — the product looked *broken* rather than expandable. The nav now renders identically for every tier on desktop and mobile; the gate is discovered by clicking through to a page that can explain itself. `isLocked()`, the per-item `gate` keys, the dimming and the tooltips are all gone.
+
+**Current rule: no tier-conditional styling in the nav. The page owns its own gate.** Adding a gated feature means `SERVICE_POLICY` + `SERVICE_MIN_TIER` + a full-page `planGate()` lock — the nav entry is added like any other.
 
 **Note:** the 2026-06-30 section above calls Live Coach "Pro-only". That is no longer true — `live_coach` is all paid tiers + trial. Left as written for history; `SERVICE_POLICY` is the authority.
 
@@ -1064,7 +1068,7 @@ Five throwaway accounts (`uxgate-*@example.com`, one per tier) logged in through
 | creator | open | open | open | LOCKED | open |
 | pro | open | open | open | open | open |
 
-`/live` detail — free: 0 record UI, 0 mode buttons (gate replaces the page). trial/starter/creator/pro: record UI present, **5 modes, 0 locked**. All five accounts deleted afterwards; profile count returned to 46.
+`/live` detail — free: 0 record UI, 0 mode buttons (gate replaces the page). trial/starter/creator/pro: record UI present, **5 modes, 0 locked**. Re-run after `fdf5dd8` with the same result, plus: free account shows **0 padlocks and 0 dimmed rows** in the desktop sidebar and in the mobile More sheet (390×844), and tapping a gated tile there still lands on the page lock panel. All accounts deleted afterwards; profile count returned to 46 both times.
 
 **Two harness traps worth remembering** (both produced confident false failures before being caught):
 - Playwright **route precedence is last-registered-wins** — a catch-all `**/api/**` registered after a specific stub silently swallows it. The specific stub must come *last*.
