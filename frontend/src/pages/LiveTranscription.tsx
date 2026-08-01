@@ -6,6 +6,7 @@ import { assistantApi } from '../lib/assistant';
 import { useLiveTranscription } from '../hooks/useLiveTranscription';
 import { useFollowLatest } from '../hooks/useFollowLatest';
 import { useToast } from '../contexts/ToastContext';
+import { planGate } from '../lib/plans';
 import { useAuth } from '../contexts/AuthContext';
 import AppLayout from '../components/common/AppLayout';
 import { StorageFullModal } from '../components/StorageFullModal';
@@ -42,12 +43,13 @@ export default function LiveTranscription() {
   } = useLiveTranscription();
 
   // Live Coach (AI Assistant in this page) needs any paid plan (live_coach =
-  // all paid tiers + trial). Disable the mode selector buttons client-side so
-  // free users see the gate in the UI rather than starting a session and
-  // getting a 403. (Live USAGE is full on Creator/Pro; Starter gets 5 preview
-  // sessions/week — the live WS enforces that admission separately.)
+  // all paid tiers + trial). The whole page is gated below when the user lacks
+  // live access, so the mode buttons no longer need their own lock. (Live USAGE
+  // is full on Creator/Pro; Starter gets 5 preview sessions/week — the live WS
+  // enforces that admission separately.)
   const { user } = useAuth();
-  const canAccessCoach = user?.access_summary?.live_coach ?? false;
+  const canUseLive = user?.access_summary?.live_transcription ?? false;
+  const liveGate = planGate('live_transcription', user?.subscription_tier);
 
   useTranscriptionLock(status === 'recording');
 
@@ -316,6 +318,45 @@ export default function LiveTranscription() {
   // Waveform bar heights — animate via CSS
   const waveformBars = Array.from({ length: 28 }, (_, i) => i);
 
+  // Gate the WHOLE page, matching Voice/Chat AI and TTS Translator. Showing
+  // the full recording UI with an inline warning invited a free user to set
+  // up a session they could never start.
+  if (!canUseLive) {
+    return (
+      <AppLayout>
+        <div className="max-w-2xl mx-auto p-6">
+          <div className="bg-surface-container rounded-xl p-8 border border-outline/10 text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mx-auto">
+              <Lock size={22} className="text-primary" />
+            </div>
+            <span className="inline-block text-[11px] font-bold uppercase tracking-wide text-primary bg-primary/10 rounded-full px-3 py-1">
+              {liveGate.badge}
+            </span>
+            <h1 className="text-[20px] font-bold text-on-surface">{liveGate.sentence}</h1>
+            <p className="text-[14px] text-on-surface-variant">
+              Capture a conversation as it happens, with live translation and an AI
+              assistant that suggests your next question in real time.
+            </p>
+            <div className="flex items-center justify-center gap-4">
+              <button
+                onClick={() => navigate('/pricing')}
+                className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
+              >
+                {liveGate.cta}
+              </button>
+              <button
+                onClick={() => navigate('/help#plans')}
+                className="text-[13px] font-semibold text-on-surface-variant hover:text-primary transition-colors"
+              >
+                Learn more
+              </button>
+            </div>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
   return (
     <AppLayout>
       <div className="flex-1 flex flex-col min-h-0 bg-background relative overflow-hidden h-full">
@@ -581,13 +622,13 @@ export default function LiveTranscription() {
                   </p>
 
                   {/* Mode selector: Off / Interview / Sales / Discovery.
-                      Interview/Sales/Discovery need a paid plan (Live Coach
-                      gate = all paid tiers + trial; Starter is capped at 5
-                      preview sessions/week, full on Creator & Pro). They render
-                      disabled with a lock tooltip for free users. */}
+                      No padlocks here. LIVE_COACH and LIVE_TRANSCRIPTION share
+                      the same gate (all paid tiers + trial), so anyone who can
+                      reach this page can already use every mode — a lock would
+                      be unreachable UI. Starter's 5-preview-sessions/week cap
+                      is admission, enforced by the live WS, not access. */}
                   <div className="flex flex-wrap gap-1 p-1 bg-surface-container-highest rounded-lg mb-3">
                     {(['off', 'interview', 'sales', 'discovery', 'translator'] as AssistantMode[]).map((m) => {
-                      const locked = m !== 'off' && !canAccessCoach;
                       const label =
                         m === 'off' ? 'Off'
                         : m === 'interview' ? 'Interview'
@@ -598,24 +639,13 @@ export default function LiveTranscription() {
                         <button
                           key={m}
                           type="button"
-                          onClick={() => {
-                            if (locked) {
-                              navigate('/pricing');
-                              return;
-                            }
-                            setAssistantMode(m);
-                          }}
-                          title={locked ? 'AI Assistant needs a paid plan — 5 preview sessions/week on Starter, unlimited on Creator & Pro. Click to upgrade.' : undefined}
-                          aria-disabled={locked}
+                          onClick={() => setAssistantMode(m)}
                           className={`flex-1 px-2 py-1.5 text-[12px] font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${
-                            locked
-                              ? 'text-on-surface-variant/50 bg-surface-container-highest cursor-not-allowed hover:bg-surface-container-highest'
-                              : assistantMode === m
-                                ? 'bg-primary text-on-primary shadow-sm'
-                                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                            assistantMode === m
+                              ? 'bg-primary text-on-primary shadow-sm'
+                              : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
                           }`}
                         >
-                          {locked && <Lock size={10} className="shrink-0" />}
                           {label}
                         </button>
                       );
