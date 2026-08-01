@@ -1,6 +1,7 @@
 ﻿import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Mic, Square, Volume2, Loader2, Languages, Lock } from 'lucide-react';
+import { planGate } from '../lib/plans';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { canSpeak, languageByCode, ORPHEUS_VOICES, DEFAULT_ORPHEUS_VOICE } from '../lib/languages';
@@ -24,6 +25,9 @@ export default function TtsTranslator() {
   // access_control Service.TTS_TRANSLATOR gate so Starter/free users get a
   // clear lock instead of tapping Record and hitting a WS close / 403.
   const canAccess = user?.access_summary?.tts_translator ?? false;
+  // Names the plan they need relative to the one they hold — a Starter
+  // subscriber sees "Creator plan required", not "paid plan required".
+  const ttsGate = planGate('tts_translator', user?.subscription_tier);
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [sourceLang, setSourceLang] = useState('es'); // what you'll speak
@@ -127,17 +131,19 @@ export default function TtsTranslator() {
           <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mx-auto">
             <Lock size={22} className="text-primary" />
           </div>
-          <h1 className="text-[20px] font-bold text-on-surface">TTS Translator is a Creator &amp; Pro feature</h1>
+          <span className="inline-block text-[11px] font-bold uppercase tracking-wide text-primary bg-primary/10 rounded-full px-3 py-1">
+            {ttsGate.badge}
+          </span>
+          <h1 className="text-[20px] font-bold text-on-surface">{ttsGate.sentence}</h1>
           <p className="text-[14px] text-on-surface-variant">
-            Speak in one language and hear it back translated aloud. Available on the
-            Creator and Pro plans.
+            Speak in one language and hear it back translated aloud.
           </p>
           <div className="flex items-center justify-center gap-4">
             <button
               onClick={() => navigate('/pricing')}
               className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
             >
-              Upgrade to unlock
+              {ttsGate.cta}
             </button>
             <button
               onClick={() => navigate('/help#plans')}

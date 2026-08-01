@@ -120,6 +120,53 @@ export const ADDONS: AddonInfo[] = [
   { id: 'mega',     name: 'Mega',     credits: 5000, price: '$50', fileHours: 250, liveHours: 166 },
 ];
 
+
+/** Lowest paid tier that grants each gated service. Mirrors
+ *  access_control.SERVICE_POLICY on the backend — change BOTH. */
+export const SERVICE_MIN_TIER: Record<string, PaidTier> = {
+  live_transcription: 'starter',
+  live_coach: 'starter',
+  credit_bundles: 'starter',
+  tts_translator: 'creator',
+  api_access: 'creator',
+  voice_agent: 'pro',
+};
+
+const SERVICE_NAME: Record<string, string> = {
+  live_transcription: 'Live Transcription',
+  live_coach: 'The AI Assistant',
+  credit_bundles: 'Add-on credit packs',
+  tts_translator: 'TTS Translator',
+  api_access: 'API access',
+  voice_agent: 'Voice/Chat AI',
+};
+
+/**
+ * What a locked user needs, phrased against the plan they ALREADY hold.
+ *
+ * A Starter subscriber told "paid plan required" has every right to be
+ * confused — they are paying. So the badge names the specific tier that
+ * unlocks it, and only a free user (for a service any paid plan grants)
+ * sees the generic "Paid plan".
+ */
+export function planGate(service: string, currentTier?: string) {
+  const need = SERVICE_MIN_TIER[service] ?? 'starter';
+  const onPaid = currentTier === 'starter' || currentTier === 'creator' || currentTier === 'pro';
+  const generic = need === 'starter' && !onPaid;
+  const planName = PLANS[need].name;
+  return {
+    need,
+    /** Compact label for a chip or inline row: "Pro plan required". */
+    badge: generic ? 'Paid plan required' : `${planName} plan required`,
+    /** Full sentence for a lock panel. */
+    sentence: generic
+      ? `${SERVICE_NAME[service] ?? 'This feature'} is available on any paid plan.`
+      : `${SERVICE_NAME[service] ?? 'This feature'} is available on the ${planName} plan${need === 'creator' ? ' and Pro' : ''}.`,
+    /** Button text. */
+    cta: generic ? 'Upgrade' : `Upgrade to ${planName}`,
+  };
+}
+
 /** Daily Studio AI card allowance for any tier value.
  *  Free is 0 — pass `hasActiveTrial` so a trial account still shows its
  *  allowance (mirrors user_service.card_daily_allowance on the backend). */

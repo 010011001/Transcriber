@@ -6,7 +6,7 @@ import ConnectionsManager from '../components/ConnectionsManager';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
-import { RATES, LIMITS, PLANS } from '../lib/plans';
+import { RATES, LIMITS, PLANS, planGate } from '../lib/plans';
 
 export default function Developer() {
   const { user, loading } = useAuth();
@@ -19,6 +19,10 @@ export default function Developer() {
     : (!['creator', 'pro'].includes(user?.subscription_tier || '') &&
        !(user?.subscription_tier === 'free' && user?.trial_ends_at &&
          new Date(user.trial_ends_at) > new Date()));
+
+  // Names the plan they need relative to the one they hold — a Starter
+  // subscriber sees "Creator plan required", not "paid plan required".
+  const apiGate = planGate('api_access', user?.subscription_tier);
 
   // API Key state
   const [apiKeyInfo, setApiKeyInfo] = useState<{ has_key: boolean; key_prefix?: string; created_at?: string; last_used_at?: string } | null>(null);
@@ -174,7 +178,7 @@ def verify(secret, payload_bytes, signature_header):
         {isApiLocked ? (
           <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-container">
             <Lock size={14} className="text-on-surface-variant shrink-0" />
-            <p className="text-[13px] text-on-surface-variant">API access requires a Creator or Pro plan. Voice/Chat AI is Pro only.</p>
+            <p className="text-[13px] text-on-surface-variant">{apiGate.badge} — {apiGate.sentence} Voice/Chat AI is Pro only.</p>
           </div>
         ) : (
           <div className="space-y-4">

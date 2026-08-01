@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText, Lock, Globe } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
+import { planGate } from '../lib/plans';
 import { useAuth } from '../contexts/AuthContext';
 import { assistantApi } from '../lib/assistant';
 import type { CvSections } from '../lib/assistant';
@@ -44,6 +45,8 @@ export default function Assistant() {
   // previews/week on Starter — enforced in the live WS, not here.) Mirror that
   // gate so the UI doesn't show a button that would 403 on click.
   const canAccessCoach = user?.access_summary?.live_coach ?? false;
+  // Phrased against the plan they hold, not a generic "paid plan".
+  const coachGate = planGate('live_coach', user?.subscription_tier);
   const lockedReason =
     'The AI Assistant is available on any paid plan (Starter, Creator, or Pro). Upgrade to unlock.';
 
@@ -445,6 +448,7 @@ export default function Assistant() {
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('interview')}
               canAccessCoach={canAccessCoach}
+              gate={coachGate}
               onUpgrade={() => navigate('/pricing')}
               onUseExample={() => handleCreateFromTemplate('interview')}
               creatingTemplate={creatingTemplate === 'interview'}
@@ -457,6 +461,7 @@ export default function Assistant() {
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('sales')}
               canAccessCoach={canAccessCoach}
+              gate={coachGate}
               onUpgrade={() => navigate('/pricing')}
               onUseExample={() => handleCreateFromTemplate('sales')}
               creatingTemplate={creatingTemplate === 'sales'}
@@ -469,6 +474,7 @@ export default function Assistant() {
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('discovery')}
               canAccessCoach={canAccessCoach}
+              gate={coachGate}
               onUpgrade={() => navigate('/pricing')}
               onUseExample={() => handleCreateFromTemplate('discovery')}
               creatingTemplate={creatingTemplate === 'discovery'}
@@ -481,6 +487,7 @@ export default function Assistant() {
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
               onCreate={() => handleCreateProfile('voice')}
               canAccessCoach={canAccessCoach}
+              gate={coachGate}
               onUpgrade={() => navigate('/pricing')}
               onUseExample={() => handleCreateFromTemplate('voice')}
               creatingTemplate={creatingTemplate === 'voice'}
@@ -495,6 +502,7 @@ export default function Assistant() {
                 onCreate={() => handleCreateProfile('interview')}
                 onUpgrade={() => navigate('/pricing')}
                 canAccessCoach={canAccessCoach}
+                gate={coachGate}
               />
             ) : (
               <div className="space-y-5">
@@ -829,7 +837,10 @@ export default function Assistant() {
 
 // ── Sub-components ──────────────────────────────────────────────
 
+type PlanGate = ReturnType<typeof planGate>;
+
 function ProfileGroup({
+  gate,
   title,
   profiles,
   selectedId,
@@ -841,6 +852,7 @@ function ProfileGroup({
   creatingTemplate,
   exampleBlurb,
 }: {
+  gate: PlanGate;
   title: string;
   profiles: Profile[];
   selectedId: string | null;
@@ -923,7 +935,7 @@ function ProfileGroup({
               className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] text-on-surface-variant/70 hover:text-primary transition-colors flex items-center gap-1"
             >
               <Lock size={10} className="inline shrink-0" />
-              <span className="truncate">Paid plan required</span>
+              <span className="truncate">{gate.badge}</span>
             </button>
           )
         )}
@@ -986,10 +998,12 @@ function EmptyState({
   onCreate,
   onUpgrade,
   canAccessCoach,
+  gate,
 }: {
   onCreate: () => void;
   onUpgrade: () => void;
   canAccessCoach: boolean;
+  gate: PlanGate;
 }) {
   return (
     <div className="p-12 rounded-2xl bg-surface-container-low border border-outline/20 text-center">
@@ -1000,7 +1014,7 @@ function EmptyState({
       <p className="text-[13px] text-on-surface-variant mb-5">
         {canAccessCoach
           ? 'Create a profile to start building a knowledge base for the AI coach.'
-          : 'The AI Assistant is available on any paid plan. Upgrade to build interview, sales, and discovery profiles.'}
+          : `${gate.sentence} Upgrade to build interview, sales, and discovery profiles.`}
       </p>
       {canAccessCoach ? (
         <button

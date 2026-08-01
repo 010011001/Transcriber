@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { FileText, User, Zap, LogOut, Radio, Code2, Brain, Languages, AudioLines, MoreHorizontal, HelpCircle, Lock } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { planGate } from '../../lib/plans';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
 import PwaInstallBadge from './PwaInstallBadge';
@@ -107,8 +108,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.path}
                 to={item.path}
-                title={isLocked(item.gate) ? `${item.name} — not included on your plan` : undefined}
-                aria-label={isLocked(item.gate) ? `${item.name} (locked)` : undefined}
+                title={isLocked(item.gate) ? `${item.name} — ${planGate(item.gate as string, user?.subscription_tier).badge}` : undefined}
+                aria-label={isLocked(item.gate) ? `${item.name} — ${planGate(item.gate as string, user?.subscription_tier).badge}` : undefined}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${
                   isActive
                     ? 'bg-primary/10 text-primary'
@@ -286,7 +287,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                         key={item.path}
                         to={item.path}
                         onClick={() => setMoreOpen(false)}
-                        aria-label={isLocked(item.gate) ? `${item.name} (locked)` : undefined}
+                        aria-label={isLocked(item.gate) ? `${item.name} — ${planGate(item.gate as string, user?.subscription_tier).badge}` : undefined}
                         className={`relative flex flex-col items-center justify-center gap-1.5 rounded-xl py-3 px-1 transition-colors ${
                           isActive
                             ? 'bg-primary/10 text-primary'

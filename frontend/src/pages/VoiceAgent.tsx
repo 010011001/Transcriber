@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AudioLines, Mic, Square, Loader2, Lock, Volume2, Globe, ChevronRight } from 'lucide-react';
+import { planGate } from '../lib/plans';
 import { useAuth } from '../contexts/AuthContext';
 import { assistantApi } from '../lib/assistant';
 import { useVoiceAgent } from '../hooks/useVoiceAgent';
@@ -42,6 +43,10 @@ export default function VoiceAgent() {
 
   const active = status === 'active' || status === 'connecting';
 
+  // Message names the plan they need RELATIVE to the one they hold: a Creator
+  // subscriber sees "Pro plan required", not a generic "paid plan required".
+  const gate = planGate('voice_agent', user?.subscription_tier);
+
   if (!canAccess) {
     return (
       <div className="max-w-2xl mx-auto p-6">
@@ -49,7 +54,10 @@ export default function VoiceAgent() {
           <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mx-auto">
             <Lock size={22} className="text-primary" />
           </div>
-          <h1 className="text-[20px] font-bold text-on-surface">Voice/Chat AI is a Pro feature</h1>
+          <span className="inline-block text-[11px] font-bold uppercase tracking-wide text-primary bg-primary/10 rounded-full px-3 py-1">
+            {gate.badge}
+          </span>
+          <h1 className="text-[20px] font-bold text-on-surface">{gate.sentence}</h1>
           <p className="text-[14px] text-on-surface-variant">
             Speak with an AI shaped by your Voice profile — and publish it to your website as a chat assistant for your visitors.
           </p>
@@ -58,7 +66,7 @@ export default function VoiceAgent() {
               onClick={() => navigate('/pricing')}
               className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 transition-colors"
             >
-              Upgrade to Pro
+              {gate.cta}
             </button>
             <button
               onClick={() => navigate('/help#plans')}
