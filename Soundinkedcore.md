@@ -1112,6 +1112,46 @@ Impact measured before shipping: 2 `user_webhooks` rows exist, 1 has a URL, and 
 
 ---
 
+## Payment Reconciliation — the safety net under the webhooks (2026-08-02) — LIVE
+
+**Every credit a customer buys arrives via ONE channel: a Dodo webhook.** Dodo retries and duplicate deliveries are already blocked, but retries are finite. An outage that outlasts them loses the event permanently, and the failure is silent in the worst possible way: the money left the customer's account, we have no row, and **no dashboard can display a row that does not exist**. Hermes' `payment_failures` check cannot see it either — it counts rows in *our* table with `status='failed'`, and this failure produces no row at all. The only way to detect it is to ask Dodo and diff.
+
+`app/services/payment_reconciliation_service.py`, hourly via celery beat (`reconcile-dodo-payments`):
+
+- **payments** — pull succeeded payments in the window, replay any we hold no row for through the **same** `_handle_successful_payment` the webhook uses. One crediting code path; it cannot drift.
+- **subscriptions** — the scarier half. A lost `subscription.active` leaves someone who paid $30 sitting on free, and recording the money row alone would report "reconciled" while the customer still has nothing. **Upgrades only** — ending a plan is already owned by the expired/cancelled webhooks and by the lazy expiry in `normalize_profile_row`; downgrading here would fight them.
+
+### Why it cannot double-credit
+
+`payments.provider_session_id` holds Dodo's `payment_id` — **the same value in the webhook payload, in `payments.list()` and in `payments.retrieve()`** (verified against the SDK models 2026-08-02) — and carries a UNIQUE constraint. Whichever channel inserts first grants the credits; the loser's INSERT raises a unique violation, `_insert_payment_record` returns False, and its caller skips crediting.
+
+```
+heartbeat -> row(session=pay_123, event=NULL)     credits granted
+webhook   -> row(session=pay_123, event=msg_abc)  UNIQUE VIOLATION -> no credit
+```
+
+Symmetric in the other order. **The database is the referee.** The service's "which ids do we already hold?" pre-check only avoids pointless work — it can never be the guarantee, because two processes can both read 'no' and both insert.
+
+**Migration 29 is a RENAME, not a new constraint.** The guarantee already existed as `payments_stripe_session_id_key` — a name inherited from a payment provider we no longer use, on a since-renamed column, reading exactly like dead cruft a future cleanup would drop. Now `payments_provider_session_id_key`, with a `COMMENT` stating what it protects. Verified enforcing on production **before and after**; no behavioural change.
+
+> **Process note.** I initially reported that this constraint did not exist and that the heartbeat *would* double-credit. That was wrong: I had grepped only for `CREATE UNIQUE INDEX`, which misses a constraint declared as `ALTER TABLE ... ADD CONSTRAINT ... UNIQUE`. When checking whether a column is unique, query `pg_constraint`/`pg_indexes` on the live database — a grep of `schema.sql` for one of the two declaration forms is not an answer.
+
+### Alerting
+
+Hermes check `payment_reconciliation` (business), part of the 2-min sweep, reads the Redis state the hourly task publishes:
+- **critical** when the reconciler actually healed something — delivery is dropping events, you want to know today.
+- **high** when it errored, or when it has not run for `reconcile_stale_s` (3h, allowing two consecutive misses). *A job that stops running raises nothing on its own* — this is what notices.
+
+All three paths were exercised on production: clean pass → silent, 6h-stale → high, healed=1 → critical.
+
+### Test coverage
+
+13 tests drive **both race orders** plus the two-heartbeats case where *both* event ids are NULL (the case only the session-id constraint can separate), asserting on the resulting credit **balance** rather than on internal calls. Verified they bite: simulating a schema without session-id uniqueness grants **800 credits instead of 400**.
+
+**Known state (2026-08-02):** Dodo `live_mode` has processed **zero** payments. Historical `pay_0N...` rows are test-mode and 404 against the live API. The live checkout path has never carried a real transaction — the first real customer will be the first live-mode payment. Do a deliberate self-purchase first.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
