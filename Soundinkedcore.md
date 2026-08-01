@@ -562,6 +562,39 @@ Triggered by "this seems overpriced based on other services". Research said the 
 
 ---
 
+### ⚠️ CORRECTION — AssemblyAI is $0.15/hr, not £0.15/hr (2026-08-01)
+
+Every margin figure in the entries above used **£0.15/hr** for AssemblyAI
+streaming, converted at GBP/USD 1.3340 to $0.003335/min. The real rate is
+**USD $0.15/hr = $0.002500/min** — the currency symbol was wrong at the
+source and I carried it through the whole pricing rework. **AssemblyAI cost
+was overstated by 33.4%.**
+
+`universal-streaming-english` and `universal-streaming-multilingual` are the
+same product line at the same price, so the `.env` model pin is irrelevant to
+cost — the open question flagged in the entries above is CLOSED.
+
+Corrected margins (nothing was repriced; the numbers were simply pessimistic):
+
+| Feature | reported | **actual** |
+|---|---|---|
+| Live translator | +85.6% | +85.6% |
+| Voice AI | +78.7% | **+80.8%** |
+| File / URL | +80.0% | +80.0% |
+| **Live transcript** | +33.3% | **+50.0%** |
+
+Live transcription was the thinnest paid feature and the one repeatedly
+flagged as needing watching. At +50% it does not. Voice break-even needs
+0.767 cr/min against the 4.0 charged — 5.2x headroom.
+
+⚠️ **The repricing decisions still stand.** Voice at 2cr/5min was -53% under
+the inflated cost and ~-48% under the true one; live at 1cr/5min was -20% and
+~-4%. Both were genuinely below cost. **A wrong currency symbol did not change
+any decision, but it did make every published figure pessimistic for a week —
+check the SYMBOL, not just the number, when a rate is quoted.**
+
+---
+
 ## Architecture
 
 ```
