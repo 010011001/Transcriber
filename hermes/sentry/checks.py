@@ -294,6 +294,70 @@ def _payment_failures() -> Optional[Incident]:
     return None
 
 
+@check("payment_reconciliation", "business")
+def _payment_reconciliation() -> Optional[Incident]:
+    """Watch the safety net that watches the money.
+
+    Deliberately distinct from `payment_failures` above, which counts rows in
+    OUR table with status='failed'. The failure this one catches leaves NO row
+    — a payment Dodo settled whose webhook never arrived — so it is invisible
+    to any query over our own data. The hourly reconcile task writes its result
+    to Redis and this reads it.
+
+    Two things warrant an alert:
+      1. It HEALED something -> a customer's payment really did go missing.
+         Critical: the money path is unreliable and you want to know today.
+      2. It has not run in a while -> the safety net is off and you would not
+         otherwise notice, because a job that is not running raises nothing.
+    """
+    import json
+    from app.services.payment_reconciliation_service import REDIS_STATE_KEY
+
+    try:
+        raw = sentry_redis().get(REDIS_STATE_KEY)
+    except Exception:
+        return None  # Redis itself is covered by redis_reachable
+
+    if not raw:
+        return None  # never run yet (fresh deploy) — staleness needs a baseline
+
+    try:
+        st = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+
+    healed = int(st.get("healed_total") or 0)
+    if healed:
+        return Incident(
+            "payment_reconciliation", "business", "critical",
+            "Payments were missing and had to be repaired",
+            f"The reconciler healed {healed} payment(s)/subscription(s) Dodo had "
+            f"but we did not. Webhook delivery is dropping events — check the "
+            f"endpoint and Dodo's delivery log.",
+            {"healed": healed, "detail": st},
+        )
+
+    if st.get("errored"):
+        return Incident(
+            "payment_reconciliation", "business", "high",
+            "Payment reconciliation is erroring",
+            "The reconcile pass reported errors, so missing payments may be "
+            "going undetected.", {"detail": st},
+        )
+
+    age = time.time() - float(st.get("ts") or 0)
+    stale_after = scfg().get("reconcile_stale_s", 3 * 3600)
+    if age > stale_after:
+        return Incident(
+            "payment_reconciliation", "business", "high",
+            "Payment reconciliation has stopped running",
+            f"Last successful pass was {int(age / 60)} min ago (expected hourly). "
+            f"Until it resumes, a payment whose webhook is lost will go unnoticed.",
+            {"age_seconds": int(age)},
+        )
+    return None
+
+
 @check("upload_abuse", "business")
 def _upload_abuse() -> Optional[Incident]:
     r = sentry_redis()

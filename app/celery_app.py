@@ -123,6 +123,14 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.hermes_sentry_digest",
         "schedule": 3600.0,
     },
+    # Hourly: diff Dodo against our payments/profiles and heal anything the
+    # webhooks never delivered. Hourly (not per-minute) because Dodo's own
+    # retries cover the short window — this only catches the outage that
+    # outlasted them, and the Hermes check below notices if it stops running.
+    "reconcile-dodo-payments": {
+        "task": "app.worker.tasks.reconcile_dodo_payments",
+        "schedule": 3600.0,
+    },
     # Daily 06:00 UTC: refresh coaching technique tips from curated public URLs.
     "refresh-coaching-tips": {
         "task": "app.worker.tasks.refresh_coaching_tips",

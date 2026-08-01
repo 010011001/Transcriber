@@ -1227,6 +1227,21 @@ def hermes_sentry_digest():
     _sentry_digest()
 
 
+@celery_app.task(name="app.worker.tasks.reconcile_dodo_payments")
+def reconcile_dodo_payments():
+    """Hourly: ask Dodo what it billed and repair anything we never recorded.
+
+    The one money path with no other self-healing. Webhook retries are finite,
+    so an outage that outlasts them loses the event permanently — and a payment
+    that never arrived leaves no row for any alert or dashboard to notice.
+    Safe to run alongside a late webhook: the UNIQUE constraint on
+    payments.provider_session_id makes the database the referee, so the two
+    channels cannot both credit (see the service docstring).
+    """
+    from app.services.payment_reconciliation_service import run_reconciliation
+    return run_reconciliation()
+
+
 @celery_app.task(name="app.worker.tasks.refresh_coaching_tips")
 def refresh_coaching_tips():
     """Daily: distill curated coaching URLs into technique tips (Redis cache)."""
