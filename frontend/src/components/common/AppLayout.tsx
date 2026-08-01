@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FileText, User, Zap, LogOut, Radio, Code2, Brain, Languages, AudioLines, MoreHorizontal, HelpCircle } from 'lucide-react';
+import { FileText, User, Zap, LogOut, Radio, Code2, Brain, Languages, AudioLines, MoreHorizontal, HelpCircle, Lock } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import NotificationBell from '../NotificationBell';
 import { Logo } from './Logo';
@@ -24,19 +24,31 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     navigate('/');
   };
 
-  const navItems = [
+  // One shape for both the sidebar and the mobile "More" sheet — they share an
+  // array, so helpItem must carry the optional gate or the union drops it.
+  type NavItem = { name: string; path: string; icon: React.ReactNode; gate?: string };
+
+  const navItems: NavItem[] = [
     { name: 'Transcripts', path: '/transcripts', icon: <FileText size={18} /> },
-    { name: 'Live Transcript', path: '/live', icon: <Radio size={18} /> },
-    { name: 'AI Assistant', path: '/assistant', icon: <Brain size={18} /> },
-    { name: 'TTS Translator', path: '/tts-translator', icon: <Languages size={18} /> },
-    { name: 'Voice/Chat AI', path: '/voice-agent', icon: <AudioLines size={18} /> },
-    { name: 'Integration', path: '/developer', icon: <Code2 size={18} /> },
+    { name: 'Live Transcript', path: '/live', icon: <Radio size={18} />, gate: 'live_transcription' },
+    { name: 'AI Assistant', path: '/assistant', icon: <Brain size={18} />, gate: 'live_coach' },
+    { name: 'TTS Translator', path: '/tts-translator', icon: <Languages size={18} />, gate: 'tts_translator' },
+    { name: 'Voice/Chat AI', path: '/voice-agent', icon: <AudioLines size={18} />, gate: 'voice_agent' },
+    { name: 'Integration', path: '/developer', icon: <Code2 size={18} />, gate: 'api_access' },
     { name: 'Profile', path: '/profile', icon: <User size={18} /> },
   ];
 
+  // A padlock in the NAV, not just on the page. Without it a free user clicks
+  // into Voice AI expecting to use it and only then meets the upgrade wall —
+  // the lock has to set the expectation before the click, not after.
+  // Locked items stay CLICKABLE on purpose: the destination page explains what
+  // the plan unlocks, which is where someone deciding to upgrade needs to land.
+  const isLocked = (gate?: string) =>
+    Boolean(gate) && user?.access_summary?.[gate as string] === false;
+
   // Secondary — not a tool, so it sits below the nav rather than in it. Still
   // surfaced on mobile via the "More" sheet (see moreItems below).
-  const helpItem = { name: 'Help & guides', path: '/help', icon: <HelpCircle size={18} /> };
+  const helpItem: NavItem = { name: 'Help & guides', path: '/help', icon: <HelpCircle size={18} /> };
 
   const getPlanBadge = () => {
     if (user?.subscription_tier === 'pro') return '★ PRO';
@@ -95,14 +107,21 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.path}
                 to={item.path}
+                title={isLocked(item.gate) ? `${item.name} — not included on your plan` : undefined}
+                aria-label={isLocked(item.gate) ? `${item.name} (locked)` : undefined}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${
-                  isActive 
-                    ? 'bg-primary/10 text-primary' 
-                    : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'
+                  isActive
+                    ? 'bg-primary/10 text-primary'
+                    : isLocked(item.gate)
+                      ? 'text-on-surface-variant/55 hover:bg-surface hover:text-on-surface-variant'
+                      : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'
                 }`}
               >
                 {item.icon}
-                {item.name}
+                <span className="flex-1">{item.name}</span>
+                {isLocked(item.gate) && (
+                  <Lock size={13} className="shrink-0 opacity-60" aria-hidden />
+                )}
               </Link>
             );
           })}
@@ -267,12 +286,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                         key={item.path}
                         to={item.path}
                         onClick={() => setMoreOpen(false)}
-                        className={`flex flex-col items-center justify-center gap-1.5 rounded-xl py-3 px-1 transition-colors ${
+                        aria-label={isLocked(item.gate) ? `${item.name} (locked)` : undefined}
+                        className={`relative flex flex-col items-center justify-center gap-1.5 rounded-xl py-3 px-1 transition-colors ${
                           isActive
                             ? 'bg-primary/10 text-primary'
-                            : 'text-on-surface-variant hover:bg-surface-container-high'
+                            : isLocked(item.gate)
+                              ? 'text-on-surface-variant/55 hover:bg-surface-container-high'
+                              : 'text-on-surface-variant hover:bg-surface-container-high'
                         }`}
                       >
+                        {isLocked(item.gate) && (
+                          <Lock size={11} className="absolute top-1.5 right-1.5 opacity-60" aria-hidden />
+                        )}
                         {item.icon}
                         <span className="text-[11px] font-semibold text-center leading-tight">{item.name}</span>
                       </Link>

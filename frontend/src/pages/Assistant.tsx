@@ -89,17 +89,28 @@ export default function Assistant() {
         const activeFirst = data.find((p) => p.is_active) || data[0];
         setSelectedProfileId(activeFirst.id);
       }
-    } catch (e) {
-      showError('Failed to load AI Assistant profiles.');
+    } catch (e: any) {
+      // A locked user gets a CORRECT 403 here. Surfacing it as "Failed to
+      // load" put a red error banner next to the upgrade prompt, so the page
+      // read as broken rather than as locked. Only real failures are shown.
+      if (e?.response?.status !== 403) {
+        showError('Failed to load AI Assistant profiles.');
+      }
     } finally {
       setLoadingProfiles(false);
     }
   }, [selectedProfileId, showError]);
 
   useEffect(() => {
+    // Don't even ask when the plan doesn't include it — saves a guaranteed
+    // 403 on every page load for free-tier visitors.
+    if (!canAccessCoach) {
+      setLoadingProfiles(false);
+      return;
+    }
     loadProfiles();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canAccessCoach]);
 
   // ── Load knowledge ────────────────────────────────────────────
 
