@@ -1076,6 +1076,42 @@ Five throwaway accounts (`uxgate-*@example.com`, one per tier) logged in through
 
 ---
 
+## Downgrade Behaviour — what a lapsed Pro/Creator keeps (2026-08-01) — LIVE
+
+Tested end-to-end on production with a real Pro and a real Creator account driven through the browser: generate an API key + configure a webhook via the Integration page, then downgrade, then replay the identical requests **with the same key**. Both downgrade routes were exercised — Creator by *lazy expiry* (period ended, `sub_status='cancelled'`, **no Dodo webhook ever arrives** — the API-only customer who never opens the web app), Pro by the `subscription.expired` webhook. Both land on `tier=free, sub_status=expired, sub_credits=0`.
+
+### API access — correct, and worth understanding
+
+| request | paid | after downgrade |
+|---|---|---|
+| `GET /api/v1/transcribe/history` | 200 | **403 `api_access_denied`** |
+| `GET /api/v1/status/{id}` | 404 (reached handler) | **403** |
+| `POST /api/v1/voice-ai/sessions` | 200 Pro / 403 Creator | **403** |
+| `POST /auth/api-keys/generate` | 200 | **403** |
+
+`require_api_key` re-validates the tier on **every** request via `validate_api_key` → `normalize_profile_row`, so this holds even when no Dodo webhook ever fired.
+
+**The key is dormant, not revoked.** The `api_keys` row survives downgrade with `is_active=true`, and the response is **403, not 401** — verified by resubscribing, after which the *same key* returned 200 again. Good for a lapse-and-return customer; be aware a key leaked during a lapse goes live again on resubscribe. (401 means genuinely revoked — regenerating a key deletes the previous one immediately.)
+
+Also survives, harmlessly: `GET /auth/api-keys/info` still reports `has_key=true` to a free user (prefix + metadata only, never the raw key).
+
+### Webhooks — were NOT gated. Fixed in `dedee38`.
+
+The UI said "Webhooks require a Creator or Pro plan"; the endpoint behind it disagreed. Two independent holes:
+
+1. `/api/v1/settings/webhook` GET+POST took bare `require_auth` — the only developer routes that did. A free account could read **and write** the config.
+2. `webhook_service.deliver_webhook` checked URL, SSRF safety and the per-event toggles — **never the tier**. Nothing deletes the `user_webhooks` row on downgrade, so a lapsed subscriber's URL stayed on file and every transcript kept POSTing to it. Its call sites in `worker/tasks.py` sit in the generic success path a free user reaches daily on free credits.
+
+Measured before and after on prod: a downgraded account made **3 outbound delivery attempts → 0**. A **never-paid** free account could also configure one from scratch (the route upserts) and have it fire — so this was not merely leftover config surviving.
+
+Design of the fix: the delivery gate reuses `Service.API_ACCESS` rather than its own tier list (the two halves cannot drift); it sits **after** the URL check so the common case — no webhook configured — costs zero extra profile reads; and it **fails closed**, because a skipped webhook is recoverable and a free paid-feature is not. `Starter` is explicitly covered in tests: it holds a paid plan but *not* API access, the case a naive "is this user paying?" check waves through.
+
+Impact measured before shipping: 2 `user_webhooks` rows exist, 1 has a URL, and that one is the owner's own account. No paying customer lost a live integration, so no migration or notice was needed.
+
+**Known cosmetic noise (not fixed):** `WidgetManager` calls `assistantApi.listProfiles()` unconditionally on mount, so a free user on `/developer` produces a swallowed `403 coach_locked` in the network log. Caught, never surfaced to the user.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
