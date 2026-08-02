@@ -6,6 +6,13 @@ name: Hermes dead-man's switch
 # with the thing it watches dies with it and reports nothing. This runner is
 # somebody else's computer, which is the entire point.
 #
+# It doubles as the EDGE check. /health/hermes traverses Cloudflare -> nginx ->
+# api, so a 200 here proves the whole public path a real user takes. Hermes used
+# to probe that himself from inside the box, which cannot work: you cannot test
+# the edge from behind it, and Cloudflare 403s the origin's own IP. That produced
+# 48 false incidents in 24h — 100% of everything he logged that day — so the
+# in-box public probe is now disabled and this is its replacement.
+#
 # When the job fails, GitHub emails the repo owner automatically — no secrets,
 # no third-party account, nothing to configure. For faster/louder notification
 # (SMS, push, sub-15-minute resolution) set HERMES_HEARTBEAT_URL in the app's

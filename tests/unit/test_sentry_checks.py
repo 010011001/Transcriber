@@ -42,8 +42,17 @@ ORIGIN_URL = "http://api:8002/health"
 PUBLIC_URL = "https://api.soundinked.com/health"
 
 
-def _mock_urls(monkeypatch, ok_map):
-    """Mock C._url_ok so each URL returns ok_map[url] (default False)."""
+def _mock_urls(monkeypatch, ok_map, public_url=PUBLIC_URL):
+    """Mock C._url_ok so each URL returns ok_map[url] (default False).
+
+    Also pins BOTH probe URLs in settings. SENTRY_PUBLIC_HEALTH_URL ships empty
+    (the in-box public probe is disabled — see the config comment), so tests of
+    the public branch have to opt in explicitly rather than lean on a default
+    that no longer exists. Pass public_url="" to exercise the shipped config.
+    """
+    from app.config import settings
+    monkeypatch.setattr(settings, "SENTRY_ORIGIN_HEALTH_URL", ORIGIN_URL)
+    monkeypatch.setattr(settings, "SENTRY_PUBLIC_HEALTH_URL", public_url)
     monkeypatch.setattr(C, "_url_ok", lambda url, timeout=5.0: ok_map.get(url, False))
     monkeypatch.setattr(C.time, "sleep", lambda *a, **k: None)
 
@@ -86,12 +95,40 @@ def test_external_probe_origin_recovers_on_retry(monkeypatch):
 
 def test_external_probe_public_only_failure_is_low_not_page(monkeypatch):
     # Origin healthy but public (Cloudflare) unreachable → edge blip → LOW, no page.
+    # Requires opting the public probe back in — it ships disabled.
     _mock_urls(monkeypatch, {ORIGIN_URL: True, PUBLIC_URL: False})
     r = fakeredis.FakeStrictRedis(decode_responses=True)
     monkeypatch.setattr(C, "sentry_redis", lambda: r)
     inc = C._external_health_probe()
     assert inc and inc.severity == "low"
     assert inc.metric["origin_healthy"] is True
+
+
+def test_public_probe_is_disabled_by_default(monkeypatch):
+    """The shipped config must NOT probe the public URL from inside the box.
+
+    It ran for months returning 403 — Cloudflare blocks the origin's own IP —
+    and produced 48 false 'edge unreachable' incidents in 24h, which was every
+    incident Hermes logged that day. You cannot test the edge from behind it;
+    .github/workflows/hermes-heartbeat.yml does it from off-box instead.
+    """
+    from app.config import settings
+    assert settings.SENTRY_PUBLIC_HEALTH_URL == ""
+
+    # Origin healthy, public would fail — must stay silent with the real config.
+    _mock_urls(monkeypatch, {ORIGIN_URL: True, PUBLIC_URL: False}, public_url="")
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
+    assert C._external_health_probe() is None
+
+
+def test_origin_failure_still_pages_with_the_public_probe_off(monkeypatch):
+    """Disabling the noisy half must not blunt the half that matters."""
+    _mock_urls(monkeypatch, {ORIGIN_URL: False}, public_url="")
+    r = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr(C, "sentry_redis", lambda: r)
+    inc = C._external_health_probe()
+    assert inc and inc.severity == "critical"
 
 
 def test_external_probe_downgrades_during_deploy(monkeypatch):

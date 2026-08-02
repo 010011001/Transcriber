@@ -327,14 +327,25 @@ class Settings:
     #     Docker network (no Cloudflare, no internet hop, no TLS edge). This is the
     #     authoritative "is our app actually up?" signal and is what drives the
     #     critical page. Default targets the api container by its compose name.
-    #   SENTRY_PUBLIC_HEALTH_URL — the public Cloudflare URL. Probed only as a
-    #     secondary "is the edge reaching us?" signal; a public-only failure
-    #     (origin healthy) is an edge/CDN blip, NOT an app outage, so it never
-    #     pages — it goes to the digest. Empty disables the public check.
+    #   SENTRY_PUBLIC_HEALTH_URL — DEFAULTS TO EMPTY (disabled) since 2026-08-02.
+    #     It used to probe the public Cloudflare URL from inside the box as a
+    #     secondary "is the edge reaching us?" signal. Two things were wrong
+    #     with that:
+    #       1. You cannot test the edge from behind it. A request leaving the
+    #          origin and coming back is not the path a user takes.
+    #       2. Cloudflare 403s requests originating from the EC2 box's own IP
+    #          (verified 2026-08-02: 403 from the box, 200 from everywhere else
+    #          on any user-agent), so the probe could NEVER succeed.
+    #     The result was a permanent false positive: 48 incidents in 24h, which
+    #     was 100% of everything Hermes recorded that day. Alert fatigue like
+    #     that is how a real page gets ignored.
+    #     Edge reachability is now checked from OFF-BOX by
+    #     .github/workflows/hermes-heartbeat.yml, which is the only vantage
+    #     point that can actually answer the question. Set this to a URL only
+    #     if you have an origin-IP allow rule in Cloudflare.
     SENTRY_ORIGIN_HEALTH_URL: str = os.getenv(
         "SENTRY_ORIGIN_HEALTH_URL", "http://api:8002/health")
-    SENTRY_PUBLIC_HEALTH_URL: str = os.getenv(
-        "SENTRY_PUBLIC_HEALTH_URL", "https://api.soundinked.com/health")
+    SENTRY_PUBLIC_HEALTH_URL: str = os.getenv("SENTRY_PUBLIC_HEALTH_URL", "")
 
     # ── Hermes dead-man's switch ──────────────────────────────────────────
     # Hermes watches the platform; NOTHING watched Hermes. If the hermes-worker
