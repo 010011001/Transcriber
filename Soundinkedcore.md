@@ -1196,7 +1196,30 @@ Two things were wrong with the in-box public probe:
 
 `SENTRY_PUBLIC_HEALTH_URL` now defaults to **empty (disabled)**; prod `.env` never set it, so the code default was the whole change. Nothing is lost — the GitHub workflow polls `/health/hermes` through Cloudflare → nginx → api from off-box, which proves the same public path from the only vantage point that can answer the question. The **origin** probe (the half that pages when the service is truly down) is untouched, with a new test pinning that it still fires critical.
 
-**Open item:** the repo is private, so the workflow's first scheduled run must be confirmed in the Actions tab. If Cloudflare ever blocks GitHub's runner IPs the way it blocks the origin's, fall back to `HERMES_HEARTBEAT_URL` (outbound push), which is immune to inbound edge rules.
+### The watchdog had to move to SSH — Cloudflare blocks GitHub runners (`ae67838`)
+
+The HTTP version never worked, and it only surfaced because the probe's *arrival* was checked rather than assuming a green deploy meant a green watchdog.
+
+Measured in a single deploy run, one runner (`172.203.207.195`):
+
+| | |
+|---|---|
+| 01:47:59 | SSH login accepted, deploy completed, prod moved to `d9f3731` |
+| same run | its HTTPS GET of `/health/hermes` → **zero** entries in the nginx access log |
+
+Cloudflare answers requests it dislikes with `cf-mitigated: challenge`; they are rejected at the edge and never reach the origin. Datacenter IPs are what bot scoring penalises and GitHub runners are Azure datacenter IPs — the origin box gets identical treatment on the same URL while every residential client gets 200.
+
+**The switch would have been permanently red from the day it shipped** — the one failure mode that makes a watchdog worse than useless, because you learn to ignore it. It now checks over SSH (the path the deploy job has used on every push for months) and reads `heartbeat.status()` directly rather than through an endpoint.
+
+Verified against production before shipping: healthy → `exit 0`; beat 2h old → `{"status":"stale"} exit 1`; no beat → `{"status":"unknown"} exit 1`.
+
+`/health/hermes` stays — it is correct and reachable from anything that is not a datacenter IP. `HERMES_HEARTBEAT_URL` (outbound push to healthchecks.io or similar) remains the more robust long-term answer: it needs no inbound path at all.
+
+**Two diagnostics worth keeping:**
+- `location /health` sets `access_log off`, so `/health/hermes` got its own exact-match location with logging **on**. Arrival is the only evidence that an external probe got through; absence alone cannot distinguish "blocked" from "never ran".
+- `auth.log` is how you tell whether GitHub Actions runs at all: runner SSH logins correlate 1:1 with pushes (Azure IPs). That is also how the Cloudflare finding was isolated — same runner, SSH in, HTTP out, only one arrived.
+
+**Note:** `deploy.yml` fires on every push to main, so pushing *and* running `scripts/deploy.sh` by hand deploys twice. Harmless (idempotent, health-gated) but redundant — and the CI path is better, because a red suite blocks it.
 
 ---
 
