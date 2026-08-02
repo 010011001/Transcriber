@@ -336,6 +336,22 @@ class Settings:
     SENTRY_PUBLIC_HEALTH_URL: str = os.getenv(
         "SENTRY_PUBLIC_HEALTH_URL", "https://api.soundinked.com/health")
 
+    # ── Hermes dead-man's switch ──────────────────────────────────────────
+    # Hermes watches the platform; NOTHING watched Hermes. If the hermes-worker
+    # dies, or Ollama Cloud retires his model, alerting simply goes quiet — and
+    # silence is indistinguishable from "all healthy". So the sweep now emits a
+    # liveness beat, and something OUTSIDE this box has to notice it stopping
+    # (anything inside dies with the box).
+    #
+    # HERMES_HEARTBEAT_MAX_AGE_SEC — how stale the last completed sweep may be
+    #   before /health/hermes reports a failure. The sweep runs every 120s;
+    #   600s tolerates several consecutive misses plus a deploy restart ripple.
+    # HERMES_HEARTBEAT_URL — optional outbound ping (healthchecks.io, Cronitor,
+    #   Better Uptime …) hit on every successful beat. Empty = disabled, in
+    #   which case the GitHub Actions watcher is the only external observer.
+    HERMES_HEARTBEAT_MAX_AGE_SEC: int = int(os.getenv("HERMES_HEARTBEAT_MAX_AGE_SEC", "600"))
+    HERMES_HEARTBEAT_URL: str = os.getenv("HERMES_HEARTBEAT_URL", "")
+
     # Resend email configuration
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
     RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "support@soundinked.com")

@@ -1,0 +1,67 @@
+name: Hermes dead-man's switch
+
+# Hermes watches the platform. THIS watches Hermes.
+#
+# Why it lives on GitHub and not on the EC2 box: a watchdog that shares a host
+# with the thing it watches dies with it and reports nothing. This runner is
+# somebody else's computer, which is the entire point.
+#
+# When the job fails, GitHub emails the repo owner automatically — no secrets,
+# no third-party account, nothing to configure. For faster/louder notification
+# (SMS, push, sub-15-minute resolution) set HERMES_HEARTBEAT_URL in the app's
+# .env to a healthchecks.io-style URL; the sweep pings it on every beat and
+# that service alerts on absence. The two are complementary: this one also
+# catches the whole host being unreachable.
+#
+# ⚠️ GitHub disables scheduled workflows in repos with no activity for 60 days.
+# If the repo goes quiet, re-enable it in the Actions tab or the switch is off.
+
+on:
+  schedule:
+    # Every 15 minutes. GitHub's scheduler is best-effort and can run late under
+    # load — fine here, since the endpoint reports a real age rather than
+    # depending on this poll being punctual.
+    - cron: '*/15 * * * *'
+  workflow_dispatch:        # lets you prove the alarm works on demand
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Is Hermes still breathing?
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe /health/hermes
+        run: |
+          set -uo pipefail
+          URL="https://api.soundinked.com/health/hermes"
+
+          # Three attempts before declaring the patient dead: a single failed
+          # poll is far more likely to be a transient network blip than a dead
+          # Hermes, and a watchdog that cries wolf gets muted, which is worse
+          # than not having one.
+          for attempt in 1 2 3; do
+            BODY=$(curl -sS --max-time 20 -w '\n%{http_code}' "$URL" 2>&1) || BODY="curl-failed"
+            CODE=$(printf '%s' "$BODY" | tail -n1)
+            JSON=$(printf '%s' "$BODY" | sed '$d')
+            echo "attempt $attempt -> HTTP ${CODE}: ${JSON}"
+            if [ "$CODE" = "200" ]; then
+              echo "Hermes is alive. $JSON"
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] && sleep 30
+          done
+
+          echo ""
+          echo "::error::Hermes is not reporting a completed sweep (last response: ${CODE} ${JSON})"
+          echo "Meaning: platform monitoring is DOWN. Alerts you would normally"
+          echo "receive on Telegram are not being sent, and the silence is not health."
+          echo ""
+          echo "Check, in order:"
+          echo "  1. is the host up?      curl -sS https://api.soundinked.com/health"
+          echo "  2. is the worker up?    docker compose ps hermes-worker"
+          echo "  3. is beat scheduling?  docker compose logs --tail=50 celery-beat | grep sentry"
+          echo "  4. did the model go?    hermes/config.yaml model vs Ollama Cloud's current list"
+          echo "     (models get retired with no notice — a previous outage was exactly this)"
+          exit 1

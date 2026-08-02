@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -324,6 +324,33 @@ async def health_check():
     return {
         "status": "healthy",
     }
+
+
+@app.get("/health/hermes", tags=["health"])
+async def hermes_liveness(response: Response):
+    """Dead-man's switch for the monitor itself.
+
+    200 while Hermes is completing sweeps; 503 the moment he stops. Meant to be
+    polled from OUTSIDE this machine (see .github/workflows/hermes-heartbeat.yml)
+    — a watcher running here would die with the box and prove nothing.
+
+    Unauthenticated on purpose: an external watchdog must be able to reach it
+    with no credentials. It therefore returns liveness and nothing else — no
+    check names, no thresholds, no incident detail.
+
+    status values:
+        ok                  — a full sweep completed recently
+        stale               — Hermes has stopped completing sweeps
+        monitoring_disabled — kill switch is on; reported as a FAILURE, since
+                              an unmonitored platform is the thing to know about
+        unknown             — no beat on record, or Redis unreachable
+    """
+    from hermes.sentry.heartbeat import status, is_healthy
+
+    st = status()
+    if not is_healthy(st):
+        response.status_code = 503
+    return st
 
 
 @app.get("/api/groq-pool/status", tags=["monitoring"])
