@@ -1152,6 +1152,54 @@ All three paths were exercised on production: clean pass → silent, 6h-stale �
 
 ---
 
+## Hermes PHASE 1 — dead-man's switch + the alert-noise fix (2026-08-02) — LIVE
+
+**Nothing watched the watcher.** Hermes runs in one container and thinks with a model on Ollama Cloud — the provider that has silently retired a model out from under this app before. If either died, alerting simply stopped, and *a monitoring system that has gone quiet is indistinguishable from a platform with nothing wrong*. Every check we add increases trust in a component that could not report its own death.
+
+| piece | what it does |
+|---|---|
+| `hermes/sentry/heartbeat.py` | `beat()` publishes proof of life; `status()` reads it |
+| `hermes/sentry/sweep.py` | beats at the **end** of `run_sweep()` |
+| `GET /health/hermes` | 200 alive / 503 the moment he stops |
+| `.github/workflows/hermes-heartbeat.yml` | polls it every 15 min from **off-box** |
+
+Design points that matter:
+
+- **The beat is written LAST**, so it means "a full sweep completed", not "the process is running". A sweep that raises halfway leaves the previous beat to go stale — correct, because a half-broken Hermes is a dead Hermes. Pinned by a test asserting a raising sweep publishes *nothing*.
+- **The kill switch reports 503, not health.** `sentry.enabled=false` means the platform is unmonitored, which is the thing worth knowing. It is meant to nag.
+- **The watcher is GitHub Actions, not a cron on EC2** — a watchdog sharing a host with its subject dies with it and proves nothing. A failed job emails the repo owner: no secrets, no third-party account. It retries 3× first, because a watchdog that cries wolf gets muted, which is worse than not having one. Optional `HERMES_HEARTBEAT_URL` adds a healthchecks.io-style outbound ping (outbound from the box works fine — only inbound-via-Cloudflare is blocked, see below).
+- `/health/hermes` is **unauthenticated on purpose** (an external watcher must reach it with no credentials) and therefore returns liveness and nothing else — no check names, thresholds or incident detail.
+- Honours `sentry:deploy_in_progress` so a restart ripple doesn't trip it.
+
+### Verified on production — every failure path, not just the happy one
+
+| case | result |
+|---|---|
+| healthy | `200 {"status":"ok"}` |
+| beat 2h old | `503 {"status":"stale"}` |
+| stale **during a deploy** | `200` (correctly suppressed) |
+| kill switch on | `503 {"status":"monitoring_disabled"}` |
+| no beat at all | `503 {"status":"unknown"}` |
+| recovery after deleting the key | back to `200` in ~30s |
+
+Watched across two sweep cycles: age sawtooths 20s→112s→20s, steady 200.
+
+> **Harness trap.** The first staleness run "passed" as 200 because my own deploy had left `sentry:deploy_in_progress` set (EX 300) and the script only cleared it in a later case. Clear that flag *before* testing staleness, or the suppression path silently masks the test.
+
+### The noise fix that came out of it (`4dcb9e4`)
+
+Verifying Phase 1 surfaced **48 incidents in 24h, all `external_health_probe` "Public edge unreachable" — 100% of everything Hermes logged that day.** His entire incident log was noise, and noise at that volume is how a real page gets ignored.
+
+Two things were wrong with the in-box public probe:
+1. **You cannot test the edge from behind it.** A request leaving the origin and coming back is not the path a user takes.
+2. **Cloudflare 403s requests originating from the EC2 box's own IP.** Measured: `403` from the box, `200` from everywhere else on any user-agent including an empty one. The probe could never have succeeded.
+
+`SENTRY_PUBLIC_HEALTH_URL` now defaults to **empty (disabled)**; prod `.env` never set it, so the code default was the whole change. Nothing is lost — the GitHub workflow polls `/health/hermes` through Cloudflare → nginx → api from off-box, which proves the same public path from the only vantage point that can answer the question. The **origin** probe (the half that pages when the service is truly down) is untouched, with a new test pinning that it still fires critical.
+
+**Open item:** the repo is private, so the workflow's first scheduled run must be confirmed in the Actions tab. If Cloudflare ever blocks GitHub's runner IPs the way it blocks the origin's, fall back to `HERMES_HEARTBEAT_URL` (outbound push), which is immune to inbound edge rules.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
