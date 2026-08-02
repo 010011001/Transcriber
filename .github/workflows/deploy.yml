@@ -26,3 +26,30 @@ jobs:
           script: |
             cd /opt/soundinked/app
             ./scripts/deploy.sh
+
+      # Confirms the dead-man's switch is reachable over HTTP from a GitHub
+      # runner after every deploy. Two jobs at once:
+      #   1. a regression guard — if a deploy ever breaks /health/hermes, the
+      #      watchdog would go permanently red and we would learn it from the
+      #      alarm rather than from the deploy.
+      #   2. it settles whether Cloudflare lets GitHub's datacenter IPs through
+      #      on the HTTP path at all. Cloudflare challenges requests it dislikes
+      #      with `cf-mitigated: challenge` and they never reach nginx, so this
+      #      probe's ARRIVAL is the evidence:
+      #        docker compose logs nginx | grep hermes-deadman-deploycheck
+      # Informational only — never fails a deploy, since the box is still
+      # settling and the heartbeat workflow is the thing that should page.
+      - name: Probe the Hermes heartbeat from off-box
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            OUT=$(curl -sS --max-time 20 -w '\n%{http_code}' \
+                    -A 'hermes-deadman-deploycheck' \
+                    https://api.soundinked.com/health/hermes 2>&1) || OUT="curl-failed"
+            CODE=$(printf '%s' "$OUT" | tail -n1)
+            echo "attempt $attempt -> ${CODE}: $(printf '%s' "$OUT" | sed '$d')"
+            [ "$CODE" = "200" ] && exit 0
+            sleep 20
+          done
+          echo "::warning::heartbeat endpoint not 200 from this runner (last: ${CODE})"
