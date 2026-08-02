@@ -32,10 +32,17 @@ name: Hermes dead-man's switch
 
 on:
   schedule:
-    # Every 15 minutes. GitHub's scheduler is best-effort and runs late under
-    # load — fine, because the check reports the beat's real AGE rather than
-    # assuming this poll is punctual.
-    - cron: '*/15 * * * *'
+    # HOURLY, not every 15 min. This is a private repo, so Actions minutes come
+    # out of the 2000/month free allowance — and every job is billed per STARTED
+    # minute. A */15 cron is 96 runs/day ~= 2880 billed minutes/month, which
+    # would blow the budget and then stop DEPLOYS too, since they share the same
+    # pool. A watchdog that kills your deployment pipeline is not a watchdog.
+    # Hourly is ~720/month and leaves room for CI.
+    #
+    # Hourly is also enough: this answers "has monitoring died", not "is the
+    # platform down" — Hermes himself watches the platform every 2 minutes. The
+    # check reports the beat's real AGE, so a late run still tells the truth.
+    - cron: '0 * * * *'
   workflow_dispatch:        # lets you prove the alarm works on demand
 
 permissions:
@@ -50,6 +57,8 @@ jobs:
   probe:
     name: Is Hermes still breathing?
     runs-on: ubuntu-latest
+    # Hard cap so a hung SSH cannot quietly burn the monthly minute budget.
+    timeout-minutes: 5
     steps:
       - name: Check the heartbeat over SSH
         uses: appleboy/ssh-action@v1
