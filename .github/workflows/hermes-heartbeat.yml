@@ -6,75 +6,81 @@ name: Hermes dead-man's switch
 # with the thing it watches dies with it and reports nothing. This runner is
 # somebody else's computer, which is the entire point.
 #
-# It doubles as the EDGE check. /health/hermes traverses Cloudflare -> nginx ->
-# api, so a 200 here proves the whole public path a real user takes. Hermes used
-# to probe that himself from inside the box, which cannot work: you cannot test
-# the edge from behind it, and Cloudflare 403s the origin's own IP. That produced
-# 48 false incidents in 24h — 100% of everything he logged that day — so the
-# in-box public probe is now disabled and this is its replacement.
+# WHY SSH AND NOT HTTP.
+# The first version polled https://api.soundinked.com/health/hermes. It never
+# arrived. Measured 2026-08-02: in one deploy run, the same GitHub runner
+# (172.203.207.195) authenticated over SSH at 01:47:59 and its HTTPS request to
+# the same host produced ZERO entries in the nginx access log. Cloudflare
+# answers requests it dislikes with `cf-mitigated: challenge` — they are
+# rejected at the edge and never reach the origin — and datacenter IPs are what
+# bot scoring penalises. GitHub runners are Azure datacenter IPs.
 #
-# When the job fails, GitHub emails the repo owner automatically — no secrets,
-# no third-party account, nothing to configure. For faster/louder notification
-# (SMS, push, sub-15-minute resolution) set HERMES_HEARTBEAT_URL in the app's
-# .env to a healthchecks.io-style URL; the sweep pings it on every beat and
-# that service alerts on absence. The two are complementary: this one also
-# catches the whole host being unreachable.
+# A watchdog that is always red is worse than no watchdog, so it now checks over
+# SSH, the path the deploy job has used successfully on every push for months.
+# It also reads the beat DIRECTLY rather than through an HTTP endpoint, so there
+# is one less moving part between the question and the answer.
+#
+# The /health/hermes endpoint is still live and still correct — it just cannot
+# be reached from a datacenter IP. Anything on a residential/edge network can
+# use it, and HERMES_HEARTBEAT_URL (outbound push to healthchecks.io or similar)
+# remains the more robust long-term option: it needs no inbound path at all.
+#
+# When this job fails, GitHub emails the repo owner automatically.
 #
 # ⚠️ GitHub disables scheduled workflows in repos with no activity for 60 days.
 # If the repo goes quiet, re-enable it in the Actions tab or the switch is off.
 
 on:
   schedule:
-    # Every 15 minutes. GitHub's scheduler is best-effort and can run late under
-    # load — fine here, since the endpoint reports a real age rather than
-    # depending on this poll being punctual.
+    # Every 15 minutes. GitHub's scheduler is best-effort and runs late under
+    # load — fine, because the check reports the beat's real AGE rather than
+    # assuming this poll is punctual.
     - cron: '*/15 * * * *'
   workflow_dispatch:        # lets you prove the alarm works on demand
 
 permissions:
   contents: read
 
+concurrency:
+  # A backed-up scheduler must not stack overlapping probes.
+  group: hermes-heartbeat
+  cancel-in-progress: false
+
 jobs:
   probe:
     name: Is Hermes still breathing?
     runs-on: ubuntu-latest
     steps:
-      - name: Probe /health/hermes
-        run: |
-          set -uo pipefail
-          URL="https://api.soundinked.com/health/hermes"
-
-          # Three attempts before declaring the patient dead: a single failed
-          # poll is far more likely to be a transient network blip than a dead
-          # Hermes, and a watchdog that cries wolf gets muted, which is worse
-          # than not having one.
-          for attempt in 1 2 3; do
-            # Distinctive UA so the arrival can be confirmed over SSH:
-            #   docker compose logs nginx | grep hermes-deadman-github-actions
-            # nginx logs this path deliberately (see nginx.conf). Present = the
-            # probe reached us; absent after a scheduled run = Cloudflare
-            # challenged the runner before it ever got here.
-            BODY=$(curl -sS --max-time 20 -w '\n%{http_code}' \
-                     -A 'hermes-deadman-github-actions' "$URL" 2>&1) || BODY="curl-failed"
-            CODE=$(printf '%s' "$BODY" | tail -n1)
-            JSON=$(printf '%s' "$BODY" | sed '$d')
-            echo "attempt $attempt -> HTTP ${CODE}: ${JSON}"
-            if [ "$CODE" = "200" ]; then
-              echo "Hermes is alive. $JSON"
-              exit 0
-            fi
-            [ "$attempt" -lt 3 ] && sleep 30
-          done
-
-          echo ""
-          echo "::error::Hermes is not reporting a completed sweep (last response: ${CODE} ${JSON})"
-          echo "Meaning: platform monitoring is DOWN. Alerts you would normally"
-          echo "receive on Telegram are not being sent, and the silence is not health."
-          echo ""
-          echo "Check, in order:"
-          echo "  1. is the host up?      curl -sS https://api.soundinked.com/health"
-          echo "  2. is the worker up?    docker compose ps hermes-worker"
-          echo "  3. is beat scheduling?  docker compose logs --tail=50 celery-beat | grep sentry"
-          echo "  4. did the model go?    hermes/config.yaml model vs Ollama Cloud's current list"
-          echo "     (models get retired with no notice — a previous outage was exactly this)"
-          exit 1
+      - name: Check the heartbeat over SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 3m
+          script: |
+            cd /opt/soundinked/app
+            # Exits non-zero unless a full sweep completed recently — which
+            # fails this step, fails the job, and emails the owner. Reads the
+            # same heartbeat.status() the HTTP endpoint serves, so the two can
+            # never disagree about what "alive" means.
+            docker compose exec -T api python -c "
+            import json, sys
+            from hermes.sentry.heartbeat import status, is_healthy
+            st = status()
+            print(json.dumps(st))
+            if not is_healthy(st):
+                print('')
+                print('Hermes is not reporting a completed sweep.')
+                print('Meaning: platform monitoring is DOWN. Alerts you would')
+                print('normally get on Telegram are not being sent, and that')
+                print('silence is not health.')
+                print('')
+                print('Check, in order:')
+                print('  docker compose ps hermes-worker')
+                print('  docker compose logs --tail=50 celery-beat | grep sentry')
+                print('  hermes/config.yaml model vs Ollama Cloud current list')
+                print('     (models get retired with no notice — a previous')
+                print('      outage was exactly this)')
+                sys.exit(1)
+            "
