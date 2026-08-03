@@ -9,6 +9,10 @@ _DEFAULTS = {
     # a slow Dodo call) before crying wolf, while still catching a beat that
     # has genuinely stopped.
     "reconcile_stale_s": 3 * 3600,
+    # Growth in a single swallowed-error fingerprint, within one sweep (120s),
+    # that turns a tolerated failure into a page. A handful is normal; 50 in two
+    # minutes means a dependency is down rather than flaky.
+    "silent_spike": 50,
 }
 
 

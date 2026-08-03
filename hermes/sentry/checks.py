@@ -294,6 +294,96 @@ def _payment_failures() -> Optional[Incident]:
     return None
 
 
+@check("silent_errors", "pipeline")
+def _silent_errors() -> Optional[Incident]:
+    """Watch the errors the code deliberately throws away.
+
+    Distinct from `worker_task_failures`, which reads Celery's task_failure
+    signal — that only fires on UNCAUGHT exceptions, so it is structurally
+    blind to every `except: pass` in the codebase. Those are where a feature
+    dies quietly: the ledger stops recording, the email stops sending, a
+    retired model makes a call return nothing. app.services.silent_errors
+    counts them; this decides when a count is worth waking someone for.
+
+    Two signals, deliberately different severities:
+      NEW fingerprint  -> medium. Something started failing that never failed
+                          before. Almost always the interesting one — it is how
+                          a retired model or a changed API surfaces.
+      SPIKE            -> high. A known-and-tolerated failure has become a
+                          flood, which usually means a dependency is down
+                          rather than flaky.
+    """
+    from app.services.silent_errors import snapshot, SNAPSHOT_KEY, ALERTED_KEY
+
+    rows = snapshot()
+    if not rows:
+        return None
+
+    r = sentry_redis()
+    try:
+        previous = r.hgetall(SNAPSHOT_KEY) or {}
+        alerted = set(r.smembers(ALERTED_KEY) or [])
+    except Exception:
+        return None
+
+    new_rows, spiking = [], []
+    spike_threshold = scfg().get("silent_spike", 50)
+
+    for row in rows:
+        fp = row["fingerprint"]
+        if fp not in alerted:
+            new_rows.append(row)
+            continue
+        try:
+            delta = row["count"] - int(previous.get(fp, 0))
+        except (TypeError, ValueError):
+            delta = 0
+        if delta >= spike_threshold:
+            spiking.append((row, delta))
+
+    # Record the counts we just saw, so the NEXT sweep measures a real delta
+    # rather than re-reporting lifetime totals.
+    try:
+        if rows:
+            r.hset(SNAPSHOT_KEY, mapping={x["fingerprint"]: x["count"] for x in rows})
+            r.expire(SNAPSHOT_KEY, 14 * 24 * 3600)
+    except Exception:
+        pass
+
+    if new_rows:
+        # Mark as alerted BEFORE returning: a repeated incident for the same
+        # fingerprint every 2 minutes is exactly the noise this project has
+        # been digging itself out of.
+        try:
+            r.sadd(ALERTED_KEY, *[x["fingerprint"] for x in new_rows])
+            r.expire(ALERTED_KEY, 14 * 24 * 3600)
+        except Exception:
+            pass
+        top = new_rows[:5]
+        detail = "; ".join(
+            f"{x['site']} [{x['exc_type']}] ×{x['count']} — {x['sample'][:70]}"
+            for x in top)
+        return Incident(
+            "silent_errors", "pipeline", "medium",
+            f"{len(new_rows)} error(s) being swallowed silently",
+            f"Code paths that catch-and-ignore have started failing: {detail}"
+            + (f" (+{len(new_rows) - 5} more)" if len(new_rows) > 5 else ""),
+            {"new": [x["fingerprint"] for x in new_rows[:20]]},
+        )
+
+    if spiking:
+        row, delta = max(spiking, key=lambda t: t[1])
+        return Incident(
+            "silent_errors", "pipeline", "high",
+            "A swallowed error is spiking",
+            f"{row['site']} [{row['exc_type']}] rose by {delta} since the last "
+            f"sweep (total {row['count']}). Sample: {row['sample'][:100]}",
+            {"site": row["site"], "delta": delta, "total": row["count"]},
+        )
+
+    return None
+
+
 @check("payment_reconciliation", "business")
 def _payment_reconciliation() -> Optional[Incident]:
     """Watch the safety net that watches the money.

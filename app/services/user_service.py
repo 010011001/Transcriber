@@ -60,8 +60,12 @@ def expire_stale_trial_credits(profile: dict, user_id: str, client=None) -> dict
         client = client or get_supabase_client()
         try:
             client.from_("profiles").update({"trial_credits": 0.0}).eq("id", user_id).execute()
-        except Exception:
-            pass  # Non-blocking — the returned profile is corrected regardless
+        except Exception as e:
+            # Non-blocking — the returned profile is corrected regardless. But a
+            # persistent failure leaves spendable trial credits on the row after
+            # the trial has ended.
+            from app.services.silent_errors import swallow
+            swallow(e, "user_service.expire_trial_credits.write", user_id=user_id)
         profile["trial_credits"] = 0.0
     return profile
 
@@ -90,8 +94,12 @@ def emit_subscription_ended_notice(user_id: str, email, name, plan_label: str, r
         r = get_redis_client()
         if r is not None and not r.set(f"sub_ended_notified:{user_id}", reason, nx=True, ex=1209600):
             return  # already notified within the guard window
-    except Exception:
-        pass  # Redis down — fall through; create_notification's dedup_key still guards in-app dupes
+    except Exception as e:
+        # Redis down — fall through; create_notification's dedup_key still
+        # guards in-app dupes. Recorded because losing this guard is how a
+        # customer gets told twice that their plan ended.
+        from app.services.silent_errors import swallow
+        swallow(e, "user_service.sub_ended_notice.dedup_guard", user_id=user_id)
 
     label = plan_label or "your plan"
     if reason == "payment_failed":
@@ -164,8 +172,14 @@ def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) ->
             }
             try:
                 client.from_("profiles").update(downgrade).eq("id", user_id).execute()
-            except Exception:
-                pass  # Non-blocking — returned profile is corrected anyway
+            except Exception as e:
+                # Non-blocking — the returned profile is corrected in memory, so
+                # THIS request gates correctly. But the row still says paid: if
+                # the write keeps failing, a lapsed subscriber keeps their tier
+                # in the database indefinitely and nothing says so.
+                from app.services.silent_errors import swallow
+                swallow(e, "user_service.lazy_downgrade.write", user_id=user_id,
+                        tier=stored_tier)
             profile.update(downgrade)
             # Tell the user their plan lapsed (once). A grandfathered pass, a
             # cancelled sub that ran out, and a past-due lapse read differently.
@@ -227,8 +241,12 @@ def refresh_annual_monthly_pool(profile: Dict[str, Any], user_id: str, client=No
         from app.services.credit_ledger_service import record_transaction
         record_transaction(user_id, pool, "annual_monthly_refresh",
                            metadata={"tier": tier})
-    except Exception:
-        pass
+    except Exception as e:
+        # The pool WAS topped up; only the audit row failed. An annual
+        # subscriber's monthly grants vanishing from the ledger is the kind of
+        # gap you discover during a billing dispute.
+        from app.services.silent_errors import swallow
+        swallow(e, "user_service.annual_refresh.ledger", user_id=user_id, tier=tier)
     logger.info(f"Annual monthly pool refreshed: user={user_id} tier={tier} -> {pool}")
 
 

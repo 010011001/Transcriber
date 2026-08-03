@@ -532,8 +532,12 @@ def refresh_session_ttl(session_id: str) -> None:
         redis_client.hset(key, "last_seen", str(time.time()))
         redis_client.expire(key, SESSION_HEARTBEAT_TTL)
         redis_client.expire(f"{SEGMENTS_PREFIX}{session_id}", SESSION_HEARTBEAT_TTL)
-    except Exception:
-        pass
+    except Exception as e:
+        # Customer-visible if it persists: without the refreshed TTL a long
+        # recording is swept up as stale mid-session and the user loses the
+        # transcript they are still speaking into.
+        from app.services.silent_errors import swallow
+        swallow(e, "live.session_heartbeat", session_id=session_id)
 
 
 def check_credit_timer(session_id: str, user_id: str) -> Optional[Dict[str, Any]]:

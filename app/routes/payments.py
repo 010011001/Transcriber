@@ -19,6 +19,7 @@ from dodopayments import DodoPayments
 from app.config import settings
 from app.middleware.auth import require_auth, enforce_browser_origin
 from app.services.user_service import get_user_profile, update_user_profile
+from app.services.silent_errors import swallow
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["payments"])
@@ -525,8 +526,10 @@ async def _handle_subscription_event(event_type: str, sub, event_id: str, backgr
             try:
                 profile = get_user_profile(user_id)
                 old_sub_id = profile.get("dodo_subscription_id")
-            except Exception:
-                pass
+            except Exception as e:
+                # Losing this means the OLD subscription is never cancelled and
+                # the customer gets double-billed next cycle. Silent today.
+                swallow(e, "payments.plan_change.read_old_sub", user_id=user_id)
 
             updated = apply_subscription_activation(
                 user_id, tier, fields["next_billing_date"], sub_id, period=period
@@ -738,8 +741,11 @@ def _grant_addon_credits(user_id: str, credits: float, tag: str) -> None:
     try:
         from app.services.credit_ledger_service import record_transaction
         record_transaction(user_id, float(credits), "purchase", metadata={"pack": tag})
-    except Exception:
-        pass
+    except Exception as e:
+        # Credits ARE granted above; only the audit row failed. Worth knowing —
+        # a ledger that has quietly stopped recording purchases is invisible
+        # until someone disputes a balance and there is nothing to show them.
+        swallow(e, "payments.grant_addon.ledger", user_id=user_id, pack=tag)
 
 
 def _insert_payment_record(
