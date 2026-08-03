@@ -1274,6 +1274,54 @@ cleanup               -> 0 fingerprints left
 
 ---
 
+## Hermes PHASE 3 — dependency canaries (2026-08-03) — LIVE
+
+On **2026-07-15 the provider retired `ministral-3:8b` and nobody noticed for thirteen days.** `coach_service` caught the error and returned `None`, so Interview / Sales / Discovery quietly stopped suggesting anything while every dashboard stayed green. `coaching_model_alive` was added for that one model; Phase 3 generalises it to **every model named in config and every third-party API we depend on**.
+
+Phase 2 catches when *our* code fails silently. Phase 3 catches when *someone else's* does.
+
+`app/services/dependency_canary.py`, every 30 min via celery beat, read by the `dependency_canary` check.
+
+### Design decisions that carry the weight
+
+- **It checks CONFIG AGAINST REALITY, not reachability.** "api.groq.com responds" is nearly worthless; *"is `whisper-large-v3` still in Groq's model list?"* is the question, because this failure class is **drift, not outage**. The Groq probe lists models (free) and asserts our configured IDs are present.
+- **PERMANENT vs TRANSIENT is the core split.** A retired model or revoked key is silent, forever, and pages on the **first** run. A 429 or timeout self-heals and must never wake anyone — those need `canary_streak` (3) consecutive failures ≈ an hour. *A watchdog that pages on one 429 gets muted, and then it protects nothing.*
+- **Telegram gets its own probe because it is the ALERT CHANNEL.** If it dies, every Hermes alert vanishes and the silence looks like health — the dead-man's-switch trap, one layer out.
+- **Missing credentials are a FAILURE, not a skip.** An unset key reading as healthy is how you discover mid-incident that alerting was never wired.
+- Probes are free or near-free (list/auth endpoints); Ollama uses a 5-token generation because there is no reliable cloud-model list — and the plan is flat-rate, so it costs nothing.
+
+### The canary's first live run found a bug in itself
+
+It reported `GROQ_API_KEY not configured` for a provider that demonstrably works. **Production loads `GROQ_API_KEY_1..10` into a pool and leaves the singular legacy key empty**; the probe read `settings.GROQ_API_KEY`. It now acquires from `GroqKeyPool` exactly like every real call site, with a regression test asserting the Authorization header carries the *pool* key while the legacy setting is empty.
+
+Worth stating plainly: **a canary that reports a healthy provider as broken is worse than no canary.** That is the same false-positive disease as the 48-incidents-a-day and the permanently-red HTTP watchdog — three times in this effort, the monitoring was the thing that was broken.
+
+### Verified on production
+
+```
+groq                       OK   15 models, all configured IDs present
+assemblyai                 OK   auth ok (universal-streaming-english)
+dodo                       OK   products.list ok
+telegram                   OK   Soundinked_bot
+resend                     OK   auth ok
+ollama:studio+voice_agent  OK   gpt-oss:120b-cloud
+ollama:interview           OK   gemma4:31b
+ollama:hermes              OK   minimax-m3:cloud
+```
+
+Then the real test — simulating the exact 2026-07-15 failure:
+
+```
+OLLAMA_INTERVIEW_MODEL = 'ministral-3:8b-DOES-NOT-EXIST'
+  -> [PERMANENT] ollama:interview: model not found
+  -> hermes: CRITICAL "1 dependency(ies) permanently broken"   (first run, no streak wait)
+restore -> failing: none -> hermes: None
+```
+
+15 checks registered; beat entry live at 1800s; task registered on all workers; heartbeat green.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
