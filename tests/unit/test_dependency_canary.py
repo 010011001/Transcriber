@@ -149,6 +149,15 @@ def test_run_canary_survives_redis_being_down(monkeypatch):
 
 # ── config-vs-reality, which is the failure mode that actually happens ─────
 
+def _groq_key_from_pool(monkeypatch, key="pool-key-1"):
+    """Prod loads GROQ_API_KEY_1..10 into a pool and leaves the legacy single
+    key EMPTY, so the probe must go through the pool like every real call site."""
+    class _Pool:
+        def acquire_key(self, max_wait=10.0):
+            return key
+    monkeypatch.setattr("app.services.groq_key_pool.GroqKeyPool", _Pool)
+
+
 def test_groq_probe_fails_when_a_configured_model_is_missing(monkeypatch):
     """Groq being UP is not the question. 'Is whisper-large-v3 still offered?' is."""
     class _R:
@@ -158,10 +167,8 @@ def test_groq_probe_fails_when_a_configured_model_is_missing(monkeypatch):
         def json():
             return {"data": [{"id": "some-other-model"}]}
 
+    _groq_key_from_pool(monkeypatch)
     monkeypatch.setattr("httpx.get", lambda *a, **kw: _R())
-    monkeypatch.setattr(DC, "HTTP_TIMEOUT", 1)
-    from app.config import settings
-    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
 
     row = DC._probe_groq_models()
     assert row["ok"] is False
@@ -181,9 +188,54 @@ def test_groq_probe_passes_when_the_models_are_present(monkeypatch):
             return {"data": [{"id": GroqWhisperService.MODEL},
                              {"id": settings.GROQ_ORPHEUS_MODEL}]}
 
+    _groq_key_from_pool(monkeypatch)
     monkeypatch.setattr("httpx.get", lambda *a, **kw: _R())
-    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
     assert DC._probe_groq_models()["ok"] is True
+
+
+def test_groq_probe_uses_the_POOL_not_the_legacy_single_key(monkeypatch):
+    """Regression for a false positive the canary produced on its first live
+    run: it read settings.GROQ_API_KEY (empty in prod) and declared a perfectly
+    healthy Groq broken. A canary that cries wolf about a working provider is
+    worse than not having one."""
+    from app.config import settings
+    from app.services.groq_whisper import GroqWhisperService
+
+    seen = {}
+
+    class _R:
+        status_code = 200
+        text = ""
+        @staticmethod
+        def json():
+            return {"data": [{"id": GroqWhisperService.MODEL},
+                             {"id": settings.GROQ_ORPHEUS_MODEL}]}
+
+    def _get(url, headers=None, timeout=None):
+        seen["auth"] = (headers or {}).get("Authorization", "")
+        return _R()
+
+    _groq_key_from_pool(monkeypatch, key="pool-key-7")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")   # exactly like production
+    monkeypatch.setattr("httpx.get", _get)
+
+    assert DC._probe_groq_models()["ok"] is True
+    assert seen["auth"] == "Bearer pool-key-7"
+
+
+def test_an_unset_credential_is_permanent_not_transient(monkeypatch):
+    """It will never appear on its own, so waiting three runs to say so is
+    pointless delay."""
+    from app.config import settings
+
+    class _EmptyPool:
+        def acquire_key(self, max_wait=10.0):
+            raise RuntimeError("no keys")
+
+    monkeypatch.setattr("app.services.groq_key_pool.GroqKeyPool", _EmptyPool)
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    row = DC._probe_groq_models()
+    assert row["ok"] is False and row["kind"] == "permanent"
 
 
 def test_missing_credentials_are_reported_not_skipped(monkeypatch):

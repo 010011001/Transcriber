@@ -46,6 +46,11 @@ _PERMANENT_MARKERS = (
     "retired", "not found", "does not exist", "unknown model", "no such model",
     "invalid api key", "unauthorized", "forbidden", "invalid_api_key",
     "authentication", "401", "403", "404",
+    # A credential that was never set will not appear on its own. Treating it
+    # as transient would delay the alert by three runs for something that is
+    # certain — and "alerting was never configured" is exactly what you do not
+    # want to discover during an incident.
+    "not configured",
 )
 
 
@@ -112,9 +117,22 @@ def _probe_groq_models() -> Dict[str, Any]:
     from app.config import settings
     import httpx
 
-    key = settings.GROQ_API_KEY
+    # Take a key from the POOL, the way every real call site does. Reading the
+    # singular settings.GROQ_API_KEY instead produced a false "not configured"
+    # on the very first production run: prod loads GROQ_API_KEY_1..10 and leaves
+    # the legacy single key empty. A canary that reports a healthy provider as
+    # broken is worse than no canary, so it must authenticate exactly like the
+    # code it is vouching for.
+    key = ""
+    try:
+        from app.services.groq_key_pool import GroqKeyPool
+        key = GroqKeyPool().acquire_key(max_wait=10.0)
+    except Exception as e:  # noqa: BLE001 — fall through to the legacy setting
+        logger.debug(f"[canary] groq pool unavailable ({e}); trying legacy key")
+    key = key or settings.GROQ_API_KEY
     if not key:
-        return _fail("groq", "GROQ_API_KEY not configured")
+        return _fail("groq", "no Groq key available: pool empty and "
+                             "GROQ_API_KEY unset (not configured)")
     try:
         r = httpx.get("https://api.groq.com/openai/v1/models",
                       headers={"Authorization": f"Bearer {key}"}, timeout=HTTP_TIMEOUT)
