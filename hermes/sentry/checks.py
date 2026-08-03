@@ -294,6 +294,68 @@ def _payment_failures() -> Optional[Incident]:
     return None
 
 
+@check("dependency_canary", "resource")
+def _dependency_canary() -> Optional[Incident]:
+    """Read what the scheduled canary found when it actually called everyone.
+
+    The failure class here is config-vs-reality drift, not an outage: a model
+    retired, a key revoked, an endpoint renamed. Those are SILENT — our code
+    catches the error and returns nothing — and they never fix themselves.
+    So permanent failures page immediately; transient ones have to persist.
+    """
+    import json
+    from app.services.dependency_canary import REDIS_STATE_KEY
+
+    try:
+        raw = sentry_redis().get(REDIS_STATE_KEY)
+    except Exception:
+        return None
+    if not raw:
+        return None  # never run yet (fresh deploy) — staleness needs a baseline
+    try:
+        st = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+
+    results = st.get("results") or []
+    permanent = [r for r in results if not r.get("ok") and r.get("kind") == "permanent"]
+    persistent = [r for r in results if not r.get("ok") and r.get("kind") != "permanent"
+                  and int(r.get("streak") or 0) >= scfg().get("canary_streak", 3)]
+
+    if permanent:
+        detail = "; ".join(f"{r['name']}: {r.get('error','')[:110]}" for r in permanent[:4])
+        return Incident(
+            "dependency_canary", "resource", "critical",
+            f"{len(permanent)} dependency(ies) permanently broken",
+            f"A model was retired, a key revoked, or an endpoint moved — these "
+            f"do not self-heal and the calling code swallows the error, so the "
+            f"feature is dead but looks healthy. {detail}",
+            {"permanent": [r["name"] for r in permanent]},
+        )
+
+    if persistent:
+        detail = "; ".join(
+            f"{r['name']} (×{r.get('streak')}): {r.get('error','')[:90]}" for r in persistent[:4])
+        return Incident(
+            "dependency_canary", "resource", "high",
+            f"{len(persistent)} dependency(ies) failing repeatedly",
+            f"Not a blip — these have failed several consecutive canary runs. {detail}",
+            {"persistent": [r["name"] for r in persistent]},
+        )
+
+    age = time.time() - float(st.get("ts") or 0)
+    stale_after = scfg().get("canary_stale_s", 3 * 3600)
+    if age > stale_after:
+        return Incident(
+            "dependency_canary", "resource", "medium",
+            "Dependency canary has stopped running",
+            f"Last run was {int(age / 60)} min ago. Until it resumes, a retired "
+            f"model or revoked key would go unnoticed again.",
+            {"age_seconds": int(age)},
+        )
+    return None
+
+
 @check("silent_errors", "pipeline")
 def _silent_errors() -> Optional[Incident]:
     """Watch the errors the code deliberately throws away.

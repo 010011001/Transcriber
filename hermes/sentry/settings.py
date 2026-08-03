@@ -13,6 +13,13 @@ _DEFAULTS = {
     # that turns a tolerated failure into a page. A handful is normal; 50 in two
     # minutes means a dependency is down rather than flaky.
     "silent_spike": 50,
+    # Consecutive canary failures before a TRANSIENT provider error pages. The
+    # canary runs every 30 min, so 3 means "down for roughly an hour" — long
+    # enough that a 429 or a blip has cleared, short enough to matter.
+    # (Permanent failures — retired model, revoked key — page on the first run,
+    # because they never clear.)
+    "canary_streak": 3,
+    "canary_stale_s": 3 * 3600,
 }
 
 

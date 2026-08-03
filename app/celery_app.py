@@ -123,6 +123,13 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.hermes_sentry_digest",
         "schedule": 3600.0,
     },
+    # Every 30 min: call every external dependency for real. Not more often —
+    # these are live API calls, and the failures it catches (a retired model, a
+    # revoked key) are permanent, so finding them within half an hour is plenty.
+    "dependency-canary": {
+        "task": "app.worker.tasks.run_dependency_canary",
+        "schedule": 1800.0,
+    },
     # Hourly: diff Dodo against our payments/profiles and heal anything the
     # webhooks never delivered. Hourly (not per-minute) because Dodo's own
     # retries cover the short window — this only catches the outage that

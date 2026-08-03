@@ -1227,6 +1227,19 @@ def hermes_sentry_digest():
     _sentry_digest()
 
 
+@celery_app.task(name="app.worker.tasks.run_dependency_canary")
+def run_dependency_canary():
+    """Every 30 min: actually call every external dependency and see if it answers.
+
+    Catches the class of failure that is otherwise invisible — a model retired,
+    a key revoked, an endpoint renamed — because the calling code swallows the
+    error and the feature just stops working while looking healthy. That is not
+    hypothetical: ministral-3:8b was retired and it took 13 days to notice.
+    """
+    from app.services.dependency_canary import run_canary
+    return run_canary()
+
+
 @celery_app.task(name="app.worker.tasks.reconcile_dodo_payments")
 def reconcile_dodo_payments():
     """Hourly: ask Dodo what it billed and repair anything we never recorded.
