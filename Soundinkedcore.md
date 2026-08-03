@@ -1223,6 +1223,57 @@ Verified against production before shipping: healthy → `exit 0`; beat 2h old �
 
 ---
 
+## Hermes PHASE 2 — counting the errors we deliberately throw away (2026-08-03) — LIVE
+
+There are **~145 `except ...: pass` blocks across `app/`**. Almost all are correct — a failed notification must not kill a transcription — and the swallowing should stay. The problem is that **Hermes could not see any of them**: his error firehose hooks Celery's `task_failure` signal, which by definition only fires on *uncaught* exceptions. So the platform's real failure mode was degradation nobody hears about: a ledger that quietly stops recording, a model retired out from under a feature that keeps returning nothing. That last one has already happened here (see the Ollama retirement note).
+
+So: keep swallowing, start counting.
+
+```python
+try:
+    record_transaction(...)
+except Exception as e:
+    swallow(e, "payments.grant_addon.ledger", user_id=user_id)
+```
+
+`app/services/silent_errors.py` fingerprints on **(site, exception type)**. Sites are hand-written literals, so cardinality is bounded by the code rather than by user input — no unbounded key growth from someone's malformed filename.
+
+**Three properties are load-bearing, each with a test:**
+1. **It can never raise.** It replaces `pass` in paths chosen *precisely because* failure there is survivable — a telemetry bug that started breaking transcriptions would be far worse than the blindness it fixes. Covered for Redis down, Redis returning `None`, and an exception whose `__str__` itself throws.
+2. **One pipelined round trip, no reads.** Some call sites run per-request.
+3. **It alerts once per fingerprint, not every sweep.** A new-error alert repeating every 2 minutes would recreate the 48-false-incidents-a-day this whole effort started from. There is a test for exactly that.
+
+Severity split: a **new** fingerprint is `medium` (something started failing that never failed before — how a retired model surfaces); a **spike** in a known one is `high` (`silent_spike`, default 50 within one sweep — a tolerated flake became a flood, usually a dependency down).
+
+### Only 7 sites instrumented, not all 145 — deliberately
+
+Wiring up temp-file-unlink failures would manufacture exactly the noise the previous commit deleted. **The rule: instrument where silence costs money, data, or a customer's work.** Everything else stays `pass` until it earns instrumentation.
+
+| site | what silence costs |
+|---|---|
+| `payments.grant_addon.ledger` | credits granted, audit row missing — invisible until a balance dispute |
+| `payments.plan_change.read_old_sub` | old subscription never cancelled → **double billing** |
+| `user_service.lazy_downgrade.write` | lapsed subscriber keeps their tier in the DB |
+| `user_service.expire_trial_credits.write` | spendable trial credits after the trial ended |
+| `user_service.annual_refresh.ledger` | annual monthly grants missing from the ledger |
+| `user_service.sub_ended_notice.dedup_guard` | customer told twice their plan ended |
+| `live.session_heartbeat` | recording swept as stale **while the user is still speaking** |
+
+### Verified on production
+
+```
+inject 1 swallow      -> recorded: verify.phase2 [ValueError] x1
+check run 1           -> medium  "1 error(s) being swallowed silently"
+check run 2           -> None                (must NOT re-alert)
++20 hits, run 3       -> None                (below the spike threshold)
++60 hits, run 4       -> high    delta=60, total=81
+cleanup               -> 0 fingerprints left
+```
+
+14 checks registered, heartbeat still green after the deploy, and the live app has recorded **zero real swallows** since — which is the expected quiet baseline, not a broken pipe (the injection above proves the path works end to end).
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
