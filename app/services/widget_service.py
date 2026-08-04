@@ -447,6 +447,22 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
         tool_context=tool_context,
     )
     if not reply:
+        # generate_reply swallows its cause and returns "", so ask the pool
+        # whether we are simply saturated. "We're busy, try again shortly" is a
+        # true and recoverable thing to tell a stranger on a customer's website;
+        # "something went wrong" reads as a broken product and they leave.
+        # Slight race (capacity may recover in between) only ever costs us the
+        # generic message, never a wrong one.
+        try:
+            from app.services.ollama_key_pool import get_ollama_key_pool
+            at_capacity = not get_ollama_key_pool().has_capacity()
+        except Exception:  # noqa: BLE001 — never let the diagnosis break the reply path
+            at_capacity = False
+        if at_capacity:
+            logger.warning("[Widget] turn refused — Ollama pool saturated")
+            raise WidgetError(
+                "We're handling a lot of requests right now — please try again "
+                "in a moment.", 429, "at_capacity")
         raise WidgetError("Sorry — something went wrong. Please try again.", 502, "generation_failed")
 
     # Did the assistant decide the conversation is over? Markers are stripped

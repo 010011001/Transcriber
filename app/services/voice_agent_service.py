@@ -426,6 +426,12 @@ def get_user_display_name(profile: Dict) -> str:
 # is read on screen and can afford to be a little longer without hurting.
 _NUM_PREDICT = {VOICE_CHANNEL: 200, CHAT_CHANNEL: 400}
 
+# How long an INTERACTIVE caller queues for a free Ollama key before giving up.
+# The pool default is 300s, which is correct for a background summary and wrong
+# for anyone watching a screen: a widget visitor would wait five minutes to be
+# told "something went wrong". Better to fail in seconds and say we are busy.
+INTERACTIVE_KEY_WAIT_SECONDS = 12.0
+
 
 def _generate_reply_sync(
     user_text: str,
@@ -442,6 +448,10 @@ def _generate_reply_sync(
         text, _, _ = op._generate_with_model(
             settings.VOICE_AGENT_MODEL, prompt, system,
             num_predict=_NUM_PREDICT.get(channel, 200), temperature=0.6,
+            # Somebody is waiting on a screen. The 300s batch default would keep
+            # a widget visitor staring at a typing indicator for five minutes
+            # before telling them anything; fail fast and say we are busy.
+            key_max_wait=INTERACTIVE_KEY_WAIT_SECONDS,
         )
         # Strip any stray wrapping quotes/emphasis the model may add.
         return (text or "").strip().strip('"').strip("*").strip()

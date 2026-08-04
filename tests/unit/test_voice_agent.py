@@ -1,4 +1,4 @@
-"""Unit tests for the Voice Agent service (Feature 3).
+﻿"""Unit tests for the Voice Agent service (Feature 3).
 
 Covers the PURE orchestration logic:
   - build_prompt: persona injection + rolling history + English/spoken guidance
@@ -17,7 +17,7 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-# ── build_prompt ────────────────────────────────────────────────────
+# â”€â”€ build_prompt â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_build_prompt_includes_persona():
     system, user = va.build_prompt("Hello", [], "I am a friendly sales coach named Max.")
@@ -46,13 +46,13 @@ def test_build_prompt_no_history_no_conversation_block():
     assert "Conversation so far" not in user
 
 
-# ── generate_reply ──────────────────────────────────────────────────
+# â”€â”€ generate_reply â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_generate_reply_uses_voice_agent_model(monkeypatch):
     captured = {}
 
     class FakeOP:
-        def _generate_with_model(self, model, prompt, system, num_predict=200, temperature=0.6):
+        def _generate_with_model(self, model, prompt, system, num_predict=200, temperature=0.6, key_max_wait=None):
             captured["model"] = model
             return ('"Sure, happy to help!"', 0, 0)
 
@@ -81,7 +81,7 @@ def test_generate_reply_never_raises(monkeypatch):
     assert _run(va.generate_reply("Hello", [], "persona")) == ""
 
 
-# ── get_persona ─────────────────────────────────────────────────────
+# â”€â”€ get_persona â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_get_persona_empty_without_profile():
     assert _run(va.get_persona(None)) == ""
@@ -93,7 +93,7 @@ def test_get_persona_fetches_and_labels_voice_sections(monkeypatch):
     fake.from_.return_value = fake
     for m in ("select", "eq", "in_", "order"):
         getattr(fake, m).return_value = fake
-    # Rows come back out of order — get_persona should reorder by VOICE_SECTIONS
+    # Rows come back out of order â€” get_persona should reorder by VOICE_SECTIONS
     # and render friendly labels.
     fake.execute.return_value = MagicMock(data=[
         {"section": "voice_instructions", "content": "Be concise and polite.", "sort_order": 0},
@@ -147,7 +147,7 @@ def test_empty_content_section_skipped(monkeypatch):
     assert "Greeting:" not in out  # blank section omitted
 
 
-# ── 'voice' profile mode accepted ───────────────────────────────────
+# â”€â”€ 'voice' profile mode accepted â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_voice_mode_accepted_by_profile_model():
     from app.routes.assistant import ProfileCreate, VALID_MODES
@@ -163,9 +163,9 @@ def test_invalid_mode_rejected():
         ProfileCreate(mode="translator", name="x")  # translator is live-only, not a profile mode
 
 
-# ═════════════════════════════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # Strict turn-based state machine (2026-07-09)
-# ═════════════════════════════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 import json
 import time
 
@@ -200,7 +200,7 @@ def _patch_tts(monkeypatch, audio=b"WAVBYTES"):
     monkeypatch.setattr(orpheus, "synthesize", lambda text, voice=None: audio)
 
 
-# ── 1+6. state transitions + per-turn protocol sequence ─────────────
+# â”€â”€ 1+6. state transitions + per-turn protocol sequence â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_turn_transitions_and_event_sequence(monkeypatch):
     ws = FakeWS()
@@ -233,7 +233,7 @@ def test_turn_transitions_and_event_sequence(monkeypatch):
     assert [t["role"] for t in ctrl.turns] == ["user", "assistant"]
 
 
-# ── 2. partials/finals dropped while REPLYING ────────────────────────
+# â”€â”€ 2. partials/finals dropped while REPLYING â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_speech_during_reply_is_dropped(monkeypatch):
     async def scenario():
@@ -256,7 +256,7 @@ def test_speech_during_reply_is_dropped(monkeypatch):
         await asyncio.sleep(0.05)
         assert ctrl.state is TurnState.REPLYING
 
-        # User speaks over the agent — both callbacks must drop.
+        # User speaks over the agent â€” both callbacks must drop.
         on_partial("mid-reply interruption")
         on_final("mid-reply interruption final", 0.0)
         await asyncio.sleep(0.05)
@@ -292,7 +292,7 @@ def test_partials_forward_only_while_listening(monkeypatch):
     assert ws.sent == [{"type": "partial_user", "text": "live words"}]
 
 
-# ── 3. 30-second soft timeout ────────────────────────────────────────
+# â”€â”€ 3. 30-second soft timeout â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_reply_timeout_truncates_and_reopens_mic(monkeypatch):
     ws = FakeWS()
@@ -349,7 +349,7 @@ def test_tts_hang_still_sends_text_then_times_out(monkeypatch):
     assert ctrl.state is TurnState.LISTENING
 
 
-# ── 5. reply lock: concurrent turns never overlap ────────────────────
+# â”€â”€ 5. reply lock: concurrent turns never overlap â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_concurrent_turns_serialized(monkeypatch):
     ws = FakeWS()
@@ -377,7 +377,7 @@ def test_concurrent_turns_serialized(monkeypatch):
     assert types in (per_turn, per_turn * 2)  # 2nd turn may be dropped or serialized
 
 
-# ── 4 + end-to-end route protocol (WebSocket, mocked services) ───────
+# â”€â”€ 4 + end-to-end route protocol (WebSocket, mocked services) â”€â”€â”€â”€â”€â”€â”€
 
 class FakeAAISession:
     last = None
@@ -415,7 +415,7 @@ def ws_client(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    # F-001 Phase 3: WS auth is ticket-only — stub the redeemer.
+    # F-001 Phase 3: WS auth is ticket-only â€” stub the redeemer.
     monkeypatch.setattr(wsmod, "redeem_ws_ticket", lambda t: "user-1")
 
     import app.services.user_service as us
@@ -472,7 +472,7 @@ def test_route_full_turn_protocol_and_billing(ws_client):
         ws.send_text(json.dumps({"type": "stop"}))
 
     # Non-empty session: billed (2026-07-16: 2 credits per started 5-min
-    # block, drained trial→sub→addon by the central engine) and saved.
+    # block, drained trialâ†’subâ†’addon by the central engine) and saved.
     assert billed and billed[0][1] >= 2.0
     assert saved and [t["role"] for t in saved[0]["turns"]] == ["user", "assistant"]
 
@@ -505,7 +505,7 @@ def test_route_audio_discarded_while_agent_replying(ws_client, monkeypatch):
         ws.receive_json()  # turn_state user_turn
         sess = FakeAAISession.last
 
-        ws.send_bytes(b"\x01\x02")  # mic open — forwarded
+        ws.send_bytes(b"\x01\x02")  # mic open â€” forwarded
         time.sleep(0.1)
         assert sess.audio == [b"\x01\x02"]
 
@@ -513,7 +513,7 @@ def test_route_audio_discarded_while_agent_replying(ws_client, monkeypatch):
         assert ws.receive_json()["type"] == "transcript_user"
         assert ws.receive_json() == {"type": "turn_state", "state": "agent_turn"}
 
-        ws.send_bytes(b"\x03\x04")  # agent replying — must be discarded
+        ws.send_bytes(b"\x03\x04")  # agent replying â€” must be discarded
         time.sleep(0.15)
         assert sess.audio == [b"\x01\x02"]
 
@@ -524,11 +524,11 @@ def test_route_audio_discarded_while_agent_replying(ws_client, monkeypatch):
         ws.send_text(json.dumps({"type": "stop"}))
 
 
-# ── Stopping mid-sentence must still produce a reply ──────────────────────
+# â”€â”€ Stopping mid-sentence must still produce a reply â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_drain_feeds_silence_so_assemblyai_finalises(monkeypatch):
     """AssemblyAI detects end-of-turn from AUDIO. Merely stopping the stream
-    leaves the turn open forever, so the last thing said is discarded — which
+    leaves the turn open forever, so the last thing said is discarded â€” which
     is exactly what a user hitting stop mid-sentence experienced."""
     import asyncio as _a
     from app.routes.voice_agent import drain_final_turn, VoiceTurnController
@@ -544,7 +544,7 @@ def test_drain_feeds_silence_so_assemblyai_finalises(monkeypatch):
     )
     _a.run(drain_final_turn(ctrl, _AAI(), timeout=2))
 
-    assert sent, "no silence was sent — AssemblyAI would never emit a final"
+    assert sent, "no silence was sent â€” AssemblyAI would never emit a final"
     assert all(set(c) == {0} for c in sent), "drain must send SILENCE, not noise"
     # ~1.2s at 16kHz mono s16le.
     assert 0.9 <= sum(len(c) for c in sent) / (16000 * 2) <= 1.6
@@ -617,7 +617,7 @@ def test_drain_survives_a_dead_assemblyai_session():
     _a.run(drain_final_turn(ctrl, _Dead(), timeout=2))   # must not raise
 
 
-# ── Idle wind-down ────────────────────────────────────────────────────────
+# â”€â”€ Idle wind-down â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _idle_controller(monkeypatch, idle=1, nudges=2):
     """A controller whose speech is captured rather than synthesised."""
@@ -672,7 +672,7 @@ def test_idle_session_is_nudged_then_closed(monkeypatch):
 
 def test_speech_resets_the_idle_countdown(monkeypatch):
     """Someone mid-sentence is plainly still there, even before the turn
-    finalises — a partial has to count."""
+    finalises â€” a partial has to count."""
     import time as _t
     vr, ctrl, ws, said = _idle_controller(monkeypatch)
     ctrl.last_heard = 0
@@ -684,7 +684,7 @@ def test_speech_resets_the_idle_countdown(monkeypatch):
 
 
 def test_watchdog_does_not_nudge_while_the_agent_is_speaking(monkeypatch):
-    """The user is not idle — they are listening."""
+    """The user is not idle â€” they are listening."""
     import asyncio as _a
     vr, ctrl, ws, said = _idle_controller(monkeypatch, idle=1)
     ctrl.state = vr.TurnState.REPLYING
@@ -714,7 +714,7 @@ def _wav(seconds: float, rate: int = 24000) -> bytes:
 
 
 def test_wav_duration_is_read_from_the_header():
-    """Not a hardcoded sample-rate divisor — Orpheus has changed its output
+    """Not a hardcoded sample-rate divisor â€” Orpheus has changed its output
     rate before, and a guessed divisor would drift silently."""
     import app.routes.voice_agent as vr
     assert abs(vr._wav_duration_seconds(_wav(5.0)) - 5.0) < 0.05
@@ -754,7 +754,7 @@ def test_watchdog_waits_for_the_reply_to_FINISH_PLAYING(monkeypatch):
 
 
 def test_watchdog_nudges_once_the_audio_has_finished(monkeypatch):
-    """The flip side — the hold must EXPIRE, or a silent caller is never
+    """The flip side â€” the hold must EXPIRE, or a silent caller is never
     released and keeps billing while holding an AssemblyAI slot."""
     import asyncio as _a
     import time as _t
@@ -838,17 +838,17 @@ def test_watchdog_survives_a_send_failure(monkeypatch):
     _a.run(_scenario())   # must not raise
 
 
-# ── the assistant can hang up (2026-07-29) ───────────────────────────────
+# â”€â”€ the assistant can hang up (2026-07-29) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 #
 # A finished conversation used to sit open until the idle watchdog fired, so a
 # visitor who said "bye for now" got "Have a wonderful day!" followed by "Are
-# you still there?" — and one who asked to close was told "ending the chat now"
+# you still there?" â€” and one who asked to close was told "ending the chat now"
 # and then nudged twice anyway. The model already knew; it had no way to say so.
 
 def test_end_requires_the_wrap_up_check_in_first():
     """Two steps, and the second cannot happen without the first.
 
-    Closing on the FIRST farewell was too eager — someone who says "ok thanks
+    Closing on the FIRST farewell was too eager â€” someone who says "ok thanks
     bye" often has one more question, and hanging up on them is worse than one
     extra exchange. The session's memory of step 1 is what makes the check-in a
     guarantee rather than something the model might skip.
@@ -874,7 +874,7 @@ def test_end_requires_the_wrap_up_check_in_first():
 
 
 def test_a_further_question_resets_the_check_in():
-    """They said "actually, one more thing" — the earlier check-in is stale, so
+    """They said "actually, one more thing" â€” the earlier check-in is stale, so
     the next close needs a fresh one."""
     import app.services.voice_agent_service as va
     text, asked, close = va.split_end_signal(
@@ -893,7 +893,7 @@ def test_ordinary_turns_are_untouched():
 
 
 def test_markers_never_leak_into_the_visible_reply():
-    """Neither may reach a screen or the TTS — nobody should hear a caller be
+    """Neither may reach a screen or the TTS â€” nobody should hear a caller be
     read a literal token."""
     import app.services.voice_agent_service as va
     for raw in ("Goodbye! " + va.END_MARKER, "Anything else? " + va.ASK_MARKER,
@@ -913,7 +913,7 @@ def test_closing_rule_is_in_both_channels():
 
 
 def test_watchdog_hangs_up_after_the_farewell_finishes(monkeypatch):
-    """ended_by_agent must wait for the goodbye to PLAY, then close — not nudge,
+    """ended_by_agent must wait for the goodbye to PLAY, then close â€” not nudge,
     and not sit until the idle timeout."""
     import asyncio as _a
     import time as _t
@@ -948,7 +948,7 @@ def test_watchdog_hangs_up_after_the_farewell_finishes(monkeypatch):
 
 def test_a_plain_refusal_closes_even_if_the_model_forgets_END():
     """Observed live: after a clean check-in the visitor said "No that's all,
-    thanks!" and the model ASKED AGAIN — a check-in loop. Step 2 is about what
+    thanks!" and the model ASKED AGAIN â€” a check-in loop. Step 2 is about what
     the VISITOR said, so it must not depend on the model emitting END."""
     import app.services.voice_agent_service as va
     text, asked, close = va.split_end_signal(
@@ -960,7 +960,7 @@ def test_a_plain_refusal_closes_even_if_the_model_forgets_END():
 
 
 def test_a_refusal_before_any_check_in_does_not_close():
-    """visitor_declined only applies AFTER step 1 — it cannot end a
+    """visitor_declined only applies AFTER step 1 â€” it cannot end a
     conversation on its own."""
     import app.services.voice_agent_service as va
     _, _, close = va.split_end_signal(
@@ -1037,7 +1037,7 @@ def test_wav_duration_ignores_a_bogus_nframes_header():
     """Groq's raw TTS response carries nframes = INT32_MAX as a streaming
     placeholder, which computes to ~89,000 SECONDS. speaking_until would then
     sit a day in the future, so the idle watchdog could never fire and an
-    agent-initiated close could never complete — holding the session open and
+    agent-initiated close could never complete â€” holding the session open and
     billing. The byte count cannot lie."""
     import io
     import struct

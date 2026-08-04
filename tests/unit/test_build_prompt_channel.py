@@ -1,8 +1,8 @@
-"""The voice/chat channel split on build_prompt + generate_reply.
+﻿"""The voice/chat channel split on build_prompt + generate_reply.
 
 The same persona now drives a spoken turn and a written one. The framing must
-differ — "no lists, no markdown" is correct when every word is read aloud and
-actively wrong in a chat panel — while the persona, guardrails and
+differ â€” "no lists, no markdown" is correct when every word is read aloud and
+actively wrong in a chat panel â€” while the persona, guardrails and
 untrusted-input rule stay identical.
 
 The load-bearing test here is the FIRST one: the voice path must be
@@ -23,7 +23,7 @@ def _run(coro):
 HISTORY = [{"role": "user", "text": f"msg{i}"} for i in range(20)]
 
 
-# ── The voice path must not move ──────────────────────────────────────────
+# â”€â”€ The voice path must not move â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_voice_is_the_default_and_unchanged():
     implicit = va.build_prompt("hi", HISTORY, "persona", "Ana")
@@ -45,7 +45,7 @@ def test_voice_history_depth_unchanged():
     assert "msg13" not in user  # only the last MAX_HISTORY_TURNS (6)
 
 
-# ── Chat framing ──────────────────────────────────────────────────────────
+# â”€â”€ Chat framing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_chat_framing_permits_formatting():
     system, user = va.build_prompt("hi", [], "", channel=va.CHAT_CHANNEL)
@@ -81,14 +81,14 @@ def test_persona_injected_identically_in_both_channels():
     assert "ONLY these" in voice and "ONLY these" in chat
 
 
-# ── generate_reply plumbing ───────────────────────────────────────────────
+# â”€â”€ generate_reply plumbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @pytest.mark.parametrize("channel,expected", [("voice", 200), ("chat", 400)])
 def test_num_predict_matches_channel(monkeypatch, channel, expected):
     captured = {}
 
     class FakeOP:
-        def _generate_with_model(self, model, prompt, system, num_predict=200, temperature=0.6):
+        def _generate_with_model(self, model, prompt, system, num_predict=200, temperature=0.6, key_max_wait=None):
             captured["num_predict"] = num_predict
             captured["system"] = system
             return ("ok", 0, 0)
@@ -104,7 +104,7 @@ def test_generate_reply_defaults_to_voice(monkeypatch):
     captured = {}
 
     class FakeOP:
-        def _generate_with_model(self, model, prompt, system, num_predict=200, temperature=0.6):
+        def _generate_with_model(self, model, prompt, system, num_predict=200, temperature=0.6, key_max_wait=None):
             captured["system"] = system
             captured["num_predict"] = num_predict
             return ("ok", 0, 0)
@@ -117,7 +117,7 @@ def test_generate_reply_defaults_to_voice(monkeypatch):
     assert captured["num_predict"] == 200
 
 
-# ── Persona budget ────────────────────────────────────────────────────────
+# â”€â”€ Persona budget â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_persona_budget_defaults_and_overrides(monkeypatch):
     """The widget needs a far larger knowledge budget than the in-app default:

@@ -177,7 +177,7 @@ class OllamaProcessor:
             # Should not reach here
             raise OllamaProcessorError(f"Failed to generate response after {self.MAX_ATTEMPTS} attempts: {last_error}")
 
-    def _generate_impl(self, prompt: str, system: Optional[str], options: dict, result_holder: list, model: Optional[str] = None):
+    def _generate_impl(self, prompt: str, system: Optional[str], options: dict, result_holder: list, model: Optional[str] = None, key_max_wait: Optional[float] = None):
         """Run the actual Ollama generate call inside a thread, store result or exception.
 
         Args:
@@ -189,7 +189,7 @@ class OllamaProcessor:
         """
         try:
             use_model = model or self.MODEL
-            client = self._pool.get_client(max_wait=300.0)
+            client = self._pool.get_client(max_wait=300.0 if key_max_wait is None else key_max_wait)
             if system:
                 response = client.generate(
                     model=use_model,
@@ -222,7 +222,7 @@ class OllamaProcessor:
                     pass
             result_holder[0] = e
 
-    def _generate_with_model(self, model: str, prompt: str, system: Optional[str] = None, num_predict: int = 4096, temperature: float = 0.7) -> Tuple[str, int, int]:
+    def _generate_with_model(self, model: str, prompt: str, system: Optional[str] = None, num_predict: int = 4096, temperature: float = 0.7, key_max_wait: Optional[float] = None) -> Tuple[str, int, int]:
         """Generate text using a specific Ollama model with thread-based timeout and retry logic.
 
         Args:
@@ -231,6 +231,11 @@ class OllamaProcessor:
             system: Optional system prompt.
             num_predict: Maximum number of tokens to generate (default 4096).
             temperature: Sampling temperature (default 0.7, use lower for deterministic output).
+            key_max_wait: How long to queue for a free API key. Defaults to the
+                batch-friendly 300s, which is right for a background summary but
+                cruel to a chat widget — a visitor would watch a typing
+                indicator for five minutes before being told anything. Live
+                callers pass a few seconds instead.
 
         Returns:
             Tuple of (generated text, prompt_tokens, eval_tokens).
@@ -258,8 +263,10 @@ class OllamaProcessor:
             thread = threading.Thread(
                 target=self._generate_impl,
                 # model MUST be forwarded — omitting it silently routed every
-                # "light model" call to the heavy self.MODEL default.
-                args=(prompt, system, options, result_holder, model),
+                # "light model" call to the heavy self.MODEL default. Same for
+                # key_max_wait: dropping it puts an interactive caller back on
+                # the 300s batch queue.
+                args=(prompt, system, options, result_holder, model, key_max_wait),
             )
             # Hold a slot ONLY for the call itself. The lane used to wrap this
             # entire loop, so a retrying call kept its slot through 2+4+8s of

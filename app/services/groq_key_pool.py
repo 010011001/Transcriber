@@ -154,6 +154,28 @@ class GroqKeyPool:
 
             time.sleep(1.0)
 
+    def has_capacity(self) -> bool:
+        """Is any key usable RIGHT NOW? Non-blocking, acquires nothing.
+
+        Lets an interactive caller distinguish "we are saturated" from "the
+        provider errored", so a visitor can be told to try again shortly rather
+        than shown a generic failure. A question, not a request — it consumes
+        no slot and never waits.
+        """
+        now = time.time()
+        with self._lock:
+            for ks in self._keys:
+                if ks.banned:
+                    continue
+                if ks.is_cooling and now < ks.cooldown_until:
+                    continue
+                if ks.requests_this_minute >= settings.GROQ_RPM_LIMIT:
+                    continue
+                if ks.requests_today >= settings.GROQ_RPD_LIMIT:
+                    continue
+                return True
+        return False
+
     def report_429(self, api_key: str, cooldown_seconds: float = 60.0):
         """Mark a key as cooling after a 429 response."""
         with self._lock:

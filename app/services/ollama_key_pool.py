@@ -173,6 +173,26 @@ class OllamaKeyPool:
 
             time.sleep(1.0)
 
+    def has_capacity(self) -> bool:
+        """Is any key usable RIGHT NOW? Non-blocking, acquires nothing.
+
+        Lets an interactive caller tell "we are saturated" from "the model
+        errored", so a visitor can be told to try again in a moment instead of
+        being shown a generic failure. Deliberately does not consume a slot —
+        this is a question, not a request.
+        """
+        now = time.time()
+        with self._lock:
+            for ks in self._keys:
+                if ks.is_cooling and now < ks.cooldown_until:
+                    continue
+                if ks.requests_this_minute >= MAX_RPM:
+                    continue
+                if ks.requests_today >= MAX_RPD:
+                    continue
+                return True
+        return False
+
     def get_current_key_index(self) -> int:
         """Return the index of the key used in the last get_client() call.
 
