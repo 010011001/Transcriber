@@ -229,8 +229,68 @@ def _probe_resend() -> Dict[str, Any]:
         return _fail("resend", str(e))
 
 
+def _groq_keys() -> List[tuple]:
+    """(label, key) for every Groq key in the pool's env, legacy last."""
+    import os
+    out = []
+    for i in range(1, 17):
+        v = os.getenv(f"GROQ_API_KEY_{i}", "").strip()
+        if v:
+            out.append((f"GROQ_API_KEY_{i}", v))
+    legacy = os.getenv("GROQ_API_KEY", "").strip()
+    if legacy:
+        out.append(("GROQ_API_KEY", legacy))
+    return out
+
+
+def _probe_orpheus_keys() -> Dict[str, Any]:
+    """How many keys can ACTUALLY synthesise with Orpheus?
+
+    The /models listing is worthless for this: every key lists the model, but
+    Groq enforces model-terms acceptance at INFERENCE time. Measured 2026-08-04:
+    all 10 keys listed canopylabs/orpheus-v1-english, only 4 could use it.
+    orpheus_service already copes (it cools a rejecting key for an hour and
+    tries the next), so the damage is silent — reduced TTS capacity and wasted
+    retries, never an error the user sees.
+
+    Alerting is change-based, not state-based: nagging every 30 minutes about a
+    known-degraded pool is the noise this project keeps deleting. It pages when
+    the count reaches ZERO (TTS is dead) and warns when it DROPS (a key that
+    used to work stopped — rotated, revoked, or terms withdrawn).
+    """
+    from app.config import settings
+    keys = _groq_keys()
+    if not keys:
+        return _fail("groq:orpheus", "no Groq keys configured (not configured)")
+
+    usable, blocked = [], []
+    for label, key in keys:
+        try:
+            from groq import Groq
+            resp = Groq(api_key=key).audio.speech.create(
+                model=settings.GROQ_ORPHEUS_MODEL,
+                voice=settings.GROQ_ORPHEUS_VOICE,
+                input="ok", response_format="wav")
+            data = resp.read() if hasattr(resp, "read") else getattr(resp, "content", b"")
+            (usable if data else blocked).append(label)
+        except Exception:  # noqa: BLE001 — terms, rate limit or network; all mean "unusable now"
+            blocked.append(label)
+
+    detail = f"{len(usable)}/{len(keys)} keys can synthesise"
+    if not usable:
+        return _fail("groq:orpheus",
+                     f"NO key can synthesise — TTS is dead. Blocked: "
+                     f"{', '.join(blocked)} (not configured)")
+    row = _ok("groq:orpheus", detail)
+    row["usable"] = len(usable)
+    row["total"] = len(keys)
+    row["blocked"] = blocked
+    return row
+
+
 PROBES = [
     ("groq", _probe_groq_models),
+    ("groq:orpheus", _probe_orpheus_keys),
     ("assemblyai", _probe_assemblyai),
     ("dodo", _probe_dodo),
     ("telegram", _probe_telegram),
@@ -260,6 +320,20 @@ def run_canary() -> Dict[str, Any]:
     for row in results:
         row["streak"] = 0 if row["ok"] else previous.get(row["name"], 0) + 1
 
+    # Orpheus capacity is reported as a DROP, not as a state — see the probe.
+    prev_usable = _load_previous_usable()
+    for row in results:
+        if row["name"] == "groq:orpheus" and row.get("ok") and "usable" in row:
+            was = prev_usable.get("groq:orpheus")
+            if was is not None and row["usable"] < was:
+                row["ok"] = False
+                row["kind"] = "permanent"
+                row["error"] = (
+                    f"Orpheus key capacity DROPPED {was} -> {row['usable']} of "
+                    f"{row['total']}. A key that could synthesise no longer can "
+                    f"(rotated, revoked, or terms withdrawn). Blocked: "
+                    f"{', '.join(row.get('blocked', [])[:6])}")
+
     state = {
         "ts": started,
         "duration_s": round(time.time() - started, 2),
@@ -280,6 +354,21 @@ def run_canary() -> Dict[str, Any]:
         logger.info(f"[canary] all {len(results)} dependencies healthy "
                     f"({state['duration_s']}s)")
     return state
+
+
+def _load_previous_usable() -> Dict[str, int]:
+    """Last run's usable-key counts, for drop detection."""
+    try:
+        import json
+        from app.services.redis_service import get_redis_client
+        raw = get_redis_client().get(REDIS_STATE_KEY)
+        if not raw:
+            return {}
+        prev = json.loads(raw)
+        return {r["name"]: int(r["usable"]) for r in prev.get("results", [])
+                if r.get("usable") is not None}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _load_previous_streaks() -> Dict[str, int]:

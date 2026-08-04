@@ -223,6 +223,89 @@ def test_groq_probe_uses_the_POOL_not_the_legacy_single_key(monkeypatch):
     assert seen["auth"] == "Bearer pool-key-7"
 
 
+def _orpheus_keys(monkeypatch, results):
+    """results: {key_label: can_synthesise}. Patches env + the Groq client."""
+    monkeypatch.setattr(DC, "_groq_keys", lambda: [(k, f"secret-{k}") for k in results])
+
+    class _Resp:
+        def __init__(self, data):
+            self._d = data
+        def read(self):
+            return self._d
+
+    class _Client:
+        def __init__(self, api_key=None):
+            self._label = api_key.replace("secret-", "")
+            self.audio = self
+            self.speech = self
+        def create(self, **kw):
+            if not results[self._label]:
+                raise RuntimeError("400 The model requires terms acceptance")
+            return _Resp(b"RIFFfake")
+
+    monkeypatch.setattr("groq.Groq", _Client)
+
+
+def test_orpheus_probe_measures_REAL_synthesis_not_the_model_listing(redis, monkeypatch):
+    """All 10 keys listed the model while only 4 could use it — the listing
+    check passed and the capacity problem stayed invisible."""
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": False, "K3": True})
+    row = DC._probe_orpheus_keys()
+    assert row["ok"] is True
+    assert row["usable"] == 2 and row["total"] == 3
+    assert row["blocked"] == ["K2"]
+
+
+def test_orpheus_with_zero_usable_keys_is_permanent(redis, monkeypatch):
+    """No key can speak = TTS is dead, and it will not fix itself."""
+    _orpheus_keys(monkeypatch, {"K1": False, "K2": False})
+    row = DC._probe_orpheus_keys()
+    assert row["ok"] is False and row["kind"] == "permanent"
+    assert "TTS is dead" in row["error"]
+
+
+def test_a_known_degraded_orpheus_pool_does_not_nag(redis, monkeypatch):
+    """6/10 blocked is today's steady state. Repeating that every 30 minutes is
+    the noise this project keeps deleting, so a stable count stays quiet."""
+    monkeypatch.setattr(DC, "PROBES", [("groq:orpheus", DC._probe_orpheus_keys)])
+    monkeypatch.setattr(DC, "_probe_ollama_models", lambda: [])
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": False})
+
+    assert DC.run_canary()["failing"] == []
+    assert DC.run_canary()["failing"] == []      # still quiet on a stable count
+    assert _check() is None
+
+
+def test_a_DROP_in_orpheus_capacity_alerts(redis, monkeypatch):
+    """A key that used to synthesise and now cannot — rotated, revoked, or
+    terms withdrawn — is a real regression even while others still work."""
+    monkeypatch.setattr(DC, "PROBES", [("groq:orpheus", DC._probe_orpheus_keys)])
+    monkeypatch.setattr(DC, "_probe_ollama_models", lambda: [])
+
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": True})
+    DC.run_canary()                                   # baseline: 2 usable
+
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": False})
+    state = DC.run_canary()                           # now 1
+    row = state["results"][0]
+    assert row["ok"] is False and row["kind"] == "permanent"
+    assert "DROPPED 2 -> 1" in row["error"]
+    inc = _check()
+    assert inc is not None and inc.severity == "critical"
+
+
+def test_orpheus_capacity_recovery_clears(redis, monkeypatch):
+    monkeypatch.setattr(DC, "PROBES", [("groq:orpheus", DC._probe_orpheus_keys)])
+    monkeypatch.setattr(DC, "_probe_ollama_models", lambda: [])
+
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": True})
+    DC.run_canary()
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": False})
+    DC.run_canary()
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": True})
+    assert DC.run_canary()["failing"] == []
+
+
 def test_an_unset_credential_is_permanent_not_transient(monkeypatch):
     """It will never appear on its own, so waiting three runs to say so is
     pointless delay."""
