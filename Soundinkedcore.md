@@ -1322,6 +1322,44 @@ restore -> failing: none -> hermes: None
 
 ---
 
+## Hermes watchdog moved on-box; Orpheus key capacity (2026-08-04) — LIVE
+
+### GitHub Actions abandoned for the dead-man's switch
+
+Three strikes: Cloudflare challenges GitHub's runner IPs on the HTTP path, the schedule never fired once (every runner login correlated with a push, none with the cron), and a `*/15` job on a private repo is ~2880 billed minutes against a 2000/month allowance — which would have exhausted the pool and **stopped deploys**, since they share it.
+
+Replaced by `scripts/hermes_watchdog.sh`, run from **host cron** every 15 min.
+
+**Deliberately not a celery task**: if celery-beat dies, no beat task runs — including a watchdog written as one. It would fail exactly when needed. Host cron is scheduled independently of Docker, celery and the app.
+
+Covers: worker crashed or wedged, beat stopped scheduling, a sweep that raises every time, Docker down entirely. **Cannot cover the whole box dying** — nothing on-box can. That still wants an external observer (`HERMES_HEARTBEAT_URL` is coded and unused; `/health/hermes` is live for any non-datacenter poller).
+
+Hysteresis is most of the logic: alert on transition, re-alert at most every 6h while broken, send a recovery notice. Verified end to end with **real Telegram delivery** — 🔴 down and ✅ recovered both landed.
+
+### Two bugs the test found, both worth remembering
+
+**1. `curl -sS` exits 0 on HTTP 401.** The original `send()` would have logged a successful alert about an alert that never arrived if the bot token were revoked — the exact silent-failure class the watchdog exists to eliminate, one layer out. It now asserts `{"ok":true}` in Telegram's response body.
+
+**2. `deploy.sh` wiped the executable bit.** The watchdog ran fine, then started failing `Permission denied`. `git reset --hard origin/main` restores every tracked file to its **committed** mode; the script was committed `100644`, so a hand-applied `chmod +x` survived only until the next deploy — and deploys also fire automatically on push, so that was minutes. **The cron would have failed silently from then on.** Fixed with `git update-index --chmod=+x` (now `100755`, like `deploy.sh` always was), verified surviving a fresh deploy. Added `.gitattributes` forcing LF on `*.sh`/`*.yml` for the same class of Windows→Linux breakage.
+
+### Orpheus: listing a model ≠ being allowed to use it
+
+Groq enforces model-terms acceptance at **inference** time, not in `/models`. Measured:
+
+```
+all 10 keys LIST canopylabs/orpheus-v1-english
+only  4 keys can actually synthesise
+blocked: GROQ_API_KEY_2, _4, _5, _6, _7, _10
+```
+
+`orpheus_service` already copes — a rejecting key is cooled for an hour and the next tried — which is precisely why this was invisible: reduced capacity and wasted retries, never a user-visible error. The Phase 3 canary's listing check passed all 10 and would never have caught it.
+
+Fix: **terms are per-ACCOUNT** — sign in to console.groq.com with the account owning each blocked key and accept the terms for `canopylabs/orpheus-v1-english`.
+
+A second canary probe now attempts a real two-character synthesis with every key. Alerting is **change-based, not state-based**: 6/10 blocked is today's steady state and nagging every 30 min would be the noise this project keeps deleting. It pages at **zero** usable (TTS dead) and on a **drop** (a key that could synthesise no longer can).
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
