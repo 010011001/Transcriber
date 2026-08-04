@@ -258,20 +258,62 @@ def _redis_reachable() -> Optional[Incident]:
 # ── resource ──────────────────────────────────────────────
 @check("key_pool_health", "resource")
 def _key_pool_health() -> Optional[Incident]:
-    # Best-effort: hit internal workers health; degrade gracefully if shape differs.
+    """Are we about to run out of provider keys?
+
+    Reads the pool IN-PROCESS. It used to GET
+    https://api.soundinked.com/api/workers/health, which could never work from
+    inside the box: Cloudflare 403s the origin's own IP, and the internal URL
+    needs auth (401). Both landed in `except: return None`, so this check had
+    NEVER fired — the one thing watching for key exhaustion was itself dead
+    (found 2026-08-04 while answering "what happens when the keys are full?").
+
+    Groq is the pool that actually binds: 10 keys x GROQ_RPM_LIMIT is the
+    ceiling for Whisper transcription AND Orpheus TTS together. Ollama and
+    AssemblyAI expose no status API, so they are covered by their own probes in
+    the dependency canary instead of being half-checked here.
+    """
     try:
-        data = httpx.get("https://api.soundinked.com/api/workers/health", timeout=10).json()
-    except Exception:
+        from app.services.groq_key_pool import GroqKeyPool
+        st = GroqKeyPool().get_pool_status()
+        total = int(st.get("total_keys") or 0)
+        available = int(st.get("available_keys") or 0)
+        cooling = int(st.get("cooling_keys") or 0)
+        banned = int(st.get("banned_keys") or 0)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"key_pool_health could not read the Groq pool: {e}")
         return None
-    banned = 0
-    try:
-        for w in (data.get("workers") or data.get("pools") or []):
-            banned += int(w.get("banned_keys", 0) or 0)
-    except Exception:
-        return None
-    if banned >= 3:
-        return Incident("key_pool_health", "resource", "high", "Key pool degraded",
-                        f"{banned} keys banned/exhausted across pools.", {"banned": banned})
+
+    if not total:
+        return Incident("key_pool_health", "resource", "critical",
+                        "No Groq keys configured",
+                        "The Groq pool is empty — transcription and TTS cannot run.",
+                        {"total": 0})
+
+    metric = {"total": total, "available": available,
+              "cooling": cooling, "banned": banned}
+
+    if available == 0:
+        # Every key rate-limited at once: callers block on acquire_key until
+        # their max_wait expires and then fail. Users see errors NOW.
+        return Incident("key_pool_health", "resource", "critical",
+                        "Groq key pool exhausted",
+                        f"0 of {total} Groq keys are available "
+                        f"({cooling} cooling, {banned} banned). Transcription and "
+                        f"TTS are failing or stalling until a cooldown expires.",
+                        metric)
+
+    if banned:
+        return Incident("key_pool_health", "resource", "high",
+                        f"{banned} Groq key(s) banned",
+                        f"{banned} of {total} keys are banned (auth or quota, not a "
+                        f"transient 429). Capacity is permanently reduced until "
+                        f"they are replaced. {available} still available.", metric)
+
+    if available <= max(1, total // 4):
+        return Incident("key_pool_health", "resource", "high",
+                        "Groq key pool nearly exhausted",
+                        f"Only {available} of {total} Groq keys are available "
+                        f"({cooling} cooling). Headroom is nearly gone.", metric)
     return None
 
 
