@@ -1,4 +1,4 @@
-﻿"""Unit tests for the Voice Agent service (Feature 3).
+"""Unit tests for the Voice Agent service (Feature 3).
 
 Covers the PURE orchestration logic:
   - build_prompt: persona injection + rolling history + English/spoken guidance

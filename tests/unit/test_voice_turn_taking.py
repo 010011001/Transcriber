@@ -1,4 +1,4 @@
-﻿"""The mic must stay shut until the agent has finished SPEAKING.
+"""The mic must stay shut until the agent has finished SPEAKING.
 
 Reported: "user should only be able to speak once the Voice AI finishes to
 speak, not when the transcript is showing." Both layers were wrong â€” _reply()

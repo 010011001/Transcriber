@@ -1,4 +1,4 @@
-﻿"""Cal.com booking backend + provider dispatch.
+"""Cal.com booking backend + provider dispatch.
 
 Cal.com's cal-api-version has moved between releases and its response shapes
 vary, so the parser is deliberately permissive. These tests pin that

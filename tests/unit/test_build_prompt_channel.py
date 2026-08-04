@@ -1,4 +1,4 @@
-﻿"""The voice/chat channel split on build_prompt + generate_reply.
+"""The voice/chat channel split on build_prompt + generate_reply.
 
 The same persona now drives a spoken turn and a written one. The framing must
 differ â€” "no lists, no markdown" is correct when every word is read aloud and
