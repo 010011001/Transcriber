@@ -20,6 +20,55 @@ def _profile(user_id: str) -> Optional[Dict[str, Any]]:
     return res.data[0] if res.data else None
 
 
+ADMIN_GRANT_DAYS = 30
+
+
+def _coerce_subscription_state(allowed: Dict[str, Any], before: Dict[str, Any]) -> None:
+    """Make an admin-set PAID tier survive the next profile read.
+
+    Without this, setting a tier from the admin panel silently un-does itself.
+    normalize_profile_row lazily expires any paid tier whose sub_renews_at is in
+    the past, with NO grace unless sub_status == 'active':
+
+        tier='pro' + sub_status='expired' + sub_renews_at=<yesterday>
+            -> next read downgrades straight back to free and zeroes sub_credits
+
+    The admin UI only ever sent tier + credit balances, so promoting a
+    previously-lapsed account looked like it worked (the write and the audit row
+    both succeeded) and had reverted before the page refreshed. Reported
+    2026-08-04; the account had sub_renews_at two days in the past.
+
+    So a paid tier gets a coherent subscription alongside it. An admin who
+    passes sub_status / sub_renews_at explicitly still wins — this only fills
+    what was NOT specified, and only extends a renewal date that is missing or
+    already past, so it never shortens a genuine subscription.
+
+    'free' is deliberately left alone: normalize_profile_row ignores non-paid
+    tiers, so there is nothing to fix, and blanking a real subscriber's dates
+    because someone corrected a tier would destroy billing history.
+    """
+    from app.services.tiers import PAID_TIERS
+
+    tier = allowed.get("subscription_tier")
+    if tier not in PAID_TIERS:
+        return
+
+    if "sub_status" not in allowed and before.get("sub_status") != "active":
+        allowed["sub_status"] = "active"
+
+    if "sub_renews_at" not in allowed:
+        now = datetime.now(timezone.utc)
+        existing = before.get("sub_renews_at")
+        parsed = None
+        if existing:
+            try:
+                parsed = datetime.fromisoformat(str(existing).replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                parsed = None
+        if parsed is None or parsed <= now:
+            allowed["sub_renews_at"] = (now + timedelta(days=ADMIN_GRANT_DAYS)).isoformat()
+
+
 def update_account(admin_email: str, user_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
     allowed = {k: fields[k] for k in _EDITABLE if k in fields}
     if not allowed:
@@ -27,6 +76,7 @@ def update_account(admin_email: str, user_id: str, fields: Dict[str, Any]) -> Di
     before = _profile(user_id)
     if before is None:
         raise ValueError("User not found")
+    _coerce_subscription_state(allowed, before)
     res = get_supabase_client().table("profiles").update(allowed).eq("id", user_id).execute()
     after = res.data[0] if res.data else None
     record_audit(admin_email, "update_account", user_id,
