@@ -1,0 +1,9 @@
+# Shell scripts run on Linux (EC2) but are edited from Windows. Without this,
+# a CRLF working copy can round-trip into the blob and the script dies on the
+# box with a confusing `\r: command not found` or a silent misparse.
+*.sh text eol=lf
+
+# Same reasoning for anything else executed by the box rather than read by a
+# human.
+*.yml text eol=lf
+*.yaml text eol=lf
