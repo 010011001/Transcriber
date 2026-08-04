@@ -14,6 +14,12 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
   const [sub, setSub] = useState(user.sub_credits ?? 0);
   const [addon, setAddon] = useState(user.addon_credits ?? 0);
   const [trial, setTrial] = useState(user.trial_credits ?? 0);
+  // These two decide whether a paid tier SURVIVES. normalize_profile_row expires
+  // any paid tier whose renewal is past, with no grace unless the status is
+  // 'active' — so a tier set without them silently reverted on the next page
+  // load, which is exactly how this panel appeared broken (2026-08-04).
+  const [subStatus, setSubStatus] = useState(user.sub_status || 'none');
+  const [renewsAt, setRenewsAt] = useState((user.sub_renews_at || '').slice(0, 10));
   const [suspended, setSuspended] = useState(!!user.suspended);
   const [payments, setPayments] = useState<UserPayment[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
@@ -31,10 +37,21 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
 
   const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(null), 2500); };
 
+  const PAID = ['starter', 'creator', 'pro'];
+  // Would this combination be undone by the lazy expiry on the next read?
+  // Shown BEFORE saving so the trap is visible rather than discovered.
+  const willRevert =
+    PAID.includes(tier) && subStatus !== 'active' &&
+    (!renewsAt || new Date(`${renewsAt}T23:59:59Z`) <= new Date());
+
   const saveAccount = async () => {
     await adminApi.updateUserAccount(user.id, {
       subscription_tier: tier, free_credits: free,
       sub_credits: sub, addon_credits: addon, trial_credits: trial,
+      sub_status: subStatus,
+      // Date input gives YYYY-MM-DD; store end-of-day UTC so "renews today"
+      // does not read as already-expired. Empty clears it.
+      sub_renews_at: renewsAt ? `${renewsAt}T23:59:59+00:00` : null,
     });
     flash('Account saved'); onChanged();
   };
@@ -81,6 +98,28 @@ const UserDetailPanel: React.FC<Props> = ({ user, onClose, onChanged }) => {
                 <option value="free">free</option><option value="starter">starter</option><option value="creator">creator</option><option value="pro">pro</option>
               </select>
             </label>
+            <div className="grid grid-cols-2 gap-2 mb-2">
+              <label className="block text-sm">Sub status
+                <select value={subStatus} onChange={(e) => setSubStatus(e.target.value)}
+                  className="mt-1 w-full px-2 py-1 rounded bg-surface border border-outline">
+                  {['none', 'active', 'cancelled', 'past_due', 'expired', 'grandfathered'].map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm">Renews at
+                <input type="date" value={renewsAt} onChange={(e) => setRenewsAt(e.target.value)}
+                  className="mt-1 w-full px-2 py-1 rounded bg-surface border border-outline" />
+              </label>
+            </div>
+            {willRevert && (
+              <p className="text-[12px] text-amber-600 bg-amber-500/10 rounded px-2 py-1 mb-2">
+                A paid tier with a past/empty renewal and a non-active status is
+                expired the next time the profile is read. Saving will set the
+                status to <strong>active</strong> and push the renewal 30 days
+                out so the change sticks — set them explicitly to override.
+              </p>
+            )}
             {([['Daily free', free, setFree], ['Plan (monthly)', sub, setSub], ['Add-on', addon, setAddon], ['Trial', trial, setTrial]] as const).map(([l, v, set]) => (
               <label key={l} className="block text-sm mb-1">{l} credits
                 <input type="number" value={v} onChange={(e) => set(parseFloat(e.target.value) || 0)}

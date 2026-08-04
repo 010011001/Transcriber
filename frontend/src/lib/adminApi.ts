@@ -145,7 +145,8 @@ export async function getTrends(days: number = 30): Promise<TrendPoint[]> {
 
 export async function updateUserAccount(
   userId: string,
-  fields: Partial<{ subscription_tier: string; free_credits: number; sub_credits: number; addon_credits: number; trial_credits: number; sub_status: string; sub_renews_at: string }>
+  // sub_renews_at is nullable: clearing the date is how you remove a renewal.
+  fields: Partial<{ subscription_tier: string; free_credits: number; sub_credits: number; addon_credits: number; trial_credits: number; sub_status: string; sub_renews_at: string | null }>
 ): Promise<void> {
   await adminAxios.put(`/admin/users/${userId}/account`, fields);
 }
