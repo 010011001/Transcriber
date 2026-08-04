@@ -1,0 +1,119 @@
+"""A reply cut off mid-marker must not leak, and must still count as the check-in.
+
+Reported with a screenshot 2026-08-04. The markers sit at the very END of a
+reply, which is exactly where the token budget runs out, so a long reply
+produced a dangling "[[ASK_IF" that matched neither marker regex. One gap, two
+visible bugs:
+
+  1. the fragment was printed to the visitor
+  2. has_ask stayed False, so the session never recorded the check-in and the
+     assistant asked "anything else?" AGAIN right after they said "No, nothing."
+"""
+import pytest
+
+from app.services import voice_agent_service as VA
+
+
+# ── the fragment must never reach a screen ─────────────────────────────────
+
+@pytest.mark.parametrize("fragment", [
+    "[[ASK_IF",
+    "[[ASK_IF_DON",
+    "[[ASK",
+    "[[",
+    "[[END_CH",
+    "[[END",
+])
+def test_a_truncated_marker_is_stripped(fragment):
+    reply = f"Is there anything else I can assist you with? {fragment}"
+    clean, _, _ = VA.split_end_signal(reply)
+    assert "[[" not in clean, f"leaked {fragment!r} to the visitor"
+    assert clean.endswith("?"), clean
+
+
+def test_the_exact_reply_from_the_screenshot():
+    reply = ("No problem—you can call (555) 123-4567 during our office hours and "
+             "our staff will help set up the Tuesday 4 pm appointment. Is there "
+             "anything else I can assist you with? [[ASK_IF")
+    clean, asked, ended = VA.split_end_signal(reply, already_asked=False)
+    assert "[[" not in clean
+    assert asked is True, "the check-in was not recorded — it will ask again"
+    assert ended is False
+
+
+# ── and it must count as the check-in ──────────────────────────────────────
+
+def test_a_truncated_ask_records_the_checkin():
+    _, asked, ended = VA.split_end_signal("Anything else? [[ASK_IF", already_asked=False)
+    assert asked is True and ended is False
+
+
+def test_the_visitor_saying_no_after_a_truncated_ask_closes_the_session():
+    """The whole point: with the check-in recorded, 'No, nothing.' now ends it
+    instead of triggering the same question a second time."""
+    _, asked, ended = VA.split_end_signal(
+        "Take care and have a great day!", already_asked=True, user_text="No, nothing.")
+    assert asked is True and ended is True
+
+
+def test_a_truncated_END_still_closes_when_already_asked():
+    _, asked, ended = VA.split_end_signal(
+        "Take care! [[END_CH", already_asked=True, user_text="bye")
+    assert asked is True and ended is True
+
+
+def test_an_ambiguous_fragment_asks_rather_than_hanging_up():
+    """'[[' alone could be either. Guessing END would hang up on someone who
+    may still be typing; guessing ASK only costs one extra exchange."""
+    _, asked, ended = VA.split_end_signal("Sure thing. [[", already_asked=False)
+    assert asked is True and ended is False
+
+
+# ── it must not eat real content ───────────────────────────────────────────
+
+def test_brackets_in_the_middle_of_a_reply_are_left_alone():
+    reply = "Use the [[template]] on our site and let me know how it goes."
+    clean, asked, ended = VA.split_end_signal(reply)
+    assert clean == reply
+    assert asked is False and ended is False
+
+
+def test_a_complete_marker_still_behaves_exactly_as_before():
+    clean, asked, ended = VA.split_end_signal(f"Anything else? {VA.ASK_MARKER}")
+    assert clean == "Anything else?" and asked is True and ended is False
+
+    clean, asked, ended = VA.split_end_signal(
+        f"Bye! {VA.END_MARKER}", already_asked=True)
+    assert clean == "Bye!" and asked is True and ended is True
+
+
+def test_a_long_bracketed_run_is_not_treated_as_a_marker():
+    """Bounded so a stray '[[' early in a long reply cannot swallow the rest."""
+    reply = "Here is a note [[" + "x" * 200
+    clean, _, _ = VA.split_end_signal(reply)
+    assert clean.endswith("x"), "truncation guard ate real content"
+
+
+# ── spoken-form rules reach the model ──────────────────────────────────────
+
+def test_voice_prompt_teaches_digit_by_digit_phone_numbers():
+    system, _ = VA.build_prompt("hi", [], "persona", channel=VA.VOICE_CHANNEL)
+    low = system.lower()
+    assert "one digit at a time" in low
+    assert "monday to friday" in low
+    assert "five hundred" in low        # the exact wrong form, called out
+
+
+def test_voice_prompt_keeps_ordinary_numbers_normal():
+    """Reading every number digit-by-digit would turn $20 into 'two zero'."""
+    system, _ = VA.build_prompt("hi", [], "persona", channel=VA.VOICE_CHANNEL)
+    low = system.lower()
+    assert "prices" in low and "spoken normally" in low
+
+
+def test_chat_prompt_expands_day_abbreviations_but_keeps_digits():
+    system, _ = VA.build_prompt("hi", [], "persona", channel=VA.CHAT_CHANNEL)
+    low = system.lower()
+    assert "monday to friday" in low
+    assert "one digit at a time" not in low, \
+        "chat is read on a screen — digit-splitting a phone number there is wrong"
