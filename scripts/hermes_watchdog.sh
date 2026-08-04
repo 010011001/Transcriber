@@ -67,19 +67,33 @@ if [ -f "$STATE_FILE" ]; then
 fi
 
 send() {
-    # Token is read here and never printed. Failure to notify is itself logged.
+    # Token is read here and never printed.
+    #
+    # The response is CHECKED, not assumed. `curl -sS` exits 0 on an HTTP 401,
+    # so a revoked token would have produced a log line saying we alerted about
+    # an alert that never arrived — the same silent-failure class this whole
+    # watchdog exists to eliminate. Telegram returns {"ok":true/false}, so that
+    # is what gets asserted.
     local text="$1"
-    local token chat
+    local token chat resp
     token=$(grep -m1 '^TELEGRAM_BOT_TOKEN=' "$APP_DIR/.env" | cut -d= -f2- | tr -d '"'"'"' \r')
     chat=$(grep -m1 '^TELEGRAM_ADMIN_CHAT_ID=' "$APP_DIR/.env" | cut -d= -f2- | tr -d '"'"'"' \r')
     if [ -z "$token" ] || [ -z "$chat" ]; then
         echo "[$stamp] WARN cannot notify: telegram token/chat not found in .env"
-        return
+        return 1
     fi
-    curl -sS --max-time 15 -o /dev/null \
+    resp=$(curl -sS --max-time 15 \
         -d "chat_id=${chat}" --data-urlencode "text=${text}" \
-        "https://api.telegram.org/bot${token}/sendMessage" \
-        || echo "[$stamp] WARN telegram send failed"
+        "https://api.telegram.org/bot${token}/sendMessage" 2>&1)
+    case "$resp" in
+        *'"ok":true'*)
+            echo "[$stamp] telegram delivered"
+            return 0 ;;
+        *)
+            # Truncated, and the token never appears in a Telegram error body.
+            echo "[$stamp] WARN telegram NOT delivered: $(echo "$resp" | head -c 160)"
+            return 1 ;;
+    esac
 }
 
 if [ "$state" = "ok" ]; then
