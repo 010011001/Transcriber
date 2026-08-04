@@ -224,8 +224,13 @@ def test_groq_probe_uses_the_POOL_not_the_legacy_single_key(monkeypatch):
 
 
 def _orpheus_keys(monkeypatch, results):
-    """results: {key_label: can_synthesise}. Patches env + the Groq client."""
-    monkeypatch.setattr(DC, "_groq_keys", lambda: [(k, f"secret-{k}") for k in results])
+    """results: {key_label: True | 'terms' | 'rate_limit'}. Patches keys + client.
+
+    Fingerprint is derived from the label so a key keeps its identity across
+    runs — which is what the regression check compares.
+    """
+    monkeypatch.setattr(DC, "_groq_keys",
+                        lambda: [(k, f"secret-{k}", f"fp-{k}") for k in results])
 
     class _Resp:
         def __init__(self, data):
@@ -239,68 +244,127 @@ def _orpheus_keys(monkeypatch, results):
             self.audio = self
             self.speech = self
         def create(self, **kw):
-            if not results[self._label]:
-                raise RuntimeError("400 The model requires terms acceptance")
+            outcome = results[self._label]
+            if outcome == "terms":
+                raise RuntimeError("400 model_terms_required: accept terms")
+            if outcome == "rate_limit":
+                raise RuntimeError("429 rate limit exceeded")
             return _Resp(b"RIFFfake")
 
     monkeypatch.setattr("groq.Groq", _Client)
 
 
+def _orpheus_only(monkeypatch):
+    monkeypatch.setattr(DC, "PROBES", [("groq:orpheus", DC._probe_orpheus_keys)])
+    monkeypatch.setattr(DC, "_probe_ollama_models", lambda: [])
+
+
 def test_orpheus_probe_measures_REAL_synthesis_not_the_model_listing(redis, monkeypatch):
     """All 10 keys listed the model while only 4 could use it — the listing
     check passed and the capacity problem stayed invisible."""
-    _orpheus_keys(monkeypatch, {"K1": True, "K2": False, "K3": True})
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": "terms", "K3": True})
     row = DC._probe_orpheus_keys()
     assert row["ok"] is True
     assert row["usable"] == 2 and row["total"] == 3
     assert row["blocked"] == ["K2"]
+    assert sorted(row["usable_fps"]) == ["fp-K1", "fp-K3"]
 
 
 def test_orpheus_with_zero_usable_keys_is_permanent(redis, monkeypatch):
     """No key can speak = TTS is dead, and it will not fix itself."""
-    _orpheus_keys(monkeypatch, {"K1": False, "K2": False})
+    _orpheus_keys(monkeypatch, {"K1": "terms", "K2": "terms"})
     row = DC._probe_orpheus_keys()
     assert row["ok"] is False and row["kind"] == "permanent"
     assert "TTS is dead" in row["error"]
 
 
+def test_all_keys_rate_limited_is_NOT_declared_dead(redis, monkeypatch):
+    """Everything 429ing at once is a blip. Calling that 'TTS is dead' would
+    page for something that clears itself in a minute."""
+    _orpheus_keys(monkeypatch, {"K1": "rate_limit", "K2": "rate_limit"})
+    row = DC._probe_orpheus_keys()
+    assert row["ok"] is True
+    assert row["usable"] == 0 and row["terms_fps"] == []
+
+
 def test_a_known_degraded_orpheus_pool_does_not_nag(redis, monkeypatch):
     """6/10 blocked is today's steady state. Repeating that every 30 minutes is
-    the noise this project keeps deleting, so a stable count stays quiet."""
-    monkeypatch.setattr(DC, "PROBES", [("groq:orpheus", DC._probe_orpheus_keys)])
-    monkeypatch.setattr(DC, "_probe_ollama_models", lambda: [])
-    _orpheus_keys(monkeypatch, {"K1": True, "K2": False})
+    the noise this project keeps deleting, so a stable pool stays quiet."""
+    _orpheus_only(monkeypatch)
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": "terms"})
 
     assert DC.run_canary()["failing"] == []
-    assert DC.run_canary()["failing"] == []      # still quiet on a stable count
+    assert DC.run_canary()["failing"] == []
     assert _check() is None
 
 
-def test_a_DROP_in_orpheus_capacity_alerts(redis, monkeypatch):
-    """A key that used to synthesise and now cannot — rotated, revoked, or
-    terms withdrawn — is a real regression even while others still work."""
-    monkeypatch.setattr(DC, "PROBES", [("groq:orpheus", DC._probe_orpheus_keys)])
-    monkeypatch.setattr(DC, "_probe_ollama_models", lambda: [])
+def test_a_key_that_becomes_TERMS_BLOCKED_alerts(redis, monkeypatch):
+    """The genuine regression: a key that could synthesise now cannot, because
+    its account's terms acceptance went away. Somebody must go re-accept."""
+    _orpheus_only(monkeypatch)
 
     _orpheus_keys(monkeypatch, {"K1": True, "K2": True})
-    DC.run_canary()                                   # baseline: 2 usable
+    DC.run_canary()                                    # baseline: both usable
 
-    _orpheus_keys(monkeypatch, {"K1": True, "K2": False})
-    state = DC.run_canary()                           # now 1
-    row = state["results"][0]
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": "terms"})
+    row = DC.run_canary()["results"][0]
     assert row["ok"] is False and row["kind"] == "permanent"
-    assert "DROPPED 2 -> 1" in row["error"]
+    assert "TERMS-BLOCKED" in row["error"]
     inc = _check()
     assert inc is not None and inc.severity == "critical"
 
 
-def test_orpheus_capacity_recovery_clears(redis, monkeypatch):
-    monkeypatch.setattr(DC, "PROBES", [("groq:orpheus", DC._probe_orpheus_keys)])
-    monkeypatch.setattr(DC, "_probe_ollama_models", lambda: [])
+def test_a_rate_limited_key_is_NOT_a_regression(redis, monkeypatch):
+    """The false positive that paged on 2026-08-04, in its simplest form: a
+    usable key returning 429 must not look like a lost key."""
+    _orpheus_only(monkeypatch)
 
     _orpheus_keys(monkeypatch, {"K1": True, "K2": True})
     DC.run_canary()
-    _orpheus_keys(monkeypatch, {"K1": True, "K2": False})
+
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": "rate_limit"})
+    assert DC.run_canary()["failing"] == []
+    assert _check() is None
+
+
+def test_a_CHANGING_KEY_SET_is_not_a_regression(redis, monkeypatch):
+    """The actual 2026-08-04 false positive. docker-compose gives each worker
+    its own dedicated key as the legacy GROQ_API_KEY, so the key set — and the
+    usable COUNT — differed depending on which worker ran the canary. Counting
+    paged CRITICAL; comparing identities must not."""
+    _orpheus_only(monkeypatch)
+
+    # run on a worker whose extra key happens to be usable
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": "terms", "EXTRA": True})
+    DC.run_canary()
+
+    # next run lands on a worker without that key at all
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": "terms"})
+    state = DC.run_canary()
+    assert state["failing"] == [], f"key-set change misread as regression: {state}"
+    assert _check() is None
+
+
+def test_duplicate_keys_are_counted_once(monkeypatch):
+    """compose sets GROQ_API_KEY=${GROQ_API_KEY_n} per worker, so the same key
+    appears twice under different names. Counting it twice is what made the
+    total read 11 instead of 10."""
+    monkeypatch.setenv("GROQ_API_KEY_1", "aaa")
+    monkeypatch.setenv("GROQ_API_KEY_2", "bbb")
+    monkeypatch.setenv("GROQ_API_KEY", "aaa")      # worker-1's dedicated copy
+    for i in range(3, 17):
+        monkeypatch.delenv(f"GROQ_API_KEY_{i}", raising=False)
+
+    keys = DC._groq_keys()
+    assert [k[0] for k in keys] == ["GROQ_API_KEY_1", "GROQ_API_KEY_2"]
+    assert len({k[2] for k in keys}) == 2
+
+
+def test_orpheus_recovery_clears(redis, monkeypatch):
+    _orpheus_only(monkeypatch)
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": True})
+    DC.run_canary()
+    _orpheus_keys(monkeypatch, {"K1": True, "K2": "terms"})
     DC.run_canary()
     _orpheus_keys(monkeypatch, {"K1": True, "K2": True})
     assert DC.run_canary()["failing"] == []

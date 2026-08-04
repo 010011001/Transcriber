@@ -229,17 +229,34 @@ def _probe_resend() -> Dict[str, Any]:
         return _fail("resend", str(e))
 
 
+def _key_fp(key: str) -> str:
+    """Stable identity for a key VALUE, safe to log. Never the key itself."""
+    import hashlib
+    return hashlib.sha256(key.encode()).hexdigest()[:10]
+
+
 def _groq_keys() -> List[tuple]:
-    """(label, key) for every Groq key in the pool's env, legacy last."""
+    """(label, key, fingerprint) for every DISTINCT Groq key, numbered first.
+
+    Deduplicated by key VALUE, which is essential rather than tidy:
+    docker-compose.yml gives each transcription worker its own dedicated key as
+    the legacy GROQ_API_KEY (worker-1 -> GROQ_API_KEY_1, worker-2 -> _2, ...).
+    So on any worker the naive scan finds 11 entries where one is a duplicate of
+    a numbered key — and WHICH duplicate depends on which worker happens to run
+    the canary. That made the usable count oscillate 4/11 <-> 5/11 between runs
+    and paged CRITICAL for a regression that never happened (2026-08-04).
+    """
     import os
-    out = []
+    out, seen = [], set()
     for i in range(1, 17):
         v = os.getenv(f"GROQ_API_KEY_{i}", "").strip()
-        if v:
-            out.append((f"GROQ_API_KEY_{i}", v))
+        if v and _key_fp(v) not in seen:
+            seen.add(_key_fp(v))
+            out.append((f"GROQ_API_KEY_{i}", v, _key_fp(v)))
     legacy = os.getenv("GROQ_API_KEY", "").strip()
-    if legacy:
-        out.append(("GROQ_API_KEY", legacy))
+    if legacy and _key_fp(legacy) not in seen:
+        seen.add(_key_fp(legacy))
+        out.append(("GROQ_API_KEY", legacy, _key_fp(legacy)))
     return out
 
 
@@ -263,8 +280,8 @@ def _probe_orpheus_keys() -> Dict[str, Any]:
     if not keys:
         return _fail("groq:orpheus", "no Groq keys configured (not configured)")
 
-    usable, blocked = [], []
-    for label, key in keys:
+    usable, terms_blocked, transient = {}, {}, {}
+    for label, key, fp in keys:
         try:
             from groq import Groq
             resp = Groq(api_key=key).audio.speech.create(
@@ -272,19 +289,32 @@ def _probe_orpheus_keys() -> Dict[str, Any]:
                 voice=settings.GROQ_ORPHEUS_VOICE,
                 input="ok", response_format="wav")
             data = resp.read() if hasattr(resp, "read") else getattr(resp, "content", b"")
-            (usable if data else blocked).append(label)
-        except Exception:  # noqa: BLE001 — terms, rate limit or network; all mean "unusable now"
-            blocked.append(label)
+            (usable if data else transient)[fp] = label
+        except Exception as e:  # noqa: BLE001
+            low = str(e).lower()
+            if "model_terms_required" in low or "terms" in low:
+                terms_blocked[fp] = label      # permanent until someone accepts
+            else:
+                transient[fp] = label          # 429 / network — says nothing about capacity
 
-    detail = f"{len(usable)}/{len(keys)} keys can synthesise"
-    if not usable:
+    detail = (f"{len(usable)}/{len(keys)} keys can synthesise"
+              + (f", {len(transient)} transient" if transient else ""))
+
+    # TTS is only actually dead if nothing worked AND nothing was merely
+    # rate-limited — otherwise this is a blip, not an outage.
+    if not usable and not transient:
         return _fail("groq:orpheus",
-                     f"NO key can synthesise — TTS is dead. Blocked: "
-                     f"{', '.join(blocked)} (not configured)")
+                     f"NO key can synthesise — TTS is dead. Terms-blocked: "
+                     f"{', '.join(terms_blocked.values())} (not configured)")
+
     row = _ok("groq:orpheus", detail)
     row["usable"] = len(usable)
     row["total"] = len(keys)
-    row["blocked"] = blocked
+    row["blocked"] = sorted(terms_blocked.values())
+    # Identities, not counts: the comparison across runs has to survive keys
+    # being added, removed, or seen in a different order.
+    row["usable_fps"] = sorted(usable)
+    row["terms_fps"] = sorted(terms_blocked)
     return row
 
 
@@ -320,19 +350,24 @@ def run_canary() -> Dict[str, Any]:
     for row in results:
         row["streak"] = 0 if row["ok"] else previous.get(row["name"], 0) + 1
 
-    # Orpheus capacity is reported as a DROP, not as a state — see the probe.
-    prev_usable = _load_previous_usable()
+    # Orpheus regression is per-KEY IDENTITY, not a count.
+    #
+    # Counting was wrong twice over: the key set differs between workers (see
+    # _groq_keys), and a rate-limited key is not a lost key. The only thing that
+    # actually warrants a page is a SPECIFIC key that could synthesise and is
+    # now terms-blocked — that is permanent and someone must go accept terms.
+    prev_usable_fps = _load_previous_usable_fps()
     for row in results:
-        if row["name"] == "groq:orpheus" and row.get("ok") and "usable" in row:
-            was = prev_usable.get("groq:orpheus")
-            if was is not None and row["usable"] < was:
+        if row["name"] == "groq:orpheus" and row.get("ok"):
+            regressed = set(prev_usable_fps) & set(row.get("terms_fps", []))
+            if regressed:
                 row["ok"] = False
                 row["kind"] = "permanent"
                 row["error"] = (
-                    f"Orpheus key capacity DROPPED {was} -> {row['usable']} of "
-                    f"{row['total']}. A key that could synthesise no longer can "
-                    f"(rotated, revoked, or terms withdrawn). Blocked: "
-                    f"{', '.join(row.get('blocked', [])[:6])}")
+                    f"{len(regressed)} Groq key(s) that could synthesise are now "
+                    f"TERMS-BLOCKED — someone must accept the Orpheus terms again "
+                    f"for that account. Now {row['usable']}/{row['total']} usable. "
+                    f"Blocked: {', '.join(row.get('blocked', [])[:6])}")
 
     state = {
         "ts": started,
@@ -356,19 +391,20 @@ def run_canary() -> Dict[str, Any]:
     return state
 
 
-def _load_previous_usable() -> Dict[str, int]:
-    """Last run's usable-key counts, for drop detection."""
+def _load_previous_usable_fps() -> List[str]:
+    """Fingerprints of the keys that could synthesise on the last run."""
     try:
         import json
         from app.services.redis_service import get_redis_client
         raw = get_redis_client().get(REDIS_STATE_KEY)
         if not raw:
-            return {}
-        prev = json.loads(raw)
-        return {r["name"]: int(r["usable"]) for r in prev.get("results", [])
-                if r.get("usable") is not None}
+            return []
+        for r in json.loads(raw).get("results", []):
+            if r.get("name") == "groq:orpheus":
+                return list(r.get("usable_fps") or [])
+        return []
     except Exception:  # noqa: BLE001
-        return {}
+        return []
 
 
 def _load_previous_streaks() -> Dict[str, int]:
