@@ -149,12 +149,31 @@ def save_webhook_connection(
     return saved
 
 
+def _clean_booking_rules(rules: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Normalise the owner's booking policy — booleans stay booleans, and the
+    cutoff is clamped so a typo cannot lock every appointment forever."""
+    rules = rules or {}
+    out: Dict[str, Any] = {
+        key: bool(rules.get(key)) for key in
+        ("require_email", "require_phone", "require_service", "require_notes")
+    }
+    try:
+        hours = float(rules.get("change_cutoff_hours") or 0)
+    except (TypeError, ValueError):
+        hours = 0.0
+    # 0 = no cutoff. A week is already generous; beyond that nobody could ever
+    # change a booking, which reads as the feature being broken.
+    out["change_cutoff_hours"] = max(0.0, min(hours, 168.0))
+    return out
+
+
 def save_calcom_connection(
     user_id: str,
     api_key: str,
     event_type_id: int,
     slots_api_version: str = "",
     bookings_api_version: str = "",
+    booking_rules: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Store a Cal.com API key + event type.
 
@@ -187,6 +206,12 @@ def save_calcom_connection(
             # overridable per connection rather than pinned in code.
             "slots_api_version": slots_api_version or "",
             "bookings_api_version": bookings_api_version or "",
+            # What the owner insists on before a booking is taken, plus how
+            # close to the appointment it may still be changed. Note that
+            # "email or phone" is enforced in calcom._missing_requirements
+            # regardless of these — a booking with no contact can never be
+            # found again, so it could never be moved or cancelled.
+            **_clean_booking_rules(booking_rules),
         },
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "last_error": None,

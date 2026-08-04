@@ -138,6 +138,62 @@ def _get_slots(conn: Dict[str, Any], start: datetime, end: datetime) -> Optional
         return None
 
 
+# ── What an owner may insist on before a booking is taken ────────────────
+#
+# One rule is NOT configurable: every booking must carry an email or a phone
+# number. Without one the booking cannot be found again, so it can never be
+# moved or cancelled — and until 2026-08-05 a missing email was silently
+# replaced with noreply@soundinked.com, which produced bookings the caller
+# never got a confirmation for and nobody could ever look up.
+#
+# Everything else is the owner's call, stored on the connection config.
+BOOKING_REQUIREMENT_KEYS = ("require_email", "require_phone", "require_service", "require_notes")
+
+# Used when a caller gives a phone but no email. Cal.com demands an email on the
+# attendee, so this is unavoidable — but the phone is also written into the
+# booking's notes, and phone lookup matches on the attendee record rather than
+# this address, so the booking stays findable.
+NO_EMAIL_PLACEHOLDER = "noreply@soundinked.com"
+
+
+def _missing_requirements(arguments: Dict[str, Any], config: Dict[str, Any]) -> List[str]:
+    """Which required details the caller has not given yet."""
+    email = (arguments.get("email") or "").strip()
+    phone = (arguments.get("phone") or "").strip()
+    service = (arguments.get("service") or "").strip()
+    notes = (arguments.get("notes") or "").strip()
+
+    missing: List[str] = []
+    # The floor, whatever the owner configured.
+    if not email and not phone:
+        missing.append("an email address or a phone number")
+    if config.get("require_email") and not email:
+        missing.append("their email address")
+    if config.get("require_phone") and not phone:
+        missing.append("their phone number")
+    if config.get("require_service") and not service:
+        missing.append("what the appointment is for")
+    if config.get("require_notes") and not notes:
+        missing.append("any details they want to pass on")
+    return missing
+
+
+def _cutoff_blocks(start: datetime, config: Dict[str, Any]) -> Optional[str]:
+    """Is this booking too close to now to be changed? Returns a reason or None."""
+    try:
+        hours = float(config.get("change_cutoff_hours") or 0)
+    except (TypeError, ValueError):
+        return None
+    if hours <= 0:
+        return None
+    remaining = (start - datetime.now(timezone.utc)).total_seconds() / 3600.0
+    if remaining >= hours:
+        return None
+    pretty = f"{int(hours)} hours" if hours >= 1 else f"{int(hours * 60)} minutes"
+    return (f"TOO LATE TO CHANGE — that appointment is within {pretty} of starting, "
+            f"so it can't be moved or cancelled here. Tell them to call the office.")
+
+
 _CONFLICT_MARKERS = (
     "already has booking",
     "is not available",
@@ -215,13 +271,27 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
     if not name:
         return "NEED A NAME — ask the person for their name before booking."
 
+    # Refuse rather than book a half-complete appointment. The floor (a contact
+    # detail) is what makes the booking findable later; the rest is the owner's
+    # policy. Naming the missing pieces lets the assistant ask for them.
+    missing = _missing_requirements(arguments, config)
+    if missing:
+        wanted = missing[0] if len(missing) == 1 else \
+            ", ".join(missing[:-1]) + " and " + missing[-1]
+        return (f"NEED MORE DETAIL — don't book yet. Ask the person for {wanted}, "
+                f"then book once they've given it.")
+
     tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
+    email = (arguments.get("email") or "").strip()
+    phone = (arguments.get("phone") or "").strip()
     attendee = {
         "name": name,
-        "email": (arguments.get("email") or "").strip() or "noreply@soundinked.com",
+        # Cal.com requires an email on the attendee. A phone-only caller gets
+        # the placeholder, and the phone goes into the notes below so the
+        # booking is still findable — see find_booking.
+        "email": email or NO_EMAIL_PLACEHOLDER,
         "timeZone": tz_name,
     }
-    phone = (arguments.get("phone") or "").strip()
     if phone:
         attendee["phoneNumber"] = phone
 
@@ -231,6 +301,11 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
         "attendee": attendee,
     }
     notes = (arguments.get("notes") or arguments.get("service") or "").strip()
+    if phone:
+        # Written into the booking as well as the attendee record: Cal.com has
+        # no attendeePhone filter, so find_booking matches on what comes back,
+        # and the notes are the one field guaranteed to survive.
+        notes = (notes + f" | phone: {phone}").strip(" |")
     if notes:
         body["bookingFieldsResponses"] = {"notes": notes}
 
@@ -295,3 +370,209 @@ def verify_credentials(api_key: str) -> tuple[bool, str]:
         return False, f"Cal.com returned HTTP {response.status_code}."
     except Exception as e:
         return False, f"Could not reach Cal.com: {e}"
+
+
+# â”€â”€ Finding, moving and cancelling an existing booking â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+#
+# Cal.com identifies a booking by a UID like "137z8gkVkuFBvdupC2KBY9". Nobody
+# says that out loud, so the caller is found by the contact detail they booked
+# with, and the assistant reads the appointment back before touching it.
+#
+# Email is a first-class Cal.com filter. Phone is NOT â€” there is no
+# attendeePhone parameter â€” so a phone lookup pulls the event type's upcoming
+# bookings and matches locally on the attendee record and the notes, which is
+# where book_appointment puts it.
+
+def _digits(value: str) -> str:
+    """Compare phone numbers by digits only: +63 917 123 4567, 09171234567 and
+    (0917) 123-4567 are all the same person."""
+    return "".join(ch for ch in (value or "") if ch.isdigit())
+
+
+def _upcoming(conn: Dict[str, Any], params: Dict[str, str]) -> Optional[List[Dict[str, Any]]]:
+    """GET /v2/bookings with `params`. None means the call itself failed."""
+    import httpx
+
+    secrets = conn.get("secrets") or {}
+    config = conn.get("config") or {}
+    api_key = secrets.get("api_key")
+    if not api_key:
+        return None
+    version = config.get("bookings_api_version") or DEFAULT_BOOKINGS_VERSION
+    query = dict(params)
+    query.setdefault("afterStart", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    try:
+        with httpx.Client(timeout=settings.VOICE_TOOL_TIMEOUT_SEC) as client:
+            response = client.get(
+                f"{CALCOM_BASE}/bookings", params=query, headers=_headers(api_key, version)
+            )
+        if response.status_code >= 400:
+            logger.warning(f"[CalCom] bookings HTTP {response.status_code}: {response.text[:200]}")
+            return None
+        rows = response.json().get("data") or []
+    except Exception as e:
+        logger.warning(f"[CalCom] bookings call failed: {e}")
+        return None
+
+    # A cancelled booking is not something to offer to move.
+    return [b for b in rows
+            if str(b.get("status", "")).lower() not in ("cancelled", "rejected")]
+
+
+def _matches_phone(booking: Dict[str, Any], phone: str) -> bool:
+    want = _digits(phone)
+    if not want:
+        return False
+    haystack = []
+    for att in booking.get("attendees") or []:
+        haystack.append(att.get("phoneNumber") or "")
+    responses = booking.get("bookingFieldsResponses") or {}
+    if isinstance(responses, dict):
+        haystack.extend(str(v) for v in responses.values())
+    haystack.append(str(booking.get("description") or ""))
+    # Suffix match: a caller may give a local number for one stored with a
+    # country code, or the reverse.
+    return any(want in _digits(h) or (_digits(h) and _digits(h).endswith(want[-9:]))
+               for h in haystack if h)
+
+
+def find_booking(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
+    """Look up a caller's upcoming appointments by email or phone."""
+    config = conn.get("config") or {}
+    event_type_id = config.get("event_type_id")
+    tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
+    email = (arguments.get("email") or "").strip()
+    phone = (arguments.get("phone") or "").strip()
+
+    if not email and not phone:
+        return ("NEED A CONTACT â€” ask whether they booked with an email address or a "
+                "phone number, then look again.")
+
+    if email:
+        rows = _upcoming(conn, {"attendeeEmail": email})
+    else:
+        rows = _upcoming(conn, {"eventTypeId": str(event_type_id)})
+        if rows is not None:
+            rows = [b for b in rows if _matches_phone(b, phone)]
+
+    if rows is None:
+        return ("UNAVAILABLE â€” the booking system didn't respond. Tell the person you "
+                "couldn't look it up and offer to take a message.")
+    if not rows:
+        return ("NO BOOKING FOUND â€” nothing upcoming under that contact. Check they gave "
+                "the same email or number they booked with, or offer to book a new one.")
+
+    rows = sorted(rows, key=lambda b: str(b.get("start") or ""))[:5]
+    lines = []
+    for b in rows:
+        when = _to_utc(str(b.get("start") or ""))
+        lines.append(f"{_fmt(when, tz_name) if when else b.get('start')} (ref {b.get('uid')})")
+    listing = "; ".join(lines)
+    if len(rows) == 1:
+        return (f"FOUND â€” {listing}. Read the date and time back to them and ask them to "
+                f"confirm it is the right one BEFORE moving or cancelling anything.")
+    return (f"FOUND {len(rows)} â€” {listing}. Ask which one they mean, then confirm the "
+            f"date and time back to them before changing it.")
+
+
+def _blocked_by_cutoff(conn: Dict[str, Any], config: Dict[str, Any], uid: str) -> Optional[str]:
+    """Is the EXISTING appointment too close to start to be touched?"""
+    existing = _upcoming(conn, {"eventTypeId": str(config.get("event_type_id"))}) or []
+    current = next((b for b in existing if str(b.get("uid")) == uid), None)
+    if not current:
+        return None
+    start = _to_utc(str(current.get("start") or ""))
+    return _cutoff_blocks(start, config) if start else None
+
+
+def reschedule_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
+    """Move an existing booking to a new time."""
+    import httpx
+
+    secrets = conn.get("secrets") or {}
+    config = conn.get("config") or {}
+    api_key = secrets.get("api_key")
+    if not api_key:
+        return "NOT CONNECTED â€” no booking system is connected. Offer to take their details instead."
+
+    uid = (arguments.get("bookingUid") or "").strip()
+    new_start = _to_utc(arguments.get("newStartDateTime", ""))
+    tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
+    if not uid:
+        return ("NEED THE BOOKING â€” look the appointment up first and confirm it with the "
+                "person before moving it.")
+    if not new_start:
+        return "COULD NOT READ THE NEW TIME â€” confirm the new day and time, then try again."
+
+    blocked = _blocked_by_cutoff(conn, config, uid)
+    if blocked:
+        return blocked
+
+    version = config.get("bookings_api_version") or DEFAULT_BOOKINGS_VERSION
+    body = {"start": new_start.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    reason = (arguments.get("reason") or "").strip()
+    if reason:
+        body["reschedulingReason"] = reason
+    try:
+        with httpx.Client(timeout=settings.VOICE_TOOL_TIMEOUT_SEC) as client:
+            response = client.post(
+                f"{CALCOM_BASE}/bookings/{uid}/reschedule",
+                json=body, headers=_headers(api_key, version),
+            )
+    except Exception as e:
+        logger.warning(f"[CalCom] reschedule call failed: {e}")
+        return ("UNAVAILABLE â€” the booking system didn't respond, so NOTHING was changed "
+                "and their original appointment still stands. Offer to take their details.")
+
+    if response.status_code >= 400:
+        detail = response.text[:200]
+        logger.warning(f"[CalCom] reschedule HTTP {response.status_code}: {detail}")
+        if response.status_code == 409 or _is_slot_conflict(detail):
+            return ("NEW TIME JUST TAKEN â€” the original appointment is UNCHANGED. "
+                    "Apologise and offer another time.")
+        return ("COULD NOT MOVE IT â€” nothing was changed and the original appointment "
+                "still stands. Apologise and offer to take their details.")
+
+    return (f"MOVED â€” now {_fmt(new_start, tz_name)}. Tell them it is changed and that "
+            f"they will get a new confirmation email.")
+
+
+def cancel_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
+    """Cancel an existing booking."""
+    import httpx
+
+    secrets = conn.get("secrets") or {}
+    config = conn.get("config") or {}
+    api_key = secrets.get("api_key")
+    if not api_key:
+        return "NOT CONNECTED â€” no booking system is connected. Offer to take their details instead."
+
+    uid = (arguments.get("bookingUid") or "").strip()
+    if not uid:
+        return ("NEED THE BOOKING â€” look the appointment up first and confirm it with the "
+                "person before cancelling it.")
+
+    blocked = _blocked_by_cutoff(conn, config, uid)
+    if blocked:
+        return blocked
+
+    version = config.get("bookings_api_version") or DEFAULT_BOOKINGS_VERSION
+    reason = (arguments.get("reason") or "Cancelled by the caller").strip()
+    try:
+        with httpx.Client(timeout=settings.VOICE_TOOL_TIMEOUT_SEC) as client:
+            response = client.post(
+                f"{CALCOM_BASE}/bookings/{uid}/cancel",
+                json={"cancellationReason": reason}, headers=_headers(api_key, version),
+            )
+    except Exception as e:
+        logger.warning(f"[CalCom] cancel call failed: {e}")
+        return ("UNAVAILABLE â€” the booking system didn't respond, so the appointment is "
+                "STILL BOOKED. Tell them it was not cancelled and offer to take a message.")
+
+    if response.status_code >= 400:
+        logger.warning(f"[CalCom] cancel HTTP {response.status_code}: {response.text[:200]}")
+        return ("COULD NOT CANCEL â€” the appointment is STILL BOOKED. Tell them it was not "
+                "cancelled and offer to take their details.")
+
+    return "CANCELLED â€” tell them it is cancelled and they will get a confirmation email."
+

@@ -76,6 +76,15 @@ class CalcomConnectionRequest(BaseModel):
     event_type_id: int = Field(..., ge=1)
     slots_api_version: str = Field(default="", max_length=20)
     bookings_api_version: str = Field(default="", max_length=20)
+    # What this owner insists on before a booking is taken. "email or phone" is
+    # always enforced regardless — a booking with neither can never be found
+    # again, so it could never be moved or cancelled.
+    require_email: bool = False
+    require_phone: bool = False
+    require_service: bool = False
+    require_notes: bool = False
+    # 0 disables it. Clamped to a week server-side.
+    change_cutoff_hours: float = Field(default=0, ge=0, le=168)
 
 
 @router.post("/calcom")
@@ -86,6 +95,13 @@ async def save_calcom(body: CalcomConnectionRequest, user=Depends(require_auth))
         return cs.save_calcom_connection(
             user["sub"], body.api_key, body.event_type_id,
             body.slots_api_version, body.bookings_api_version,
+            booking_rules={
+                "require_email": body.require_email,
+                "require_phone": body.require_phone,
+                "require_service": body.require_service,
+                "require_notes": body.require_notes,
+                "change_cutoff_hours": body.change_cutoff_hours,
+            },
         )
     except cs.ConnectionError_ as e:
         raise HTTPException(status_code=e.status_code,

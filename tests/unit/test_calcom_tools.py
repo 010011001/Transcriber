@@ -1,4 +1,4 @@
-"""Cal.com booking backend + provider dispatch.
+﻿"""Cal.com booking backend + provider dispatch.
 
 Cal.com's cal-api-version has moved between releases and its response shapes
 vary, so the parser is deliberately permissive. These tests pin that
@@ -70,7 +70,7 @@ def _slots(*times):
     }}}
 
 
-# ── Slot parsing tolerates their shape churn ──────────────────────────────
+# â”€â”€ Slot parsing tolerates their shape churn â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @pytest.mark.parametrize("payload", [
     {"data": {"slots": {"2026-07-29": [{"time": "2026-07-29T06:00:00Z"}]}}},
@@ -87,7 +87,7 @@ def test_parse_ignores_junk_without_raising():
     assert cal._parse_slots({"data": {"slots": [{"nope": 1}, "not-a-date"]}}) == []
 
 
-# ── check_availability ────────────────────────────────────────────────────
+# â”€â”€ check_availability â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_free_when_the_requested_slot_is_bookable(http):
     http["payload"] = _slots("2026-07-29T06:00:00Z")
@@ -97,7 +97,7 @@ def test_free_when_the_requested_slot_is_bookable(http):
 
 
 def test_busy_offers_the_nearest_alternatives(http):
-    """A bare 'no' leaves the assistant with nothing to say next — the
+    """A bare 'no' leaves the assistant with nothing to say next â€” the
     alternatives are what turn a refusal into a booking."""
     http["payload"] = _slots("2026-07-29T07:00:00Z", "2026-07-29T08:30:00Z")
     out = cal.check_availability({"startDateTime": WHEN_ISO, "timeZone": "Asia/Manila"}, CTX, CONN)
@@ -146,11 +146,11 @@ def test_slots_request_carries_the_configurable_api_version(http):
     assert http["sent"]["params"]["eventTypeId"] == "123"
 
 
-# ── book_appointment ──────────────────────────────────────────────────────
+# â”€â”€ book_appointment â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_booking_sends_utc_and_a_nested_attendee(http):
     """Cal.com wants the start in UTC and name/email/timeZone nested under
-    `attendee` — flat fields are rejected."""
+    `attendee` â€” flat fields are rejected."""
     http["payload"] = {"status": "success", "data": {"uid": "abc"}}
     out = cal.book_appointment(
         {"startDateTime": WHEN_ISO, "name": "Maria", "email": "m@example.com",
@@ -177,24 +177,24 @@ def test_booking_requires_a_name(http):
 def test_conflict_is_reported_honestly(http):
     """Never claim a booking that does not exist."""
     http["status"] = 409
-    out = cal.book_appointment({"startDateTime": WHEN_ISO, "name": "Maria"}, CTX, CONN)
+    out = cal.book_appointment({"startDateTime": WHEN_ISO, "name": "Maria", "email": "maria@example.com"}, CTX, CONN)
     assert "JUST TAKEN" in out
 
 
 def test_rejected_booking_says_nothing_was_booked(http):
     http["status"] = 400
-    out = cal.book_appointment({"startDateTime": WHEN_ISO, "name": "Maria"}, CTX, CONN)
+    out = cal.book_appointment({"startDateTime": WHEN_ISO, "name": "Maria", "email": "maria@example.com"}, CTX, CONN)
     assert "COULD NOT BOOK" in out
     assert "nothing was booked" in out
 
 
 def test_network_failure_says_nothing_was_booked(http):
     http["raise"] = RuntimeError("timeout")
-    out = cal.book_appointment({"startDateTime": WHEN_ISO, "name": "Maria"}, CTX, CONN)
+    out = cal.book_appointment({"startDateTime": WHEN_ISO, "name": "Maria", "email": "maria@example.com"}, CTX, CONN)
     assert "nothing was booked" in out
 
 
-# ── Provider dispatch ─────────────────────────────────────────────────────
+# â”€â”€ Provider dispatch â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_calcom_wins_when_both_are_connected(monkeypatch):
     """Cal.com knows business hours and buffers; the webhook is the escape
@@ -232,7 +232,7 @@ def test_no_provider_tells_the_assistant_to_take_details(monkeypatch):
 
 
 def test_webhook_tool_toggle_is_still_honoured(monkeypatch):
-    """The owner unticked it — dispatch must not route around that."""
+    """The owner unticked it â€” dispatch must not route around that."""
     from app.services.voice_tools.providers import booking
     import app.services.connection_service as cs
     monkeypatch.setattr(
@@ -260,11 +260,12 @@ def test_booking_tools_hidden_until_something_is_connected(monkeypatch):
 
     monkeypatch.setattr(cs, "has_connection", lambda u, p: p == "calcom", raising=False)
     assert {s.name for s in registry.get_tool_specs(CTX)} == {
-        "check_availability", "book_appointment"
+        "check_availability", "book_appointment",
+        "find_booking", "reschedule_appointment", "cancel_appointment",
     }
 
 
-# ── Credential verification ───────────────────────────────────────────────
+# â”€â”€ Credential verification â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def test_bad_key_is_rejected_at_setup_not_mid_conversation(http):
     http["status"] = 401

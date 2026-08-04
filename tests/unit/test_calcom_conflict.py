@@ -67,8 +67,11 @@ def _book_with(monkeypatch, status, body):
         channel = "chat"
         surface = "app"
 
+    # A contact detail is required before the request is even attempted, so
+    # these cases — which are about the RESPONSE — have to supply one.
     return calcom.book_appointment(
-        {"startDateTime": "2026-08-12T08:00:00Z", "name": "Test"}, _Ctx(), conn)
+        {"startDateTime": "2026-08-12T08:00:00Z", "name": "Test",
+         "email": "test@example.com"}, _Ctx(), conn)
 
 
 def test_a_400_conflict_tells_the_assistant_to_offer_another_time(monkeypatch):

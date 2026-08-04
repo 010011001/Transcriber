@@ -40,6 +40,15 @@ export default function ConnectionsManager() {
   const [provider, setProvider] = useState<'calcom' | 'webhook'>('calcom');
   const [calKey, setCalKey] = useState('');
   const [eventTypeId, setEventTypeId] = useState('');
+  // What the assistant must collect before it will book. An email OR phone is
+  // always required by the server — without a contact the booking can never be
+  // found again, so it could never be moved or cancelled. These are the extras
+  // on top of that floor.
+  const [reqEmail, setReqEmail] = useState(false);
+  const [reqPhone, setReqPhone] = useState(false);
+  const [reqService, setReqService] = useState(false);
+  const [reqNotes, setReqNotes] = useState(false);
+  const [cutoffHours, setCutoffHours] = useState('0');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -86,6 +95,11 @@ export default function ConnectionsManager() {
       await api.post('/api/connections/calcom', {
         api_key: calKey.trim(),
         event_type_id: Number(eventTypeId),
+        require_email: reqEmail,
+        require_phone: reqPhone,
+        require_service: reqService,
+        require_notes: reqNotes,
+        change_cutoff_hours: Number(cutoffHours) || 0,
       });
       setCalKey(''); setEventTypeId('');
       await load();
@@ -257,6 +271,52 @@ export default function ConnectionsManager() {
                 <p className="text-[11px] text-on-surface-variant mt-1">
                   Which appointment type to book — the number in the event type's URL.
                 </p>
+              </div>
+
+              <div className="rounded-lg border border-outline/20 p-3">
+                <Label>Before it books, the assistant must have</Label>
+                <p className="text-[11px] text-on-surface-variant mt-1 mb-2">
+                  A name and <strong>either an email or a phone number</strong> are always
+                  required — without a contact detail the booking can't be found again,
+                  so it could never be moved or cancelled. Tick anything else you insist on;
+                  the assistant will keep asking until it has them rather than booking a
+                  half-finished appointment.
+                </p>
+                {([
+                  ['Email address', reqEmail, setReqEmail],
+                  ['Phone number', reqPhone, setReqPhone],
+                  ['What the appointment is for', reqService, setReqService],
+                  ['Any extra notes', reqNotes, setReqNotes],
+                ] as const).map(([label, value, set]) => (
+                  <label key={label} className="flex items-center gap-2 text-[13px] py-0.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={value}
+                      onChange={(e) => set(e.target.checked)}
+                      className="accent-primary"
+                    />
+                    {label}
+                  </label>
+                ))}
+
+                <div className="mt-3">
+                  <Label>Stop changes close to the appointment</Label>
+                  <div className="flex items-center gap-2 mt-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={168}
+                      value={cutoffHours}
+                      onChange={(e) => setCutoffHours(e.target.value)}
+                      className="w-24 px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    />
+                    <span className="text-[13px] text-on-surface-variant">hours before</span>
+                  </div>
+                  <p className="text-[11px] text-on-surface-variant mt-1">
+                    0 means people can reschedule or cancel right up to the start time.
+                    Set 2 or 24 if a late change costs you the slot.
+                  </p>
+                </div>
               </div>
 
               <button

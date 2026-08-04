@@ -60,7 +60,17 @@ def _dispatch(tool: str, arguments: Dict[str, Any], context: ToolContext) -> str
 
     if provider == "calcom":
         from app.services.voice_tools.providers import calcom
-        handler = calcom.check_availability if tool == "check_availability" else calcom.book_appointment
+        handlers = {
+            "check_availability": calcom.check_availability,
+            "book_appointment": calcom.book_appointment,
+            "find_booking": calcom.find_booking,
+            "reschedule_appointment": calcom.reschedule_appointment,
+            "cancel_appointment": calcom.cancel_appointment,
+        }
+        handler = handlers.get(tool)
+        if handler is None:
+            return (f"UNAVAILABLE — {tool.replace('_', ' ')} isn't supported. Tell the "
+                    "person you can't do that part yourself and offer to pass it on.")
         return handler(arguments, context, conn)
 
     # webhook: the owner also chooses which tools their workflow answers.
@@ -123,12 +133,83 @@ _BOOK_APPOINTMENT = ToolSpec(
     speak_while_running="Booking that in for you now.",
 )
 
+_FIND_BOOKING = ToolSpec(
+    name="find_booking",
+    description=(
+        "Find someone's existing appointment before changing anything. Ask which "
+        "email address or phone number they booked with and pass it here. ALWAYS "
+        "call this first — you cannot move or cancel an appointment you have not "
+        "looked up, and never guess a booking reference. After it returns, read "
+        "the date and time back to the person and get an explicit yes before "
+        "calling reschedule_appointment or cancel_appointment."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "email": {"type": "string", "description": "The email they booked with, if that's what they have."},
+            "phone": {"type": "string", "description": "The phone number they booked with, if they used a phone instead."},
+            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
+        },
+    },
+    handler=lambda args, ctx: _dispatch("find_booking", args, ctx),
+    speak_while_running="Let me look that up.",
+)
+
+_RESCHEDULE_APPOINTMENT = ToolSpec(
+    name="reschedule_appointment",
+    description=(
+        "Move an existing appointment to a new time. Only call this AFTER "
+        "find_booking returned the appointment, you read the current date and "
+        "time back, the person confirmed it is the right one, AND "
+        "check_availability said the NEW slot is free. Pass the booking "
+        "reference exactly as find_booking gave it."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "bookingUid": {"type": "string", "description": "The reference from find_booking."},
+            "newStartDateTime": {"type": "string", "description": f"The confirmed new start. {_ISO_HINT}"},
+            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
+            "reason": {"type": "string", "description": "Why they're moving it, if they said."},
+        },
+        "required": ["bookingUid", "newStartDateTime"],
+    },
+    handler=lambda args, ctx: _dispatch("reschedule_appointment", args, ctx),
+    speak_while_running="Moving that for you now.",
+)
+
+_CANCEL_APPOINTMENT = ToolSpec(
+    name="cancel_appointment",
+    description=(
+        "Cancel an existing appointment. Only call this AFTER find_booking "
+        "returned it, you read the date and time back, and the person "
+        "explicitly confirmed they want THAT appointment cancelled. Cancelling "
+        "cannot be undone, so never call it on an assumption."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "bookingUid": {"type": "string", "description": "The reference from find_booking."},
+            "reason": {"type": "string", "description": "Why they're cancelling, if they said."},
+        },
+        "required": ["bookingUid"],
+    },
+    handler=lambda args, ctx: _dispatch("cancel_appointment", args, ctx),
+    speak_while_running="Cancelling that now.",
+)
+
 # Availability is per-ACCOUNT, not per-provider — see registry._is_available.
 _CHECK_AVAILABILITY._requires_booking = True
 _BOOK_APPOINTMENT._requires_booking = True
+_FIND_BOOKING._requires_booking = True
+_RESCHEDULE_APPOINTMENT._requires_booking = True
+_CANCEL_APPOINTMENT._requires_booking = True
 
 
 def register_booking_tools() -> None:
     """Idempotent; called every turn alongside the built-ins."""
     register(_CHECK_AVAILABILITY)
     register(_BOOK_APPOINTMENT)
+    register(_FIND_BOOKING)
+    register(_RESCHEDULE_APPOINTMENT)
+    register(_CANCEL_APPOINTMENT)
