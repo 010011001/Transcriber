@@ -1373,6 +1373,30 @@ Verified: identical `4/10` on worker-1, -2 and -3, two consecutive runs quiet, f
 
 ---
 
+## Admin tier changes silently un-did themselves (2026-08-04) — FIXED
+
+Setting an account free → pro in the admin panel "didn't work". It wasn't permissions or the UI: **the write succeeded and the audit row was written**, and the account was free again before the page could refresh.
+
+The panel sends only `subscription_tier` + credit balances — never `sub_status` or `sub_renews_at`. So promoting a previously-lapsed account handed `normalize_profile_row` a subscription that reads as long dead while wearing a paid label:
+
+```
+tier='pro'   sub_status='expired'   sub_renews_at=<2 days ago>
+```
+
+`grace_days` is 0 for anything other than `sub_status == 'active'`, so the lazy expiry did exactly its job — straight back to free, `sub_credits` zeroed. Diagnosed by comparing the **raw DB row against `get_user_profile()`**: the audit log showed the pro write minutes earlier, the raw row said free.
+
+**Fixed server-side in `admin_user_service.update_account`**, not in the React panel, so every client gets a coherent result:
+- a **paid** tier also gets `sub_status='active'` and, if `sub_renews_at` is missing or already past, a renewal `ADMIN_GRANT_DAYS` (30) out
+- explicit `sub_status` / `sub_renews_at` from the caller always win — this only fills what was not specified
+- a genuine **future** renewal is never shortened; correcting a tier must not cut someone's paid period
+- **`free` is left completely alone** — `normalize_profile_row` ignores non-paid tiers, and blanking a real subscriber's dates would destroy billing history
+
+Verified on the reported account: tier pro, status active, renews 2026-09-03, 3000 sub credits, add-on credits preserved, **stable across 5 consecutive reads** (the bug manifested *on* read), all 7 entitlements granted.
+
+**The general trap:** any code that writes `subscription_tier` directly must also write a subscription state the lazy expiry will accept. `apply_subscription_activation()` does this correctly — that is why the Dodo webhook path never had this bug.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
