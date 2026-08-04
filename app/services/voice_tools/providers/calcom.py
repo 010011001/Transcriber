@@ -138,6 +138,27 @@ def _get_slots(conn: Dict[str, Any], start: datetime, end: datetime) -> Optional
         return None
 
 
+_CONFLICT_MARKERS = (
+    "already has booking",
+    "is not available",
+    "no_available_users_found_error",
+    "slot not available",
+    "already booked",
+)
+
+
+def _is_slot_conflict(body: str) -> bool:
+    """Does this 4xx body mean 'that time is taken' rather than 'we are broken'?
+
+    Cal.com reports a taken slot as a 400 with the reason in the message, so the
+    status code alone cannot tell a recoverable conflict from a real failure —
+    and the difference decides whether the assistant offers another time or
+    apologises and takes a message.
+    """
+    low = (body or "").lower()
+    return any(m in low for m in _CONFLICT_MARKERS)
+
+
 def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
     """Is the requested slot bookable? Answer in prose, with alternatives."""
     tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
@@ -232,7 +253,18 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
         # 4xx usually means the slot went in the meantime, or a required field
         # is missing on the event type. Say so plainly rather than claiming a
         # booking that does not exist.
-        if response.status_code == 409:
+        #
+        # Cal.com signals "slot taken" with a 400, NOT a 409 — verified against
+        # the live API 2026-08-04:
+        #   400 {"error":{"message":"User either already has booking at this
+        #        time or is not available"}}
+        # so matching on the status alone sent a perfectly recoverable conflict
+        # down the generic path, and the assistant offered to "take their
+        # details so someone can confirm" instead of simply proposing another
+        # time. This matters because /v2/slots lags a fresh booking by up to a
+        # minute, so the caller was told the slot was free seconds earlier —
+        # the conflict is the EXPECTED outcome of that race, not an outage.
+        if response.status_code == 409 or _is_slot_conflict(detail):
             return ("JUST TAKEN — someone booked that slot moments ago. Apologise and "
                     "offer to check another time.")
         return ("COULD NOT BOOK — the booking system rejected it, so nothing was booked. "
