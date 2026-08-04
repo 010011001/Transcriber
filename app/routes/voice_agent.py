@@ -89,6 +89,13 @@ VOICE_REPLY_TIMEOUT_SEC = 30.0
 
 REPLY_TIMEOUT_MESSAGE = "The reply took too long. Please try again."
 
+# Ceiling on how long the mic stays locked waiting for a reply to finish
+# playing. A corrupt WAV header once computed a duration of ~89000 SECONDS
+# (see _wav_duration_seconds); without a cap that would wedge the conversation
+# forever. Replies are capped at a couple of sentences, so anything beyond this
+# is a bug, and reopening the mic slightly early beats never reopening it.
+MAX_PLAYBACK_WAIT_SEC = 30.0
+
 
 class TurnState(Enum):
     # Values are the wire strings sent in `turn_state` events.
@@ -169,6 +176,23 @@ class VoiceTurnController:
         self.speaking_until = max(self.speaking_until, time.time() + duration + 0.5)
         return duration
 
+    async def await_playback(self) -> None:
+        """Block until the audio we last sent should have finished playing.
+
+        `speaking_until` is derived from the WAV's real duration plus a small
+        transport allowance, so this is an upper bound on when the user stops
+        hearing the agent. Capped so a malformed duration cannot wedge the turn
+        loop — a stuck conversation is worse than a slightly early mic.
+
+        The browser gates its own mic on actual playback (useVoiceAgent), which
+        is strictly more accurate. This is the server-side floor: it protects
+        the turn even against a client that does not, and it is what keeps
+        `listening` honest for the audio-routing path.
+        """
+        remaining = self.speaking_until - time.time()
+        if remaining > 0:
+            await asyncio.sleep(min(remaining, MAX_PLAYBACK_WAIT_SEC))
+
     @property
     def listening(self) -> bool:
         return self.state is TurnState.LISTENING
@@ -215,6 +239,15 @@ class VoiceTurnController:
                 )
                 await _safe_send(self.websocket, {"type": "error", "message": REPLY_TIMEOUT_MESSAGE})
             finally:
+                # Hold the mic until the reply has finished PLAYING, not merely
+                # finished sending. _reply() returns the moment the audio is
+                # dispatched over the socket, so flipping straight to LISTENING
+                # reopened the mic while several seconds of speech were still
+                # coming out of the user's speakers — they could talk over the
+                # agent, and the mic re-transcribed the agent's own voice back
+                # into the conversation. speaking_until already holds the exact
+                # end time; it is computed from the WAV we just sent.
+                await self.await_playback()
                 self.state = TurnState.LISTENING
                 await self.announce_state()
 

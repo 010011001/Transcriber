@@ -93,6 +93,11 @@ export function useVoiceAgent(): UseVoiceAgentResult {
   const turnIdRef = useRef(0);
   const audioQueueRef = useRef<string[]>([]);
   const playingRef = useRef(false);
+  // Mirrors agentSpeaking for the worklet callback, which is wired up once and
+  // would otherwise close over the initial state value forever. `playingRef`
+  // alone is not enough: it dips to false BETWEEN queued chunks, which would
+  // briefly unmute the mic mid-reply.
+  const speakingRef = useRef(false);
 
   const cleanup = useCallback(() => {
     try { wsRef.current?.close(); } catch { /* noop */ }
@@ -104,6 +109,9 @@ export function useVoiceAgent(): UseVoiceAgentResult {
     if (workletUrlRef.current) { URL.revokeObjectURL(workletUrlRef.current); workletUrlRef.current = null; }
     audioQueueRef.current = [];
     playingRef.current = false;
+    // Must clear too, or a session that ended mid-reply leaves the gate shut
+    // and the NEXT session's mic is dead on arrival.
+    speakingRef.current = false;
   }, []);
 
   // Play queued agent audio replies one at a time so they don't overlap.
@@ -113,8 +121,15 @@ export function useVoiceAgent(): UseVoiceAgentResult {
   const playNext = useCallback(() => {
     if (playingRef.current) return;
     const b64 = audioQueueRef.current.shift();
-    if (!b64) { setAgentSpeaking(false); return; }
+    if (!b64) {
+      // Queue drained AND nothing playing — the agent has genuinely stopped
+      // making sound, which is the only moment the mic may reopen.
+      speakingRef.current = false;
+      setAgentSpeaking(false);
+      return;
+    }
     playingRef.current = true;
+    speakingRef.current = true;
     setAgentSpeaking(true);
     const done = () => { playingRef.current = false; playNext(); };
 
@@ -278,6 +293,21 @@ export function useVoiceAgent(): UseVoiceAgentResult {
         processorOptions: { inputRate: audioContext.sampleRate, targetRate: 16000 },
       });
       processor.port.onmessage = (e) => {
+        // HARD MIC GATE. Nothing leaves this browser while the agent is still
+        // audibly speaking.
+        //
+        // The server also refuses audio during its REPLYING state, but it can
+        // only ESTIMATE when playback ends — it releases the turn as soon as
+        // the audio has been SENT. The browser is the only place that knows
+        // when the sound actually stopped (decode time, autoplay unlock and
+        // network jitter all shift it). Without this gate the mic was live
+        // while the reply was still coming out of the speakers, so the user
+        // could talk over it and, worse, the mic re-transcribed the agent's
+        // own voice back into the conversation.
+        //
+        // A ref, not the agentSpeaking state: this closure is created once when
+        // the worklet is wired up and would capture the initial `false` forever.
+        if (speakingRef.current) return;
         const w = wsRef.current;
         if (w && w.readyState === WebSocket.OPEN) w.send(e.data);
       };
