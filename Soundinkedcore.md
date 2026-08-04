@@ -1356,7 +1356,20 @@ blocked: GROQ_API_KEY_2, _4, _5, _6, _7, _10
 
 Fix: **terms are per-ACCOUNT** — sign in to console.groq.com with the account owning each blocked key and accept the terms for `canopylabs/orpheus-v1-english`.
 
-A second canary probe now attempts a real two-character synthesis with every key. Alerting is **change-based, not state-based**: 6/10 blocked is today's steady state and nagging every 30 min would be the noise this project keeps deleting. It pages at **zero** usable (TTS dead) and on a **drop** (a key that could synthesise no longer can).
+A second canary probe now attempts a real two-character synthesis with every key. Alerting is **change-based, not state-based**: 6/10 blocked is today's steady state and nagging every 30 min would be the noise this project keeps deleting.
+
+### That probe then paged a false CRITICAL within hours (`3518036`)
+
+`Orpheus key capacity DROPPED 5 -> 4 of 11` — against a 10-key `.env`. The count of 11 was the tell. Two defects, both mine:
+
+1. **No deduplication.** `docker-compose.yml` gives each transcription worker its own dedicated key as the legacy `GROQ_API_KEY` (worker-1 → `GROQ_API_KEY_1`, worker-2 → `_2`, …). Scanning `GROQ_API_KEY_1..16` *plus* the legacy var finds 11 entries where one is a **duplicate** — and which one depends on which worker ran the task. worker-1's copy is usable, worker-2's is terms-blocked, so the count oscillated 5/11 ↔ 4/11 purely by scheduling.
+2. **Counting instead of comparing identities.** Any change in the count read as a regression.
+
+Fixed: `_groq_keys()` dedupes by key **value** (sha256 prefix, safe to log); regression is `previously_usable_fps & now_terms_blocked_fps` — a *specific* key that could synthesise and is now terms-blocked, which is the only thing a human must act on and it survives keys being added or removed; per-key errors are classified so a 429 is neither a lost key nor evidence that "TTS is dead".
+
+Verified: identical `4/10` on worker-1, -2 and -3, two consecutive runs quiet, false incident closed.
+
+**The rule this earns:** compare *identities across runs, not counts*. A count changes when the environment changes; only "this specific thing worked before and is permanently broken now" deserves a page.
 
 ---
 
