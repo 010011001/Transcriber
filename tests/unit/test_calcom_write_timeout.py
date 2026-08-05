@@ -21,8 +21,18 @@ class _Ctx:
 
 
 CONN = {"secrets": {"api_key": "k"}, "config": {"event_type_id": "1"}}
-WHEN = (datetime.now(timezone.utc) + timedelta(days=7)).replace(microsecond=0)
-WHEN_ISO = WHEN.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+# A time the model produced is read as wall-clock in the BUSINESS's timezone
+# (_Ctx above), because the offset the model attaches proved untrustworthy —
+# see test_calcom_booking_traps. Building the fixture in that same zone keeps
+# THIS file about ghost bookings rather than about timezone interpretation:
+# the booking the code sends and the "landed" booking below must be the same
+# instant, or the match this test exercises can never succeed.
+from zoneinfo import ZoneInfo
+
+_LOCAL = (datetime.now(ZoneInfo("Asia/Manila")) + timedelta(days=7)).replace(microsecond=0)
+WHEN_ISO = _LOCAL.isoformat()                 # carries +08:00
+WHEN = _LOCAL.astimezone(timezone.utc)        # what Cal.com would store
 
 
 def _client(monkeypatch, *, post_raises=True, existing=None):

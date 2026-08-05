@@ -1464,7 +1464,9 @@ The stored `event_type_id` was **2193571**; the account's only event type was **
 6559193 (real)   -> BUSY — Fri 7 Aug 3:00 PM isn't available. Nearest free: 4:00 PM…
 ```
 
-2193571 **worked** during the booking tests days earlier, so the event type was deleted and recreated in Cal.com — which issues a new id. The assistant did exactly the right thing, got a 404, and honestly reported it couldn't check; "no calendar access" was its paraphrase.
+The assistant did exactly the right thing, got a 404, and honestly reported it couldn't check; "no calendar access" was its paraphrase.
+
+**2193571 was a SCHEDULE id, not an event type id.** It is the number in `app.cal.com/availability/2193571` — the availability schedule ("when we're open"). Bookings run against an *event type*, a different object with its own id; the two numbers look identical and the owner copied the one their URL showed. I first recorded this as "the event type was deleted and reissued" — **that was wrong**, and a screenshot of the Cal.com page settled it. The correction matters: no amount of careful UI copy stops someone pasting the wrong id, which is the whole argument for the dropdown.
 
 ### Why it stayed invisible
 
@@ -1480,7 +1482,34 @@ The stored `event_type_id` was **2193571**; the account's only event type was **
 
 **Hermes `booking_connections`** — probes each active Cal.com connection every 15 min and alerts on 404 (event type gone) or 401/403 (key revoked). Both are permanent and neither self-heals. The verdict is cached so the alert persists between probes instead of flapping every 2-minute sweep. **Cal.com only** — a `webhook` connection points at the customer's own n8n/Make/Zapier, and probing it would run their automation for real.
 
-**Not a bug:** `calcom.py` looked full of mojibake through the terminal. It is valid UTF-8, zero replacement characters — the detection scan was itself corrupted by passing non-ASCII patterns through the shell. Same trap as the Bash-tool identifier mangling noted elsewhere.
+---
+
+## Four booking bugs that were all one bug (2026-08-05) — LIVE
+
+With the connection healthy, a full **book → reschedule → cancel** conversation still never booked anything. Driving it with every tool call traced showed four failures, and they share one shape: **an instruction that re-fires every turn can never be satisfied.** Each looked like the model being stupid; each was an instruction with no exit.
+
+| | The trap |
+|---|---|
+| `require_notes` | caller says *"no extra notes"* → model sends `notes: ""` → **NEED MORE DETAIL** → asks again. Looped 3× without booking. |
+| `find_booking` | ended **every** result with *"ask them to confirm BEFORE moving or cancelling"* — including after they had. Caller says "yes, move it" → model re-looks-up for the ref → told to confirm again. |
+| `reschedule_appointment` | description listed **four** preconditions, the last a `check_availability` on the new slot. One unmet precondition short of acting, the model repeated the step it knew. |
+| timezone | model claimed `America/Chicago`, then `America/New_York`, then `UTC` for the same spoken "10am". |
+
+`find_booking` was the worst: it stalled **both** reschedule and cancel, and one live run left a real booking on the calendar because the cancel leg never fired.
+
+The timezone one was the most dangerous. It checked **15:00** while reporting *"10:00 AM is available"*, because it formatted the reply in its own invented zone. A booking would have landed five hours out with a confirmation that read correctly. `arguments.get("timeZone")` is now ignored and `_caller_time()` reads the model's wall-clock in the **business's** zone — restoring the rule already written in `ToolContext` ("nothing is ever taken from tool arguments"), which timezone had quietly slipped past. Times coming *back* from Cal.com stay on `_to_utc` untouched; reinterpreting those would move every slot Cal.com reports.
+
+`require_notes` is gone from `BOOKING_REQUIREMENT_KEYS` for good: *"nothing to add"* is a legitimate answer, so it can never be a blocking requirement. It prompts once via the tool parameter and books either way. The answerable requirements (email, phone, service) and the non-negotiable contact-detail floor are untouched.
+
+Verified live after the fixes: `BOOKED` → `MOVED` → `CANCELLED`, zero leftover bookings.
+
+### The mojibake I wrongly cleared
+
+Earlier the same day I checked `calcom.py` for mojibake and declared it clean because the file was **valid UTF-8 with zero replacement characters**. Both true, and the wrong test — **double-encoded text satisfies both and still decodes to garbage.** There were **51 real instances**, all in strings the model reads (`BOOKED Ã¢â‚¬â€ confirmed for…`).
+
+Repaired by round-tripping cp1252 → utf-8, passing through the five cp1252-undefined slots (`0x81/8D/8F/90/9D`) — the naive round-trip *throws* on those, which is exactly what made the corruption look unrepairable and therefore imaginary. A test now fails if any returns.
+
+**Valid is not the same as correct.** Prove the property you actually care about.
 
 ---
 

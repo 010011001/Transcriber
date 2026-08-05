@@ -55,13 +55,18 @@ def test_require_phone_rejects_an_email_only_caller():
     assert any("phone" in m for m in missing)
 
 
-def test_require_service_and_notes():
+def test_require_service_blocks_but_notes_never_does():
+    """`require_notes` used to block on an empty value, which made booking
+    impossible for anyone with nothing to add: they said "no extra notes", the
+    model sent notes="", the server demanded them again. "Nothing" is a real
+    answer, so notes prompts once and books either way — see
+    test_calcom_booking_traps.py."""
     cfg = {"require_service": True, "require_notes": True}
     missing = calcom._missing_requirements({"email": "a@b.com"}, cfg)
     assert any("what the appointment is for" in m for m in missing)
-    assert any("details they want to pass on" in m for m in missing)
+    assert not any("details they want to pass on" in m for m in missing)
     assert calcom._missing_requirements(
-        {"email": "a@b.com", "service": "checkup", "notes": "back pain"}, cfg) == []
+        {"email": "a@b.com", "service": "checkup", "notes": ""}, cfg) == []
 
 
 def test_the_assistant_is_told_to_ASK_not_to_book(monkeypatch):
