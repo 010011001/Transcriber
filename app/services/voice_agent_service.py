@@ -198,6 +198,74 @@ def visitor_declined(message: str) -> bool:
     return bool(_DECLINE_RE.match(t))
 
 
+# ── Spoken digit runs ─────────────────────────────────────────────────────
+# Someone reading out a phone number says "one, two, three, four, five, six,
+# seven, eight, nine", and that is exactly what the STT returns — words. It
+# reads badly on screen, and it is useless as the `phone` argument to a booking
+# tool, which wants 123456789.
+#
+# Only a RUN of digit words collapses. A single "one" is almost always the
+# English word ("one appointment", "one moment"), and "between four and five"
+# is a time, not a number — the run is broken by "and" in that case anyway.
+# Four is the shortest run worth trusting: shorter ones are far more likely to
+# be prose than a number being dictated.
+_DIGIT_WORDS = {
+    "zero": "0", "oh": "0", "o": "0", "nought": "0",
+    "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+    "six": "6", "seven": "7", "eight": "8", "nine": "9",
+}
+_MIN_SPOKEN_DIGIT_RUN = 4
+_TOKEN_RE = re.compile(r"[A-Za-z]+|\d+|[^\sA-Za-z\d]+|\s+")
+
+
+def collapse_spoken_digits(text: str, min_run: int = _MIN_SPOKEN_DIGIT_RUN) -> str:
+    """Turn a dictated run of digit words into the digits themselves.
+
+    "that's one, two, three, four, five" -> "that's 12345"
+    "I'd like one appointment"           -> unchanged (run of 1)
+    """
+    if not text:
+        return text
+    tokens = _TOKEN_RE.findall(text)
+
+    out: List[str] = []
+    run: List[str] = []          # the digits collected so far
+    pending: List[str] = []      # every original token making up the run
+    trailing: List[str] = []     # separators AFTER the last digit word
+
+    def flush() -> None:
+        if len(run) >= min_run:
+            out.append("".join(run))
+        else:
+            # Not a number after all — put the original words back untouched.
+            out.extend(pending)
+        # Separators that followed the last digit are punctuation belonging to
+        # the sentence, not to the number: "one two three four, thanks" must
+        # keep its comma whether or not the run collapsed.
+        out.extend(trailing)
+        run.clear()
+        pending.clear()
+        trailing.clear()
+
+    for token in tokens:
+        word = token.strip().lower().rstrip(".,")
+        if word in _DIGIT_WORDS:
+            # Anything pending between the previous digit and this one was an
+            # internal separator after all.
+            pending.extend(trailing)
+            trailing.clear()
+            run.append(_DIGIT_WORDS[word])
+            pending.append(token)
+            continue
+        if run and (token.isspace() or token in (",", "-", "–")):
+            trailing.append(token)
+            continue
+        flush()
+        out.append(token)
+    flush()
+    return "".join(out)
+
+
 def split_end_signal(
     reply: str, already_asked: bool = False, user_text: str = ""
 ) -> Tuple[str, bool, bool]:

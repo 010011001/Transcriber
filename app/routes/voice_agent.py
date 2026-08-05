@@ -89,6 +89,11 @@ VOICE_REPLY_TIMEOUT_SEC = 30.0
 
 REPLY_TIMEOUT_MESSAGE = "The reply took too long. Please try again."
 
+# What to say when the model hands back nothing at all. Deliberately a question:
+# it keeps the caller's turn open and invites the one input that recovers the
+# conversation, rather than an apology that leaves them guessing whose turn it is.
+EMPTY_REPLY_RECOVERY = "Sorry, I didn't catch that — could you say it again?"
+
 # Ceiling on how long the mic stays locked waiting for a reply to finish
 # playing. A corrupt WAV header once computed a duration of ~89000 SECONDS
 # (see _wav_duration_seconds); without a cap that would wedge the conversation
@@ -221,6 +226,14 @@ class VoiceTurnController:
                     f"{(user_text or '')[:60]!r}"
                 )
                 return
+            # A dictated phone number arrives from the STT as WORDS — "one,
+            # two, three, four, five" — which reads badly on screen and is
+            # useless as the `phone` argument to a booking tool. Collapsed here,
+            # once, so the transcript, the history and the model all see the
+            # same digits. Only runs of 4+ digit words collapse, so "one
+            # appointment" is left alone.
+            user_text = va.collapse_spoken_digits(user_text)
+
             # Promote the finished user utterance to the final user turn.
             elapsed = round(time.time() - self.session_start, 2)
             self.history.append({"role": "user", "text": user_text})
@@ -283,7 +296,25 @@ class VoiceTurnController:
             on_tool_start=self.speak_aside if self.tool_context else None,
         )
         if not reply:
-            return
+            # NEVER return silently here. generate_reply yields "" whenever the
+            # model produces empty content — no exception, nothing logged — and
+            # this used to just `return`. The visitor got no text, no audio and
+            # no error while the widget still said "Listening… speak now", so
+            # they carried on talking to a session that had stopped answering.
+            #
+            # Observed 2026-08-05 on the dental-clinic widget: a caller read out
+            # a phone number, the model returned empty twice in a row, and the
+            # conversation died in place until the idle watchdog hung up 30s
+            # later. Saying SOMETHING keeps the call alive and asks for the one
+            # thing that will fix it.
+            from app.services.silent_errors import swallow
+            swallow(RuntimeError("empty model reply"), "voice.reply.empty",
+                    channel=va.VOICE_CHANNEL, user_text=user_text[:80])
+            logger.warning(
+                f"[VoiceAgentWS] model returned an EMPTY reply — recovering with a "
+                f"prompt instead of going silent (heard: {user_text[:80]!r})"
+            )
+            reply = EMPTY_REPLY_RECOVERY
         # The assistant can decide the conversation is finished. Markers are
         # stripped before anything reaches the screen or the TTS — nobody should
         # hear a caller be read "[[END_CHAT]]". Two steps: it must first ask
