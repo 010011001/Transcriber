@@ -433,6 +433,14 @@ class Settings:
     # messages were silently dropped while the widget sat on "Speaking…". Losing
     # the audio is a far smaller failure than going deaf mid-conversation.
     VOICE_TTS_TIMEOUT_SEC: int = int(os.getenv("VOICE_TTS_TIMEOUT_SEC", "10"))
+    # Consecutive TTS failures before a call gives up on speech and finishes as
+    # a text conversation the visitor can still talk into.
+    #
+    # 2, not 1: a single blip is worth retrying, and dropping voice for the rest
+    # of a call is not something to do on one bad turn. But every further
+    # attempt costs a whole VOICE_TTS_TIMEOUT_SEC with the mic locked, so
+    # persisting past that makes the call feel dead rather than merely quiet.
+    VOICE_TTS_FAILURES_BEFORE_TEXT: int = int(os.getenv("VOICE_TTS_FAILURES_BEFORE_TEXT", "2"))
     # A tool turn is LLM + filler TTS + tool HTTP + LLM + TTS. The 30s budget in
     # voice_agent.py was sized for one LLM and one TTS, so tool turns get their
     # own, larger ceiling; the no-tools path keeps the original exactly.

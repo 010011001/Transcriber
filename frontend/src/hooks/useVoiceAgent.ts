@@ -264,6 +264,22 @@ export function useVoiceAgent(): UseVoiceAgentResult {
             audioQueueRef.current.push(data.audio_b64);
             playNext();
             break;
+          case 'voice_degraded':
+            // Speech synthesis broke; the conversation has NOT. Replies keep
+            // arriving as text and the mic still works, so this is a notice on
+            // the transcript rather than an error that stops the session —
+            // ending it here would throw away a working conversation.
+            setTurns((prev) => [...prev, {
+              id: ++turnIdRef.current, role: 'agent',
+              text: data.message ||
+                "My voice isn't working right now, so I'll reply in text from here. "
+                + 'You can keep speaking or type — I can still hear you.',
+            }]);
+            // The gate keys off playback, and no audio is coming — release it
+            // or the mic stays shut for the rest of the call.
+            speakingRef.current = false;
+            setAgentSpeaking(false);
+            break;
           case 'error':
             setError(data.message || 'Voice AI error');
             break;

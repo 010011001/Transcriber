@@ -1397,6 +1397,52 @@ Verified on the reported account: tier pro, status active, renews 2026-09-03, 30
 
 ---
 
+## Voice AI degrades to text instead of dying (2026-08-05) — LIVE
+
+Three failures in one reported widget conversation, none of which left an error anywhere. All were diagnosed from the saved transcript.
+
+### 1. A turn could end in total silence
+
+```python
+reply = await va.generate_reply(...)
+if not reply:
+    return          # no text, no audio, no error
+```
+
+`generate_reply` returns `""` whenever the model produces empty content — no exception, nothing logged. A caller read out a phone number, got nothing, said *"I just provided you a number"*, got nothing again, and kept talking to a session that had stopped answering until the idle watchdog hung up 30s later. The widget said **"Listening… speak now"** throughout.
+
+Confirmed it was the model and not the tools: there is no `[Tools]` line in the logs for that session, so nothing was ever called.
+
+Now answers `EMPTY_REPLY_RECOVERY` and continues. A **question**, not an apology — an apology leaves the caller unsure whose turn it is. Recorded via `swallow()` as `voice.reply.empty` so a recurrence reaches Hermes instead of needing a transcript to reconstruct.
+
+### 2. Dictated numbers stayed words
+
+The STT returns what was said, so a phone number arrived as *"one, two, three, four, five, six, seven, eight, nine"* — bad on screen and useless as the `phone` argument to a booking tool.
+
+`collapse_spoken_digits` runs once at the top of `handle_turn`, so the transcript, the history and the model all see the same digits. **Only runs of 4+** digit words collapse: *"one appointment"* and *"between four and five"* are untouched. Trailing punctuation stays with the sentence — the first cut ate the comma in *"one two three four, thanks"*, which the tests caught.
+
+### 3. Broken TTS made the call feel dead
+
+A TTS failure delivered the reply text and said nothing, so the visitor stopped hearing anything with no idea whether the mic still worked. Worse, **every later turn still paid a full `VOICE_TTS_TIMEOUT_SEC` with the mic locked for all of it**.
+
+Now: say it once, then stop trying.
+
+| | |
+|---|---|
+| 1st failure | `voice_degraded` → one line naming what broke, what still works, what to do |
+| `VOICE_TTS_FAILURES_BEFORE_TEXT` (2) | session goes `text_only` and stops attempting TTS at all |
+| a good turn | clears the streak — two failures an hour apart are not a broken provider |
+
+**The session is never closed.** Replies keep arriving as text and STT is untouched, so the visitor can still *speak* — only the reply channel degrades. Closing would throw away a working conversation and its history. A test asserts `voice_unavailable`/`session_ending` are never sent by this path.
+
+Client side, both surfaces: the widget shows the notice once and stops claiming **"Speaking…"** (which had people waiting for a sound that never comes) in favour of *"Typing a reply…"*; the in-app hook releases its playback-keyed mic gate, which would otherwise never open and leave the mic shut for the rest of the call. `stopVoice` clears the flag so a new session starts optimistic.
+
+**Already worked, and left alone:** voice that never *starts* — capacity full, no AssemblyAI key, connect failure — already sends `voice_unavailable` and the widget falls back to typing.
+
+Verified by driving the real `_reply` with a broken synthesiser: turn 1 text + notice, turn 2 gives up, turn 3 makes **zero** synthesis attempts while still replying, and `speaking_until` is never set so the mic is not held for audio that is not coming.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.

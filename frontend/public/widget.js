@@ -50,6 +50,10 @@
     idleTimer: null, nudges: 0,
     voiceAvailable: false, voiceOn: false, ws: null, audioCtx: null,
     micStream: null, worklet: null, agentSpeaking: false,
+    // Speech synthesis died mid-call: replies arrive as text, the mic keeps
+    // working, and the visitor has been told once. Not the same as voiceOn=false,
+    // which means the socket is gone entirely.
+    voiceDegraded: false,
     finishing: false, finishTimer: null
   };
 
@@ -522,7 +526,14 @@
         state.agentSpeaking = !mine;
         // The mic is muted server-side for the whole agent turn, so say so —
         // otherwise people talk over it and wonder why nothing happened.
-        setVoiceState(mine ? '<b>Listening…</b> speak now' : 'Speaking…', true);
+        // Once voice has degraded there is no audio coming, so "Speaking…"
+        // would be a lie that has someone waiting for a sound that never
+        // arrives; it is a pause for thought, and it should say so.
+        setVoiceState(
+          mine ? '<b>Listening…</b> speak now'
+               : (state.voiceDegraded ? 'Typing a reply…' : 'Speaking…'),
+          true
+        );
       } else if (data.type === 'partial_user') {
         setVoiceState('<b>' + esc(data.text || '') + '</b>', true);
       } else if (data.type === 'transcript_user') {
@@ -537,6 +548,18 @@
         // reads as intended rather than as a dropped connection.
         state.finishing = true;
         setVoiceState('Voice ended — no one was speaking. Tap the mic to talk again.', false);
+      } else if (data.type === 'voice_degraded') {
+        // Speech synthesis broke, but the conversation has NOT. The reply text
+        // is still arriving and the mic still works, so the session deliberately
+        // stays open — closing it would throw away a working chat and lose the
+        // history. Said once: repeating it every turn would be its own noise.
+        if (!state.voiceDegraded) {
+          state.voiceDegraded = true;
+          addMsg(data.message ||
+            "My voice isn't working right now, so I'll reply in text from here. " +
+            'You can keep speaking or type — I can still hear you.', 'a');
+        }
+        setVoiceState('<b>Listening…</b> speak now · replies in text', true);
       } else if (data.type === 'voice_unavailable') {
         stopVoice(data.reason === 'busy'
           ? 'Voice is busy right now — keep typing.'
@@ -628,6 +651,10 @@
     state.finishing = false;
     state.voiceOn = false;
     state.agentSpeaking = false;
+    // Cleared so a fresh session starts optimistic: TTS may well be working
+    // again by the time they tap the mic, and a stale flag would leave the new
+    // call permanently labelled "replies in text".
+    state.voiceDegraded = false;
     micBtn.setAttribute('aria-label', 'Talk instead of typing');
     safely(function () { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ type: 'stop' })); });
     safely(function () { if (state.ws) state.ws.close(); });

@@ -94,6 +94,15 @@ REPLY_TIMEOUT_MESSAGE = "The reply took too long. Please try again."
 # conversation, rather than an apology that leaves them guessing whose turn it is.
 EMPTY_REPLY_RECOVERY = "Sorry, I didn't catch that — could you say it again?"
 
+# Said once when speech synthesis stops working mid-call. Names what broke, what
+# still works, and what they can do — a visitor who is only told "voice is
+# unavailable" does not know whether the mic still works or whether to start
+# over. It does, and they should not.
+VOICE_DEGRADED_MESSAGE = (
+    "My voice isn't working right now, so I'll reply in text from here. "
+    "You can keep speaking or type — I can still hear you."
+)
+
 # Ceiling on how long the mic stays locked waiting for a reply to finish
 # playing. A corrupt WAV header once computed a duration of ~89000 SECONDS
 # (see _wav_duration_seconds); without a cap that would wedge the conversation
@@ -152,6 +161,17 @@ class VoiceTurnController:
         # Whether the "anything else I can help with?" check-in has been made.
         # A call may only be closed after it has — see split_end_signal.
         self.wrap_asked = False
+        # Voice degradation. TTS can break mid-conversation — Groq keys losing
+        # their model-terms acceptance, a provider wobble, a timeout — and the
+        # reply TEXT is delivered either way. Before this, the visitor simply
+        # stopped hearing anything with no explanation, and every later turn
+        # still paid the full TTS timeout while the mic stayed locked.
+        #
+        # So: say so once, then stop trying. `text_only` makes the rest of the
+        # call a text conversation the visitor can still SPEAK into (STT is
+        # untouched) — degrading the reply channel, not the whole session.
+        self.tts_failures = 0
+        self.text_only = False
         # Wall-clock time the audio we have SENT will finish playing.
         #
         # The state machine returns to LISTENING as soon as the server has
@@ -343,6 +363,13 @@ class VoiceTurnController:
         # widget showed "Speaking…". The reply text is already delivered above,
         # so abandoning the audio costs a spoken sentence; NOT abandoning it
         # costs the rest of the conversation.
+        # Once the session has gone text-only there is nothing to gain from
+        # trying again: it would cost another full TTS timeout per turn with the
+        # mic locked for all of it, which is what made a broken-TTS call feel
+        # dead rather than merely quiet.
+        if self.text_only:
+            return
+
         try:
             from app.services.orpheus_service import synthesize
             audio = await asyncio.wait_for(
@@ -355,14 +382,52 @@ class VoiceTurnController:
             # "Are you still there?" while the user is still listening to it.
             self.note_speaking(audio)
             await _safe_send(self.websocket, {"type": "agent_audio", "audio_b64": b64, "format": "wav"})
+            self.tts_failures = 0        # a good turn clears the streak
         except asyncio.TimeoutError:
             # Give the mic back NOW. Text-only is a working conversation.
             logger.warning(
                 f"[VoiceAgentWS] TTS exceeded {settings.VOICE_TTS_TIMEOUT_SEC}s — "
                 f"delivering text only and reopening the mic"
             )
+            await self._degrade_voice("timeout")
         except Exception as e:
             logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
+            await self._degrade_voice("error")
+
+    async def _degrade_voice(self, reason: str) -> None:
+        """Tell the visitor why the replies went quiet, once, and stop trying.
+
+        The reply text is already on their screen, so the conversation still
+        works — but silence with no explanation reads as "this is broken", and
+        they sit waiting for a voice that is never coming. One clear line turns
+        a dead-feeling call into a working text chat they can still talk into.
+
+        Announced on the FIRST failure so nobody waits in the dark, and after
+        VOICE_TTS_FAILURES_BEFORE_TEXT the session stops attempting TTS at all.
+        A single blip therefore costs one notice and recovers on the next turn;
+        a genuinely broken provider costs one notice and then gets out of the way.
+        """
+        self.tts_failures += 1
+        went_text_only = (
+            not self.text_only
+            and self.tts_failures >= settings.VOICE_TTS_FAILURES_BEFORE_TEXT
+        )
+        if went_text_only:
+            self.text_only = True
+            logger.warning(
+                f"[VoiceAgentWS] {self.tts_failures} consecutive TTS failures "
+                f"({reason}) — session is text-only from here"
+            )
+        if self.tts_failures == 1 or went_text_only:
+            from app.services.silent_errors import swallow
+            swallow(RuntimeError(f"tts unavailable: {reason}"), "voice.tts.degraded",
+                    failures=self.tts_failures, text_only=self.text_only)
+            await _safe_send(self.websocket, {
+                "type": "voice_degraded",
+                "reason": reason,
+                "text_only": self.text_only,
+                "message": VOICE_DEGRADED_MESSAGE,
+            })
 
 
 IDLE_NUDGES = [
