@@ -1227,6 +1227,18 @@ def hermes_sentry_digest():
     _sentry_digest()
 
 
+@celery_app.task(name="app.worker.tasks.sweep_stranded_uploads")
+def sweep_stranded_uploads():
+    """Every 10 min: fail uploads that were started and never finished.
+
+    A task is created when the browser BEGINS uploading, so a closed tab leaves
+    it pending forever — the user watched a job that would never finish and
+    never fail, and Hermes paged about it every 30 minutes for a week.
+    """
+    from app.services.upload_sweeper import sweep_stranded_uploads as _sweep
+    return _sweep()
+
+
 @celery_app.task(name="app.worker.tasks.run_dependency_canary")
 def run_dependency_canary():
     """Every 30 min: actually call every external dependency and see if it answers.

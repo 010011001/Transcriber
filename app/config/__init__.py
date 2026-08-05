@@ -98,6 +98,18 @@ class Settings:
 
     # Upload configuration
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))
+    # How long a task may sit at step='uploading' before it is written off.
+    #
+    # A task is created when the browser STARTS uploading, so a closed tab or a
+    # dropped connection strands it: the file never arrives, no worker ever sees
+    # it, and it sat at "pending" for the Redis key's full ~7-day TTL. The user
+    # watched a job that would never finish and never fail, and Hermes paged
+    # stuck_pending_tasks every 30 minutes for the whole week (observed
+    # 2026-08-05 — one abandoned screen recording, ~330 alerts pending).
+    #
+    # Generous on purpose: a 20 GB upload on a poor connection is legitimately
+    # slow, and failing someone's genuine upload is far worse than a stale row.
+    STRANDED_UPLOAD_TIMEOUT_SEC: int = int(os.getenv("STRANDED_UPLOAD_TIMEOUT_SEC", str(2 * 3600)))
     OUTPUT_DIR: Path = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
     MAX_FILE_SIZE_MB: int = int(os.getenv("MAX_FILE_SIZE_MB", "500"))
     MAX_FILE_SIZE_BYTES: int = MAX_FILE_SIZE_MB * 1024 * 1024

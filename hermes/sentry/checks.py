@@ -52,23 +52,51 @@ def run_check_safely(chk: Check) -> Optional[Incident]:
 # ── pipeline ──────────────────────────────────────────────
 @check("stuck_pending_tasks", "pipeline")
 def _stuck_pending_tasks() -> Optional[Incident]:
+    """Work that reached the queue and never moved.
+
+    A task at step='uploading' is NOT this. It was created when the browser
+    began uploading, so a closed tab or a dropped connection strands one — the
+    file never arrives and no worker ever sees it. There is nothing to fix at
+    3am, and treating it as a pipeline failure paged HIGH every 30 minutes for
+    a week off one abandoned screen recording (2026-08-05). Those are swept
+    into 'failed' after STRANDED_UPLOAD_TIMEOUT_SEC by upload_sweeper instead.
+
+    They are still counted: a *rising* number of abandoned uploads means the
+    upload path itself is broken, which is worth knowing — just at a severity
+    that reflects "look at this today", not "wake up".
+    """
     r = sentry_redis()
     now = time.time()
     limit = scfg()["stuck_pending_sec"]
-    stuck = []
+    stuck, abandoned = [], []
     for key in r.scan_iter(match="task:*", count=300):
         h = r.hgetall(key)
-        if h.get("status") == "pending":
-            try:
-                if now - float(h.get("created_at") or now) > limit:
-                    stuck.append(h.get("task_id") or key.split(":", 1)[-1])
-            except (TypeError, ValueError):
-                pass
+        if h.get("status") != "pending":
+            continue
+        try:
+            if now - float(h.get("created_at") or now) <= limit:
+                continue
+        except (TypeError, ValueError):
+            continue
+        task_id = h.get("task_id") or key.split(":", 1)[-1]
+        (abandoned if h.get("step") == "uploading" else stuck).append(task_id)
+
     if stuck:
         return Incident("stuck_pending_tasks", "pipeline", "high",
                         "Transcriptions stuck pending",
-                        f"{len(stuck)} task(s) pending > {limit}s and not processing.",
+                        f"{len(stuck)} task(s) queued > {limit}s and not processing. "
+                        f"These reached the queue, so a worker should have picked "
+                        f"them up — check the workers and the broker.",
                         {"count": len(stuck), "task_ids": stuck[:10]})
+
+    threshold = scfg().get("abandoned_uploads", 3)
+    if len(abandoned) > threshold:
+        return Incident("stuck_pending_tasks", "pipeline", "medium",
+                        "Several uploads never finished",
+                        f"{len(abandoned)} upload(s) were started and abandoned "
+                        f"mid-transfer. One is a user closing a tab; this many "
+                        f"suggests the upload path itself is failing.",
+                        {"abandoned": len(abandoned), "task_ids": abandoned[:10]})
     return None
 
 

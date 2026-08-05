@@ -123,6 +123,13 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.hermes_sentry_digest",
         "schedule": 3600.0,
     },
+    # Every 10 min: write off uploads abandoned mid-transfer. Cheap (a Redis
+    # scan), and the threshold itself is 2h, so the interval only decides how
+    # promptly the user sees "upload didn't finish" rather than a dead spinner.
+    "sweep-stranded-uploads": {
+        "task": "app.worker.tasks.sweep_stranded_uploads",
+        "schedule": 600.0,
+    },
     # Every 30 min: call every external dependency for real. Not more often —
     # these are live API calls, and the failures it catches (a retired model, a
     # revoked key) are permanent, so finding them within half an hour is plenty.

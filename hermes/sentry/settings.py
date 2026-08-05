@@ -20,6 +20,9 @@ _DEFAULTS = {
     # because they never clear.)
     "canary_streak": 3,
     "canary_stale_s": 3 * 3600,
+    # Abandoned uploads tolerated before it reads as the upload path breaking
+    # rather than people closing tabs.
+    "abandoned_uploads": 3,
 }
 
 
