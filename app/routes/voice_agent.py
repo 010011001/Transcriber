@@ -653,7 +653,7 @@ async def voice_agent_ws(websocket: WebSocket):
         try:
             aai_key, aai_key_label = aai_pool.acquire_key()
         except RuntimeError:
-            await _safe_send(websocket, {"type": "error", "message": "Voice AI is busy right now. Please try again shortly."})
+            await _safe_send(websocket, {"type": "error", "message": "Voice/Chat AI Assistant is busy right now. Please try again shortly."})
             await websocket.close(code=4003)
             return
 

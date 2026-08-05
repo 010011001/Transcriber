@@ -351,7 +351,7 @@ def _require_voice_ai_access(user: dict) -> dict:
     if not can_access(profile, Service.VOICE_AGENT):
         raise HTTPException(status_code=403, detail={
             "error": "voice_ai_access_denied",
-            "message": "Voice AI is available on the Pro plan or during your free trial.",
+            "message": "Voice/Chat AI Assistant is available on the Pro plan or during your free trial.",
             "upgrade_url": "/pricing",
         })
     return profile

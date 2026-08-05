@@ -1,5 +1,5 @@
 // Shared microphone acquisition for Live Transcription, TTS Translator and
-// Voice AI. The browser only shows its permission popup while the choice is
+// Voice/Chat AI Assistant. The browser only shows its permission popup while the choice is
 // still "ask"; once the user has BLOCKED the mic (or the OS blocks it for the
 // browser), getUserMedia rejects instantly with no prompt — so on failure we
 // must tell the user exactly how to re-enable it.

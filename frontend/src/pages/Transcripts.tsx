@@ -527,7 +527,7 @@ export default function Transcripts() {
                                   <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-rose-100 text-rose-600">Live</span>
                                 )}
                                 {task.source_type === 'voice_ai' && (
-                                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Voice AI</span>
+                                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Voice/Chat AI</span>
                                 )}
                                 {task.source_type === 'widget_chat' && (
                                   <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-teal-100 text-teal-600">Website</span>

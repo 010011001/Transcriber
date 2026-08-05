@@ -89,7 +89,7 @@ export async function playBytes(bytes: ArrayBuffer): Promise<void> {
   await playBuffer(c, audioBuffer);
 }
 
-/** Play a base64 WAV (Voice AI agent replies) via Web Audio. */
+/** Play a base64 WAV (Voice/Chat AI Assistant replies) via Web Audio. */
 export function playBase64(b64: string): Promise<void> {
   return playBytes(base64ToArrayBuffer(b64));
 }

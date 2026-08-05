@@ -1484,6 +1484,36 @@ The assistant did exactly the right thing, got a 404, and honestly reported it c
 
 ---
 
+## Persona sections: explicit Edit, and saying so (2026-08-05) — LIVE
+
+Reported as *"there's no option to edit it"*. There was — every section was a permanently-live `<textarea>` that autosaved 500 ms after typing. Two separate failures of feedback:
+
+1. With `bg-transparent`, no border and a scrollbar, it **read as a display panel**. Nobody could tell it was an input.
+2. The autosave was silent, so there was no answer to *"did that actually save?"* — which matters most for exactly the long, carefully-worded text that lives here.
+
+And a third, reported as *"I pressed Save but no message"*: `handleSaveProfileMeta` began
+
+```js
+if (!nameChanged && !activeChanged) return;   // silent
+```
+
+Sections save independently, so after editing only section text that button had nothing to do — and said nothing. **Silence after pressing Save reads as a broken button**, not as "nothing needed doing".
+
+Now: read-only by default with an **Edit** button, then Save / Cancel. A toast on save (named per section), on discard (only when something was actually dirty — a toast on every stray Cancel is noise), and on the no-op Save. A failed save **keeps the editor open** with the text intact rather than closing and losing minutes of writing. Newly added sections open straight into edit mode, since a blank box has nothing to read. The resync effect skips while editing — otherwise a background refresh silently overwrites what someone is part-way through typing.
+
+One component, so all four profile modes get it: Interview, Sales, Discovery, Voice/Chat AI Assistant.
+
+### "Voice AI" → "Voice/Chat AI Assistant"
+
+43 replacements across the frontend, plus 3 user-facing backend messages. The old name was actively misleading: that same profile drives the **text** chat widget, which is where the whole booking investigation happened.
+
+Two deliberate exceptions:
+
+- **Compact badges** keep the short form `Voice/Chat AI`. The full name in a `text-[9px] uppercase tracking-wider` pill beside a transcript title would overflow the row. `Voice AI` was itself a shorthand.
+- **`title_prefix` is untouched.** Those strings already distinguish *surfaces* — `"Voice AI"` (in-app voice), `"Chat AI"` (in-app chat), `"Website chat"`, `"Website voice chat"` — so flattening them to the brand name would make transcript titles **less** informative. Nothing matches on the prefix (the UI filters on `source_type`), so this was a free choice; the reason to leave it is meaning, not risk.
+
+---
+
 ## Four booking bugs that were all one bug (2026-08-05) — LIVE
 
 With the connection healthy, a full **book → reschedule → cancel** conversation still never booked anything. Driving it with every tool call traced showed four failures, and they share one shape: **an instruction that re-fires every turn can never be satisfied.** Each looked like the model being stupid; each was an instruction with no exit.

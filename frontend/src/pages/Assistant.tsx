@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText, Lock, Globe } from 'lucide-react';
+import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText, Lock, Globe, Pencil, Check } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 import { planGate } from '../lib/plans';
 import { useAuth } from '../contexts/AuthContext';
@@ -18,14 +18,6 @@ import { ASSISTANT_TEMPLATES } from '../lib/assistantTemplates';
 
 // ── Helpers ───────────────────────────────────────────────────────
 
-function debounce<F extends (...args: any[]) => void>(fn: F, delay: number) {
-  let t: ReturnType<typeof setTimeout> | null = null;
-  return (...args: Parameters<F>) => {
-    if (t) clearTimeout(t);
-    t = setTimeout(() => fn(...args), delay);
-  };
-}
-
 const PROFILE_NAME_MAX = 60;
 const SECTION_CONTENT_MAX = 8000;
 
@@ -35,7 +27,7 @@ const CV_SECTIONS: KnowledgeSection[] = ['about_me', 'experience', 'skills', 'ac
 // ── Main page ─────────────────────────────────────────────────────
 
 export default function Assistant() {
-  const { showError, showSuccess } = useToast();
+  const { showError, showSuccess, showInfo } = useToast();
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -60,6 +52,8 @@ export default function Assistant() {
     is_active: false,
   });
   const [showAddSectionMenu, setShowAddSectionMenu] = useState(false);
+  // Which section was just created, so it opens straight into edit mode.
+  const [justAddedSectionId, setJustAddedSectionId] = useState<string | null>(null);
   const [creatingTemplate, setCreatingTemplate] = useState<ProfileMode | null>(null);
   const sectionDrafts = useRef<Record<string, string>>({});
 
@@ -229,7 +223,14 @@ export default function Assistant() {
     if (!current) return;
     const nameChanged = trimmed !== current.name;
     const activeChanged = profileDraft.is_active !== current.is_active;
-    if (!nameChanged && !activeChanged) return;
+    // This used to return silently, which is how pressing Save after editing
+    // section text produced NO message at all: sections save on their own, so
+    // there was nothing left for this button to do and it said so by saying
+    // nothing. Silence after pressing Save reads as a broken button.
+    if (!nameChanged && !activeChanged) {
+      showInfo('Nothing to save — the name and status are unchanged.');
+      return;
+    }
     try {
       const updated = await assistantApi.updateProfile(selectedProfileId, {
         name: nameChanged ? trimmed : undefined,
@@ -265,29 +266,33 @@ export default function Assistant() {
 
   // ── Section CRUD ──────────────────────────────────────────────
 
+  /** Returns whether it saved, so the editor knows to stay open on failure —
+   *  closing it would throw away text someone just spent minutes writing. */
   const saveSectionContent = useCallback(
-    async (knowledgeId: string, content: string) => {
+    async (knowledgeId: string, content: string): Promise<boolean> => {
       try {
         await assistantApi.updateKnowledge(knowledgeId, { content });
         setKnowledge((prev) =>
           prev.map((k) => (k.id === knowledgeId ? { ...k, content } : k))
         );
+        sectionDrafts.current[knowledgeId] = content;
+        return true;
       } catch {
-        showError('Failed to save section.');
+        showError('Could not save that section. Your text is still here — try again.');
+        return false;
       }
     },
     [showError]
   );
 
-  const debouncedSave = useMemo(
-    () => debounce((id: string, content: string) => saveSectionContent(id, content), 500),
-    [saveSectionContent]
+  const handleSectionSave = useCallback(
+    async (knowledgeId: string, section: KnowledgeSection, content: string) => {
+      const ok = await saveSectionContent(knowledgeId, content);
+      if (ok) showSuccess(`${SECTION_LABELS[section]} saved.`);
+      return ok;
+    },
+    [saveSectionContent, showSuccess]
   );
-
-  const handleSectionContentChange = (knowledgeId: string, content: string) => {
-    sectionDrafts.current[knowledgeId] = content;
-    debouncedSave(knowledgeId, content);
-  };
 
   const handleAddSection = async (section: KnowledgeSection) => {
     if (!selectedProfileId) return;
@@ -300,6 +305,9 @@ export default function Assistant() {
       });
       setKnowledge((prev) => [...prev, created]);
       sectionDrafts.current[created.id] = '';
+      // A new section is empty, so there is nothing to read — open it straight
+      // into edit mode rather than making them click Edit on a blank box.
+      setJustAddedSectionId(created.id);
     } catch {
       showError('Failed to add section.');
     }
@@ -791,7 +799,11 @@ export default function Assistant() {
                         <SectionEditor
                           key={k.id}
                           section={k}
-                          onChange={(content) => handleSectionContentChange(k.id, content)}
+                          startEditing={k.id === justAddedSectionId}
+                          onSave={(content) => handleSectionSave(k.id, k.section, content)}
+                          onCancel={(hadChanges) => {
+                            if (hadChanges) showInfo('Changes discarded.');
+                          }}
                           onDelete={() => handleDeleteSection(k.id)}
                         />
                       ))}
@@ -944,20 +956,58 @@ function ProfileGroup({
   );
 }
 
+/**
+ * One knowledge section, read-only until you ask to edit it.
+ *
+ * This used to be a permanently-live textarea that saved 500ms after you
+ * stopped typing. Two problems, both reported: with no border and a
+ * transparent background it read as a display panel, so it wasn't obvious you
+ * could type at all; and a silent autosave gives no answer to "did that
+ * actually save?" — which matters most for the long, carefully-worded text
+ * that lives here.
+ *
+ * `startEditing` opens a section immediately on creation, since a brand new
+ * section is empty and there is nothing to read.
+ */
 function SectionEditor({
   section,
-  onChange,
+  onSave,
+  onCancel,
   onDelete,
+  startEditing = false,
 }: {
   section: Knowledge;
-  onChange: (content: string) => void;
+  onSave: (content: string) => Promise<boolean>;
+  onCancel: (hadUnsavedChanges: boolean) => void;
   onDelete: () => void;
+  startEditing?: boolean;
 }) {
+  const [editing, setEditing] = useState(startEditing);
   const [local, setLocal] = useState(section.content);
+  const [saving, setSaving] = useState(false);
 
+  // Only resync from the server while NOT editing — otherwise a background
+  // refresh would silently wipe what someone is part-way through typing.
   useEffect(() => {
+    if (!editing) setLocal(section.content);
+  }, [section.content, editing]);
+
+  const dirty = local !== section.content;
+
+  async function save() {
+    setSaving(true);
+    const ok = await onSave(local);
+    setSaving(false);
+    if (ok) setEditing(false);      // a failed save keeps their text on screen
+  }
+
+  function cancel() {
+    // Only worth announcing when something was actually thrown away — a toast
+    // on every stray Cancel is noise.
+    onCancel(dirty);
     setLocal(section.content);
-  }, [section.content]);
+    setEditing(false);
+  }
 
   return (
     <div className="border border-outline/15 rounded-lg overflow-hidden bg-surface-container-highest/50">
@@ -965,31 +1015,83 @@ function SectionEditor({
         <span className="text-[12px] font-semibold text-on-surface">
           {SECTION_LABELS[section.section]}
         </span>
-        <button
-          type="button"
-          onClick={onDelete}
-          className="text-on-surface-variant hover:text-red-500 transition-colors p-1"
-          title="Delete section"
-        >
-          <Trash2 size={12} />
-        </button>
+        <div className="flex items-center gap-1">
+          {!editing && (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-primary hover:bg-primary/10 transition-colors"
+            >
+              <Pencil size={11} /> Edit
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDelete}
+            className="text-on-surface-variant hover:text-red-500 transition-colors p-1"
+            title="Delete section"
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
       </div>
-      <textarea
-        value={local}
-        onChange={(e) => {
-          const v = e.target.value;
-          if (v.length > SECTION_CONTENT_MAX) return;
-          setLocal(v);
-          onChange(v);
-        }}
-        rows={5}
-        maxLength={SECTION_CONTENT_MAX}
-        placeholder={`Add ${SECTION_LABELS[section.section].toLowerCase()}…`}
-        className="w-full px-3 py-2 text-[13px] bg-transparent text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none resize-y min-h-[80px]"
-      />
-      <div className="px-3 py-1 text-[10px] text-on-surface-variant/70 border-t border-outline/10 bg-surface-container-lowest/50">
-        {local.length}/{SECTION_CONTENT_MAX} • auto-saves 500ms after you stop typing
-      </div>
+
+      {editing ? (
+        <>
+          <textarea
+            value={local}
+            autoFocus
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.length > SECTION_CONTENT_MAX) return;
+              setLocal(v);
+            }}
+            rows={10}
+            maxLength={SECTION_CONTENT_MAX}
+            placeholder={`Add ${SECTION_LABELS[section.section].toLowerCase()}…`}
+            className="w-full px-3 py-2 text-[13px] bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none resize-y min-h-[160px]"
+          />
+          <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-outline/10 bg-surface-container-lowest/50">
+            <span className="text-[10px] text-on-surface-variant/70">
+              {local.length}/{SECTION_CONTENT_MAX}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={cancel}
+                disabled={saving}
+                className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-on-surface-variant hover:text-on-surface disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={save}
+                disabled={saving || !dirty}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold bg-primary text-on-primary hover:brightness-105 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {saving ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
+                Save
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* whitespace-pre-wrap so the paragraph breaks people wrote are the
+              paragraph breaks they see. */}
+          <div className="px-3 py-2 text-[13px] text-on-surface whitespace-pre-wrap break-words max-h-[220px] overflow-y-auto">
+            {section.content || (
+              <span className="text-on-surface-variant/60">
+                Empty — click Edit to add {SECTION_LABELS[section.section].toLowerCase()}.
+              </span>
+            )}
+          </div>
+          <div className="px-3 py-1 text-[10px] text-on-surface-variant/70 border-t border-outline/10 bg-surface-container-lowest/50">
+            {section.content.length}/{SECTION_CONTENT_MAX}
+          </div>
+        </>
+      )}
     </div>
   );
 }

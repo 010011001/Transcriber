@@ -630,7 +630,7 @@ export default function TranscriptView() {
             start: Number(s.start) || 0,
             end: Number(s.end) || Number(s.start) || 0,
             text: String(s.text).trim(),
-            // Voice AI conversations carry a role (user|assistant) per turn.
+            // Voice/Chat AI Assistant conversations carry a role (user|assistant) per turn.
             ...(s.role ? { role: s.role } : {}),
           }));
         }
@@ -734,7 +734,7 @@ export default function TranscriptView() {
           .map((seg) => {
             const cleaned = seg.text.trim();
             const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-            // Voice AI turns are labeled by role; live segments stay bare.
+            // Voice/Chat AI Assistant turns are labeled by role; live segments stay bare.
             const who = seg.role ? (seg.role === 'user' ? 'You: ' : 'AI: ') : '';
             return `[${formatSegmentTimestamp(seg.start)}] ${who}${display}`;
           })

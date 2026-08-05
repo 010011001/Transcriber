@@ -147,7 +147,7 @@ SERVICE_POLICY: dict = {
         "allowed_tiers": ("pro",),
         "allow_trial": True,
         "upgrade_url": "/pricing",
-        "message": "Voice AI is available on the Pro plan (via the public API) or during your free trial. Upgrade to unlock.",
+        "message": "Voice/Chat AI Assistant is available on the Pro plan (via the public API) or during your free trial. Upgrade to unlock.",
         "error_code": "voice_agent_locked",
     },
 }

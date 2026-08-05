@@ -214,7 +214,7 @@ export function useVoiceAgent(): UseVoiceAgentResult {
           if (data.type === 'ready') { clearTimeout(to); resolve(true); }
           else if (data.type === 'error') {
             clearTimeout(to);
-            setError(data.message || 'Voice AI error');
+            setError(data.message || 'Voice/Chat AI Assistant error');
             resolve(false);
           }
         };
@@ -231,7 +231,7 @@ export function useVoiceAgent(): UseVoiceAgentResult {
 
       if (!ready) {
         setStatus('error');
-        if (!error) setError('Could not start Voice AI. Please try again.');
+        if (!error) setError('Could not start Voice/Chat AI Assistant. Please try again.');
         cleanup();
         return;
       }
@@ -281,7 +281,7 @@ export function useVoiceAgent(): UseVoiceAgentResult {
             setAgentSpeaking(false);
             break;
           case 'error':
-            setError(data.message || 'Voice AI error');
+            setError(data.message || 'Voice/Chat AI Assistant error');
             break;
         }
       };
@@ -333,7 +333,7 @@ export function useVoiceAgent(): UseVoiceAgentResult {
       setStatus('active');
     } catch (e: any) {
       setStatus('error');
-      setError(e instanceof MicError ? e.message : 'Could not start Voice AI. Please try again.');
+      setError(e instanceof MicError ? e.message : 'Could not start Voice/Chat AI Assistant. Please try again.');
       cleanup();
     }
   }, [cleanup, error, playNext, status]);

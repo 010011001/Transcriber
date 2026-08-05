@@ -2,7 +2,7 @@
 //
 // Downsamples the device's native mic rate to 16kHz mono PCM16 and posts each
 // chunk as an Int16Array buffer (transferred). Used by the live-streaming
-// speech features (Voice AI, TTS Translator live transcribe) to send raw PCM
+// speech features (Voice/Chat AI Assistant, TTS Translator live transcribe) to send raw PCM
 // over a WebSocket. 16kHz mono s16le matches what Groq Whisper / AssemblyAI expect.
 export const PCM_WORKLET_CODE = `
 class PCMProcessor extends AudioWorkletProcessor {

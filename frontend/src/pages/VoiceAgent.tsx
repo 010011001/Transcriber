@@ -14,7 +14,7 @@ export default function VoiceAgent() {
   const { user } = useAuth();
   const { status, turns, partial, error, agentSpeaking, start, stop } = useVoiceAgent();
 
-  // Voice AI is Pro-only — gate on the voice_agent policy (Pro + trial), which
+  // Voice/Chat AI Assistant is Pro-only — gate on the voice_agent policy (Pro + trial), which
   // is what the /ws/voice-agent backend enforces (Service.VOICE_AGENT). Do NOT
   // use live_coach here: that policy is ALL paid tiers (starter/creator/pro), so
   // it let Starter/Creator through the UI only to hit a 4003 close on Start.
@@ -158,7 +158,7 @@ export default function VoiceAgent() {
         </div>
       )}
 
-      {/* Publish signpost. People come HERE to publish their Voice AI — it is
+      {/* Publish signpost. People come HERE to publish their Voice/Chat AI Assistant — it is
           the page named after the thing — so the path to the widget has to be
           visible from here even though the widget itself lives on Integration. */}
       {!active && (

@@ -595,7 +595,7 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Voice AI agent */}
+            {/* Voice/Chat AI Assistant */}
             <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
               <div className="w-10 h-10 rounded-full bg-[#ede9fe] text-[#7c3aed] flex items-center justify-center mb-1">
                 <Bot size={18} strokeWidth={2.5} />

@@ -397,7 +397,7 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                 )}
               </div>
 
-              {/* Voice AI */}
+              {/* Voice/Chat AI Assistant */}
               <div className="rounded-lg border border-outline/20 overflow-hidden">
                 <button
                   onClick={() => setExpandVoiceAi(p => !p)}
@@ -406,14 +406,14 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded">POST</span>
                     <span className="text-[12px] font-mono text-on-surface">/api/v1/voice-ai/sessions…</span>
-                    <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Voice AI · Pro</span>
+                    <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Voice/Chat AI · Pro</span>
                   </div>
                   {expandVoiceAi ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                 </button>
                 {expandVoiceAi && (
                   <div className="bg-surface p-3 space-y-2">
                     <p className="text-[11px] text-on-surface-variant">
-                      Embed your account's configured Voice AI assistant (your <span className="font-medium">voice</span> profile — same persona, knowledge, and guardrails as the in-app Voice AI) into your own product. A conversation is a session: start it, exchange turns, end it.
+                      Embed your account's configured Voice/Chat AI Assistant (your <span className="font-medium">voice</span> profile — same persona, knowledge, and guardrails as the in-app Voice/Chat AI Assistant) into your own product. A conversation is a session: start it, exchange turns, end it.
                     </p>
                     <div className="rounded border border-amber-300/50 bg-amber-500/10 px-3 py-2">
                       <p className="text-[11px] text-on-surface leading-relaxed">
@@ -454,17 +454,17 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
 //    (312.4s = 5.2 min -> 2 started ${RATES.voiceBlockMinutes}-min blocks x ${RATES.voiceCreditsPerBlock} credits)`}</pre>
                     <p className="text-[11px] font-medium text-on-surface-variant mt-1">Billing — how it actually works</p>
                     <ul className="text-[11px] text-on-surface-variant list-disc pl-4 space-y-1">
-                      <li><span className="font-medium text-on-surface">Rate:</span> {RATES.voiceCreditsPerBlock} credits per <em>started</em> {RATES.voiceBlockMinutes}-minute block of elapsed session time (wall clock from start to end) — identical to the in-app Voice AI. Turns are not billed individually, so a session left open costs the same as one being used.</li>
+                      <li><span className="font-medium text-on-surface">Rate:</span> {RATES.voiceCreditsPerBlock} credits per <em>started</em> {RATES.voiceBlockMinutes}-minute block of elapsed session time (wall clock from start to end) — identical to the in-app Voice/Chat AI Assistant. Turns are not billed individually, so a session left open costs the same as one being used.</li>
                       <li><span className="font-medium text-on-surface">If your app crashes or you forget to call end:</span> a session with no activity for 10 minutes is ended automatically, billed up to your <em>last activity</em> (not the idle time), and its transcript saved — exactly as if you had called <code className="text-primary">/end</code> then.</li>
                       <li><span className="font-medium text-on-surface">Testing is free:</span> a session ended with zero user turns is discarded — no charge, no transcript.</li>
-                      <li>Every real conversation appears on the account's Transcripts page under the <span className="font-medium">Voice AI</span> tab, same as browser sessions.</li>
+                      <li>Every real conversation appears on the account's Transcripts page under the <span className="font-medium">Voice/Chat AI Assistant</span> tab, same as browser sessions.</li>
                     </ul>
-                    <p className="text-[11px] text-on-surface-variant">Requires a <span className="font-medium">Pro</span> plan (same gate as the in-app Voice AI) plus API access, and at least 1 credit to start a session.</p>
+                    <p className="text-[11px] text-on-surface-variant">Requires a <span className="font-medium">Pro</span> plan (same gate as the in-app Voice/Chat AI Assistant) plus API access, and at least 1 credit to start a session.</p>
                   </div>
                 )}
               </div>
 
-              {/* Voice AI from n8n — a worked recipe for the most common ask:
+              {/* Voice/Chat AI Assistant from n8n — a worked recipe for the most common ask:
                   bridging the session API to an external chat channel. */}
               <div className="rounded-lg border border-outline/20 overflow-hidden">
                 <button
@@ -473,7 +473,7 @@ curl https://soundinked.com/api/v1/transcribe/history/TASK_ID \\
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] font-semibold text-on-surface-variant bg-surface-container-high px-1.5 py-0.5 rounded">RECIPE</span>
-                    <span className="text-[12px] font-mono text-on-surface">Voice AI from n8n</span>
+                    <span className="text-[12px] font-mono text-on-surface">Voice/Chat AI Assistant from n8n</span>
                   </div>
                   {expandN8n ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                 </button>
@@ -520,11 +520,11 @@ Body Content Type:  Form-Data (multipart)     <- not JSON
                     <ul className="text-[11px] text-on-surface-variant list-disc pl-4 space-y-1">
                       <li><span className="font-medium text-on-surface">Wall-clock billing.</span> A session left open across a slow chat costs the same as one in active use — close on idle rather than holding one open per user all day.</li>
                       <li><span className="font-medium text-on-surface">Rate limits.</span> {LIMITS.apiPerMinute.pro}/min and {LIMITS.apiPerDay.pro}/day on {PLANS.pro.name} cover every endpoint together, and each turn counts — a busy bot hits the daily ceiling before the credit ceiling.</li>
-                      <li><span className="font-medium text-on-surface">403 on a Creator key.</span> API access is {PLANS.creator.name}+, but the Voice AI endpoints are {PLANS.pro.name} only.</li>
+                      <li><span className="font-medium text-on-surface">403 on a Creator key.</span> API access is {PLANS.creator.name}+, but the Voice/Chat AI Assistant endpoints are {PLANS.pro.name} only.</li>
                       <li><span className="font-medium text-on-surface">404 mid-conversation.</span> Your stored session went stale or was already ended — open a new one.</li>
                     </ul>
                     <p className="text-[11px] text-on-surface-variant">
-                      Note: there is no standalone text-to-speech endpoint — synthesis is only available inside a Voice AI turn. If you want an external bot to be the brain and SoundInked to be only the voice, that isn't supported yet.
+                      Note: there is no standalone text-to-speech endpoint — synthesis is only available inside a Voice/Chat AI Assistant turn. If you want an external bot to be the brain and SoundInked to be only the voice, that isn't supported yet.
                     </p>
                   </div>
                 )}
