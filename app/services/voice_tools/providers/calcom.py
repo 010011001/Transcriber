@@ -25,6 +25,13 @@ logger = logging.getLogger(__name__)
 CALCOM_BASE = "https://api.cal.com/v2"
 DEFAULT_SLOTS_VERSION = "2024-09-04"
 DEFAULT_BOOKINGS_VERSION = "2024-08-13"
+# /v2/event-types answers on the older header; the bookings version is tried as
+# a fallback because Cal.com has moved this one too.
+DEFAULT_EVENT_TYPES_VERSION = "2024-06-14"
+
+# Listing event types happens at SETUP, not inside a conversation, so it can
+# afford to wait a little longer than an availability check.
+SETUP_TIMEOUT_SEC = 15.0
 
 # How far either side of the requested time to look when suggesting
 # alternatives. Wide enough to be useful, narrow enough to stay fast.
@@ -406,6 +413,127 @@ def verify_credentials(api_key: str) -> tuple[bool, str]:
         return False, f"Cal.com returned HTTP {response.status_code}."
     except Exception as e:
         return False, f"Could not reach Cal.com: {e}"
+
+
+def _parse_event_types(payload: Any) -> List[Dict[str, Any]]:
+    """Pull event types out of whatever /v2/event-types returned.
+
+    Same tolerance as _parse_slots and for the same reason: Cal.com has shipped
+    both a flat list under `data` and a grouped shape (`eventTypeGroups` ->
+    `eventTypes`, one group per profile or team). Accept both, because a rigid
+    parser here would silently offer an EMPTY list, and an empty list is what
+    tells the caller "this account has no event types" — the most misleading
+    possible answer.
+    """
+    if isinstance(payload, dict):
+        payload = payload.get("data", payload)
+
+    raw: List[Any] = []
+    if isinstance(payload, list):
+        raw = payload
+    elif isinstance(payload, dict):
+        groups = payload.get("eventTypeGroups") or payload.get("groups") or []
+        if isinstance(groups, list):
+            for group in groups:
+                if isinstance(group, dict):
+                    raw.extend(group.get("eventTypes") or [])
+        if not raw and isinstance(payload.get("eventTypes"), list):
+            raw = payload["eventTypes"]
+
+    out: List[Dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            event_id = int(item.get("id"))
+        except (TypeError, ValueError):
+            continue
+        out.append({
+            "id": event_id,
+            "title": item.get("title") or item.get("slug") or f"Event {event_id}",
+            "slug": item.get("slug") or "",
+            "length_minutes": item.get("lengthInMinutes") or item.get("length") or 0,
+            "hidden": bool(item.get("hidden")),
+        })
+    return out
+
+
+def _is_definitely_empty(payload: Any) -> bool:
+    """True only when Cal.com clearly said "this account has none".
+
+    Needed because "parsed to nothing" has two very different causes: an empty
+    account, and a response shape we don't recognise. Treating the second as
+    the first would let an unrecognised shape REJECT a valid event type and
+    lock people out of connecting at all.
+    """
+    if isinstance(payload, dict):
+        payload = payload.get("data", payload)
+    if isinstance(payload, list):
+        return not payload
+    if isinstance(payload, dict):
+        for key in ("eventTypeGroups", "groups", "eventTypes"):
+            if key in payload:
+                value = payload[key]
+                if not isinstance(value, list):
+                    return False
+                # Groups present but every one of them empty still means none.
+                return all(
+                    not (g.get("eventTypes") or []) for g in value if isinstance(g, dict)
+                ) if key != "eventTypes" else not value
+    return False
+
+
+def list_event_types(api_key: str) -> Optional[List[Dict[str, Any]]]:
+    """The event types this key can actually book.
+
+    Returns None when we could NOT ask (network, auth, an API shape we don't
+    recognise) and a list when we could. That distinction is the whole point:
+    None must never be read as "you have no event types", because callers use
+    this to REJECT an id, and rejecting on a failed lookup would turn a Cal.com
+    blip into "you cannot connect at all".
+    """
+    import httpx
+
+    for version in (DEFAULT_EVENT_TYPES_VERSION, DEFAULT_BOOKINGS_VERSION):
+        try:
+            with httpx.Client(timeout=SETUP_TIMEOUT_SEC) as client:
+                response = client.get(
+                    f"{CALCOM_BASE}/event-types", headers=_headers(api_key, version)
+                )
+        except Exception as e:
+            logger.warning(f"[CalCom] event-types call failed: {e}")
+            return None
+        if response.status_code != 200:
+            logger.warning(
+                f"[CalCom] event-types HTTP {response.status_code}: {response.text[:160]}")
+            continue
+        try:
+            payload = response.json()
+        except Exception:
+            continue
+        parsed = _parse_event_types(payload)
+        if parsed:
+            return parsed
+        # A 200 that parsed to nothing is only believable when Cal.com plainly
+        # returned an empty container. Anything else is a shape we don't know,
+        # so try the other version rather than reporting "you have none".
+        if _is_definitely_empty(payload):
+            return []
+    return None
+
+
+def event_type_exists(api_key: str, event_type_id: int) -> Optional[bool]:
+    """Whether this key can book that event type. None = we couldn't tell.
+
+    Exists because a stale id is INVISIBLE until a real visitor asks for an
+    appointment: the key verifies, the connection goes green, and every booking
+    lookup then 404s inside a live conversation. That is exactly how
+    event type 2193571 stayed broken after it was deleted and recreated.
+    """
+    types = list_event_types(api_key)
+    if types is None:
+        return None
+    return any(t["id"] == int(event_type_id) for t in types)
 
 
 # Ã¢â€â‚¬Ã¢â€â‚¬ Finding, moving and cancelling an existing booking Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬

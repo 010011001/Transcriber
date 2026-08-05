@@ -713,3 +713,123 @@ def _coaching_model_alive() -> Optional[Incident]:
             f"Interview/Sales/Discovery suggestions are silently returning nothing.",
             {"model": model},
         )
+
+
+_BOOKING_PROBE_KEY = "sentry:booking_connections"
+_BOOKING_PROBE_EVERY_S = 15 * 60
+# Bounded so a future with hundreds of customers cannot turn one sweep into
+# hundreds of outbound calls.
+_BOOKING_PROBE_MAX = 25
+
+
+def _probe_booking_connections() -> dict:
+    """Ask each connected calendar a real question and see if it answers.
+
+    ONLY Cal.com is probed. A `webhook` connection points at a workflow the
+    customer owns — n8n, Make, Zapier — and firing it every 15 minutes would
+    run their automation for real. Silence is the correct behaviour there.
+    """
+    from datetime import datetime, timedelta, timezone as _tz
+
+    from app.services.connection_service import get_connection
+    from app.services.voice_tools.providers.calcom import CALCOM_BASE, DEFAULT_SLOTS_VERSION
+
+    broken, checked = [], 0
+    try:
+        rows = (
+            get_supabase_client().from_("user_connections")
+            .select("user_id").eq("provider", "calcom").eq("status", "active")
+            .limit(_BOOKING_PROBE_MAX).execute()
+        ).data or []
+    except Exception as e:
+        logger.warning(f"booking probe could not list connections: {e}")
+        return {"ts": time.time(), "broken": [], "checked": 0}
+
+    start = datetime.now(_tz.utc) + timedelta(days=1)
+    for row in rows:
+        user_id = row.get("user_id")
+        conn = get_connection(user_id, "calcom")
+        if not conn:
+            continue
+        config = conn.get("config") or {}
+        api_key = (conn.get("secrets") or {}).get("api_key")
+        event_type_id = config.get("event_type_id")
+        if not api_key or not event_type_id:
+            continue
+        checked += 1
+        try:
+            response = httpx.get(
+                f"{CALCOM_BASE}/slots",
+                params={
+                    "eventTypeId": str(event_type_id),
+                    "start": start.strftime("%Y-%m-%dT00:00:00Z"),
+                    "end": (start + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z"),
+                },
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "cal-api-version": config.get("slots_api_version") or DEFAULT_SLOTS_VERSION,
+                },
+                timeout=15.0,
+            )
+        except Exception:
+            continue  # transient: a blip must not page anyone
+
+        # 404 = the event type is gone (deleted, or recreated with a new id).
+        # 401/403 = the key was revoked or rotated. Neither self-heals, and
+        # both are invisible until a visitor is told the calendar can't be
+        # checked — which is how 2193571 stayed broken.
+        if response.status_code == 404:
+            broken.append({"user_id": user_id, "event_type_id": event_type_id,
+                           "why": f"event type {event_type_id} no longer exists"})
+        elif response.status_code in (401, 403):
+            broken.append({"user_id": user_id, "event_type_id": event_type_id,
+                           "why": "Cal.com rejected the API key"})
+
+    return {"ts": time.time(), "broken": broken, "checked": checked}
+
+
+@check("booking_connections", "resource")
+def _booking_connections() -> Optional[Incident]:
+    """Is anyone's connected calendar quietly dead?
+
+    The connection row says `active` the moment the API KEY verified, and it
+    never says anything else. A stale event type or a rotated key then fails
+    every single lookup while the dashboard stays green — the assistant tells
+    visitors it cannot check the calendar and the owner finds out only if
+    someone bothers to complain.
+
+    The probe is throttled and its verdict cached, so the alert persists
+    between probes instead of flapping every sweep.
+    """
+    import json as _json
+
+    r = sentry_redis()
+    state = None
+    try:
+        raw = r.get(_BOOKING_PROBE_KEY)
+        if raw:
+            state = _json.loads(raw)
+    except Exception:
+        state = None
+
+    if not state or time.time() - float(state.get("ts") or 0) > _BOOKING_PROBE_EVERY_S:
+        state = _probe_booking_connections()
+        try:
+            r.set(_BOOKING_PROBE_KEY, _json.dumps(state), ex=_BOOKING_PROBE_EVERY_S * 4)
+        except Exception:
+            pass
+
+    broken = state.get("broken") or []
+    if not broken:
+        return None
+
+    detail = "; ".join(f"{b['user_id'][:8]}: {b['why']}" for b in broken[:5])
+    return Incident(
+        "booking_connections", "resource", "high",
+        f"{len(broken)} calendar connection(s) failing every lookup",
+        f"These accounts show a healthy connection but cannot book anything — "
+        f"the assistant is telling their visitors it can't check the calendar. "
+        f"This does not self-heal; the owner has to pick the right event type "
+        f"or paste a new key. {detail}",
+        {"broken": len(broken), "checked": state.get("checked", 0)},
+    )

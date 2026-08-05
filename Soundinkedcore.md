@@ -1443,6 +1443,47 @@ Verified by driving the real `_reply` with a broken synthesiser: turn 1 text + n
 
 ---
 
+## A green calendar connection that could not book anything (2026-08-05) — LIVE
+
+Reported as *"the widget says it doesn't have access to calendar"*. It was neither the profile nor the prompt.
+
+Traced live, as the widget owner:
+
+| Step | Result |
+|---|---|
+| Connection `status` | `active` ✓ |
+| API key against `/v2/me` | HTTP 200, correct account ✓ |
+| Booking tools offered | all 5 ✓ |
+| Model calls `check_availability` | ✓ — the prompt was working |
+| **Cal.com `/v2/slots`** | **HTTP 404 NotFoundException** ✗ |
+
+The stored `event_type_id` was **2193571**; the account's only event type was **6559193**. Same key, same moment:
+
+```
+2193571 (stored) -> UNAVAILABLE — the booking system didn't respond
+6559193 (real)   -> BUSY — Fri 7 Aug 3:00 PM isn't available. Nearest free: 4:00 PM…
+```
+
+2193571 **worked** during the booking tests days earlier, so the event type was deleted and recreated in Cal.com — which issues a new id. The assistant did exactly the right thing, got a 404, and honestly reported it couldn't check; "no calendar access" was its paraphrase.
+
+### Why it stayed invisible
+
+`save_calcom_connection` verified the **API key** and never the **event type**. A stale id saved cleanly, showed green, and failed every lookup inside live conversations. Same shape as the monitoring bugs above: *the check passes, the thing it was checking is broken.*
+
+### Fixed
+
+**Validation at save time** — `list_event_types()` + `_assert_event_type_bookable()`. The critical distinction is `None` (couldn't ask) vs `[]` (asked, none exist): only `[]` rejects. Rejecting on a failed lookup would turn a Cal.com outage into *"you cannot connect your calendar"*. `_is_definitely_empty()` separates a genuinely empty account from a response shape we don't recognise — treating the second as the first would let a future shape change reject valid ids and lock everyone out.
+
+**Pick, don't type** — `POST /api/connections/calcom/event-types` lists what the key can actually book, and the UI shows a dropdown. Hand-copying a number out of a Cal.com URL is *how* a stale id gets stored. The hand-typed field remains as the fallback when the lookup fails.
+
+**Edit in place** — `PATCH /api/connections/calcom` + `update_calcom_settings()`. Previously every settings change meant disconnect + re-paste the key, which made a one-number fix feel like a migration and left booking dead in between. The stored key is reused and never returned to the browser; only the fields sent are touched.
+
+**Hermes `booking_connections`** — probes each active Cal.com connection every 15 min and alerts on 404 (event type gone) or 401/403 (key revoked). Both are permanent and neither self-heals. The verdict is cached so the alert persists between probes instead of flapping every 2-minute sweep. **Cal.com only** — a `webhook` connection points at the customer's own n8n/Make/Zapier, and probing it would run their automation for real.
+
+**Not a bug:** `calcom.py` looked full of mojibake through the terminal. It is valid UTF-8, zero replacement characters — the detection scan was itself corrupted by passing non-ASCII patterns through the shell. Same trap as the Bash-tool identifier mangling noted elsewhere.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.

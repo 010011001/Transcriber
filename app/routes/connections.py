@@ -114,6 +114,80 @@ async def save_calcom(body: CalcomConnectionRequest, user=Depends(require_auth))
         })
 
 
+class CalcomEventTypesRequest(BaseModel):
+    # Optional so an already-connected owner can list their event types without
+    # digging the key back out. Sent in the BODY, never the query string —
+    # query strings end up in access logs and browser history.
+    api_key: str = Field(default="", max_length=500)
+
+
+@router.post("/calcom/event-types")
+async def list_calcom_event_types(body: CalcomEventTypesRequest, user=Depends(require_auth)):
+    """The event types this account can actually book.
+
+    Lets the owner PICK one instead of hand-copying a number out of a Cal.com
+    URL. Hand-copying is how a stale id gets stored, and a stale id is
+    invisible until a real visitor is told the calendar can't be checked.
+    """
+    _gate(user["sub"])
+    from app.services.voice_tools.providers.calcom import list_event_types
+
+    api_key = (body.api_key or "").strip()
+    if not api_key:
+        conn = cs.get_connection(user["sub"], "calcom")
+        api_key = ((conn or {}).get("secrets") or {}).get("api_key") or ""
+    if not api_key:
+        raise HTTPException(status_code=400, detail={
+            "code": "no_api_key",
+            "message": "Paste your Cal.com API key first.",
+        })
+
+    types = list_event_types(api_key)
+    if types is None:
+        raise HTTPException(status_code=502, detail={
+            "code": "calcom_unreachable",
+            "message": "Couldn't reach Cal.com to list your event types. "
+                       "You can still enter the ID by hand.",
+        })
+    return {"event_types": types}
+
+
+class CalcomSettingsRequest(BaseModel):
+    """Everything here is optional — only what's sent gets changed."""
+    event_type_id: Optional[int] = Field(default=None, ge=1)
+    require_email: Optional[bool] = None
+    require_phone: Optional[bool] = None
+    require_service: Optional[bool] = None
+    require_notes: Optional[bool] = None
+    change_cutoff_hours: Optional[float] = Field(default=None, ge=0, le=168)
+
+
+@router.patch("/calcom")
+async def update_calcom(body: CalcomSettingsRequest, user=Depends(require_auth)):
+    """Change settings on a live connection without reconnecting."""
+    _gate(user["sub"])
+    rules = {
+        key: getattr(body, key)
+        for key in ("require_email", "require_phone", "require_service",
+                    "require_notes", "change_cutoff_hours")
+        if getattr(body, key) is not None
+    }
+    try:
+        return cs.update_calcom_settings(
+            user["sub"],
+            event_type_id=body.event_type_id,
+            booking_rules=rules or None,
+        )
+    except cs.ConnectionError_ as e:
+        raise HTTPException(status_code=e.status_code,
+                            detail={"code": e.code, "message": str(e)})
+    except Exception as e:
+        logger.error(f"[Connections] calcom update failed: {e}")
+        raise HTTPException(status_code=500, detail={
+            "code": "save_failed", "message": "Could not save those settings.",
+        })
+
+
 @router.post("/test")
 async def test_connection(user=Depends(require_auth)):
     """Fire a real check_availability at whichever backend is connected and show

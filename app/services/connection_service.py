@@ -167,6 +167,46 @@ def _clean_booking_rules(rules: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return out
 
 
+def _assert_event_type_bookable(api_key: str, event_type_id: int) -> None:
+    """Refuse an event type this key cannot actually book.
+
+    Verifying the KEY was never enough. A valid key with a stale event type id
+    saves cleanly, shows a green connection, and then 404s on every lookup
+    inside a live conversation with a real visitor — the assistant says it
+    can't check the calendar and the owner has no idea why. That is exactly
+    what happened when event type 2193571 was deleted and recreated: the id
+    silently became a number Cal.com had never heard of.
+
+    Only rejects when Cal.com successfully told us the id is absent. If we
+    could not ask at all, the save PROCEEDS — a Cal.com outage must not become
+    "you cannot connect your calendar".
+    """
+    from app.services.voice_tools.providers.calcom import list_event_types
+
+    available = list_event_types(api_key)
+    if available is None:
+        logger.warning("[Connections] could not list Cal.com event types; "
+                       "saving %s unverified", event_type_id)
+        return
+    if any(t["id"] == event_type_id for t in available):
+        return
+
+    if available:
+        choices = ", ".join(
+            f"{t['id']} ({t['title']})" for t in available[:6]
+        )
+        message = (
+            f"Cal.com has no event type {event_type_id} on this account. "
+            f"Available: {choices}."
+        )
+    else:
+        message = (
+            "This Cal.com account has no event types yet. Create one in Cal.com "
+            "first, then connect."
+        )
+    raise ConnectionError_(message, 400, "event_type_not_found")
+
+
 def save_calcom_connection(
     user_id: str,
     api_key: str,
@@ -193,6 +233,8 @@ def save_calcom_connection(
     ok, label = verify_credentials(api_key)
     if not ok:
         raise ConnectionError_(label, 400, "calcom_rejected")
+
+    _assert_event_type_bookable(api_key, event_type_id)
 
     row = {
         "user_id": user_id,
@@ -231,6 +273,72 @@ def save_calcom_connection(
 
     data = getattr(res, "data", None) or []
     saved = data[0] if data else row
+    saved.pop("secret_ciphertext", None)
+    return saved
+
+
+def update_calcom_settings(
+    user_id: str,
+    event_type_id: Optional[int] = None,
+    slots_api_version: Optional[str] = None,
+    bookings_api_version: Optional[str] = None,
+    booking_rules: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Change a connected account's settings WITHOUT re-pasting the API key.
+
+    Until this existed, every settings change meant disconnecting and
+    reconnecting, which made a one-number fix feel like a migration and meant
+    booking was dead in between. The stored key is reused and never leaves the
+    server, so the browser is not asked for a credential it should not be
+    holding again.
+
+    Only the fields passed are touched; the rest of the config survives.
+    """
+    conn = get_connection(user_id, "calcom")
+    if not conn:
+        raise ConnectionError_("Cal.com isn't connected.", 404, "not_connected")
+
+    api_key = (conn.get("secrets") or {}).get("api_key") or ""
+    config = dict(conn.get("config") or {})
+
+    if event_type_id is not None:
+        try:
+            event_type_id = int(event_type_id)
+        except (TypeError, ValueError):
+            raise ConnectionError_("The event type ID must be a number.", 400, "bad_event_type")
+        if api_key:
+            _assert_event_type_bookable(api_key, event_type_id)
+        config["event_type_id"] = event_type_id
+
+    if slots_api_version is not None:
+        config["slots_api_version"] = slots_api_version or ""
+    if bookings_api_version is not None:
+        config["bookings_api_version"] = bookings_api_version or ""
+    if booking_rules is not None:
+        # MERGE onto what is stored, never replace. _clean_booking_rules fills
+        # every field it knows about, so handing it a partial dict would
+        # silently switch off requirements the owner never touched — they'd
+        # change the cutoff and quietly stop collecting email addresses.
+        merged = {
+            key: config.get(key)
+            for key in ("require_email", "require_phone", "require_service",
+                        "require_notes", "change_cutoff_hours")
+            if key in config
+        }
+        merged.update(booking_rules)
+        config.update(_clean_booking_rules(merged))
+
+    res = (
+        _client().from_("user_connections")
+        .update({
+            "config": config,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "last_error": None,
+        })
+        .eq("user_id", user_id).eq("provider", "calcom").execute()
+    )
+    data = getattr(res, "data", None) or []
+    saved = data[0] if data else {"provider": "calcom", "config": config}
     saved.pop("secret_ciphertext", None)
     return saved
 

@@ -1,17 +1,35 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plug, Loader2, Trash2, AlertTriangle, PlayCircle, Check } from 'lucide-react';
+import { Plug, Loader2, Trash2, AlertTriangle, PlayCircle, Check, Pencil } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 import { SaaSCard } from './index';
 import { api } from '../lib/api';
+
+interface CalcomConfig {
+  tools?: string[];
+  event_type_id?: number;
+  require_email?: boolean;
+  require_phone?: boolean;
+  require_service?: boolean;
+  require_notes?: boolean;
+  change_cutoff_hours?: number;
+}
 
 interface Connection {
   id: string;
   provider: string;
   status: string;
   account_label?: string;
-  config?: { tools?: string[] };
+  config?: CalcomConfig;
   last_used_at?: string;
   last_error?: string;
+}
+
+interface EventType {
+  id: number;
+  title: string;
+  slug: string;
+  length_minutes: number;
+  hidden: boolean;
 }
 
 const ALL_TOOLS = [
@@ -49,6 +67,12 @@ export default function ConnectionsManager() {
   const [reqService, setReqService] = useState(false);
   const [reqNotes, setReqNotes] = useState(false);
   const [cutoffHours, setCutoffHours] = useState('0');
+  // The account's real event types. null = not asked yet or the lookup failed,
+  // which is why the hand-typed field never goes away — a Cal.com blip must not
+  // block setup entirely.
+  const [eventTypes, setEventTypes] = useState<EventType[] | null>(null);
+  const [loadingTypes, setLoadingTypes] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -101,11 +125,67 @@ export default function ConnectionsManager() {
         require_notes: reqNotes,
         change_cutoff_hours: Number(cutoffHours) || 0,
       });
-      setCalKey(''); setEventTypeId('');
+      setCalKey(''); setEventTypeId(''); setEventTypes(null);
       await load();
       showSuccess('Cal.com connected. Send a test to check it answers.');
     } catch (e: any) {
       showError(e?.response?.data?.detail?.message || 'Could not connect Cal.com.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Ask Cal.com what this account can actually book. */
+  async function loadEventTypes(key?: string) {
+    setLoadingTypes(true);
+    try {
+      const { data } = await api.post('/api/connections/calcom/event-types',
+        key ? { api_key: key } : {});
+      const list: EventType[] = data.event_types || [];
+      setEventTypes(list);
+      if (list.length === 1 && !eventTypeId) setEventTypeId(String(list[0].id));
+      if (!list.length) showError('That Cal.com account has no event types yet.');
+    } catch (e: any) {
+      setEventTypes(null);
+      showError(e?.response?.data?.detail?.message
+        || "Couldn't list your event types. You can still enter the ID by hand.");
+    } finally {
+      setLoadingTypes(false);
+    }
+  }
+
+  /** Open the editor for a LIVE connection, pre-filled with what's stored. */
+  function startEditing() {
+    const cfg = (calcom?.config || {}) as CalcomConfig;
+    setEventTypeId(cfg.event_type_id ? String(cfg.event_type_id) : '');
+    setReqEmail(!!cfg.require_email);
+    setReqPhone(!!cfg.require_phone);
+    setReqService(!!cfg.require_service);
+    setReqNotes(!!cfg.require_notes);
+    setCutoffHours(String(cfg.change_cutoff_hours ?? 0));
+    setEditing(true);
+    setEventTypes(null);
+    loadEventTypes();       // uses the stored key — never re-asks for it
+  }
+
+  /** Change settings on a live connection. No reconnect, no re-pasting keys. */
+  async function saveSettings() {
+    setBusy(true);
+    setTestResult(null);
+    try {
+      await api.patch('/api/connections/calcom', {
+        event_type_id: Number(eventTypeId),
+        require_email: reqEmail,
+        require_phone: reqPhone,
+        require_service: reqService,
+        require_notes: reqNotes,
+        change_cutoff_hours: Number(cutoffHours) || 0,
+      });
+      setEditing(false);
+      await load();
+      showSuccess('Settings saved. Send a test to check it answers.');
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message || 'Could not save those settings.');
     } finally {
       setBusy(false);
     }
@@ -130,12 +210,115 @@ export default function ConnectionsManager() {
     try {
       await api.delete(`/api/connections/${which}`);
       setTestResult(null);
+      // A list fetched with the old key must not be offered against a new one.
+      setEventTypes(null); setEditing(false);
       await load();
     } catch {
       showError('Could not disconnect.');
     } finally {
       setBusy(false);
     }
+  }
+
+  /* Pick the appointment type instead of hand-copying a number out of a URL.
+     Hand-copying is how a stale ID gets stored, and a stale ID is invisible
+     until a visitor is told the calendar can't be checked. */
+  function renderEventTypePicker(canUseStoredKey: boolean) {
+    return (
+      <div>
+        <Label>Which appointment type</Label>
+        {eventTypes && eventTypes.length > 0 ? (
+          <select
+            value={eventTypeId}
+            onChange={(e) => setEventTypeId(e.target.value)}
+            className="mt-1 w-full px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+          >
+            <option value="">Choose one…</option>
+            {eventTypes.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title}{t.length_minutes ? ` · ${t.length_minutes} min` : ''}
+                {t.hidden ? ' · hidden' : ''}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="flex gap-2 mt-1">
+            <input
+              type="number"
+              value={eventTypeId}
+              onChange={(e) => setEventTypeId(e.target.value)}
+              placeholder="2370524"
+              className="flex-1 px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+            />
+            <button
+              type="button"
+              onClick={() => loadEventTypes(canUseStoredKey ? undefined : calKey.trim())}
+              disabled={loadingTypes || (!canUseStoredKey && !calKey.trim())}
+              className="shrink-0 px-3 py-2 rounded-lg text-[12px] font-semibold bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 disabled:opacity-40"
+            >
+              {loadingTypes ? <Loader2 size={13} className="animate-spin" /> : 'Load mine'}
+            </button>
+          </div>
+        )}
+        <p className="text-[11px] text-on-surface-variant mt-1">
+          {eventTypes && eventTypes.length > 0
+            ? 'Straight from your Cal.com account, so it can’t be a number that no longer exists.'
+            : canUseStoredKey
+              ? 'Load your event types, or type the ID from the event type’s URL.'
+              : 'Paste your API key above, then load your event types — or type the ID by hand.'}
+        </p>
+      </div>
+    );
+  }
+
+  function renderBookingRules() {
+    return (
+      <div className="rounded-lg border border-outline/20 p-3">
+        <Label>Before it books, the assistant must have</Label>
+        <p className="text-[11px] text-on-surface-variant mt-1 mb-2">
+          A name and <strong>either an email or a phone number</strong> are always
+          required — without a contact detail the booking can't be found again,
+          so it could never be moved or cancelled. Tick anything else you insist on;
+          the assistant will keep asking until it has them rather than booking a
+          half-finished appointment.
+        </p>
+        {([
+          ['Email address', reqEmail, setReqEmail],
+          ['Phone number', reqPhone, setReqPhone],
+          ['What the appointment is for', reqService, setReqService],
+          ['Any extra notes', reqNotes, setReqNotes],
+        ] as const).map(([label, value, set]) => (
+          <label key={label} className="flex items-center gap-2 text-[13px] py-0.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={value}
+              onChange={(e) => set(e.target.checked)}
+              className="accent-primary"
+            />
+            {label}
+          </label>
+        ))}
+
+        <div className="mt-3">
+          <Label>Stop changes close to the appointment</Label>
+          <div className="flex items-center gap-2 mt-1">
+            <input
+              type="number"
+              min={0}
+              max={168}
+              value={cutoffHours}
+              onChange={(e) => setCutoffHours(e.target.value)}
+              className="w-24 px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
+            />
+            <span className="text-[13px] text-on-surface-variant">hours before</span>
+          </div>
+          <p className="text-[11px] text-on-surface-variant mt-1">
+            0 means people can reschedule or cancel right up to the start time.
+            Set 2 or 24 if a late change costs you the slot.
+          </p>
+        </div>
+      </div>
+    );
   }
 
   if (loading) {
@@ -186,14 +369,52 @@ export default function ConnectionsManager() {
                 </p>
               )}
             </div>
-            <button
-              onClick={() => remove(active.provider)}
-              disabled={busy}
-              className="shrink-0 text-[12px] font-semibold text-red-500 hover:text-red-600 disabled:opacity-40 inline-flex items-center gap-1"
-            >
-              <Trash2 size={13} /> Disconnect
-            </button>
+            <div className="shrink-0 flex flex-col items-end gap-1.5">
+              {active.provider === 'calcom' && (
+                <button
+                  onClick={startEditing}
+                  disabled={busy}
+                  className="text-[12px] font-semibold text-primary hover:text-primary/80 disabled:opacity-40 inline-flex items-center gap-1"
+                >
+                  <Pencil size={13} /> Edit settings
+                </button>
+              )}
+              <button
+                onClick={() => remove(active.provider)}
+                disabled={busy}
+                className="text-[12px] font-semibold text-red-500 hover:text-red-600 disabled:opacity-40 inline-flex items-center gap-1"
+              >
+                <Trash2 size={13} /> Disconnect
+              </button>
+            </div>
           </div>
+
+          {/* Changing a setting used to mean disconnecting and re-pasting the
+              key, which made a one-number fix feel like a migration — and left
+              booking dead in between. */}
+          {editing && active.provider === 'calcom' && (
+            <div className="space-y-4 p-3 rounded-lg border border-primary/20 bg-primary/[0.03]">
+              {renderEventTypePicker(true)}
+              {renderBookingRules()}
+              <div className="flex gap-2">
+                <button
+                  onClick={saveSettings}
+                  disabled={busy || !eventTypeId}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-on-primary font-semibold text-[13px] hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                  Save settings
+                </button>
+                <button
+                  onClick={() => setEditing(false)}
+                  disabled={busy}
+                  className="px-4 py-2 rounded-full text-[13px] font-semibold text-on-surface-variant hover:text-on-surface disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           <button
             onClick={sendTest}
@@ -259,65 +480,9 @@ export default function ConnectionsManager() {
                 </p>
               </div>
 
-              <div>
-                <Label>Event type ID</Label>
-                <input
-                  type="number"
-                  value={eventTypeId}
-                  onChange={(e) => setEventTypeId(e.target.value)}
-                  placeholder="2370524"
-                  className="mt-1 w-full px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
-                />
-                <p className="text-[11px] text-on-surface-variant mt-1">
-                  Which appointment type to book — the number in the event type's URL.
-                </p>
-              </div>
+              {renderEventTypePicker(false)}
 
-              <div className="rounded-lg border border-outline/20 p-3">
-                <Label>Before it books, the assistant must have</Label>
-                <p className="text-[11px] text-on-surface-variant mt-1 mb-2">
-                  A name and <strong>either an email or a phone number</strong> are always
-                  required — without a contact detail the booking can't be found again,
-                  so it could never be moved or cancelled. Tick anything else you insist on;
-                  the assistant will keep asking until it has them rather than booking a
-                  half-finished appointment.
-                </p>
-                {([
-                  ['Email address', reqEmail, setReqEmail],
-                  ['Phone number', reqPhone, setReqPhone],
-                  ['What the appointment is for', reqService, setReqService],
-                  ['Any extra notes', reqNotes, setReqNotes],
-                ] as const).map(([label, value, set]) => (
-                  <label key={label} className="flex items-center gap-2 text-[13px] py-0.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={value}
-                      onChange={(e) => set(e.target.checked)}
-                      className="accent-primary"
-                    />
-                    {label}
-                  </label>
-                ))}
-
-                <div className="mt-3">
-                  <Label>Stop changes close to the appointment</Label>
-                  <div className="flex items-center gap-2 mt-1">
-                    <input
-                      type="number"
-                      min={0}
-                      max={168}
-                      value={cutoffHours}
-                      onChange={(e) => setCutoffHours(e.target.value)}
-                      className="w-24 px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    />
-                    <span className="text-[13px] text-on-surface-variant">hours before</span>
-                  </div>
-                  <p className="text-[11px] text-on-surface-variant mt-1">
-                    0 means people can reschedule or cancel right up to the start time.
-                    Set 2 or 24 if a late change costs you the slot.
-                  </p>
-                </div>
-              </div>
+              {renderBookingRules()}
 
               <button
                 onClick={saveCalcom}
