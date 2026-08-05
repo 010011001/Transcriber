@@ -182,3 +182,40 @@ def test_an_unreachable_calcom_says_nothing_moved(http, monkeypatch):
         {"bookingUid": "abc", "newStartDateTime": "2026-08-10T11:30:00+01:00"},
         CTX, CONN)
     assert "still stands" in out.lower() or "nothing was changed" in out.lower()
+
+
+# ── find_booking told the model to confirm, forever ────────────────────────
+
+def test_find_booking_gives_the_model_a_way_out_of_confirming(http):
+    """It used to end flatly with "ask them to confirm BEFORE moving or
+    cancelling". That re-fired on EVERY call: caller says "yes, move it",
+    model re-looks-up to get the ref, is told to confirm again, asks again.
+    Nothing was ever moved or cancelled."""
+    http["payload"] = {"data": [{"uid": "abc", "start": "2026-08-10T09:00:00Z",
+                                 "attendees": [{"email": "h@example.com"}]}]}
+    out = cal.find_booking({"email": "h@example.com"}, CTX, CONN)
+    assert "FOUND" in out
+    assert "ALREADY confirmed" in out, "no exit from the confirmation loop"
+    assert "do not ask again" in out
+
+
+def test_the_multi_booking_case_also_terminates(http):
+    http["payload"] = {"data": [
+        {"uid": "a", "start": "2026-08-10T09:00:00Z", "attendees": [{"email": "h@example.com"}]},
+        {"uid": "b", "start": "2026-08-11T09:00:00Z", "attendees": [{"email": "h@example.com"}]},
+    ]}
+    out = cal.find_booking({"email": "h@example.com"}, CTX, CONN)
+    assert "do not ask" in out.lower()
+
+
+# ── The strings the model reads must be readable ───────────────────────────
+
+def test_no_mojibake_in_what_the_model_is_told():
+    """51 double-encoded sequences were sitting in the tool results this module
+    hands back — "BOOKED Ã¢â‚¬â€ confirmed for..." — which is noise in the
+    model's context and leaks into replies."""
+    import re
+    from pathlib import Path
+    src = Path("app/services/voice_tools/providers/calcom.py").read_text(encoding="utf-8")
+    bad = re.compile('[\u00c3\u00c2][\u0080-\u00ff\u2000-\u206f]')
+    assert not bad.findall(src), "double-encoded text is back"
