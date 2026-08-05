@@ -280,13 +280,14 @@ export default function ConnectionsManager() {
           required — without a contact detail the booking can't be found again,
           so it could never be moved or cancelled. Tick anything else you insist on;
           the assistant will keep asking until it has them rather than booking a
-          half-finished appointment.
+          half-finished appointment. Notes are the exception — "nothing to add" is
+          a real answer, so that one prompts once and then books either way.
         </p>
         {([
           ['Email address', reqEmail, setReqEmail],
           ['Phone number', reqPhone, setReqPhone],
           ['What the appointment is for', reqService, setReqService],
-          ['Any extra notes', reqNotes, setReqNotes],
+          ['Ask if they have anything to add (never blocks)', reqNotes, setReqNotes],
         ] as const).map(([label, value, set]) => (
           <label key={label} className="flex items-center gap-2 text-[13px] py-0.5 cursor-pointer">
             <input

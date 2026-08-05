@@ -66,6 +66,36 @@ def _to_utc(value: str) -> Optional[datetime]:
         return None
 
 
+def _caller_time(value: str, tz_name: str) -> Optional[datetime]:
+    """A time the MODEL produced, read as wall-clock in the BUSINESS's timezone.
+
+    The offset the model attaches is not trustworthy. In one observed booking
+    conversation it claimed America/Chicago, then America/New_York, then UTC —
+    three different absolute instants for the same spoken "10am" — and then
+    formatted its reply in the invented zone, so it reported "10:00 AM is
+    available" having actually checked 15:00. A booking would have landed five
+    hours from what the caller asked for, with a confirmation that looked right.
+
+    So the wall-clock is kept and the zone is replaced with the owner's. When a
+    visitor says "10am" to a local business they mean 10am at that business;
+    that reading is right far more often than whatever the model guessed. Note
+    this is only for times the model authored — times that come BACK from
+    Cal.com are authoritative and go through _to_utc untouched.
+    """
+    moment = _to_utc(value)
+    if moment is None:
+        return None
+    try:
+        naive = datetime.fromisoformat((value or "").strip().replace("Z", "+00:00"))
+    except Exception:
+        return moment
+    try:
+        from zoneinfo import ZoneInfo
+        return naive.replace(tzinfo=ZoneInfo(tz_name or "UTC")).astimezone(timezone.utc)
+    except Exception:
+        return moment
+
+
 def _parse_slots(payload: Any) -> List[datetime]:
     """Pull bookable start times out of whatever /v2/slots returned.
 
@@ -154,7 +184,15 @@ def _get_slots(conn: Dict[str, Any], start: datetime, end: datetime) -> Optional
 # never got a confirmation for and nobody could ever look up.
 #
 # Everything else is the owner's call, stored on the connection config.
-BOOKING_REQUIREMENT_KEYS = ("require_email", "require_phone", "require_service", "require_notes")
+#
+# `require_notes` is deliberately NOT in this list. "Anything else to pass on?"
+# has "nothing" as a legitimate answer, so blocking on an empty value made
+# booking impossible for anyone with nothing to add: the caller said "no extra
+# notes", the model faithfully sent notes="", the server said NEED MORE DETAIL,
+# and the model asked again — observed looping three times without ever
+# booking. It now prompts once (see the `notes` tool parameter) and books
+# either way.
+BOOKING_REQUIREMENT_KEYS = ("require_email", "require_phone", "require_service")
 
 # Used when a caller gives a phone but no email. Cal.com demands an email on the
 # attendee, so this is unavoidable â€” but the phone is also written into the
@@ -209,8 +247,6 @@ def _missing_requirements(arguments: Dict[str, Any], config: Dict[str, Any]) -> 
         missing.append("their phone number")
     if config.get("require_service") and not service:
         missing.append("what the appointment is for")
-    if config.get("require_notes") and not notes:
-        missing.append("any details they want to pass on")
     return missing
 
 
@@ -253,8 +289,8 @@ def _is_slot_conflict(body: str) -> bool:
 
 def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
     """Is the requested slot bookable? Answer in prose, with alternatives."""
-    tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
-    requested = _to_utc(arguments.get("startDateTime", ""))
+    tz_name = (context.timezone or "UTC").strip()
+    requested = _caller_time(arguments.get("startDateTime", ""), tz_name)
     if not requested:
         return (
             "COULD NOT READ THE TIME â€” ask the person to say the day and time "
@@ -300,7 +336,8 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
     if not api_key or not event_type_id:
         return "NOT CONNECTED â€” no booking system is connected. Offer to take their details instead."
 
-    start = _to_utc(arguments.get("startDateTime", ""))
+    tz_name = (context.timezone or "UTC").strip()
+    start = _caller_time(arguments.get("startDateTime", ""), tz_name)
     name = (arguments.get("name") or "").strip()
     if not start:
         return "COULD NOT READ THE TIME â€” confirm the day and time with the person, then try again."
@@ -317,7 +354,6 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
         return (f"NEED MORE DETAIL â€” don't book yet. Ask the person for {wanted}, "
                 f"then book once they've given it.")
 
-    tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
     email = (arguments.get("email") or "").strip()
     phone = (arguments.get("phone") or "").strip()
     attendee = {
@@ -604,7 +640,7 @@ def find_booking(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> st
     """Look up a caller's upcoming appointments by email or phone."""
     config = conn.get("config") or {}
     event_type_id = config.get("event_type_id")
-    tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
+    tz_name = (context.timezone or "UTC").strip()
     email = (arguments.get("email") or "").strip()
     phone = (arguments.get("phone") or "").strip()
 
@@ -659,9 +695,9 @@ def reschedule_appointment(arguments: Dict[str, Any], context, conn: Dict[str, A
     if not api_key:
         return "NOT CONNECTED Ã¢â‚¬â€ no booking system is connected. Offer to take their details instead."
 
+    tz_name = (context.timezone or "UTC").strip()
     uid = (arguments.get("bookingUid") or "").strip()
-    new_start = _to_utc(arguments.get("newStartDateTime", ""))
-    tz_name = (arguments.get("timeZone") or context.timezone or "UTC").strip()
+    new_start = _caller_time(arguments.get("newStartDateTime", ""), tz_name)
     if not uid:
         return ("NEED THE BOOKING Ã¢â‚¬â€ look the appointment up first and confirm it with the "
                 "person before moving it.")

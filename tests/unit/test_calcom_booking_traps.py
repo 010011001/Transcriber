@@ -1,0 +1,142 @@
+"""Two ways a booking conversation could never finish.
+
+Both were caught driving a real Cal.com connection through a full
+book -> reschedule -> cancel conversation. Availability checks looked perfect
+throughout; the booking simply never happened, and the replies read as if it
+had nearly worked.
+"""
+from datetime import datetime, timezone
+
+import pytest
+
+import app.services.voice_tools.providers.calcom as cal
+from app.services.voice_tools.base import ToolContext
+
+
+CTX = ToolContext(user_id="owner-1", timezone="Europe/London", channel="chat", surface="widget")
+CONN = {"secrets": {"api_key": "cal_live_x"}, "config": {"event_type_id": 42}}
+
+
+class _Resp:
+    def __init__(self, status=200, payload=None, text=""):
+        self.status_code = status
+        self._payload = payload
+        self.text = text or str(payload or "")
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("no json")
+        return self._payload
+
+
+@pytest.fixture
+def http(monkeypatch):
+    state = {"payload": None, "status": 200, "sent": {}}
+
+    class _Client:
+        def __init__(self, timeout=None): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def get(self, url, params=None, headers=None):
+            state["sent"] = {"url": url, "params": params}
+            return _Resp(state["status"], state["payload"])
+
+        def post(self, url, json=None, headers=None):
+            state["sent"] = {"url": url, "json": json}
+            return _Resp(state["status"], state["payload"], text="err")
+
+    import httpx
+    monkeypatch.setattr(httpx, "Client", _Client, raising=False)
+    return state
+
+
+# ── "Any extra notes" could never be satisfied ─────────────────────────────
+
+def test_no_notes_still_books(http):
+    """The loop: caller says "no extra notes" -> model sends notes="" ->
+    server says NEED MORE DETAIL -> model asks again. Observed three times in
+    one conversation without ever booking."""
+    http["payload"] = {"data": {"uid": "abc123", "start": "2026-08-10T09:00:00Z"}}
+    conn = {"secrets": {"api_key": "k"},
+            "config": {"event_type_id": 42, "require_notes": True}}
+    out = cal.book_appointment(
+        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "Test Harness",
+         "email": "h@example.com", "notes": ""},
+        CTX, conn)
+    assert "NEED MORE DETAIL" not in out, "someone with nothing to add can never book"
+
+
+def test_notes_is_not_a_blocking_requirement():
+    assert "require_notes" not in cal.BOOKING_REQUIREMENT_KEYS
+
+
+def test_the_answerable_requirements_still_block():
+    """Removing notes must not have loosened the others."""
+    config = {"require_email": True, "require_phone": True, "require_service": True}
+    missing = cal._missing_requirements({"name": "A"}, config)
+    assert any("email" in m for m in missing)
+    assert any("phone" in m for m in missing)
+    assert any("appointment is for" in m for m in missing)
+
+
+def test_a_contact_detail_is_still_mandatory():
+    """Not configurable: without one the booking can never be found again."""
+    missing = cal._missing_requirements({"name": "A"}, {})
+    assert any("email address or a phone number" in m for m in missing)
+
+
+# ── The model inventing timezones ──────────────────────────────────────────
+
+def test_the_models_timezone_is_ignored():
+    """Observed in ONE conversation: America/Chicago, then America/New_York,
+    then UTC — three different instants for the same spoken "10am"."""
+    business = "Europe/London"      # BST in August = UTC+1
+    got = cal._caller_time("2026-08-10T10:00:00-05:00", business)
+    assert got == datetime(2026, 8, 10, 9, 0, tzinfo=timezone.utc), \
+        "the model's invented offset moved the appointment"
+
+
+@pytest.mark.parametrize("claimed", [
+    "2026-08-10T10:00:00-05:00",   # America/Chicago
+    "2026-08-10T10:00:00-04:00",   # America/New_York
+    "2026-08-10T10:00:00+00:00",   # UTC
+    "2026-08-10T10:00:00+08:00",   # Asia/Manila
+    "2026-08-10T10:00:00",         # no offset at all
+])
+def test_same_wall_clock_means_the_same_appointment(claimed):
+    """Whatever it claims, "10am" is 10am at the business."""
+    assert cal._caller_time(claimed, "Europe/London") == \
+        datetime(2026, 8, 10, 9, 0, tzinfo=timezone.utc)
+
+
+def test_times_from_calcom_are_left_alone():
+    """Cal.com's own times are authoritative — reinterpreting them would move
+    every slot it reports back to us."""
+    assert cal._to_utc("2026-08-10T14:00:00Z") == \
+        datetime(2026, 8, 10, 14, 0, tzinfo=timezone.utc)
+
+
+def test_availability_checks_the_business_hour(http):
+    """The bug's real damage: it reported "10:00 AM is available" having
+    actually checked 15:00, so a booking would land five hours out."""
+    http["payload"] = {"data": {"slots": {}}}
+    cal.check_availability(
+        {"startDateTime": "2026-08-10T10:00:00-05:00", "timeZone": "America/Chicago"},
+        CTX, CONN)
+    window_start = http["sent"]["params"]["start"]
+    assert window_start.startswith("2026-08-10T"), window_start
+    # 10:00 London (BST) is 09:00Z; the window brackets it, so it must open
+    # well before the 15:00Z the invented zone would have produced.
+    assert int(window_start[11:13]) < 15
+
+
+def test_the_reply_is_worded_in_the_business_timezone(http):
+    """It used to format in the invented zone, which made the wrong answer
+    look right."""
+    http["payload"] = {"data": {"slots": {
+        "2026-08-10": [{"time": "2026-08-10T09:00:00Z"}]}}}
+    out = cal.check_availability(
+        {"startDateTime": "2026-08-10T10:00:00-05:00", "timeZone": "America/Chicago"},
+        CTX, CONN)
+    assert "10:00 AM" in out, out       # 09:00Z rendered as 10:00 London

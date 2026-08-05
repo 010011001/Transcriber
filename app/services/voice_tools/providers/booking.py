@@ -125,7 +125,11 @@ _BOOK_APPOINTMENT = ToolSpec(
             "email": {"type": "string", "description": "Their email, if given."},
             "phone": {"type": "string", "description": "Their phone number, if given."},
             "service": {"type": "string", "description": "What the appointment is for."},
-            "notes": {"type": "string", "description": "Anything else worth passing on."},
+            "notes": {"type": "string", "description": (
+                "Anything else worth passing on. Ask once if they haven't "
+                "mentioned anything; if they say there's nothing, send this "
+                "empty and book anyway — never keep asking."
+            )},
         },
         "required": ["startDateTime", "name"],
     },
