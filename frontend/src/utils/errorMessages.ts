@@ -70,6 +70,15 @@ const PATTERN_MAP: Array<{ pattern: RegExp; result: ToastData }> = [
   { pattern: /file size exceeds/i,         result: { type: 'error',   message: 'File is too large. Maximum allowed size exceeded.' } },
   { pattern: /no audio/i,                  result: { type: 'error',   message: 'No audio track found in this file.' } },
 
+  // Direct-to-R2 upload failures. Without these the browser's specific reason
+  // ("Upload failed with status 403", "Network error during upload") fell
+  // through to the generic "Something went wrong", so a real 2026-08-05 failure
+  // could not be diagnosed afterwards — the only copy of the cause was in that
+  // person's browser console.
+  { pattern: /network error during upload/i, result: { type: 'error', message: 'The upload was interrupted — your connection dropped partway. Please try again.' } },
+  { pattern: /upload failed with status/i,   result: { type: 'error', message: 'The upload was rejected by our file storage. Please try again; if it keeps happening, tell us.' } },
+  { pattern: /upload aborted/i,              result: { type: 'error', message: 'The upload stopped before it finished. Please try again.' } },
+
   // Processing / worker errors
   { pattern: /ffmpeg|audio extract/i,      result: { type: 'error',   message: 'Failed to process the audio. The file may be corrupted.' } },
   { pattern: /transcription failed/i,      result: { type: 'error',   message: 'Transcription failed. Please try again.' } },

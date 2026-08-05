@@ -30,9 +30,15 @@ from typing import List
 
 logger = logging.getLogger(__name__)
 
+# Deliberately does NOT guess the cause. The first draft said "the connection
+# dropped or the tab was closed", and the very first real case it swept was
+# neither — the tab stayed open and R2 rejected the transfer. The browser now
+# reports the real reason via /transcribe/file/r2/fail within seconds, so
+# anything reaching this sweeper is a case where NOBODY could report, and
+# inventing a cause there would just be a plausible-sounding guess.
 STRANDED_MESSAGE = (
-    "Upload didn't finish — the connection dropped or the tab was closed "
-    "before the file finished uploading. Please try again."
+    "Upload didn't finish — the file never finished uploading, so there was "
+    "nothing to transcribe. Please try again."
 )
 
 

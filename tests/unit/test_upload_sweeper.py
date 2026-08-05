@@ -48,7 +48,20 @@ def test_the_user_gets_something_they_can_act_on(redis):
     US.sweep_stranded_uploads()
     err = redis.hgetall("task:t1")["error"].lower()
     assert "try again" in err
-    assert "connection dropped" in err or "tab was closed" in err
+    assert "didn't finish" in err
+
+
+def test_the_sweeper_does_not_GUESS_a_cause(redis):
+    """The first draft said "the connection dropped or the tab was closed", and
+    the very first real case it swept was neither — the tab stayed open and R2
+    rejected the transfer. The browser now reports the true reason in seconds
+    via /r2/fail, so anything reaching the sweeper is a case where NOBODY could
+    report. Naming a cause there is just a plausible-sounding guess."""
+    _task(redis, "t1")
+    US.sweep_stranded_uploads()
+    err = redis.hgetall("task:t1")["error"].lower()
+    for guess in ("tab was closed", "connection dropped", "network error", "cancelled"):
+        assert guess not in err, f"sweeper invented a cause: {guess!r}"
 
 
 def test_it_leaves_the_inflight_set_honest(redis):

@@ -6,7 +6,7 @@ import re
 from typing import Optional
 from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request, Depends, BackgroundTasks
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models import (
     ProcessRequest,
@@ -411,6 +411,13 @@ class R2FinalizeRequest(BaseModel):
     task_id: str
     object_key: str
 
+
+class R2FailRequest(BaseModel):
+    task_id: str
+    # What actually went wrong, straight from the browser. Bounded because it is
+    # attacker-controllable and gets stored.
+    reason: str = Field(default="", max_length=300)
+
 @router.post("/file/r2/init")
 def init_r2_upload(
     request_data: R2InitRequest,
@@ -511,3 +518,57 @@ def finalize_r2_upload(
         "task_id": request_data.task_id,
         "status": "pending",
     }
+
+
+@router.post("/file/r2/fail")
+def report_r2_upload_failure(
+    request_data: R2FailRequest,
+    user: dict = Depends(require_auth),
+):
+    """The browser telling us its direct-to-R2 upload died.
+
+    With R2 the file goes browser -> Cloudflare, so the server never sees the
+    bytes and CANNOT know the upload failed. Without this the browser told the
+    user ("Transcription failed") and told us nothing: the task sat at
+    pending/uploading for the Redis key's full ~7-day TTL while the person had
+    already been shown a failure. Diagnosed 2026-08-05 — /r2/init existed with
+    no failure counterpart at all.
+
+    The upload_sweeper still catches whatever never reports (a genuinely closed
+    tab cannot call this), but that takes 2 hours and has to guess the cause.
+    This takes seconds and records what actually happened.
+
+    Idempotent and forgiving: reporting a failure twice, or for a task that has
+    already finished, is not an error worth surfacing to someone whose upload
+    just broke.
+    """
+    from app.services.redis_service import get_redis_client, sync_inflight
+
+    user_id = user["sub"]
+    r = get_redis_client()
+    key = f"task:{request_data.task_id}"
+    raw = r.hgetall(key)
+    task = {
+        (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
+        for k, v in raw.items()
+    }
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    # Same guard as finalize: a task id is a bearer token otherwise, and
+    # failing someone else's upload is a cheap way to sabotage them.
+    if task.get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="Not your task")
+
+    # Only an upload that never got going. Once a worker owns the task, the
+    # browser's opinion is out of date and must not overwrite real progress.
+    if task.get("status") != "pending" or task.get("step") != "uploading":
+        return {"task_id": request_data.task_id, "status": task.get("status"), "noop": True}
+
+    reason = (request_data.reason or "").strip() or "The upload did not complete."
+    r.hset(key, mapping={"status": "failed", "step": "", "error": reason})
+    sync_inflight(r, request_data.task_id, "failed")
+    logger.warning(
+        f"[R2] upload reported failed by the browser: task={request_data.task_id} "
+        f"user={user_id} reason={reason[:160]}"
+    )
+    return {"task_id": request_data.task_id, "status": "failed"}
