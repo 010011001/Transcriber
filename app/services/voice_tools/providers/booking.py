@@ -162,11 +162,13 @@ _FIND_BOOKING = ToolSpec(
 _RESCHEDULE_APPOINTMENT = ToolSpec(
     name="reschedule_appointment",
     description=(
-        "Move an existing appointment to a new time. Only call this AFTER "
-        "find_booking returned the appointment, you read the current date and "
-        "time back, the person confirmed it is the right one, AND "
-        "check_availability said the NEW slot is free. Pass the booking "
-        "reference exactly as find_booking gave it."
+        "Move an existing appointment to a new time. Call this as soon as "
+        "find_booking has returned the appointment, you have read the current "
+        "date and time back, and the person has confirmed it is the right one "
+        "and said when to move it to. Pass the booking reference exactly as "
+        "find_booking gave it. You do NOT need to check availability first — "
+        "if the new time is taken this says so and leaves the original "
+        "appointment untouched, so go ahead and call it."
     ),
     parameters={
         "type": "object",

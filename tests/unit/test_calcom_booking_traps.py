@@ -140,3 +140,45 @@ def test_the_reply_is_worded_in_the_business_timezone(http):
         {"startDateTime": "2026-08-10T10:00:00-05:00", "timeZone": "America/Chicago"},
         CTX, CONN)
     assert "10:00 AM" in out, out       # 09:00Z rendered as 10:00 London
+
+
+# ── Reschedule stalled instead of acting ───────────────────────────────────
+
+def test_reschedule_does_not_demand_a_prior_availability_check():
+    """Observed: after find_booking and an explicit "yes, move it", the model
+    re-ran find_booking and re-asked for confirmation instead of moving
+    anything — twice. The description listed FOUR preconditions including a
+    check_availability on the new slot, which the server does not need: a taken
+    slot is reported without touching the original booking."""
+    from app.services.voice_tools.providers.booking import _RESCHEDULE_APPOINTMENT
+    text = _RESCHEDULE_APPOINTMENT.description.lower()
+    assert "do not need to check availability" in text
+
+
+def test_a_taken_slot_leaves_the_original_booking_alone(http):
+    """The safety net that makes the precondition unnecessary."""
+    http["status"] = 409
+    http["payload"] = {"error": "already has booking"}
+    out = cal.reschedule_appointment(
+        {"bookingUid": "abc", "newStartDateTime": "2026-08-10T11:30:00+01:00"},
+        CTX, CONN)
+    assert "UNCHANGED" in out
+    assert "TAKEN" in out
+
+
+def test_an_unreachable_calcom_says_nothing_moved(http, monkeypatch):
+    """Silence must never read as success — the caller would arrive at the
+    wrong time."""
+    import httpx
+
+    class _Boom:
+        def __init__(self, timeout=None): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def post(self, *a, **kw): raise RuntimeError("down")
+
+    monkeypatch.setattr(httpx, "Client", _Boom, raising=False)
+    out = cal.reschedule_appointment(
+        {"bookingUid": "abc", "newStartDateTime": "2026-08-10T11:30:00+01:00"},
+        CTX, CONN)
+    assert "still stands" in out.lower() or "nothing was changed" in out.lower()
