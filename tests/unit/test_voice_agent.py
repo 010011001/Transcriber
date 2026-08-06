@@ -1060,3 +1060,54 @@ def test_wav_duration_ignores_a_bogus_nframes_header():
     struct.pack_into("<I", data, idx + 4, 0x7FFFFFFF)
     lied = vr._wav_duration_seconds(bytes(data))
     assert lied < 2.0, f"believed a bogus header: {lied}s would stall the watchdog"
+
+
+# ── "No" to a question is not "no" to the conversation ─────────────────────
+#
+# Live smoke test, 2026-08-06: the assistant asked "anything you'd like the
+# dentist to note?" and tagged it as the end-of-chat check-in. The visitor
+# answered "No notes, please book it." — which ended the session. Every message
+# after that came back "Your session expired", MID-BOOKING.
+#
+# visitor_declined only runs after a check-in, but that is little comfort when
+# the marker lands on an ordinary question, and clinical intake is full of
+# questions whose honest answer starts with "no".
+
+import pytest
+
+from app.services import voice_agent_service as _va
+
+
+@pytest.mark.parametrize("message", [
+    "No notes, please book it.",
+    "No notes",
+    "no notes. book it please",
+    "No allergies",
+    "No preference",
+    "No, I do not have insurance",
+    "No, my tooth still hurts",
+    "no crowns needed",
+    "No I want 3pm instead",
+    "nope, book the 2pm one",
+])
+def test_answering_a_question_does_not_hang_up(message):
+    assert _va.visitor_declined(message) is False, message
+
+
+@pytest.mark.parametrize("message", [
+    "no", "No", "nope", "nah", "none", "nothing",
+    "No thanks", "no thank you", "nothing else", "No, thanks!",
+    "thats all", "that's all", "that is it", "all good",
+    "I'm good", "all set", "No thanks, bye", "none at all", "no more",
+])
+def test_a_real_goodbye_still_closes(message):
+    assert _va.visitor_declined(message) is True, message
+
+
+def test_a_question_is_never_a_decline():
+    assert _va.visitor_declined("no? what do you mean") is False
+
+
+def test_a_long_answer_is_never_a_decline():
+    assert _va.visitor_declined(
+        "no I think we covered everything I needed to ask about today") is False

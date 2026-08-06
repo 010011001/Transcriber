@@ -169,7 +169,7 @@ _CLOSING_RULE = (
 # someone mid-thought.
 _DECLINE_RE = re.compile(
     r"^\s*(no+|nope|nah|none|nothing|nada|"
-    r"that'?s? (all|it|everything|fine)|thats (all|it)|"
+    r"that'?s? (all|it|everything|fine)|thats (all|it)|that is (all|it|everything)|"
     r"all good|i'?m good|we'?re good|i'?m all set|all set|"
     r"no,? (thanks|thank you)|that (will|would) be all)"
     r"\b",
@@ -182,11 +182,33 @@ _CONTINUES_RE = re.compile(
 )
 
 
+# What may legitimately trail a refusal. ANYTHING else means the "no" was
+# answering a different question — see visitor_declined.
+_DECLINE_TAIL_OK = {
+    "thanks", "thank", "you", "ty", "cheers", "please", "ta",
+    "else", "more", "other", "at", "all", "for", "now", "right", "further",
+    "bye", "goodbye", "good", "bad", "day", "night", "one", "nice", "a",
+    "ok", "okay", "cool", "great", "perfect", "and", "im", "i", "m",
+    "that", "thats", "it", "its", "everything", "fine", "set", "we", "re",
+    "no", "nope", "nah", "none", "nothing", "is", "was",
+}
+
+
 def visitor_declined(message: str) -> bool:
     """True when a reply to "anything else?" is a plain no.
 
     Only consulted AFTER the check-in has been made, so it cannot end a
-    conversation on its own.
+    conversation on its own — but that is not much comfort when the check-in
+    marker lands on an ordinary question. Observed on a live smoke test: the
+    assistant asked "anything you'd like the dentist to note?", tagged it as
+    the check-in, and the visitor answered "No notes, please book it." That
+    hung up on them MID-BOOKING, and every following message came back
+    "session expired".
+
+    So a refusal now has to be the WHOLE message, not merely its first word.
+    "No" plus a noun — "no notes", "no allergies", "no preference", "no, I
+    don't have insurance" — is someone answering a question, not closing a
+    conversation. Only pleasantries may trail the no.
     """
     t = (message or "").strip()
     if not t or "?" in t:
@@ -195,7 +217,16 @@ def visitor_declined(message: str) -> bool:
         return False
     if _CONTINUES_RE.search(t):     # "no, but..." / "nope, actually..."
         return False
-    return bool(_DECLINE_RE.match(t))
+
+    match = _DECLINE_RE.match(t)
+    if not match:
+        return False
+
+    # Apostrophes are removed rather than split on, so "that's" stays one word
+    # ("thats") instead of becoming "that" + a stray "s".
+    tail = t[match.end():].replace("'", "").replace("’", "")
+    rest = re.sub(r"[^\w\s]", " ", tail).split()
+    return all(w.lower() in _DECLINE_TAIL_OK for w in rest)
 
 
 # ── Spoken digit runs ─────────────────────────────────────────────────────
