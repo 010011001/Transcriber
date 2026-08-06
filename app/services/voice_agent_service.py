@@ -371,7 +371,17 @@ def split_end_signal(
         joined = (clean + " " + _FALLBACK_ASK).strip() if clean else _FALLBACK_ASK
         return joined, True, False
     if has_ask:
-        return clean, True, False
+        # Trust the TEXT, not the marker. The model attaches [[ASK_IF_DONE]] to
+        # ordinary questions — observed live on "Do you have any notes you'd
+        # like the dentist to know?" — and once we record that as the check-in,
+        # the caller's perfectly reasonable "none" is read as "nothing else"
+        # and the session is closed. That one hung up mid-booking, on the very
+        # next turn, while the assistant was still asking for a phone number.
+        #
+        # Only a reply that genuinely asks whether there is anything else may
+        # arm the close. Getting this wrong in the other direction costs one
+        # extra polite exchange; getting it wrong this way loses the booking.
+        return clean, _already_asks_the_question(clean), False
     return clean, False, False
 
 

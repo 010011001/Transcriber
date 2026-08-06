@@ -62,10 +62,26 @@ def test_a_truncated_END_still_closes_when_already_asked():
     assert asked is True and ended is True
 
 
-def test_an_ambiguous_fragment_asks_rather_than_hanging_up():
+def test_an_ambiguous_fragment_never_hangs_up():
     """'[[' alone could be either. Guessing END would hang up on someone who
-    may still be typing; guessing ASK only costs one extra exchange."""
+    may still be typing, so the session stays open — that is the property that
+    matters here.
+
+    It also does not record a check-in, because "Sure thing." asks nothing. A
+    reply that asked nothing must never arm the close: that is exactly how a
+    real booking ended when "Do you have any notes?" was tagged as the check-in
+    and the caller answered "none". Worst case this costs one extra polite
+    exchange, which is the side the whole close path errs on.
+    """
     _, asked, ended = VA.split_end_signal("Sure thing. [[", already_asked=False)
+    assert ended is False
+    assert asked is False
+
+
+def test_a_truncated_fragment_after_a_REAL_check_in_still_counts():
+    """The safe default only withholds the flag when nothing was asked."""
+    _, asked, ended = VA.split_end_signal(
+        "Is there anything else I can help you with? [[", already_asked=False)
     assert asked is True and ended is False
 
 

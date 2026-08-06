@@ -1193,3 +1193,71 @@ def test_it_forbids_asking_the_visitor_for_a_timezone():
 def test_it_pushes_against_deflecting_to_the_phone():
     out = _va._with_capability_note("P", [_Spec("book_appointment")], "UTC")
     assert "rather than telling anyone to call" in out.lower()
+
+
+# ── The marker is not evidence; the sentence is ────────────────────────────
+#
+# Live, 2026-08-06, a real visitor booking a cleaning:
+#
+#   ROBIN  : Do you have any notes you'd like the dentist to know before your
+#            cleaning (e.g., specific concerns or preferences)?   [[ASK_IF_DONE]]
+#   VISITOR: none
+#   -> session CLOSED, mid-booking, while it was still asking for a phone number.
+#
+# The model attached the end-of-chat marker to an ordinary question. Once that
+# counted as the check-in, "none" — a perfectly good answer about NOTES — read
+# as "nothing else, goodbye". This is the third time this class of bug has
+# reached a customer, so the fix is at the root: only a reply that genuinely
+# asks whether there is anything else may arm the close.
+
+_NOTES_Q = ("Do you have any notes you'd like the dentist to know before your "
+            "cleaning (e.g., specific concerns or preferences)? [[ASK_IF_DONE]]")
+
+
+def test_an_ordinary_question_does_not_arm_the_close():
+    _, asked, close = _va.split_end_signal(
+        _NOTES_Q, already_asked=False, user_text="my name is reymark")
+    assert asked is False, "an ordinary question was recorded as the check-in"
+    assert close is False
+
+
+def test_none_to_a_notes_question_does_not_hang_up():
+    """The exact turn that ended a real booking."""
+    _, armed, _ = _va.split_end_signal(
+        _NOTES_Q, already_asked=False, user_text="my name is reymark")
+    _, _, close = _va.split_end_signal(
+        "Could you please provide either an email address or a phone number?",
+        already_asked=armed, user_text="none")
+    assert close is False, "hung up mid-booking"
+
+
+@pytest.mark.parametrize("question", [
+    "Do you have any notes for the dentist? [[ASK_IF_DONE]]",
+    "Any allergies we should know about? [[ASK_IF_DONE]]",
+    "Would you like a cleaning as well? [[ASK_IF_DONE]]",
+    "What time suits you best? [[ASK_IF_DONE]]",
+])
+def test_mis_tagged_questions_never_arm_the_close(question):
+    _, asked, _ = _va.split_end_signal(question, already_asked=False, user_text="")
+    assert asked is False, question
+
+
+@pytest.mark.parametrize("question", [
+    "Is there anything else I can help you with today? [[ASK_IF_DONE]]",
+    "Anything else before I let you go? [[ASK_IF_DONE]]",
+    "Was there anything else you needed? [[ASK_IF_DONE]]",
+    "Is there anything I can help with? [[ASK_IF_DONE]]",
+])
+def test_a_genuine_check_in_still_arms_the_close(question):
+    _, asked, _ = _va.split_end_signal(question, already_asked=False, user_text="")
+    assert asked is True, question
+
+
+def test_a_real_goodbye_still_closes_the_session():
+    """The whole two-step close must keep working end to end."""
+    _, armed, _ = _va.split_end_signal(
+        "Glad I could help. Is there anything else I can help you with? [[ASK_IF_DONE]]",
+        already_asked=False, user_text="thanks")
+    _, _, close = _va.split_end_signal(
+        "Take care!", already_asked=armed, user_text="no thanks")
+    assert armed is True and close is True
