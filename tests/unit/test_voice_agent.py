@@ -1148,3 +1148,48 @@ def test_an_ordinary_question_is_not_the_check_in():
     """Appending the fallback here would be right, so this must not match."""
     assert _va._already_asks_the_question("What time would you like?") is False
     assert _va._already_asks_the_question("Could you confirm your phone number?") is False
+
+
+# ── A new customer must not have to write the capability themselves ────────
+#
+# Tested against the live model with three personas that never mention
+# appointments: the shipped template booked, an EMPTY persona did not (it asked
+# the visitor which IANA timezone they wanted, twice), and an ordinary
+# small-business persona returned nothing. Same account, same connected
+# calendar — so whether booking worked came down to persona wording the owner
+# has no way to know matters.
+
+class _Spec:
+    def __init__(self, name): self.name = name
+
+
+def test_the_capability_is_stated_when_a_calendar_is_connected():
+    out = _va._with_capability_note(
+        "PERSONA", [_Spec("check_availability"), _Spec("book_appointment")], "Europe/London")
+    assert "book appointments" in out
+    assert "PERSONA" in out, "the persona must survive"
+
+
+def test_nothing_is_added_without_booking_tools():
+    """A support assistant with no calendar must not be told it can book."""
+    out = _va._with_capability_note("PERSONA", [_Spec("get_current_time")], "UTC")
+    assert out == "PERSONA"
+
+
+def test_it_names_only_what_is_actually_offered():
+    out = _va._with_capability_note("P", [_Spec("check_availability")], "UTC")
+    assert "check whether a time is free" in out
+    assert "cancel them" not in out
+
+
+def test_it_forbids_asking_the_visitor_for_a_timezone():
+    """The empty-persona run asked "which time zone — Asia/Manila or
+    America/New_York?" of a member of the public, twice, and booked nothing."""
+    out = _va._with_capability_note("P", [_Spec("book_appointment")], "Europe/London")
+    assert "Europe/London" in out
+    assert "never ask anyone which timezone" in out.lower()
+
+
+def test_it_pushes_against_deflecting_to_the_phone():
+    out = _va._with_capability_note("P", [_Spec("book_appointment")], "UTC")
+    assert "rather than telling anyone to call" in out.lower()

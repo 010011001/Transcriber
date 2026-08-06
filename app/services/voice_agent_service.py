@@ -684,6 +684,50 @@ def _history_to_messages(history: List[Dict[str, str]], system: str) -> List[Dic
     return messages
 
 
+_BOOKING_TOOLS = ("check_availability", "book_appointment",
+                  "find_booking", "reschedule_appointment", "cancel_appointment")
+
+
+def _with_capability_note(system: str, specs, timezone_name: str) -> str:
+    """Tell the model, in the SYSTEM prompt, that it can really book.
+
+    Tool descriptions alone were not enough. Tested with three personas that
+    never mention appointments: the shipped template booked, an EMPTY persona
+    did not (it asked the visitor which IANA timezone they wanted, twice), and
+    an ordinary small-business persona returned nothing at all. Same account,
+    same connected calendar — so whether a new customer's booking worked came
+    down to how their persona happened to be worded.
+
+    That is the owner's problem to debug and they have no way to see it, so it
+    belongs here. A persona that actively forbids booking still wins: this
+    states a capability, it does not override an instruction.
+
+    The timezone is stated because the business's zone is the ONLY one that
+    matters — everything the model sends is read in it — and because without
+    saying so the model asks the visitor, which is a nonsense question.
+    """
+    names = {s.name for s in specs}
+    if not (names & set(_BOOKING_TOOLS)):
+        return system
+    can = []
+    if "check_availability" in names:
+        can.append("check whether a time is free")
+    if "book_appointment" in names:
+        can.append("book appointments")
+    if "reschedule_appointment" in names:
+        can.append("move them")
+    if "cancel_appointment" in names:
+        can.append("cancel them")
+    listed = ", ".join(can[:-1]) + " and " + can[-1] if len(can) > 1 else can[0]
+    return (
+        f"{system}\n\nBOOKING — this business has a real calendar connected and "
+        f"you can {listed} yourself. Do it rather than telling anyone to call or "
+        f"offering to pass a message on; only fall back to that if a tool tells "
+        f"you it failed. All times are in {timezone_name or 'UTC'}, the "
+        f"business's own timezone — never ask anyone which timezone they mean."
+    )
+
+
 async def _generate_reply_with_tools(
     user_text: str,
     history: List[Dict[str, str]],
@@ -721,6 +765,7 @@ async def _generate_reply_with_tools(
         user_text, history, persona, user_name, channel,
         now=None, timezone_name=tool_context.timezone,
     )
+    system = _with_capability_note(system, specs, tool_context.timezone)
     messages = _history_to_messages(history, system)
     messages.append({"role": "user", "content": user_text})
 

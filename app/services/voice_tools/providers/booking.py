@@ -98,7 +98,6 @@ _CHECK_AVAILABILITY = ToolSpec(
         "properties": {
             "startDateTime": {"type": "string", "description": f"When the appointment would start. {_ISO_HINT}"},
             "durationMinutes": {"type": "integer", "description": "How long it should last. Omit for the default."},
-            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
             "service": {"type": "string", "description": "What the appointment is for, if the person said."},
         },
         "required": ["startDateTime"],
@@ -120,7 +119,6 @@ _BOOK_APPOINTMENT = ToolSpec(
         "properties": {
             "startDateTime": {"type": "string", "description": f"Confirmed start. {_ISO_HINT}"},
             "durationMinutes": {"type": "integer", "description": "Length in minutes. Omit for the default."},
-            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
             "name": {"type": "string", "description": "The person's name, as they gave it."},
             "email": {"type": "string", "description": "Their email, if given."},
             "phone": {"type": "string", "description": "Their phone number, if given."},
@@ -152,7 +150,6 @@ _FIND_BOOKING = ToolSpec(
         "properties": {
             "email": {"type": "string", "description": "The email they booked with, if that's what they have."},
             "phone": {"type": "string", "description": "The phone number they booked with, if they used a phone instead."},
-            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
         },
     },
     handler=lambda args, ctx: _dispatch("find_booking", args, ctx),
@@ -175,7 +172,6 @@ _RESCHEDULE_APPOINTMENT = ToolSpec(
         "properties": {
             "bookingUid": {"type": "string", "description": "The reference from find_booking."},
             "newStartDateTime": {"type": "string", "description": f"The confirmed new start. {_ISO_HINT}"},
-            "timeZone": {"type": "string", "description": "IANA timezone, e.g. Asia/Manila."},
             "reason": {"type": "string", "description": "Why they're moving it, if they said."},
         },
         "required": ["bookingUid", "newStartDateTime"],
