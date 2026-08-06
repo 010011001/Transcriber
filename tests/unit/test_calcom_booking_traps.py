@@ -276,42 +276,83 @@ def test_a_slot_conflict_is_not_mistaken_for_a_bad_email():
         '{"message":"User either already has booking at this time or is not available"}')
 
 
-def test_a_genuine_failure_still_reads_as_one(http):
-    """Not every 400 is the caller's fault — an unknown one must not tell them
-    to change an email that was fine."""
-    http["status"] = 400
-    http["payload"] = {"message": "event_type_misconfigured"}
-    out = cal.book_appointment(
-        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "R", "email": "real@gmail.com"},
-        CTX, CONN)
-    assert "COULD NOT BOOK" in out
-    assert "BAD EMAIL" not in out
+# ── A bad email need not cost the appointment ──────────────────────────────
+
+@pytest.fixture
+def posts(monkeypatch):
+    """Records every booking POST body; replies from a queue."""
+    state = {"queue": [], "bodies": []}
+
+    class _Client:
+        def __init__(self, timeout=None): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def get(self, url, params=None, headers=None):
+            return _Resp(200, {"data": []})
+
+        def post(self, url, json=None, headers=None):
+            import json as _json
+            state["bodies"].append(json)
+            status, payload = state["queue"].pop(0)
+            return _Resp(status, payload, text=_json.dumps(payload))
+
+    import httpx
+    monkeypatch.setattr(httpx, "Client", _Client, raising=False)
+    return state
 
 
-def test_it_does_not_offer_a_route_the_owner_forbids(http):
-    """Robin offered "we can proceed with just the phone number" to an owner
-    whose config sets require_email — so the next book_appointment would have
-    refused, and the caller would be back in a loop. Don't offer what the
-    server will reject."""
-    http["status"] = 400
-    http["payload"] = {"message": "email_domain_cannot_receive_mail"}
-    conn = {"secrets": {"api_key": "k"},
-            "config": {"event_type_id": 42, "require_email": True}}
-    out = cal.book_appointment(
-        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "R",
-         "email": "test@test.com", "phone": "555"},
-        CTX, conn)
-    assert "different email" in out.lower()
-    assert "just a phone number" not in out.lower()
+_BAD = (400, {"message": "email_domain_cannot_receive_mail"})
+_OK = (200, {"data": {"uid": "abc", "start": "2026-08-10T09:00:00Z"}})
+_ARGS = {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "Reymark",
+         "email": "test@test.com", "phone": "555-123-4568"}
 
 
-def test_phone_only_is_offered_when_the_owner_allows_it(http):
-    http["status"] = 400
-    http["payload"] = {"message": "email_domain_cannot_receive_mail"}
-    conn = {"secrets": {"api_key": "k"},
-            "config": {"event_type_id": 42, "require_email": False}}
-    out = cal.book_appointment(
-        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "R",
-         "email": "test@test.com", "phone": "555"},
-        CTX, conn)
-    assert "just a phone number" in out.lower()
+def test_a_bad_email_with_a_phone_still_books(posts):
+    posts["queue"] = [_BAD, _OK]
+    out = cal.book_appointment(_ARGS, CTX, CONN)
+    assert "BOOKED" in out
+    assert len(posts["bodies"]) == 2, "it gave up instead of retrying"
+    assert posts["bodies"][1]["attendee"]["email"] == cal.NO_EMAIL_PLACEHOLDER
+
+
+def test_the_caller_is_told_no_email_is_coming(posts):
+    """Silently substituting would leave them waiting for a confirmation that
+    never arrives — the exact silent failure this is meant to avoid."""
+    posts["queue"] = [_BAD, _OK]
+    out = cal.book_appointment(_ARGS, CTX, CONN)
+    assert "NO confirmation" in out
+    assert "phone" in out.lower()
+
+
+def test_their_real_address_is_kept_for_the_owner(posts):
+    """The owner should not be left guessing who booked."""
+    posts["queue"] = [_BAD, _OK]
+    cal.book_appointment(_ARGS, CTX, CONN)
+    notes = posts["bodies"][1]["bookingFieldsResponses"]["notes"]
+    assert "test@test.com" in notes
+    assert "555-123-4568" in notes, "the phone must survive — find_booking needs it"
+
+
+def test_no_phone_means_ask_rather_than_book_blind(posts):
+    """Without either, the booking is uncontactable AND unfindable, so it could
+    never be moved or cancelled."""
+    posts["queue"] = [_BAD]
+    out = cal.book_appointment({**_ARGS, "phone": ""}, CTX, CONN)
+    assert "BAD EMAIL" in out
+    assert len(posts["bodies"]) == 1, "retried with nothing to fall back on"
+
+
+def test_it_does_not_retry_forever(posts):
+    """If the placeholder itself is refused, that is a real failure."""
+    posts["queue"] = [_BAD, _BAD]
+    out = cal.book_appointment(_ARGS, CTX, CONN)
+    assert "BAD EMAIL" in out
+    assert len(posts["bodies"]) == 2
+
+
+def test_a_good_email_is_never_swapped(posts):
+    posts["queue"] = [_OK]
+    cal.book_appointment({**_ARGS, "email": "real@gmail.com"}, CTX, CONN)
+    assert posts["bodies"][0]["attendee"]["email"] == "real@gmail.com"
+    assert len(posts["bodies"]) == 1

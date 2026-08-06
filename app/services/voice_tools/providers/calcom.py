@@ -409,11 +409,39 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
         body["bookingFieldsResponses"] = {"notes": notes}
 
     version = config.get("bookings_api_version") or DEFAULT_BOOKINGS_VERSION
-    try:
+
+    def _post(payload):
         with httpx.Client(timeout=WRITE_TIMEOUT_SEC) as client:
-            response = client.post(
-                f"{CALCOM_BASE}/bookings", json=body, headers=_headers(api_key, version)
-            )
+            return client.post(f"{CALCOM_BASE}/bookings", json=payload,
+                               headers=_headers(api_key, version))
+
+    try:
+        response = _post(body)
+        # An address that cannot receive mail need not cost the appointment,
+        # PROVIDED we can still reach them. Retry under our own deliverable
+        # address, keeping what they said in the notes so the owner is not left
+        # guessing, and say so plainly — a booking they believe is confirmed by
+        # email when no email is coming is the silent failure we are avoiding.
+        #
+        # Only with a phone: without one the booking is uncontactable AND
+        # unfindable (find_booking matches on email or phone), so it could
+        # never be moved or cancelled. That is worse than asking again.
+        if (response.status_code >= 400 and phone
+                and _is_undeliverable_email(response.text[:200])
+                and body["attendee"]["email"] != NO_EMAIL_PLACEHOLDER):
+            logger.warning(
+                "[CalCom] attendee email undeliverable — rebooking under the "
+                "placeholder and keeping the caller's address in the notes")
+            body["attendee"]["email"] = NO_EMAIL_PLACEHOLDER
+            kept = (notes + f" | email given (undeliverable): {email}").strip(" |")
+            body["bookingFieldsResponses"] = {"notes": kept}
+            response = _post(body)
+            if response.status_code < 400:
+                return (f"BOOKED — confirmed for {_fmt(start, tz_name)} under {name}. "
+                        "Their email address cannot receive mail, so NO confirmation "
+                        "email will reach them — tell them that plainly, say the "
+                        "appointment is booked against their phone number, and offer "
+                        "to take a working email if they have one.")
     except Exception as e:
         logger.warning(f"[CalCom] booking call failed: {e}")
         # We do not actually know whether it landed. Ask, rather than telling
@@ -449,18 +477,16 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
             return ("JUST TAKEN — someone booked that slot moments ago. Apologise and "
                     "offer to check another time.")
         if _is_undeliverable_email(detail):
-            # Only offer the phone-only route when this owner actually allows
-            # it. Suggesting it under require_email sends the caller down a
-            # path the next call refuses, which is a loop dressed up as help.
-            fallback = ("ask them for a different email address"
-                        if config.get("require_email") else
-                        "ask them for a different email address, or take just a "
-                        "phone number instead")
+            # Reached only when the placeholder retry above was not available:
+            # no phone to fall back to (or the retry failed too). With neither a
+            # working email nor a phone the booking would be uncontactable and
+            # unfindable, so this genuinely has to be asked again.
             return ("BAD EMAIL ADDRESS — nothing was booked. The address they gave "
-                    "cannot receive email, so the confirmation would never arrive. "
-                    f"Tell them that address didn't work, {fallback}, then book "
-                    "again. This is fixable right now — do NOT offer to pass their "
-                    "details to the team instead.")
+                    "cannot receive email, so the confirmation would never arrive "
+                    "and there is no phone number to fall back on. Tell them that "
+                    "address didn't work and ask for a different email OR a phone "
+                    "number, then book again. This is fixable right now — do NOT "
+                    "offer to pass their details to the team instead.")
         return ("COULD NOT BOOK — the booking system rejected it, so nothing was booked. "
                 "Apologise and offer to take their details so someone can confirm.")
 
