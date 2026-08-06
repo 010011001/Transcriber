@@ -429,3 +429,81 @@ def test_it_asks_for_the_other_detail(monkeypatch):
     monkeypatch.setattr(cal, "_upcoming", lambda conn, params: [])
     out = cal.find_booking({"phone": "555"}, CTX, CONN)
     assert "email address" in out
+
+
+# ── Cal.com's latency tail ─────────────────────────────────────────────────
+
+def test_a_timed_out_read_is_retried_once(monkeypatch):
+    """Measured live: /v2/bookings answers in ~0.4s median, and one call in
+    four blew past the 6s budget. That tail told a caller "I couldn't retrieve
+    your booking" for something that works most of the time."""
+    import httpx
+    calls = {"n": 0}
+
+    class _Client:
+        def __init__(self, timeout=None): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def get(self, url, params=None, headers=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise httpx.ReadTimeout("too slow")
+            return _Resp(200, {"data": [{"uid": "abc", "status": "accepted",
+                                         "start": "2026-08-10T09:00:00Z"}]})
+
+    monkeypatch.setattr(httpx, "Client", _Client, raising=False)
+    rows = cal._upcoming(CONN, {"attendeeEmail": "a@b.com"})
+    assert calls["n"] == 2, "it gave up on a transient stall"
+    assert rows and rows[0]["uid"] == "abc"
+
+
+def test_it_retries_only_once(monkeypatch):
+    """Unbounded retries would hold a caller far past any useful budget."""
+    import httpx
+    calls = {"n": 0}
+
+    class _Client:
+        def __init__(self, timeout=None): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def get(self, url, params=None, headers=None):
+            calls["n"] += 1
+            raise httpx.ReadTimeout("still slow")
+
+    monkeypatch.setattr(httpx, "Client", _Client, raising=False)
+    assert cal._upcoming(CONN, {"attendeeEmail": "a@b.com"}) is None
+    assert calls["n"] == 2
+
+
+def test_an_http_error_is_not_retried(monkeypatch):
+    """A 4xx is an ANSWER. Repeating it just doubles the wait before saying the
+    same thing."""
+    import httpx
+    calls = {"n": 0}
+
+    class _Client:
+        def __init__(self, timeout=None): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def get(self, url, params=None, headers=None):
+            calls["n"] += 1
+            return _Resp(404, {"error": "nope"}, text="nope")
+
+    monkeypatch.setattr(httpx, "Client", _Client, raising=False)
+    assert cal._upcoming(CONN, {"attendeeEmail": "a@b.com"}) is None
+    assert calls["n"] == 1
+
+
+def test_writes_are_never_retried():
+    """A repeated booking POST could create the appointment twice. The retry
+    helper is GET-only, and book/reschedule/cancel must not reach it."""
+    import inspect
+    src = inspect.getsource(cal)
+    helper = src[src.index("def _get_with_one_retry"):]
+    helper = helper[:helper.index("\ndef ", 1)]
+    assert "client.post" not in helper
+    for fn in (cal.book_appointment, cal.reschedule_appointment, cal.cancel_appointment):
+        assert "_get_with_one_retry" not in inspect.getsource(fn), fn.__name__

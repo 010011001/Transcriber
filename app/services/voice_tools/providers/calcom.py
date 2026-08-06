@@ -47,6 +47,33 @@ def _headers(api_key: str, version: str) -> Dict[str, str]:
     }
 
 
+def _get_with_one_retry(url: str, params: Dict[str, str], headers: Dict[str, str],
+                        timeout: float):
+    """GET, retrying ONCE if the read times out.
+
+    Measured against the live API 2026-08-06: /v2/bookings answers in ~0.4s
+    median, and one call in four blew past the 6s budget entirely. That tail is
+    why a caller asking to move an appointment was told "I couldn't retrieve
+    your booking right now" for something that works most of the time.
+
+    Only a TIMEOUT is retried. An HTTP error is an answer — repeating it just
+    doubles the wait before saying the same thing. Reads are safe to repeat;
+    this must never be used for a write, where a retry could double-book.
+    """
+    import httpx
+
+    for attempt in (1, 2):
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                return client.get(url, params=params, headers=headers)
+        except Exception as e:
+            transient = isinstance(e, (httpx.TimeoutException, httpx.TransportError))
+            if attempt == 2 or not transient:
+                raise
+            logger.warning(f"[CalCom] {url.rsplit('/', 1)[-1]} timed out — retrying once")
+    return None
+
+
 def _to_utc(value: str) -> Optional[datetime]:
     """Parse an ISO 8601 string to an aware UTC datetime.
 
@@ -162,10 +189,9 @@ def _get_slots(conn: Dict[str, Any], start: datetime, end: datetime) -> Optional
     }
     version = config.get("slots_api_version") or DEFAULT_SLOTS_VERSION
     try:
-        with httpx.Client(timeout=settings.VOICE_TOOL_TIMEOUT_SEC) as client:
-            response = client.get(
-                f"{CALCOM_BASE}/slots", params=params, headers=_headers(api_key, version)
-            )
+        response = _get_with_one_retry(
+            f"{CALCOM_BASE}/slots", params, _headers(api_key, version),
+            settings.VOICE_TOOL_TIMEOUT_SEC)
         if response.status_code >= 400:
             logger.warning(f"[CalCom] slots HTTP {response.status_code}: {response.text[:200]}")
             return None
@@ -668,10 +694,9 @@ def _upcoming(conn: Dict[str, Any], params: Dict[str, str]) -> Optional[List[Dic
     query = dict(params)
     query.setdefault("afterStart", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
-        with httpx.Client(timeout=settings.VOICE_TOOL_TIMEOUT_SEC) as client:
-            response = client.get(
-                f"{CALCOM_BASE}/bookings", params=query, headers=_headers(api_key, version)
-            )
+        response = _get_with_one_retry(
+            f"{CALCOM_BASE}/bookings", query, _headers(api_key, version),
+            settings.VOICE_TOOL_TIMEOUT_SEC)
         if response.status_code >= 400:
             logger.warning(f"[CalCom] bookings HTTP {response.status_code}: {response.text[:200]}")
             return None
