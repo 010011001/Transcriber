@@ -287,6 +287,33 @@ def _is_slot_conflict(body: str) -> bool:
     return any(m in low for m in _CONFLICT_MARKERS)
 
 
+# Cal.com checks that the attendee's domain can actually receive mail, and
+# refuses the booking if it cannot — a domain with no MX record, or a null MX
+# (RFC 7505, as example.com publishes). Observed live 2026-08-06 on
+# test@test.com, which has no MX at all.
+_BAD_EMAIL_MARKERS = (
+    "email_domain_cannot_receive_mail",
+    "cannot receive mail",
+    "invalid_email",
+    "email must be an email",
+)
+
+
+def _is_undeliverable_email(body: str) -> bool:
+    """Does this 4xx mean 'that email address is no good' rather than 'we are
+    broken'?
+
+    The distinction is the difference between a fixable problem and a dead end.
+    A visitor gave test@test.com, Cal.com refused it, and the generic failure
+    path told them to call the practice — so when they asked "why?" and "what's
+    the error?" the assistant had nothing to say, because the reason had been
+    logged and thrown away. They needed six words: that address doesn't work,
+    give me another.
+    """
+    low = (body or "").lower()
+    return any(m in low for m in _BAD_EMAIL_MARKERS)
+
+
 def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
     """Is the requested slot bookable? Answer in prose, with alternatives."""
     tz_name = (context.timezone or "UTC").strip()
@@ -421,6 +448,12 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
         if response.status_code == 409 or _is_slot_conflict(detail):
             return ("JUST TAKEN — someone booked that slot moments ago. Apologise and "
                     "offer to check another time.")
+        if _is_undeliverable_email(detail):
+            return ("BAD EMAIL ADDRESS — nothing was booked. The address they gave "
+                    "cannot receive email, so the confirmation would never arrive. "
+                    "Tell them that address didn't work, ask for a different email "
+                    "(or just a phone number), then book again. This is fixable right "
+                    "now — do NOT offer to pass their details to the team instead.")
         return ("COULD NOT BOOK — the booking system rejected it, so nothing was booked. "
                 "Apologise and offer to take their details so someone can confirm.")
 

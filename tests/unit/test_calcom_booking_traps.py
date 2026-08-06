@@ -44,7 +44,12 @@ def http(monkeypatch):
 
         def post(self, url, json=None, headers=None):
             state["sent"] = {"url": url, "json": json}
-            return _Resp(state["status"], state["payload"], text="err")
+            # response.text IS the body — the error reason lives there, and the
+            # code reads it to tell a fixable problem from a broken one. A stub
+            # that returns "err" would hide every one of those branches.
+            import json as _json
+            return _Resp(state["status"], state["payload"],
+                         text=_json.dumps(state["payload"]) if state["payload"] else "")
 
     import httpx
     monkeypatch.setattr(httpx, "Client", _Client, raising=False)
@@ -219,3 +224,65 @@ def test_no_mojibake_in_what_the_model_is_told():
     src = Path("app/services/voice_tools/providers/calcom.py").read_text(encoding="utf-8")
     bad = re.compile('[\u00c3\u00c2][\u0080-\u00ff\u2000-\u206f]')
     assert not bad.findall(src), "double-encoded text is back"
+
+
+# ── A fixable problem must not be reported as an outage ────────────────────
+
+_BAD_EMAIL_400 = ('{"statusCode":400,"message":"email_domain_cannot_receive_mail",'
+                  '"error":{"message":"This email address cannot receive mail"}}')
+
+
+def test_an_undeliverable_email_says_what_to_do(http):
+    """Live 2026-08-06: a visitor gave test@test.com (no MX record). Cal.com
+    said exactly why; we logged it and returned the generic failure, so when
+    they asked "why?" and "what's the error?" the assistant had nothing. They
+    left with "there's none, You're useless." — over a fixable typo."""
+    http["status"] = 400
+    http["payload"] = {"message": "email_domain_cannot_receive_mail"}
+    out = cal.book_appointment(
+        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "Reymark",
+         "email": "test@test.com"},
+        CTX, CONN)
+    assert "BAD EMAIL" in out
+    assert "different email" in out.lower()
+    # The old path sent them to the phone and took a message. That is the wrong
+    # advice when the caller can fix this in one reply, so say so explicitly.
+    assert "do not offer to pass their details" in out.lower()
+    assert "fixable" in out.lower()
+
+
+def test_it_is_clear_nothing_was_booked(http):
+    """Ambiguity here produces a caller who thinks they have an appointment."""
+    http["status"] = 400
+    http["payload"] = {"message": "email_domain_cannot_receive_mail"}
+    out = cal.book_appointment(
+        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "R", "email": "a@b.invalid"},
+        CTX, CONN)
+    assert "nothing was booked" in out.lower()
+
+
+@pytest.mark.parametrize("body", [
+    '{"message":"email_domain_cannot_receive_mail"}',
+    '{"error":{"message":"This email address cannot receive mail"}}',
+    '{"message":["email must be an email"]}',
+    '{"message":"invalid_email"}',
+])
+def test_the_shapes_cal_com_uses(body):
+    assert cal._is_undeliverable_email(body)
+
+
+def test_a_slot_conflict_is_not_mistaken_for_a_bad_email():
+    assert not cal._is_undeliverable_email(
+        '{"message":"User either already has booking at this time or is not available"}')
+
+
+def test_a_genuine_failure_still_reads_as_one(http):
+    """Not every 400 is the caller's fault — an unknown one must not tell them
+    to change an email that was fine."""
+    http["status"] = 400
+    http["payload"] = {"message": "event_type_misconfigured"}
+    out = cal.book_appointment(
+        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "R", "email": "real@gmail.com"},
+        CTX, CONN)
+    assert "COULD NOT BOOK" in out
+    assert "BAD EMAIL" not in out
