@@ -16,17 +16,29 @@
 -- new code. It is not dropped here because dropping a live column is the one
 -- migration you cannot walk back.
 --
--- Backfill preserves what each owner already chose: voice on became "both",
--- voice off became "chat". Nobody's widget changes behaviour on deploy.
+-- ORDER MATTERS, and the first version of this migration got it wrong. It
+-- added the column WITH DEFAULT 'both' and then backfilled only rows whose
+-- mode was null or invalid — but the default had already made every existing
+-- row 'both', so the backfill matched nothing (UPDATE 0) and any widget with
+-- voice switched OFF would have silently had it switched on. Caught on the
+-- live database, where the single widget had voice_enabled = true so 'both'
+-- was right anyway and nothing changed. Add nullable, backfill, THEN default.
 --
--- Idempotent: safe to re-run.
+-- Idempotent: safe to re-run. The backfill only ever touches NULL rows, so a
+-- second run cannot overwrite a choice an owner has since made.
 
 ALTER TABLE public.widget_configs
-    ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'both';
+    ADD COLUMN IF NOT EXISTS mode text;
 
 UPDATE public.widget_configs
    SET mode = CASE WHEN voice_enabled THEN 'both' ELSE 'chat' END
- WHERE mode IS NULL OR mode NOT IN ('chat', 'voice', 'both');
+ WHERE mode IS NULL;
+
+ALTER TABLE public.widget_configs
+    ALTER COLUMN mode SET DEFAULT 'both';
+
+ALTER TABLE public.widget_configs
+    ALTER COLUMN mode SET NOT NULL;
 
 DO $$
 BEGIN
