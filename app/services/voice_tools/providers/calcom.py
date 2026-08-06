@@ -465,9 +465,13 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
             if response.status_code < 400:
                 return (f"BOOKED — confirmed for {_fmt(start, tz_name)} under {name}. "
                         "Their email address cannot receive mail, so NO confirmation "
-                        "email will reach them — tell them that plainly, say the "
-                        "appointment is booked against their phone number, and offer "
-                        "to take a working email if they have one.")
+                        "email was sent and none is coming — tell them that plainly, "
+                        "say the appointment is booked against their phone number, "
+                        "and offer to take a working email if they have one. "
+                        "NEVER say a confirmation was sent, that it bounced, or that "
+                        "it may be in their spam folder: nothing was ever sent, and "
+                        "sending them to look for it wastes their time. If they ask "
+                        "again later, give the same answer.")
     except Exception as e:
         logger.warning(f"[CalCom] booking call failed: {e}")
         # We do not actually know whether it landed. Ask, rather than telling

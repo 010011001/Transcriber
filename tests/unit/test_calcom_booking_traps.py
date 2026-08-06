@@ -507,3 +507,16 @@ def test_writes_are_never_retried():
     assert "client.post" not in helper
     for fn in (cal.book_appointment, cal.reschedule_appointment, cal.cancel_appointment):
         assert "_get_with_one_retry" not in inspect.getsource(fn), fn.__name__
+
+
+def test_it_forbids_claiming_the_confirmation_bounced(posts):
+    """Live smoke test: asked "why didn't I get an email confirmation?", the
+    assistant answered "We sent the confirmation... which likely bounced back."
+    Nothing was ever sent — Cal.com refused the address, so we booked under the
+    placeholder. That answer sends someone hunting a spam folder for an email
+    that does not exist."""
+    posts["queue"] = [_BAD, _OK]
+    out = cal.book_appointment(_ARGS, CTX, CONN)
+    assert "was sent and none is coming" in out
+    assert "never say a confirmation was sent" in out.lower()
+    assert "spam" in out.lower()
