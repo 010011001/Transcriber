@@ -472,9 +472,17 @@ export default function Help() {
               responsibility, so check what your country requires you to disclose first.
             </p>
             <p>
-              Visitors can type or tap the microphone and talk — the chat box does both.
-              If speech ever fails mid-conversation it says so once and carries on in
-              text, so a bad connection costs the reply's voice, not the conversation.
+              You choose how visitors reach it: <span className="font-semibold text-on-surface">type
+              only</span>, <span className="font-semibold text-on-surface">talk only</span>, or{' '}
+              <span className="font-semibold text-on-surface">let them choose</span> — which asks
+              once, when the chat box opens, and then stays on whatever they picked for the rest
+              of the conversation.
+            </p>
+            <p>
+              Whichever you pick, someone whose microphone is blocked or missing always gets the
+              text box back, with a line saying why. A denied permission should cost them the
+              microphone, not the ability to reach you. The same happens if speech itself fails
+              mid-conversation: it says so once and carries on in text.
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">Letting it book appointments</h3>
