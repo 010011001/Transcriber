@@ -286,3 +286,32 @@ def test_a_genuine_failure_still_reads_as_one(http):
         CTX, CONN)
     assert "COULD NOT BOOK" in out
     assert "BAD EMAIL" not in out
+
+
+def test_it_does_not_offer_a_route_the_owner_forbids(http):
+    """Robin offered "we can proceed with just the phone number" to an owner
+    whose config sets require_email — so the next book_appointment would have
+    refused, and the caller would be back in a loop. Don't offer what the
+    server will reject."""
+    http["status"] = 400
+    http["payload"] = {"message": "email_domain_cannot_receive_mail"}
+    conn = {"secrets": {"api_key": "k"},
+            "config": {"event_type_id": 42, "require_email": True}}
+    out = cal.book_appointment(
+        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "R",
+         "email": "test@test.com", "phone": "555"},
+        CTX, conn)
+    assert "different email" in out.lower()
+    assert "just a phone number" not in out.lower()
+
+
+def test_phone_only_is_offered_when_the_owner_allows_it(http):
+    http["status"] = 400
+    http["payload"] = {"message": "email_domain_cannot_receive_mail"}
+    conn = {"secrets": {"api_key": "k"},
+            "config": {"event_type_id": 42, "require_email": False}}
+    out = cal.book_appointment(
+        {"startDateTime": "2026-08-10T10:00:00+01:00", "name": "R",
+         "email": "test@test.com", "phone": "555"},
+        CTX, conn)
+    assert "just a phone number" in out.lower()

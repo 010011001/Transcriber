@@ -449,11 +449,18 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
             return ("JUST TAKEN — someone booked that slot moments ago. Apologise and "
                     "offer to check another time.")
         if _is_undeliverable_email(detail):
+            # Only offer the phone-only route when this owner actually allows
+            # it. Suggesting it under require_email sends the caller down a
+            # path the next call refuses, which is a loop dressed up as help.
+            fallback = ("ask them for a different email address"
+                        if config.get("require_email") else
+                        "ask them for a different email address, or take just a "
+                        "phone number instead")
             return ("BAD EMAIL ADDRESS — nothing was booked. The address they gave "
                     "cannot receive email, so the confirmation would never arrive. "
-                    "Tell them that address didn't work, ask for a different email "
-                    "(or just a phone number), then book again. This is fixable right "
-                    "now — do NOT offer to pass their details to the team instead.")
+                    f"Tell them that address didn't work, {fallback}, then book "
+                    "again. This is fixable right now — do NOT offer to pass their "
+                    "details to the team instead.")
         return ("COULD NOT BOOK — the booking system rejected it, so nothing was booked. "
                 "Apologise and offer to take their details so someone can confirm.")
 
