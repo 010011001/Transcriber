@@ -49,6 +49,22 @@ def get_redis_client():
 
 logger = logging.getLogger(__name__)
 
+WIDGET_MODES = ("chat", "voice", "both")
+
+
+def widget_mode(config: Dict[str, Any]) -> str:
+    """How this widget lets visitors talk to it: chat, voice, or both.
+
+    Falls back to the legacy voice_enabled boolean for any row written before
+    the mode column existed, so an un-migrated database still behaves exactly
+    as its owner configured rather than silently switching everyone to voice.
+    """
+    mode = (config.get("mode") or "").strip().lower()
+    if mode in WIDGET_MODES:
+        return mode
+    return "both" if config.get("voice_enabled") else "chat"
+
+
 SESSION_PREFIX = "widget:sess:"
 HISTORY_PREFIX = "widget:hist:"
 DAILY_PREFIX = "widget:daily:"
@@ -307,6 +323,7 @@ def start_session(public_key: str, origin: str) -> Dict[str, Any]:
         "token": token,
         "session_ttl_seconds": settings.WIDGET_SESSION_TTL_SEC,
         "greeting": greeting,
+        "mode": widget_mode(config),
         "voice_available": voice_capacity(config)["available"],
         "stores_conversations": bool(config.get("store_conversations")),
         "theme": config.get("theme") or {},
@@ -411,6 +428,13 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
         raise WidgetError("The assistant is unavailable right now.", 404, "widget_not_found")
 
     owner_id = session.get("owner_id") or config["user_id"]
+
+    # A voice-only widget still accepts typed turns, deliberately. The widget
+    # falls back to the text box when a visitor's microphone is blocked or
+    # missing, and refusing here would turn a denied permission into a dead
+    # assistant with no way to reach the business. The mode decides what is
+    # OFFERED; it is not an access control, and there is nothing to protect —
+    # the same assistant answers either way, billed the same.
 
     # Bill on the FIRST reply, not on open. Do the cap/credit checks here too:
     # this is the moment the conversation actually starts costing the owner.
@@ -724,9 +748,14 @@ def update_widget(user_id: str, widget_id: str, fields: Dict[str, Any]) -> Dict[
     public_key are never caller-settable."""
     allowed = {
         "enabled", "allowed_origins", "voice_enabled", "store_conversations",
-        "daily_conversation_cap", "voice_daily_cap", "theme",
+        "daily_conversation_cap", "voice_daily_cap", "theme", "mode",
     }
     patch = {k: v for k, v in (fields or {}).items() if k in allowed}
+    if "mode" in patch:
+        if patch["mode"] not in WIDGET_MODES:
+            raise WidgetError("Unknown mode.", 400, "bad_mode")
+        # ONE place writes both, so they cannot drift.
+        patch["voice_enabled"] = patch["mode"] != "chat"
     if not patch:
         raise WidgetError("Nothing to update.", 400, "no_fields")
     patch["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -841,7 +870,9 @@ def voice_capacity(config: Dict[str, Any]) -> Dict[str, Any]:
     """
     from app.services import voice_agent_service as va
 
-    if not config.get("voice_enabled"):
+    # `mode` is authoritative; voice_enabled is legacy and kept in step by the
+    # update path only so anything still reading it stays correct.
+    if widget_mode(config) == "chat":
         return {"available": False, "reason": "off"}
 
     cap = int(config.get("voice_daily_cap") or 0)

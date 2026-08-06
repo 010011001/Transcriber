@@ -8,6 +8,9 @@ export interface WidgetConfig {
   enabled: boolean;
   /** Empty = the widget works nowhere yet. Deliberately not "allow all". */
   allowed_origins: string[];
+  /** How visitors may talk to it. Authoritative; voice_enabled is legacy and
+   *  kept in step server-side. */
+  mode: WidgetMode;
   voice_enabled: boolean;
   store_conversations: boolean;
   daily_conversation_cap: number;
@@ -16,6 +19,9 @@ export interface WidgetConfig {
   theme: WidgetTheme;
   created_at?: string;
 }
+
+/** chat = typing only · voice = speaking only · both = the visitor picks. */
+export type WidgetMode = 'chat' | 'voice' | 'both';
 
 export interface WidgetTheme {
   accent?: string;
@@ -40,6 +46,7 @@ export type WidgetUpdate = Partial<
     WidgetConfig,
     | 'enabled'
     | 'allowed_origins'
+    | 'mode'
     | 'voice_enabled'
     | 'store_conversations'
     | 'daily_conversation_cap'

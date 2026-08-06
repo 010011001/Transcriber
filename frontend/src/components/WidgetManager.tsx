@@ -314,29 +314,39 @@ export default function WidgetManager() {
         </div>
       </div>
 
-      {/* Voice */}
+      {/* How visitors may talk to it */}
       <div>
-        <label className="flex items-start gap-3 cursor-pointer">
-          <input
-            type="checkbox"
-            className="sr-only peer"
-            checked={widget.voice_enabled}
-            onChange={(e) => patch({ voice_enabled: e.target.checked })}
-          />
-          <div className="relative w-11 h-6 bg-surface-container-highest rounded-full peer peer-checked:bg-primary after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border after:border-gray-300 after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full shrink-0 mt-0.5" />
-          <div>
-            <span className="text-[13px] font-semibold text-on-surface">Let visitors talk</span>
-            <p className="text-[11px] text-on-surface-variant leading-relaxed">
-              Adds a microphone button so visitors can speak instead of typing.
-              Voice costs {RATES.voiceCreditsPerBlock} credits per{' '}
-              {RATES.voiceBlockMinutes} minutes — far more than the 1 credit a whole
-              text chat costs — so it gets its own daily limit below. Text chat keeps
-              working whenever voice is busy or switched off.
-            </p>
-          </div>
-        </label>
+        <span className="text-[13px] font-semibold text-on-surface">How visitors talk to it</span>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {([
+            ['chat', 'Type only', 'A text box, no microphone.'],
+            ['voice', 'Talk only', 'Opens straight into a call.'],
+            ['both', 'Let them choose', 'Asks once, then sticks.'],
+          ] as const).map(([value, label, hint]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => patch({ mode: value })}
+              className={`px-3 py-2.5 rounded-lg text-left border transition-colors ${
+                widget.mode === value
+                  ? 'bg-primary/10 border-primary/40 text-primary'
+                  : 'bg-surface-container-highest border-outline/20 text-on-surface-variant hover:border-primary/30'
+              }`}
+            >
+              <span className="block text-[12px] font-semibold">{label}</span>
+              <span className="block text-[10px] leading-snug mt-0.5 opacity-80">{hint}</span>
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-on-surface-variant leading-relaxed mt-2">
+          Speaking costs {RATES.voiceCreditsPerBlock} credits per{' '}
+          {RATES.voiceBlockMinutes} minutes — far more than the 1 credit a whole text
+          chat costs — so it gets its own daily limit below. If a visitor's microphone
+          is blocked or missing, they always get the text box back rather than being
+          left with no way to reach you.
+        </p>
 
-        {widget.voice_enabled && (
+        {widget.mode !== 'chat' && (
           <div className="mt-3 ml-14 flex items-center gap-2">
             <input
               type="number"

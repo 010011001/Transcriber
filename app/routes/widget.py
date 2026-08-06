@@ -152,6 +152,7 @@ def _public_view(row: Dict[str, Any]) -> Dict[str, Any]:
         "public_key": row.get("public_key"),
         "enabled": row.get("enabled"),
         "allowed_origins": row.get("allowed_origins") or [],
+        "mode": ws.widget_mode(row),
         "voice_enabled": row.get("voice_enabled"),
         "store_conversations": row.get("store_conversations"),
         "daily_conversation_cap": row.get("daily_conversation_cap"),
@@ -213,6 +214,9 @@ class UpdateWidgetRequest(BaseModel):
     enabled: Optional[bool] = None
     allowed_origins: Optional[List[str]] = None
     voice_enabled: Optional[bool] = None
+    # chat | voice | both. Authoritative; voice_enabled is kept in step
+    # server-side so nothing that still reads it goes stale.
+    mode: Optional[str] = None
     store_conversations: Optional[bool] = None
     daily_conversation_cap: Optional[int] = Field(default=None, ge=1, le=100000)
     voice_daily_cap: Optional[int] = Field(default=None, ge=0, le=100000)

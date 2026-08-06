@@ -49,6 +49,13 @@
     token: null, open: false, sending: false, started: false, closed: false,
     idleTimer: null, nudges: 0,
     voiceAvailable: false, voiceOn: false, ws: null, audioCtx: null,
+    // How the OWNER configured this widget: 'chat', 'voice' or 'both'.
+    mode: 'chat',
+    // What the VISITOR is actually using. In 'both' they pick once and it
+    // sticks for the session; anywhere else it mirrors the mode. Kept separate
+    // from mode so a voice-only widget can fall back to typing for someone
+    // whose microphone is blocked without pretending the owner chose that.
+    channel: 'chat',
     micStream: null, worklet: null, agentSpeaking: false,
     // Speech synthesis died mid-call: replies arrive as text, the mic keeps
     // working, and the visitor has been told once. Not the same as voiceOn=false,
@@ -166,7 +173,16 @@
     'textarea:disabled{opacity:.6}',
     '.send{border:0;border-radius:10px;padding:0 16px;background:var(--accent);color:#fff;font-size:14px;font-weight:600;cursor:pointer;flex:none}',
     '.send:disabled{opacity:.45;cursor:default}',
-    '.foot{padding:0 12px 10px;font-size:10px;color:var(--muted);text-align:center;background:var(--bg);flex:none}',
+    '.foot{padding:0 12px 8px;font-size:10px;color:var(--muted);text-align:center;background:var(--bg);flex:none}',
+    '.brand{padding:0 12px 10px;font-size:10px;color:var(--muted);text-align:center;background:var(--bg);flex:none}',
+    '.brand a{color:var(--muted);text-decoration:none;font-weight:600}',
+    '.brand a:hover{color:var(--accent);text-decoration:underline}',
+    '.pick{display:none;flex-direction:column;gap:10px;padding:18px 16px;background:var(--bg)}',
+    '.pick.show{display:flex}',
+    '.pick p{margin:0 0 2px;font-size:13px;color:var(--fg);text-align:center}',
+    '.pick button{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:12px;padding:13px 16px;font-size:14px;font-weight:600;cursor:pointer}',
+    '.pick button:hover{border-color:var(--accent);color:var(--accent)}',
+    '.pick svg{width:17px;height:17px}',
     '.restart{align-self:center;margin-top:4px;border:1px solid var(--accent);background:transparent;color:var(--accent);border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer}',
     '.restart:hover{background:var(--accent);color:#fff}',
     '.mic{border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:10px;width:42px;flex:none;cursor:pointer;display:none;align-items:center;justify-content:center}',
@@ -192,6 +208,20 @@
       '<div class="sp"></div><button class="x" aria-label="Close chat">&times;</button></div>' +
       '<div class="msgs" role="log" aria-live="polite"></div>' +
       '<div class="vstate"></div>' +
+      '<div class="pick">' +
+        '<p>How would you like to talk to us?</p>' +
+        '<button class="pick-voice">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>' +
+          '<path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>' +
+          'Talk' +
+        '</button>' +
+        '<button class="pick-chat">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>' +
+          'Type' +
+        '</button>' +
+      '</div>' +
       '<div class="row">' +
         '<textarea rows="1" placeholder="Type your message…" aria-label="Your message"></textarea>' +
         '<button class="mic" aria-label="Talk instead of typing" title="Talk instead">' +
@@ -202,6 +232,7 @@
         '<button class="send">Send</button>' +
       '</div>' +
       '<div class="foot">AI-generated responses may be inaccurate.</div>' +
+      '<div class="brand">Powered by <a href="https://soundinked.com" target="_blank" rel="noopener noreferrer">SoundInked</a></div>' +
     '</div>' +
     '<button class="launcher" aria-label="Open support chat">' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -217,6 +248,8 @@
   var closeBtn = root.querySelector('.x');
   var micBtn = root.querySelector('.mic');
   var vstate = root.querySelector('.vstate');
+  var pick = root.querySelector('.pick');
+  var composer = root.querySelector('.row');
 
   /** Apply appearance. Called twice: once immediately from data-* so the
    *  launcher is already branded on first paint, then again when the session
@@ -377,16 +410,64 @@
     clearIdle();  // minimised, not abandoned
   }
 
+  /** Can this browser actually do voice, whatever the owner configured? */
+  function voicePossible() {
+    return state.voiceAvailable && !!navigator.mediaDevices && !!window.AudioWorklet;
+  }
+
+  function showComposer(show) {
+    composer.style.display = show ? '' : 'none';
+  }
+
+  /** Put the widget into the shape the owner asked for.
+   *
+   * `both` is the only mode that asks the visitor anything, and it asks ONCE —
+   * a chooser that reappears mid-conversation reads as the widget forgetting
+   * where it was.
+   */
+  function applyMode() {
+    if (state.mode === 'both' && voicePossible()) {
+      pick.classList.add('show');
+      showComposer(false);
+      return;
+    }
+    // Voice-only, but this browser cannot do it: a blocked or missing
+    // microphone must not leave someone with no way to reach the business, so
+    // typing comes back and we say why rather than silently changing the deal.
+    if (state.mode === 'voice' && !voicePossible()) {
+      chooseChannel('chat');
+      setVoiceState('Voice is not available on this device — type instead.');
+      return;
+    }
+    chooseChannel(state.mode === 'voice' ? 'voice' : 'chat');
+  }
+
+  /** Lock the session to one channel. */
+  function chooseChannel(channel) {
+    state.channel = channel;
+    pick.classList.remove('show');
+    if (channel === 'voice') {
+      showComposer(true);
+      micBtn.classList.add('show');
+      input.style.display = 'none';
+      sendBtn.style.display = 'none';
+      startVoice();
+    } else {
+      showComposer(true);
+      input.style.display = '';
+      sendBtn.style.display = '';
+      micBtn.classList.remove('show');
+      setTimeout(function () { input.focus(); }, 50);
+    }
+  }
+
   function start() {
     post('session', { public_key: PUBLIC_KEY }).then(function (data) {
       state.token = data.token;
       applyTheme(data.theme || {});
       state.voiceAvailable = !!data.voice_available;
-      // Only shown when the server says a session could actually start. An
-      // enabled-looking button that fails on click is worse than no button.
-      if (state.voiceAvailable && navigator.mediaDevices && window.AudioWorklet) {
-        showMicButton();
-      }
+      state.mode = data.mode === 'voice' || data.mode === 'both' ? data.mode : 'chat';
+      applyMode();
       if (data.stores_conversations) {
         root.querySelector('.foot').textContent =
           'AI-generated responses may be inaccurate. This conversation is recorded.';
@@ -489,7 +570,11 @@
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
       });
     } catch (err) {
-      setVoiceState('Microphone blocked — keep typing instead.');
+      // On a voice-only widget the text box is hidden, so "keep typing" would
+      // be pointing at nothing — bring it back before saying it. A denied
+      // microphone must never leave someone with no way to reach the business.
+      chooseChannel('chat');
+      setVoiceState('Microphone blocked — type instead.');
       micBtn.classList.remove('show');   // it will not work; stop offering it
       console.warn('[SoundInked] mic denied:', err);
       return;
@@ -662,6 +747,14 @@
     safely(function () { if (state.micStream) state.micStream.getTracks().forEach(function (t) { t.stop(); }); });
     safely(function () { if (state.audioCtx) state.audioCtx.close(); });
     state.ws = state.worklet = state.micStream = state.audioCtx = null;
+    // A voice-only widget hides the text box while the call is up. When the
+    // call ends — hung up, dropped, out of capacity — leaving it hidden would
+    // strand the visitor with nothing to click and nothing to type, so give
+    // typing back rather than ending the conversation on their behalf.
+    if (state.channel === 'voice' && !state.closed) {
+      input.style.display = '';
+      sendBtn.style.display = '';
+    }
     setVoiceState(message || '', false);
     scheduleIdle();
   }
@@ -673,6 +766,12 @@
   });
 
   launcher.addEventListener('click', open);
+  root.querySelector('.pick-voice').addEventListener('click', function () {
+    chooseChannel('voice');
+  });
+  root.querySelector('.pick-chat').addEventListener('click', function () {
+    chooseChannel('chat');
+  });
   closeBtn.addEventListener('click', close);
   sendBtn.addEventListener('click', send);
 
