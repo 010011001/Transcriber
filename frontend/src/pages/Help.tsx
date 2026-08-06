@@ -472,8 +472,9 @@ export default function Help() {
               responsibility, so check what your country requires you to disclose first.
             </p>
             <p>
-              Voice is not available in the website chat box yet — visitors type. The spoken
-              version is the Voice/Chat AI page inside SoundInked.
+              Visitors can type or tap the microphone and talk — the chat box does both.
+              If speech ever fails mid-conversation it says so once and carries on in
+              text, so a bad connection costs the reply's voice, not the conversation.
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">Letting it book appointments</h3>
@@ -484,8 +485,9 @@ export default function Help() {
             </p>
             <ul className="list-disc pl-5 space-y-2">
               <li>
-                <span className="font-semibold text-on-surface">Cal.com</span> — paste an API
-                key and an event type ID. Easiest option: Cal.com already knows your opening
+                <span className="font-semibold text-on-surface">Cal.com</span> — paste your API
+                key, then <span className="font-semibold text-on-surface">pick your appointment
+                type from the list</span>. Easiest option: Cal.com already knows your opening
                 hours, appointment lengths and buffers, so the assistant only ever offers times
                 that are really bookable. It syncs to Google and Outlook for you.
               </li>
@@ -501,6 +503,69 @@ export default function Help() {
               call</span> after connecting. It fires a real availability check and shows you
               exactly what came back, failures included — much easier than working out what
               went wrong from inside a live conversation.
+            </p>
+            <p>
+              You don't need to write anything in your profile to switch booking on. Once a
+              calendar is connected the assistant knows it can check, book, move and cancel,
+              and it will do those things rather than telling people to phone you.
+            </p>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">Four things that catch people out</h3>
+            <ul className="list-disc pl-5 space-y-2">
+              <li>
+                <span className="font-semibold text-on-surface">Don't tell it that it can't
+                book.</span> By far the most common reason booking "doesn't work". A line like
+                <em> "never take the booking yourself"</em> or <em>"you cannot access the
+                diary"</em> in your Instructions or Guardrails is obeyed exactly, and the
+                assistant will politely take a message forever while your calendar sits there
+                connected and healthy. If you wrote your profile before connecting a calendar,
+                re-read it for that sort of sentence.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Pick the appointment type from
+                the list, don't type a number.</span> Cal.com shows several IDs that look
+                identical. The one in <code>/availability/…</code> is your <em>working hours</em>
+                schedule, not an appointment type, and booking against it fails every time with
+                nothing to explain why. Choosing from the list makes that impossible. If you
+                delete an appointment type and make a new one, Cal.com issues a new ID — come
+                back and pick it again.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Set your timezone.</span> Without
+                one, "tomorrow at 2" is read as 2pm UTC, which is the wrong hour for most of the
+                world and quietly books people at the wrong time. It lives with your website
+                assistant's settings.
+              </li>
+              <li>
+                <span className="font-semibold text-on-surface">Keep your written hours and your
+                calendar in agreement.</span> If your profile says you're open Saturday and
+                Cal.com doesn't, the assistant will offer Saturdays it can never book. Cal.com
+                decides what is actually bookable; your profile only decides what it says.
+              </li>
+            </ul>
+
+            <h3 className="text-base font-bold text-on-surface pt-2">What it asks for before booking</h3>
+            <p>
+              A name plus <span className="font-semibold text-on-surface">either an email or a
+              phone number</span> is always required, and that one isn't optional — without a
+              contact detail the booking can never be found again, so nobody could move or
+              cancel it later. Anything else you tick is yours to choose.
+            </p>
+            <p>
+              One exception: asking for notes never blocks a booking. "Nothing to add" is a real
+              answer, so the assistant asks once and books either way.
+            </p>
+            <p>
+              If someone gives an email that can't receive mail — a typo, or a placeholder like
+              <code> test@test.com</code> — the appointment is still made against their phone
+              number, and the assistant tells them plainly that no confirmation email is coming
+              and offers to take a working address. If they gave no phone either, it asks again
+              rather than booking someone you'd have no way to reach.
+            </p>
+            <p>
+              Changing any of this later doesn't mean reconnecting: use{' '}
+              <span className="font-semibold text-on-surface">Edit settings</span> on the
+              connection and your key stays where it is.
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">If you use your own workflow</h3>
@@ -596,6 +661,8 @@ export default function Help() {
                 ['My daily credits haven\'t come back', `They refresh at ${RESET}, not at midnight in your timezone.`],
                 ['My Studio AI cards ran out', `The daily allowance resets at ${RESET}. Until then you can keep generating cards for ${RATES.cardOverflow} credit each.`],
                 ['A job failed', 'Nothing is charged for a failed transcription. Check the file opens and plays normally, then try again.'],
+                ['My assistant says it can\'t book, or offers to take a message instead', 'Check your profile first — a line like "never take the booking yourself" or "you cannot access the diary" is obeyed exactly, even with a healthy calendar connected. If your profile is clear, use Send a test call on the connection: it shows the real reason. The usual one is an appointment type that no longer exists, which happens when you delete and recreate it in Cal.com, or when the number came from a page other than the appointment type itself.'],
+                ['It offers times I\'m not open, or books an hour out', 'Your calendar decides what is bookable, your profile only decides what it says — if they disagree you get times that can never be booked. An hour\'s difference is usually a missing timezone on your website assistant, which makes everything read as UTC.'],
               ].map(([q, a]) => (
                 <div key={q}>
                   <dt className="font-semibold text-on-surface">{q}</dt>
