@@ -141,6 +141,21 @@ _TRUNCATED_MARKER_RE = re.compile(r"\[\[[^\]]{0,40}$")
 # gets a check-in rather than hanging up on someone.
 _FALLBACK_ASK = "Is there anything else I can help you with?"
 
+# Does the reply already end by asking whether there is anything else? Matched
+# loosely because the model phrases it a dozen ways ("anything else I can help
+# with", "was there anything else", "anything more I can do for you").
+_ASKS_ANYTHING_ELSE_RE = re.compile(
+    r"(anything|something|what)\s+(else|more|further)\b[^?]{0,60}\?"
+    r"|\banything (i|we) can\b[^?]{0,60}\?",
+    re.IGNORECASE,
+)
+
+
+def _already_asks_the_question(text: str) -> bool:
+    """True when the reply has already made the check-in in its own words."""
+    return bool(_ASKS_ANYTHING_ELSE_RE.search(text or ""))
+
+
 _CLOSING_RULE = (
     "ENDING THE CONVERSATION — two steps, and never skip the first. "
     "(1) When the person seems finished — they say goodbye, say they will call "
@@ -347,7 +362,12 @@ def split_end_signal(
         if already_asked:
             return clean, True, True
         # Skipped the check-in. Deliver the reply WITH the question appended and
-        # wait for an answer rather than hanging up unasked.
+        # wait for an answer rather than hanging up unasked — unless it already
+        # asked in its own words, in which case appending ours produces
+        # "Is there anything else I can help with? Is there anything else I can
+        # help you with?" in a single message, which reads as a glitch.
+        if _already_asks_the_question(clean):
+            return clean, True, False
         joined = (clean + " " + _FALLBACK_ASK).strip() if clean else _FALLBACK_ASK
         return joined, True, False
     if has_ask:

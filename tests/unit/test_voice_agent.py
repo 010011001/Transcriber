@@ -1111,3 +1111,40 @@ def test_a_question_is_never_a_decline():
 def test_a_long_answer_is_never_a_decline():
     assert _va.visitor_declined(
         "no I think we covered everything I needed to ask about today") is False
+
+
+# ── One "anything else?" per message, not two ──────────────────────────────
+
+def test_the_check_in_is_not_asked_twice_in_one_message():
+    """Seen live: "...has been cancelled. Is there anything else I can help
+    with? Is there anything else I can help you with?" — the model asked in its
+    own words, then END made us append ours too."""
+    reply = ("Your appointment has been cancelled. Is there anything else I can "
+             "help with? [[END_CHAT]]")
+    text, asked, close = _va.split_end_signal(reply, already_asked=False, user_text="yes cancel it")
+    assert text.lower().count("anything else") == 1, text
+    assert asked is True and close is False
+
+
+def test_a_reply_with_no_question_still_gets_one():
+    """The fallback exists so END never hangs up on someone unasked."""
+    reply = "Your appointment has been cancelled. [[END_CHAT]]"
+    text, asked, close = _va.split_end_signal(reply, already_asked=False, user_text="yes cancel it")
+    assert "anything else" in text.lower()
+    assert asked is True and close is False
+
+
+@pytest.mark.parametrize("phrasing", [
+    "Is there anything else I can help with?",
+    "Was there anything else you needed?",
+    "Anything more I can do for you?",
+    "Is there something else I can help you with?",
+])
+def test_the_models_own_phrasings_are_recognised(phrasing):
+    assert _va._already_asks_the_question(phrasing) is True
+
+
+def test_an_ordinary_question_is_not_the_check_in():
+    """Appending the fallback here would be right, so this must not match."""
+    assert _va._already_asks_the_question("What time would you like?") is False
+    assert _va._already_asks_the_question("Could you confirm your phone number?") is False
