@@ -702,6 +702,26 @@ def _matches_phone(booking: Dict[str, Any], phone: str) -> bool:
                for h in haystack if h)
 
 
+def _matches_email(booking: Dict[str, Any], email: str) -> bool:
+    """Does this booking belong to that address, INCLUDING one we replaced?
+
+    When an address cannot receive mail we book under NO_EMAIL_PLACEHOLDER and
+    write what the caller actually said into the notes. Searching Cal.com by
+    attendeeEmail therefore misses their own booking — which is exactly what
+    happened on a live smoke test: booked under the placeholder, then
+    "NO BOOKING FOUND" when the caller offered the address they had given.
+    """
+    want = (email or "").strip().lower()
+    if not want:
+        return False
+    haystack = [att.get("email") or "" for att in booking.get("attendees") or []]
+    responses = booking.get("bookingFieldsResponses") or {}
+    if isinstance(responses, dict):
+        haystack.extend(str(v) for v in responses.values())
+    haystack.append(str(booking.get("description") or ""))
+    return any(want in h.lower() for h in haystack if h)
+
+
 def find_booking(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
     """Look up a caller's upcoming appointments by email or phone."""
     config = conn.get("config") or {}
@@ -716,6 +736,13 @@ def find_booking(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> st
 
     if email:
         rows = _upcoming(conn, {"attendeeEmail": email})
+        # Nothing under that address does not mean nothing exists: their
+        # booking may be held under the placeholder because the address they
+        # gave could not receive mail. Their real one is in the notes.
+        if rows is not None and not rows:
+            everything = _upcoming(conn, {"eventTypeId": str(event_type_id)})
+            if everything is not None:
+                rows = [b for b in everything if _matches_email(b, email)]
     else:
         rows = _upcoming(conn, {"eventTypeId": str(event_type_id)})
         if rows is not None:
@@ -725,8 +752,18 @@ def find_booking(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> st
         return ("UNAVAILABLE — the booking system didn't respond. Tell the person you "
                 "couldn't look it up and offer to take a message.")
     if not rows:
-        return ("NO BOOKING FOUND — nothing upcoming under that contact. Check they gave "
-                "the same email or number they booked with, or offer to book a new one.")
+        # A lookup that matched nothing is NOT proof there is no appointment,
+        # and the difference is not academic. On a live smoke test the model
+        # read this as licence to say "I never completed a booking for Friday"
+        # — about an appointment that existed, that it had booked itself
+        # minutes earlier, and that was still sitting on the calendar. The
+        # caller would have walked away believing they had no appointment
+        # while the practice held the slot.
+        other = "phone number" if email else "email address"
+        return (f"NOTHING MATCHED that detail — this does NOT mean they have no "
+                f"appointment, only that nothing came back for what they just gave. "
+                f"Ask for the {other} they booked with and look again. NEVER tell them "
+                f"they have no booking, and never say you did not book one.")
 
     rows = sorted(rows, key=lambda b: str(b.get("start") or ""))[:5]
     lines = []

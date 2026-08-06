@@ -356,3 +356,76 @@ def test_a_good_email_is_never_swapped(posts):
     cal.book_appointment({**_ARGS, "email": "real@gmail.com"}, CTX, CONN)
     assert posts["bodies"][0]["attendee"]["email"] == "real@gmail.com"
     assert len(posts["bodies"]) == 1
+
+
+# ── The caller's own email must still find their booking ───────────────────
+
+def _booking(email="noreply@soundinked.com", notes="", uid="abc"):
+    return {"uid": uid, "start": "2026-08-10T09:00:00Z", "status": "accepted",
+            "attendees": [{"email": email, "phoneNumber": "555-000-1234"}],
+            "bookingFieldsResponses": {"notes": notes},
+            "description": notes}
+
+
+def test_the_address_they_gave_finds_the_placeholder_booking(monkeypatch):
+    """Live smoke test: booked under the placeholder because nobody@test.com
+    could not receive mail, then "NO BOOKING FOUND" when the caller offered
+    nobody@test.com to move it. Their real address is in the notes."""
+    stored = _booking(notes="check-up | phone: 555-000-1234 | "
+                            "email given (undeliverable): nobody@test.com")
+
+    def fake_upcoming(conn, params):
+        return [] if "attendeeEmail" in params else [stored]
+    monkeypatch.setattr(cal, "_upcoming", fake_upcoming)
+
+    out = cal.find_booking({"email": "nobody@test.com"}, CTX, CONN)
+    assert "FOUND" in out and "abc" in out
+
+
+def test_a_stranger_still_finds_nothing(monkeypatch):
+    """The fallback scans every upcoming booking, so it must not match someone
+    else's — that would hand one caller another's appointment."""
+    stored = _booking(notes="phone: 555-000-1234 | "
+                            "email given (undeliverable): nobody@test.com")
+    monkeypatch.setattr(cal, "_upcoming",
+                        lambda conn, params: [] if "attendeeEmail" in params else [stored])
+    out = cal.find_booking({"email": "someone.else@gmail.com"}, CTX, CONN)
+    assert "NOTHING MATCHED" in out
+
+
+def test_a_normal_email_lookup_does_not_scan_everything(monkeypatch):
+    """The fast path must stay the fast path."""
+    calls = []
+
+    def fake_upcoming(conn, params):
+        calls.append(params)
+        return [_booking(email="real@gmail.com")]
+    monkeypatch.setattr(cal, "_upcoming", fake_upcoming)
+
+    cal.find_booking({"email": "real@gmail.com"}, CTX, CONN)
+    assert len(calls) == 1 and "attendeeEmail" in calls[0]
+
+
+def test_a_failed_lookup_is_not_reported_as_no_booking(monkeypatch):
+    """_upcoming returns None when Cal.com did not answer. Treating that as
+    'nothing found' would tell someone their appointment is gone during an
+    outage."""
+    monkeypatch.setattr(cal, "_upcoming", lambda conn, params: None)
+    out = cal.find_booking({"email": "a@b.com"}, CTX, CONN)
+    assert "UNAVAILABLE" in out
+
+
+def test_no_match_never_licenses_denying_the_appointment(monkeypatch):
+    """It said "I never completed a booking for Friday" — about an appointment
+    it had made itself, still on the calendar."""
+    monkeypatch.setattr(cal, "_upcoming", lambda conn, params: [])
+    out = cal.find_booking({"email": "a@b.com"}, CTX, CONN)
+    assert "does NOT mean they have no appointment" in out
+    assert "never tell them they have no booking" in out.lower()
+    assert "phone number" in out          # names the detail to ask for next
+
+
+def test_it_asks_for_the_other_detail(monkeypatch):
+    monkeypatch.setattr(cal, "_upcoming", lambda conn, params: [])
+    out = cal.find_booking({"phone": "555"}, CTX, CONN)
+    assert "email address" in out
