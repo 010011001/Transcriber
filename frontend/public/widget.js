@@ -442,7 +442,7 @@
     // typing comes back and we say why rather than silently changing the deal.
     if (state.mode === 'voice' && !voicePossible()) {
       chooseChannel('chat');
-      setVoiceState('Voice is not available on this device — type instead.');
+      setVoiceState('Voice is not supported on this device — chat with us here instead.');
       return;
     }
     chooseChannel(state.mode === 'voice' ? 'voice' : 'chat');
@@ -574,6 +574,31 @@
     micBtn.classList.add('show');
   }
 
+  /** Why the microphone would not start, in words that suggest the right fix.
+   *
+   * The browser distinguishes these and we used to flatten all of them to
+   * "Microphone blocked", which is wrong for most of them and actively
+   * misleading for the commonest: someone with NO microphone was sent hunting
+   * through permission settings for a permission that does not exist.
+   */
+  function micErrorMessage(err) {
+    var name = (err && err.name) || '';
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError' ||
+        name === 'OverconstrainedError') {
+      return 'No microphone detected — chat with us here instead.';
+    }
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' ||
+        name === 'SecurityError') {
+      return 'Microphone access was blocked — chat with us here instead, ' +
+             'or allow the microphone and reopen this chat.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      // Almost always another app holding the device.
+      return 'Your microphone is in use by another app — chat with us here instead.';
+    }
+    return 'Voice is not available right now — chat with us here instead.';
+  }
+
   async function startVoice() {
     if (state.voiceOn || !state.token) return;
     setVoiceState('Starting…');
@@ -585,13 +610,14 @@
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
       });
     } catch (err) {
-      // On a voice-only widget the text box is hidden, so "keep typing" would
-      // be pointing at nothing — bring it back before saying it. A denied
-      // microphone must never leave someone with no way to reach the business.
+      // On a voice-only widget the text box is hidden, so "type instead" would
+      // be pointing at nothing — bring it back before saying it. A microphone
+      // that will not start must never leave someone with no way to reach the
+      // business.
       chooseChannel('chat');
-      setVoiceState('Microphone blocked — type instead.');
+      setVoiceState(micErrorMessage(err));
       micBtn.classList.remove('show');   // it will not work; stop offering it
-      console.warn('[SoundInked] mic denied:', err);
+      console.warn('[SoundInked] mic unavailable:', err && err.name, err);
       return;
     }
 
