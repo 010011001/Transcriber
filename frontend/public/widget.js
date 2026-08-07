@@ -426,6 +426,12 @@
    * where it was.
    */
   function applyMode() {
+    // Reflect the resolved state onto the host element. The widget's own
+    // variables live in a closure, so without this there is no way — from a
+    // test, or from a support session on a customer's site — to tell "the
+    // owner chose type-only" from "voice was unavailable" from "the mode never
+    // arrived". Diagnosing that from the outside cost an afternoon.
+    reflectState();
     if (state.mode === 'both' && voicePossible()) {
       pick.classList.add('show');
       showComposer(false);
@@ -443,8 +449,17 @@
   }
 
   /** Lock the session to one channel. */
+  function reflectState() {
+    try {
+      host.setAttribute('data-mode', state.mode);
+      host.setAttribute('data-channel', state.channel);
+      host.setAttribute('data-voice', state.voiceAvailable ? 'available' : 'no');
+    } catch (e) { /* never let a debug aid break the widget */ }
+  }
+
   function chooseChannel(channel) {
     state.channel = channel;
+    reflectState();
     pick.classList.remove('show');
     if (channel === 'voice') {
       showComposer(true);
