@@ -131,11 +131,17 @@ def test_http_error_stays_speakable(http):
     assert "UNAVAILABLE" in out
 
 
-def test_uses_the_short_tool_timeout(http):
+def test_uses_the_calendar_read_budget(http):
+    """A calendar read has its own budget, separate from the generic 6s
+    interactive one. The assistant SAYS "let me check the calendar" while it
+    waits, so the caller is not in silence and a slow answer beats no answer —
+    two 6s attempts both timing out is what ended a live booking on
+    2026-08-07."""
     from app.config import settings
     http["payload"] = _slots("2026-07-29T06:00:00Z")
     cal.check_availability({"startDateTime": WHEN_ISO}, CTX, CONN)
-    assert http["timeout"] == settings.VOICE_TOOL_TIMEOUT_SEC
+    assert http["timeout"] == settings.CALCOM_READ_TIMEOUT_SEC
+    assert settings.CALCOM_READ_TIMEOUT_SEC > settings.VOICE_TOOL_TIMEOUT_SEC
 
 
 def test_slots_request_carries_the_configurable_api_version(http):

@@ -15,6 +15,7 @@ than pinning one — a rigid parser would break on their next bump, and it would
 break inside a live conversation.
 """
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -71,7 +72,29 @@ def _get_with_one_retry(url: str, params: Dict[str, str], headers: Dict[str, str
             if attempt == 2 or not transient:
                 raise
             logger.warning(f"[CalCom] {url.rsplit('/', 1)[-1]} timed out — retrying once")
+            _note_timeout()
     return None
+
+
+_TIMEOUT_COUNTER_KEY = "calcom:timeouts"
+
+
+def _note_timeout() -> None:
+    """Count provider timeouts in a rolling hour, for Hermes to read.
+
+    Without this the only signal that Cal.com is degrading is a customer
+    saying booking stopped working — which is how 2026-08-07 was found. The
+    counter is deliberately cheap and lossy: it exists to raise a hand, not to
+    be a metrics system.
+    """
+    try:
+        from app.services.redis_service import get_redis_client
+        r = get_redis_client()
+        bucket = f"{_TIMEOUT_COUNTER_KEY}:{int(time.time() // 3600)}"
+        r.incr(bucket)
+        r.expire(bucket, 7200)
+    except Exception:
+        pass
 
 
 def _to_utc(value: str) -> Optional[datetime]:
@@ -171,16 +194,66 @@ def _fmt(moment: datetime, tz_name: str) -> str:
     return local.strftime("%a %d %b, %I:%M %p").replace(" 0", " ")
 
 
-def _get_slots(conn: Dict[str, Any], start: datetime, end: datetime) -> Optional[List[datetime]]:
-    """Bookable slots in a window. None means the call itself failed."""
-    import httpx
+def _slots_cache_key(event_type_id: Any, start: datetime, end: datetime) -> str:
+    return "calcom:slots:%s:%s:%s" % (
+        event_type_id,
+        start.strftime("%Y%m%dT%H%M"),
+        end.strftime("%Y%m%dT%H%M"),
+    )
 
+
+def _read_slots_cache(key: str):
+    """(slots, age_seconds) or (None, None). Never raises."""
+    try:
+        import json
+        from app.services.redis_service import get_redis_client
+        raw = get_redis_client().get(key)
+        if not raw:
+            return None, None
+        if isinstance(raw, bytes):
+            raw = raw.decode()
+        payload = json.loads(raw)
+        slots = [_to_utc(t) for t in payload.get("slots") or []]
+        return [s for s in slots if s], time.time() - float(payload.get("ts") or 0)
+    except Exception:
+        return None, None
+
+
+def _write_slots_cache(key: str, slots: List[datetime]) -> None:
+    try:
+        import json
+        from app.services.redis_service import get_redis_client
+        get_redis_client().set(
+            key,
+            json.dumps({"ts": time.time(),
+                        "slots": [s.strftime("%Y-%m-%dT%H:%M:%SZ") for s in slots]}),
+            ex=settings.CALCOM_SLOTS_STALE_SEC,
+        )
+    except Exception:
+        pass          # a cache that cannot be written must not break a booking
+
+
+def _get_slots(conn: Dict[str, Any], start: datetime, end: datetime) -> Optional[List[datetime]]:
+    """Bookable slots in a window. None means we could not find out at all.
+
+    Answers are cached briefly, and the last answer is served if Cal.com then
+    fails. That is safe, and it is the point: book_appointment is the authority
+    and already reports a taken slot honestly, so a slightly old availability
+    read costs at most one extra exchange — while asking live every single time
+    means one slow provider moment ends the booking, which is what happened on
+    2026-08-07. Reads may be stale; writes never are.
+    """
     secrets = conn.get("secrets") or {}
     config = conn.get("config") or {}
     api_key = secrets.get("api_key")
     event_type_id = config.get("event_type_id")
     if not api_key or not event_type_id:
         return None
+
+    key = _slots_cache_key(event_type_id, start, end)
+    cached, age = _read_slots_cache(key)
+    if cached is not None and age is not None and age < settings.CALCOM_SLOTS_FRESH_SEC:
+        return cached
 
     params = {
         "eventTypeId": str(event_type_id),
@@ -191,12 +264,19 @@ def _get_slots(conn: Dict[str, Any], start: datetime, end: datetime) -> Optional
     try:
         response = _get_with_one_retry(
             f"{CALCOM_BASE}/slots", params, _headers(api_key, version),
-            settings.VOICE_TOOL_TIMEOUT_SEC)
+            settings.CALCOM_READ_TIMEOUT_SEC)
         if response.status_code >= 400:
             logger.warning(f"[CalCom] slots HTTP {response.status_code}: {response.text[:200]}")
             return None
-        return _parse_slots(response.json())
+        slots = _parse_slots(response.json())
+        _write_slots_cache(key, slots)
+        return slots
     except Exception as e:
+        if cached is not None and age is not None and age < settings.CALCOM_SLOTS_STALE_SEC:
+            logger.warning(
+                "[CalCom] slots call failed (%s) — serving the answer from %ds ago "
+                "rather than telling the caller we cannot check", e, int(age))
+            return cached
         logger.warning(f"[CalCom] slots call failed: {e}")
         return None
 

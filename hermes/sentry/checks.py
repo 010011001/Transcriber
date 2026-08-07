@@ -715,6 +715,42 @@ def _coaching_model_alive() -> Optional[Incident]:
         )
 
 
+@check("calcom_slow", "resource")
+def _calcom_slow() -> Optional[Incident]:
+    """Is the booking provider timing out on people?
+
+    Cal.com normally answers in well under a second (measured: 0.89s median,
+    3.9s worst of 14). A run of timeouts means it is degrading, and the only
+    previous signal was a customer saying booking had stopped working.
+
+    Reads now fall back to a cached answer, so a few timeouts are absorbed and
+    nobody notices — which is exactly why this needs to be visible. Silent
+    degradation still ends in a booking failure once the cache is cold.
+    """
+    import time as _t
+    try:
+        r = sentry_redis()
+        hour = int(_t.time() // 3600)
+        now = int(r.get(f"calcom:timeouts:{hour}") or 0)
+        prev = int(r.get(f"calcom:timeouts:{hour - 1}") or 0)
+    except Exception:
+        return None
+
+    recent = now + prev
+    threshold = scfg().get("calcom_timeout_threshold", 8)
+    if recent < threshold:
+        return None
+    return Incident(
+        "calcom_slow", "resource", "medium",
+        f"Cal.com timed out {recent} times in the last hour",
+        f"The booking provider is answering slowly. Availability reads fall back "
+        f"to a cached answer so most callers will not notice yet, but a booking "
+        f"still needs a live write — expect failures if this continues. Normal is "
+        f"under a second.",
+        {"timeouts": recent},
+    )
+
+
 _BOOKING_PROBE_KEY = "sentry:booking_connections"
 _BOOKING_PROBE_EVERY_S = 15 * 60
 # Bounded so a future with hundreds of customers cannot turn one sweep into

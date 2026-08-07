@@ -473,6 +473,30 @@ class Settings:
     # Hard per-tool HTTP timeout. Deliberately short and un-retried: a slow
     # calendar should become a spoken "I couldn't check", not a hung turn.
     VOICE_TOOL_TIMEOUT_SEC: int = int(os.getenv("VOICE_TOOL_TIMEOUT_SEC", "6"))
+
+    # ── Cal.com reads: budget, and how long an answer stays usable ────────
+    #
+    # 6s was the generic interactive budget, and it is tighter than a calendar
+    # read needs to be. The assistant SAYS "let me check the calendar" while it
+    # waits, so the caller is not sitting in silence — a slow answer beats no
+    # answer, and "no answer" is what ended a real booking on 2026-08-07 when
+    # two 6s attempts both landed inside one Cal.com slowdown.
+    #
+    # Measured over 14 live calls: median 0.89s, p90 2.6s, max 3.9s. 10s covers
+    # the tail several times over without the caller noticing on a good day.
+    CALCOM_READ_TIMEOUT_SEC: float = float(os.getenv("CALCOM_READ_TIMEOUT_SEC", "10"))
+
+    # A slot answer is reused for this long instead of asking again.
+    CALCOM_SLOTS_FRESH_SEC: int = int(os.getenv("CALCOM_SLOTS_FRESH_SEC", "45"))
+    # And if Cal.com then fails outright, the last answer is still served for
+    # this long rather than telling the caller we cannot check.
+    #
+    # Serving a slightly old answer is SAFE, and that is the whole point:
+    # book_appointment is the authority and already reports a taken slot
+    # honestly ("JUST TAKEN — someone booked that moments ago"). So the worst a
+    # stale read can cost is one extra exchange, while it saves the entire
+    # conversation during a provider blip. Reads may be stale; writes never are.
+    CALCOM_SLOTS_STALE_SEC: int = int(os.getenv("CALCOM_SLOTS_STALE_SEC", "900"))
     # Hard ceiling on ONE reply's speech synthesis. The reply TEXT is already on
     # the visitor's screen before TTS starts, so this only bounds how long the
     # audio may take — and the turn stays REPLYING for its whole duration, which
