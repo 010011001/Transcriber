@@ -41,6 +41,10 @@ def _deliver_one(row: Dict[str, Any]) -> bool:
         "email": row.get("attendee_email") or "",
         "phone": row.get("attendee_phone") or "",
         "notes": row.get("notes") or "",
+        # Everything the owner can REQUIRE must survive the queue, or the
+        # replay is refused for a field we had all along — which is what
+        # an outage drill caught after the caller had been promised a slot.
+        "service": row.get("service") or "",
     }
     if row.get("duration_min"):
         args["durationMinutes"] = row["duration_min"]

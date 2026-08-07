@@ -72,8 +72,11 @@ def queue(monkeypatch):
     """An in-memory stand-in carrying the real unique-slot behaviour."""
     held = {}
 
+    # Mirrors the real signature deliberately. A fake that quietly absorbs
+    # kwargs is how `service` went missing on the way into the queue without a
+    # single test noticing.
     def hold(user_id, event_type_id, start_at, name, email="", phone="",
-             notes="", timezone_name="UTC", duration_min=None):
+             notes="", timezone_name="UTC", duration_min=None, service=""):
         key = (event_type_id, start_at.replace(microsecond=0))
         if key in held:
             return None                      # what the unique index does
@@ -213,3 +216,52 @@ def test_it_gives_up_eventually_and_asks_for_a_human():
     from app.services import pending_bookings as pb
     assert pb.MAX_ATTEMPTS >= 5, "gives up before an ordinary outage ends"
     assert pb.MAX_ATTEMPTS <= 30, "retries so long nobody is ever told"
+
+
+def test_everything_the_owner_requires_survives_the_queue(provider_down, saw_it_free, monkeypatch):
+    """Found by an outage drill, not by these tests — they mocked the queue, so
+    nothing replayed a stored row through the real booking path.
+
+    `service` was folded into the notes column when held, so the replay arrived
+    without it and this owner's require_service refused it. The caller had
+    already been told their slot was reserved.
+    """
+    captured = {}
+
+    def hold(**kw):
+        captured.update(kw)
+        return {"id": "r1"}
+
+    import app.services.pending_bookings as pb
+    monkeypatch.setattr(pb, "hold", hold)
+    cal.book_appointment(dict(ARGS, service="cleaning", notes="back pain"),
+                         CTX, CONN)
+
+    assert captured.get("service") == "cleaning", "service was lost on the way in"
+    assert captured.get("notes") == "back pain", "notes and service were conflated"
+
+
+def test_delivery_replays_every_required_field(monkeypatch):
+    from app.services import pending_booking_flush as f
+
+    sent = {}
+
+    def fake_book(args, ctx, conn):
+        sent.update(args)
+        return "BOOKED — confirmed"
+
+    monkeypatch.setattr("app.services.voice_tools.providers.calcom.book_appointment",
+                        fake_book)
+    monkeypatch.setattr("app.services.connection_service.get_connection",
+                        lambda u, p: {"secrets": {"api_key": "k"},
+                                      "config": {"event_type_id": 42}})
+
+    assert f._deliver_one({
+        "id": "r1", "user_id": "owner-1", "start_at": "2026-08-12T09:00:00+00:00",
+        "attendee_name": "Ada", "attendee_email": "a@b.com",
+        "attendee_phone": "555", "notes": "back pain", "service": "cleaning",
+        "timezone": "Europe/London",
+    }) is True
+
+    for field in ("name", "email", "phone", "service", "notes"):
+        assert sent.get(field), f"{field} did not survive the queue"

@@ -36,8 +36,8 @@ def _client():
 
 def hold(user_id: str, event_type_id: int, start_at: datetime,
          name: str, email: str = "", phone: str = "", notes: str = "",
-         timezone_name: str = "UTC", duration_min: Optional[int] = None
-         ) -> Optional[Dict[str, Any]]:
+         timezone_name: str = "UTC", duration_min: Optional[int] = None,
+         service: str = "") -> Optional[Dict[str, Any]]:
     """Hold a slot until the provider is reachable.
 
     Returns the stored row, or None if the slot is already held — which is the
@@ -53,6 +53,9 @@ def hold(user_id: str, event_type_id: int, start_at: datetime,
         "attendee_email": email or None,
         "attendee_phone": phone or None,
         "notes": notes or None,
+        # Its own column, not folded into notes: the owner can REQUIRE
+        # this, and delivery replays through the same requirements gate.
+        "service": service or None,
         "timezone": timezone_name or "UTC",
     }
     try:
