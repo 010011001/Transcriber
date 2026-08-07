@@ -605,7 +605,10 @@ def get_user_display_name(profile: Dict) -> str:
 
 # Spoken replies stay short by design (1-3 sentences read aloud). A chat reply
 # is read on screen and can afford to be a little longer without hurting.
-_NUM_PREDICT = {VOICE_CHANNEL: 200, CHAT_CHANNEL: 400}
+# Sized against the reasoning model's thinking, not just the reply — see
+# VOICE_REPLY_TOKENS in config for the measurements.
+_NUM_PREDICT = {VOICE_CHANNEL: settings.VOICE_REPLY_TOKENS,
+                CHAT_CHANNEL: settings.CHAT_REPLY_TOKENS}
 
 # How long an INTERACTIVE caller queues for a free Ollama key before giving up.
 # The pool default is 300s, which is correct for a background summary and wrong

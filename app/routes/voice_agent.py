@@ -94,6 +94,17 @@ REPLY_TIMEOUT_MESSAGE = "The reply took too long. Please try again."
 # conversation, rather than an apology that leaves them guessing whose turn it is.
 EMPTY_REPLY_RECOVERY = "Sorry, I didn't catch that — could you say it again?"
 
+# Said INSTEAD of the line above once it has already been used and the model
+# came back empty again. Repeating the first line verbatim is what turns one
+# missed turn into a conversation that reads as a stuck record — reported live
+# as the assistant looping "Sorry, I didn't catch that". A second failure is
+# rarely the caller mumbling, so this stops asking them to repeat themselves
+# and offers the way out instead.
+EMPTY_REPLY_ESCALATION = (
+    "I'm still having trouble hearing you. You can type your message instead, "
+    "or tell me in a few words what you need and I'll take it from there."
+)
+
 # Said once when speech synthesis stops working mid-call. Names what broke, what
 # still works, and what they can do — a visitor who is only told "voice is
 # unavailable" does not know whether the mic still works or whether to start
@@ -172,6 +183,9 @@ class VoiceTurnController:
         # untouched) — degrading the reply channel, not the whole session.
         self.tts_failures = 0
         self.text_only = False
+        # Consecutive turns where the model handed back nothing. Reset by any
+        # real reply, so two bad turns an hour apart never escalate.
+        self.empty_replies = 0
         # Wall-clock time the audio we have SENT will finish playing.
         #
         # The state machine returns to LISTENING as soon as the server has
@@ -334,7 +348,11 @@ class VoiceTurnController:
                 f"[VoiceAgentWS] model returned an EMPTY reply — recovering with a "
                 f"prompt instead of going silent (heard: {user_text[:80]!r})"
             )
-            reply = EMPTY_REPLY_RECOVERY
+            self.empty_replies += 1
+            reply = (EMPTY_REPLY_RECOVERY if self.empty_replies == 1
+                     else EMPTY_REPLY_ESCALATION)
+        else:
+            self.empty_replies = 0
         # The assistant can decide the conversation is finished. Markers are
         # stripped before anything reaches the screen or the TTS — nobody should
         # hear a caller be read "[[END_CHAT]]". Two steps: it must first ask
@@ -690,6 +708,8 @@ async def voice_agent_ws(websocket: WebSocket):
             on_final=on_final,
             on_error=on_aai_error,
             api_key=aai_key,
+            # A conversation, not a transcript: wait for the caller to finish.
+            conversational=True,
         )
         ok = await aai_session.connect()
         if not ok:

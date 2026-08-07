@@ -127,6 +127,8 @@ async def widget_voice_ws(websocket: WebSocket):
         aai_session = AssemblyAIRealtimeSession(
             on_partial=on_partial, on_final=on_final,
             on_error=on_aai_error, api_key=aai_key,
+            # A conversation, not a transcript: wait for the caller to finish.
+            conversational=True,
         )
         if not await aai_session.connect():
             await _safe_send(websocket, {"type": "voice_unavailable", "reason": "busy"})

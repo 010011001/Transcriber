@@ -13,6 +13,8 @@ import asyncio
 
 import pytest
 
+from app.config import settings
+
 import app.services.voice_agent_service as va
 
 
@@ -83,7 +85,15 @@ def test_persona_injected_identically_in_both_channels():
 
 # â”€â”€ generate_reply plumbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-@pytest.mark.parametrize("channel,expected", [("voice", 200), ("chat", 400)])
+# Read from settings rather than pinned: the budget has to be sized against
+# the reasoning model's THINKING, which Ollama bills against num_predict, and
+# 200 was measured returning empty replies 3 times in 4 on a real
+# conversation. What matters here is that each channel gets its own value and
+# it reaches the model — not what the number happens to be this week.
+@pytest.mark.parametrize("channel,expected", [
+    ("voice", settings.VOICE_REPLY_TOKENS),
+    ("chat", settings.CHAT_REPLY_TOKENS),
+])
 def test_num_predict_matches_channel(monkeypatch, channel, expected):
     captured = {}
 
@@ -114,7 +124,7 @@ def test_generate_reply_defaults_to_voice(monkeypatch):
 
     _run(va.generate_reply("hi", [], "p"))
     assert "read aloud" in captured["system"]
-    assert captured["num_predict"] == 200
+    assert captured["num_predict"] == settings.VOICE_REPLY_TOKENS
 
 
 # â”€â”€ Persona budget â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

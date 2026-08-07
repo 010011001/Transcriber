@@ -202,6 +202,57 @@ class Settings:
     ASSEMBLYAI_MIN_EOT_SILENCE: int = int(os.getenv("ASSEMBLYAI_MIN_EOT_SILENCE", "400"))
     ASSEMBLYAI_EOT_CONFIDENCE: float = float(os.getenv("ASSEMBLYAI_EOT_CONFIDENCE", "0.4"))
 
+    # ── Turn detection for a CONVERSATION, which wants the opposite ────────
+    #
+    # The three settings above were tuned for Live Transcript, where the source
+    # is often a playing video that never pauses: turns had to commit DURING
+    # steady speech or lines would clump and only flush at the end. Committing
+    # eagerly is right there.
+    #
+    # Talking to the agent is the reverse problem. At 400ms a caller who pauses
+    # to think — "I'd like to book... an appointment" — has the first half sent
+    # as a complete turn, and the agent answers a fragment. Reported live: the
+    # caller never got to finish a sentence, and the reply loop was "Sorry, I
+    # didn't catch that" because a fragment is exactly what the model returns
+    # nothing for.
+    #
+    # 1100ms is roughly twice a natural mid-sentence breath and still well
+    # inside the ~1.5s where a reply starts to feel slow. Raising the confidence
+    # threshold matters as much: at 0.4 AssemblyAI decides a turn is over on
+    # weak evidence, which is what makes a short pause enough.
+    VOICE_EOT_SILENCE_MS: int = int(os.getenv("VOICE_EOT_SILENCE_MS", "1100"))
+    VOICE_EOT_CONFIDENCE: float = float(os.getenv("VOICE_EOT_CONFIDENCE", "0.7"))
+    # Hard ceiling: however unsure it is, a turn closes after this so the agent
+    # cannot be left waiting on someone who has simply stopped talking.
+    VOICE_MAX_TURN_SILENCE_MS: int = int(os.getenv("VOICE_MAX_TURN_SILENCE_MS", "2600"))
+
+    # ── Reply token budget ────────────────────────────────────────────────
+    #
+    # VOICE_AGENT_MODEL is gpt-oss, a REASONING model, and Ollama bills its
+    # thinking against num_predict. At 200 the thinking could consume the whole
+    # budget before a single visible word — so the model returned an EMPTY
+    # string and the caller heard "Sorry, I didn't catch that" on a perfectly
+    # clear sentence, over and over. Replies that did survive arrived cut off
+    # mid-sentence ("Could you please give me your full").
+    #
+    # This is the second time this exact failure has shipped here; the first
+    # killed live coaching for 13 days. The tell is the same both times: empty
+    # or truncated output from a reasoning model on a tight budget.
+    #
+    # Measured on the live model against a real 16-turn conversation, holding
+    # everything else fixed:
+    #
+    #     200 -> 3/4 EMPTY, median 6.1s      800  -> 0/4, median 6.7s
+    #     400 -> 0/4,       median 8.0s      1200 -> 0/4, median 7.3s
+    #
+    # Latency barely moves, because the thinking happens either way — a bigger
+    # budget only leaves room for the answer. 500 takes the first value that
+    # cleared, plus headroom for a longer conversation than the one measured.
+    VOICE_REPLY_TOKENS: int = int(os.getenv("VOICE_REPLY_TOKENS", "500"))
+    # Chat is the same model on the same failure mode, and its replies are read
+    # rather than heard so they run longer.
+    CHAT_REPLY_TOKENS: int = int(os.getenv("CHAT_REPLY_TOKENS", "700"))
+
     # Proactive per-key concurrency cap for the shared AssemblyAI streaming pool
     # (Live Transcript + Voice AI). Default 5 = AssemblyAI free-tier concurrent
     # streams. Global real-time ceiling = (number of AAI keys) × this value.

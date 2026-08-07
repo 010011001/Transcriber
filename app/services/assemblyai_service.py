@@ -29,18 +29,38 @@ logger = logging.getLogger(__name__)
 # the silence/confidence thresholds makes turns commit during steady speech.
 # These params are Universal-streaming-model only; our active model is
 # `universal-streaming-english`, so they apply.
-def _build_rt_url(speech_model: Optional[str] = None) -> str:
-    """Build the v3 streaming URL. speech_model overrides the configured model
-    for a single session (e.g. translator sessions in a non-English language
-    need `universal-streaming-multilingual` while the default stays English)."""
+def _build_rt_url(speech_model: Optional[str] = None,
+                  conversational: bool = False) -> str:
+    """Build the v3 streaming URL.
+
+    speech_model overrides the configured model for a single session (e.g.
+    translator sessions in a non-English language need
+    `universal-streaming-multilingual` while the default stays English).
+
+    conversational=True swaps the endpointing for the values a two-way
+    conversation needs. Transcribing a video wants turns to commit DURING
+    steady speech or lines clump; talking to the agent wants the opposite,
+    because committing on a 400ms think-pause hands the model half a sentence
+    and it answers a fragment. Same API, opposite requirement — so the numbers
+    cannot be shared.
+    """
+    if conversational:
+        silence = settings.VOICE_EOT_SILENCE_MS
+        confidence = settings.VOICE_EOT_CONFIDENCE
+        max_silence = settings.VOICE_MAX_TURN_SILENCE_MS
+    else:
+        silence = settings.ASSEMBLYAI_MIN_EOT_SILENCE
+        confidence = settings.ASSEMBLYAI_EOT_CONFIDENCE
+        max_silence = settings.ASSEMBLYAI_MAX_TURN_SILENCE
+
     params = urlencode({
         "sample_rate": 16000,
         "encoding": "pcm_s16le",
         "speech_model": speech_model or settings.ASSEMBLYAI_LIVE_MODEL,
         "format_turns": "true",
-        "max_turn_silence": settings.ASSEMBLYAI_MAX_TURN_SILENCE,
-        "min_end_of_turn_silence_when_confident": settings.ASSEMBLYAI_MIN_EOT_SILENCE,
-        "end_of_turn_confidence_threshold": settings.ASSEMBLYAI_EOT_CONFIDENCE,
+        "max_turn_silence": max_silence,
+        "min_end_of_turn_silence_when_confident": silence,
+        "end_of_turn_confidence_threshold": confidence,
     })
     return f"wss://streaming.assemblyai.com/v3/ws?{params}"
 
@@ -58,6 +78,7 @@ class AssemblyAIRealtimeSession:
         on_error: Callable[[str], None],
         api_key: Optional[str] = None,
         speech_model: Optional[str] = None,
+        conversational: bool = False,
     ):
         self.on_partial = on_partial
         self.on_final = on_final
@@ -65,8 +86,10 @@ class AssemblyAIRealtimeSession:
         # When a pooled key is supplied use it; otherwise fall back to the
         # single legacy setting (backward compatible).
         self._api_key = api_key or settings.ASSEMBLYAI_API_KEY
-        # Per-session URL — default model unless the caller overrides it.
-        self._url = _build_rt_url(speech_model) if speech_model else ASSEMBLYAI_RT_URL
+        # Per-session URL — default model and transcription endpointing unless
+        # the caller overrides either.
+        self._url = (_build_rt_url(speech_model, conversational)
+                     if (speech_model or conversational) else ASSEMBLYAI_RT_URL)
         self._ws = None
         self._running = False
         self._receive_task: Optional[asyncio.Task] = None
