@@ -476,8 +476,8 @@ def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any])
     # it — offering that time to the next person would create exactly the
     # double booking the queue exists to avoid. Cal.com does not know about it
     # yet, so this is the only place that can.
-    slots = _without_held_slots(config.get("event_type_id"), slots,
-                                window_start, window_end)
+    slots = _without_held_slots((conn.get("config") or {}).get("event_type_id"),
+                                slots, window_start, window_end)
 
     # Cal.com already applied business hours, buffers and existing bookings, so
     # "is my requested start in this set" is the entire availability question.
