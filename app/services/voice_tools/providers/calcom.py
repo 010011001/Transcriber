@@ -355,9 +355,17 @@ def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any])
     slots = _get_slots(conn, window_start, window_end)
 
     if slots is None:
+        # A READ that timed out is almost always brief. Measured against the
+        # live API: median 0.89s, p90 2.6s, nothing over the 6s budget in 14
+        # calls — yet on 2026-08-07 two attempts 6s apart both blew straight
+        # past it, and the assistant treated that as permanent. It offered to
+        # "forward your details to the clinic" three times while the caller
+        # asked "why can't you book it", and never once offered to try again.
         return (
-            "UNAVAILABLE — the booking system didn't respond. Tell the person you "
-            "couldn't check right now and offer to take their details."
+            "TEMPORARILY UNAVAILABLE — the calendar did not answer in time. This is "
+            "usually brief. Tell them it is taking a moment and you will try again, "
+            "then CALL check_availability ONCE MORE. Only if that also fails should "
+            "you apologise and offer to take their details."
         )
 
     # Cal.com already applied business hours, buffers and existing bookings, so
@@ -778,8 +786,14 @@ def find_booking(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> st
             rows = [b for b in rows if _matches_phone(b, phone)]
 
     if rows is None:
-        return ("UNAVAILABLE — the booking system didn't respond. Tell the person you "
-                "couldn't look it up and offer to take a message.")
+        # Same reasoning as check_availability: a timed-out READ is transient,
+        # and telling someone their appointment cannot be found — when it very
+        # probably can, a second later — is the wrong answer twice over.
+        return ("TEMPORARILY UNAVAILABLE — the diary did not answer in time, which is "
+                "usually brief. Say you will try again, then CALL find_booking ONCE "
+                "MORE. Only if that also fails should you offer to take a message. Do "
+                "NOT tell them they have no appointment — this says nothing about "
+                "whether one exists.")
     if not rows:
         # A lookup that matched nothing is NOT proof there is no appointment,
         # and the difference is not academic. On a live smoke test the model
