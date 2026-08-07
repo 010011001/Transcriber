@@ -244,6 +244,65 @@ def visitor_declined(message: str) -> bool:
     return all(w.lower() in _DECLINE_TAIL_OK for w in rest)
 
 
+# ── Speaking a reply in pieces ────────────────────────────────────────────
+#
+# Synthesis was one call for the whole reply, and the caller heard nothing
+# until all of it came back. Measured against the live API: 0.6s for a short
+# sentence, 3.0s for a four-sentence answer — and the WAV for that answer is
+# 918 KB, which is ~1.2 MB once base64'd onto the socket. On anything but a
+# fast connection the transfer, not the synthesis, is most of the wait.
+#
+# So speak the FIRST sentence on its own. It comes back in well under a second
+# and starts playing while the rest is still being made, which turns a silent
+# 5-10s gap into a normal beat before someone answers you.
+#
+# The first chunk is deliberately the smallest useful unit and later chunks are
+# larger: only the first one is holding up the silence, and every extra call
+# costs a round trip.
+FIRST_CHUNK_MAX_CHARS = 120
+LATER_CHUNK_MAX_CHARS = 320
+
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def speech_chunks(text: str) -> List[str]:
+    """Split a reply into pieces to synthesize in order.
+
+    Splits on sentence boundaries only — never mid-sentence, because Orpheus
+    puts the prosody of a full stop wherever the text ends, and a chunk cut at
+    a comma is audibly wrong. A single long sentence is therefore returned
+    whole rather than mangled.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return []
+
+    sentences = [s for s in _SENTENCE_END_RE.split(cleaned) if s.strip()]
+    if not sentences:
+        return [cleaned]
+
+    chunks: List[str] = []
+    current = ""
+    limit = FIRST_CHUNK_MAX_CHARS
+    for sentence in sentences:
+        candidate = (current + " " + sentence).strip() if current else sentence
+        if current and len(candidate) > limit:
+            chunks.append(current)
+            current = sentence
+            limit = LATER_CHUNK_MAX_CHARS
+        else:
+            current = candidate
+            # The first chunk closes as soon as it holds a whole sentence: the
+            # point is to start speaking, not to fill a quota.
+            if len(chunks) == 0 and len(current) >= 1 and sentence is not sentences[-1]:
+                chunks.append(current)
+                current = ""
+                limit = LATER_CHUNK_MAX_CHARS
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 # ── Spoken digit runs ─────────────────────────────────────────────────────
 # Someone reading out a phone number says "one, two, three, four, five, six,
 # seven, eight, nine", and that is exactly what the STT returns — words. It

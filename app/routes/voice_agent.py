@@ -202,17 +202,26 @@ class VoiceTurnController:
         self.last_heard = time.time()
         self.idle_nudges = 0
 
-    def note_speaking(self, audio: bytes) -> float:
+    def note_speaking(self, audio: bytes, append: bool = False) -> float:
         """Record that `audio` was sent, so the idle clock waits it out.
 
         Returns the clip's duration in seconds. The server knows this exactly —
         it is holding the WAV — so nothing has to be guessed or round-tripped
         from the client.
+
+        append=True for a chunk that plays AFTER what is already queued. A
+        reply is now spoken in pieces, and they play back to back, so their
+        durations add. Taking the max instead would have the mic reopen partway
+        through the answer — the caller talks over it, and the turn is lost.
         """
         duration = _wav_duration_seconds(audio)
         # +0.5s for the hop to the browser and the gap before someone starts
         # replying to what they just finished hearing.
-        self.speaking_until = max(self.speaking_until, time.time() + duration + 0.5)
+        if append:
+            base = max(self.speaking_until, time.time())
+            self.speaking_until = base + duration
+        else:
+            self.speaking_until = max(self.speaking_until, time.time() + duration + 0.5)
         return duration
 
     async def await_playback(self) -> None:
@@ -390,16 +399,28 @@ class VoiceTurnController:
 
         try:
             from app.services.orpheus_service import synthesize
-            audio = await asyncio.wait_for(
-                asyncio.to_thread(synthesize, reply),
-                timeout=settings.VOICE_TTS_TIMEOUT_SEC,
-            )
-            b64 = base64.b64encode(audio).decode("ascii")
-            # The idle countdown must start when this FINISHES playing, not when
-            # we finish sending it — otherwise a long reply gets interrupted by
-            # "Are you still there?" while the user is still listening to it.
-            self.note_speaking(audio)
-            await _safe_send(self.websocket, {"type": "agent_audio", "audio_b64": b64, "format": "wav"})
+            # Speak the first sentence on its own, then the rest. Synthesizing
+            # the whole reply before sending anything meant the caller watched
+            # the text sit there for several seconds in silence — most of it
+            # spent transferring a WAV that can run past a megabyte. The first
+            # chunk comes back in well under a second and plays while the rest
+            # is still being made.
+            chunks = va.speech_chunks(reply) or [reply]
+            for index, chunk in enumerate(chunks):
+                audio = await asyncio.wait_for(
+                    asyncio.to_thread(synthesize, chunk),
+                    timeout=settings.VOICE_TTS_TIMEOUT_SEC,
+                )
+                b64 = base64.b64encode(audio).decode("ascii")
+                # The idle countdown must start when this FINISHES playing, not
+                # when we finish sending it — otherwise a long reply gets
+                # interrupted by "Are you still there?" mid-sentence. Chunks
+                # play back to back, so their durations ADD.
+                self.note_speaking(audio, append=index > 0)
+                await _safe_send(self.websocket, {
+                    "type": "agent_audio", "audio_b64": b64, "format": "wav",
+                    "seq": index, "final": index == len(chunks) - 1,
+                })
             self.tts_failures = 0        # a good turn clears the streak
         except asyncio.TimeoutError:
             # Give the mic back NOW. Text-only is a working conversation.

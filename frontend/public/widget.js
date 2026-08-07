@@ -732,17 +732,51 @@
     };
   }
 
+  // A reply arrives as SEVERAL clips now — the first sentence, then the rest —
+  // so the caller hears something in under a second instead of waiting for the
+  // whole answer to be synthesized and transferred. They must play strictly in
+  // order: firing each one on arrival plays them on top of each other, which is
+  // worse than the silence it was meant to fix.
+  var audioQueue = [];
+  var audioPlaying = false;
+
   function playAudio(b64) {
     if (!b64) return;
+    audioQueue.push(b64);
+    if (!audioPlaying) playNextAudio();
+  }
+
+  function playNextAudio() {
+    var b64 = audioQueue.shift();
+    if (!b64) { audioPlaying = false; return; }
+    audioPlaying = true;
     try {
       var bin = atob(b64);
       var bytes = new Uint8Array(bin.length);
       for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      var audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
-      audio.play().catch(function () { /* autoplay blocked; the text is shown anyway */ });
+      var url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      var audio = new Audio(url);
+      var next = function () {
+        URL.revokeObjectURL(url);   // or a long call leaks every clip it played
+        playNextAudio();
+      };
+      audio.onended = next;
+      // Never let one bad clip strand the rest of the sentence in the queue.
+      audio.onerror = next;
+      audio.play().catch(function () {
+        // Autoplay blocked; the text is shown anyway. Keep draining so a later
+        // clip is not left waiting on a click that will not come.
+        next();
+      });
     } catch (e) {
       console.warn('[SoundInked] playback failed:', e);
+      playNextAudio();
     }
+  }
+
+  function clearAudioQueue() {
+    audioQueue.length = 0;
+    audioPlaying = false;
   }
 
   /** Graceful stop: stop LISTENING, but let the assistant answer what it
@@ -773,6 +807,7 @@
   }
 
   function stopVoice(message) {
+    clearAudioQueue();
     if (state.finishTimer) { clearTimeout(state.finishTimer); state.finishTimer = null; }
     state.finishing = false;
     state.voiceOn = false;
