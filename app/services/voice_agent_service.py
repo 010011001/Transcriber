@@ -323,6 +323,93 @@ _MIN_SPOKEN_DIGIT_RUN = 4
 _TOKEN_RE = re.compile(r"[A-Za-z]+|\d+|[^\sA-Za-z\d]+|\s+")
 
 
+# ── Dictated email addresses ──────────────────────────────────────────────
+#
+# Nobody can say "@" out loud, so a caller reads "raymark at gmail dot com" —
+# and what comes back from the STT is whatever it made of that. Observed live:
+#
+#     spoken : "my email is Raymark gmail.com"     the "at" vanished entirely
+#     needed : raymark@gmail.com
+#
+# So two repairs, in order. Rewrite the spoken separators the caller DID say,
+# then join an address whose "@" never survived at all — a bare word sitting
+# directly in front of a domain is not English, it is an email that lost its
+# middle.
+#
+# Deliberately narrow: it only fires on something already shaped like an
+# address (a domain with a dot and a plausible suffix). Getting this wrong
+# would mangle ordinary sentences, and "meet me at Google dot com" is rarer
+# than someone reading out their email.
+_EMAIL_SPOKEN_AT_RE = re.compile(
+    r"\b([A-Za-z0-9._%+-]+)\s+(?:at|@)\s+([A-Za-z0-9.-]+\.[A-Za-z]{2,})",
+    re.IGNORECASE,
+)
+_EMAIL_LOOSE_RE = re.compile(
+    r"\b([A-Za-z0-9._%+-]{2,})\s+([A-Za-z0-9-]+\.[A-Za-z]{2,})\b")
+# "outlook dot co dot uk" -> "outlook.co.uk". Applied repeatedly, because each
+# pass consumes the separators either side of a word and a two-level domain
+# needs two of them.
+_SPOKEN_DOT_RE = re.compile(r"(\w)\s+dot\s+(\w)", re.IGNORECASE)
+
+# Words that are ordinary English in front of a domain, not the local part of
+# an address. Without these, "visit us at soundinked.com" becomes an email.
+_NOT_AN_EMAIL_LOCAL = {
+    "at", "on", "to", "via", "visit", "see", "check", "from", "email",
+    "address", "website", "site", "go", "is", "it", "its", "our", "the", "www",
+    "us", "me", "here", "them", "him", "her", "reach", "contact", "find",
+}
+
+
+def normalize_spoken_email(text: str) -> str:
+    """Rebuild an email address a caller read out loud.
+
+    Nobody says "@", so it arrives as "at" — or, observed live, not at all:
+
+        spoken : "my email is Raymark gmail.com"    the "at" vanished entirely
+        needed : raymark@gmail.com
+
+    Three passes, in order. Spoken separators first, so a multi-level domain is
+    whole before anything tries to match it; then the addresses that kept their
+    "at"; then the ones that lost it, where a bare word sitting directly in
+    front of a domain is not English but an address missing its middle.
+
+    Deliberately narrow. It only fires on something already shaped like an
+    address, and never on a word that is ordinary English before a domain —
+    "visit us at soundinked.com" has to survive untouched.
+    """
+    if not text:
+        return text
+
+    out = text
+    for _ in range(4):                       # "a dot b dot c dot d"
+        joined = _SPOKEN_DOT_RE.sub(r"\1.\2", out)
+        if joined == out:
+            break
+        out = joined
+
+    def _join(match):
+        local, domain = match.group(1), match.group(2)
+        if local.lower() in _NOT_AN_EMAIL_LOCAL:
+            return match.group(0)
+        return local + "@" + domain
+
+    out = _EMAIL_SPOKEN_AT_RE.sub(_join, out)
+
+    def _join_loose(match):
+        local, domain = match.group(1), match.group(2)
+        if local.lower() in _NOT_AN_EMAIL_LOCAL:
+            return match.group(0)
+        # Never build a second "@" into an address that already has one: after
+        # the pass above, "its john.smith@outlook.co.uk" would otherwise become
+        # "its@john.smith@outlook.co.uk".
+        whole = match.string
+        if "@" in whole[max(0, match.start() - 1):match.end() + 1]:
+            return match.group(0)
+        return local + "@" + domain
+
+    return _EMAIL_LOOSE_RE.sub(_join_loose, out)
+
+
 def collapse_spoken_digits(text: str, min_run: int = _MIN_SPOKEN_DIGIT_RUN) -> str:
     """Turn a dictated run of digit words into the digits themselves.
 

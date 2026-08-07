@@ -276,6 +276,10 @@ class VoiceTurnController:
             # same digits. Only runs of 4+ digit words collapse, so "one
             # appointment" is left alone.
             user_text = va.collapse_spoken_digits(user_text)
+            # Same idea for a dictated email: nobody says "@", so it
+            # arrives as "at" or - observed live - not at all, leaving
+            # "Raymark gmail.com" to be stored as the address.
+            user_text = va.normalize_spoken_email(user_text)
 
             # Promote the finished user utterance to the final user turn.
             elapsed = round(time.time() - self.session_start, 2)

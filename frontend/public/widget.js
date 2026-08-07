@@ -756,12 +756,19 @@
       for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       var url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
       var audio = new Audio(url);
+      // ONCE per clip, whichever of these fires. All three are wired so a bad
+      // clip cannot strand the rest of the sentence — but without the latch,
+      // two of them firing (a rejected play() that also raises onerror) runs
+      // the drain twice, two clips start together, and the caller hears the
+      // assistant talking over itself. Reported as "double voice".
+      var advanced = false;
       var next = function () {
+        if (advanced) return;
+        advanced = true;
         URL.revokeObjectURL(url);   // or a long call leaks every clip it played
         playNextAudio();
       };
       audio.onended = next;
-      // Never let one bad clip strand the rest of the sentence in the queue.
       audio.onerror = next;
       audio.play().catch(function () {
         // Autoplay blocked; the text is shown anyway. Keep draining so a later
