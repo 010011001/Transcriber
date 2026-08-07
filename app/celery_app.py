@@ -126,6 +126,15 @@ celery_app.conf.beat_schedule = {
     # Every 10 min: write off uploads abandoned mid-transfer. Cheap (a Redis
     # scan), and the threshold itself is 2h, so the interval only decides how
     # promptly the user sees "upload didn't finish" rather than a dead spinner.
+    # Every minute: deliver bookings held while Cal.com was unreachable. Fast
+    # BECAUSE a real person was told their slot is reserved and the
+    # confirmation is coming — the gap between the provider recovering and that
+    # promise being kept is the whole cost here. Cheap when the queue is empty,
+    # which is nearly always.
+    "flush-pending-bookings": {
+        "task": "app.worker.tasks.flush_pending_bookings",
+        "schedule": 60.0,
+    },
     "sweep-stranded-uploads": {
         "task": "app.worker.tasks.sweep_stranded_uploads",
         "schedule": 600.0,

@@ -1366,3 +1366,19 @@ def send_password_reset_email(email: str, redirect_to: str):
         )
     except Exception as e:
         logger.error(f"[auth] Async password-reset send failed: {e}")
+
+
+@celery_app.task(name="app.worker.tasks.flush_pending_bookings")
+def flush_pending_bookings():
+    """Deliver bookings held while the calendar provider was unreachable.
+
+    Someone was told their slot is reserved and their confirmation is coming.
+    This is the thing that keeps that promise, so it must never raise: a task
+    that dies takes the whole queue with it until someone notices.
+    """
+    try:
+        from app.services.pending_booking_flush import flush
+        return flush()
+    except Exception as e:
+        logger.error(f"[Pending] flush task failed: {e}")
+        return {"errored": True}

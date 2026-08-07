@@ -420,6 +420,29 @@ def _is_undeliverable_email(body: str) -> bool:
     return any(m in low for m in _BAD_EMAIL_MARKERS)
 
 
+def _without_held_slots(event_type_id, slots: List[datetime],
+                        start: datetime, end: datetime) -> List[datetime]:
+    """Drop times already held for an undelivered booking.
+
+    Fails OPEN: if the queue cannot be read, availability is whatever Cal.com
+    said. The worst case is a double booking Cal.com itself will then refuse
+    honestly; failing closed would hide real availability from every caller
+    because one table was briefly unreadable.
+    """
+    if not slots or not event_type_id:
+        return slots
+    try:
+        from app.services.pending_bookings import held_slots
+        held = held_slots(int(event_type_id), start, end)
+    except Exception as e:
+        logger.warning(f"[CalCom] could not check held slots: {e}")
+        return slots
+    if not held:
+        return slots
+    return [s for s in slots
+            if not any(abs((s - h).total_seconds()) < 60 for h in held)]
+
+
 def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
     """Is the requested slot bookable? Answer in prose, with alternatives."""
     tz_name = (context.timezone or "UTC").strip()
@@ -448,6 +471,14 @@ def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any])
             "you apologise and offer to take their details."
         )
 
+    # A slot someone is already waiting on counts as TAKEN. When Cal.com was
+    # unreachable we may have held a booking for a caller and not yet delivered
+    # it — offering that time to the next person would create exactly the
+    # double booking the queue exists to avoid. Cal.com does not know about it
+    # yet, so this is the only place that can.
+    slots = _without_held_slots(config.get("event_type_id"), slots,
+                                window_start, window_end)
+
     # Cal.com already applied business hours, buffers and existing bookings, so
     # "is my requested start in this set" is the entire availability question.
     if any(abs((slot - requested).total_seconds()) < 60 for slot in slots):
@@ -464,6 +495,64 @@ def check_availability(arguments: Dict[str, Any], context, conn: Dict[str, Any])
     # Alternatives are what turn a refusal into a booking — a bare "no" leaves
     # the assistant with nothing to say next.
     return f"BUSY — {_fmt(requested, tz_name)} isn't available. Nearest free: {offered}."
+
+
+def _hold_for_later(conn: Dict[str, Any], context, start: datetime,
+                    tz_name: str, arguments: Dict[str, Any]) -> Optional[str]:
+    """Hold a booking the provider could not take, or return None.
+
+    Returns None — meaning "tell them we could not book" — unless we can show
+    the slot was free. The evidence is a cached availability read: if we never
+    saw this time free, holding it is a promise made blind, and a caller who
+    turns up to an appointment that was never made is worse off than one who
+    was asked to phone.
+    """
+    config = conn.get("config") or {}
+    event_type_id = config.get("event_type_id")
+    if not event_type_id:
+        return None
+
+    window_start = start - timedelta(hours=_ALTERNATIVE_WINDOW_HOURS)
+    window_end = start + timedelta(hours=_ALTERNATIVE_WINDOW_HOURS)
+    cached, age = _read_slots_cache(_slots_cache_key(event_type_id, window_start, window_end))
+    was_free = bool(cached) and any(
+        abs((slot - start).total_seconds()) < 60 for slot in cached)
+    if not was_free:
+        logger.warning("[CalCom] not holding a booking for %s — no evidence the "
+                       "slot was free", start)
+        return None
+
+    try:
+        from app.services.pending_bookings import hold
+        row = hold(
+            user_id=context.user_id,
+            event_type_id=int(event_type_id),
+            start_at=start,
+            name=(arguments.get("name") or "").strip(),
+            email=(arguments.get("email") or "").strip(),
+            phone=(arguments.get("phone") or "").strip(),
+            notes=(arguments.get("notes") or arguments.get("service") or "").strip(),
+            timezone_name=tz_name,
+            duration_min=arguments.get("durationMinutes"),
+        )
+    except Exception as e:
+        logger.error("[CalCom] could not hold a booking: %s", e)
+        return None
+
+    if row is None:
+        # Someone else is already waiting on this exact slot.
+        return ("JUST TAKEN — that time was claimed moments ago. Apologise and "
+                "offer to check another time.")
+
+    logger.warning("[CalCom] provider unreachable — HELD a booking for %s under %s",
+                   start, arguments.get("name"))
+    return (f"HELD — {_fmt(start, tz_name)} is reserved for them under "
+            f"{(arguments.get('name') or '').strip()}, and it will be confirmed as "
+            "soon as the calendar is back. Tell them the time IS held, that the "
+            "calendar is briefly unavailable so their confirmation will follow "
+            "shortly, and that nobody else can take that slot in the meantime. Do "
+            "NOT say it is fully booked yet, and do not offer to take a message — "
+            "the booking is already made on our side.")
 
 
 def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
@@ -569,6 +658,13 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
             logger.warning("[CalCom] booking timed out but DID land — reporting success")
             return (f"BOOKED — confirmed for {_fmt(start, tz_name)} under {name}. "
                     "Tell them it's confirmed and that they'll get an email.")
+        # It did not land, and the provider is unreachable. Rather than losing
+        # the booking, HOLD it and deliver it when Cal.com comes back — but
+        # only when we can show the slot was free, because a promise we cannot
+        # keep is worse than asking someone to call back.
+        held = _hold_for_later(conn, context, start, tz_name, arguments)
+        if held:
+            return held
         return (
             "UNAVAILABLE — the booking system didn't respond, so nothing was booked. "
             "Tell the person and offer to take their details."

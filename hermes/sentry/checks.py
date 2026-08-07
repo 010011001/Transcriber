@@ -715,6 +715,54 @@ def _coaching_model_alive() -> Optional[Incident]:
         )
 
 
+@check("pending_bookings_stuck", "pipeline")
+def _pending_bookings_stuck() -> Optional[Incident]:
+    """Somebody was promised an appointment we could not deliver.
+
+    When Cal.com is unreachable a booking is HELD and the caller is told their
+    confirmation is coming. Almost always it lands minutes later. When it does
+    not — the slot was taken directly in Cal.com meanwhile, the owner
+    disconnected their calendar, the outage outlasted the retries — the only
+    thing that can put it right is a person with a phone.
+
+    So this is high severity and names the caller. It is the one failure in the
+    system where a real member of the public is expecting something to happen.
+    """
+    try:
+        from app.services import pending_bookings as pb
+        failed = pb.needing_a_human()
+        waiting = pb.due(limit=50)
+    except Exception:
+        return None
+
+    if failed:
+        who = "; ".join(
+            f"{r.get('attendee_name')} ({r.get('attendee_phone') or r.get('attendee_email') or 'no contact'}) "
+            f"for {str(r.get('start_at'))[:16]}"
+            for r in failed[:4])
+        return Incident(
+            "pending_bookings_stuck", "pipeline", "high",
+            f"{len(failed)} booking(s) promised but never made",
+            f"These people were told their appointment was reserved and the "
+            f"confirmation was coming. It never did, and it will not without "
+            f"someone calling them. {who}",
+            {"failed": len(failed)},
+        )
+
+    # Still retrying, but long enough that the outage is not brief any more.
+    stale = [r for r in waiting if int(r.get("attempts") or 0) >= 3]
+    if stale:
+        return Incident(
+            "pending_bookings_stuck", "pipeline", "medium",
+            f"{len(stale)} booking(s) waiting on the calendar provider",
+            f"Held while Cal.com was unreachable and still not delivered after "
+            f"several attempts. Nobody has been let down yet — they were told "
+            f"the confirmation would follow — but this is no longer a blip.",
+            {"waiting": len(stale)},
+        )
+    return None
+
+
 @check("calcom_slow", "resource")
 def _calcom_slow() -> Optional[Incident]:
     """Is the booking provider timing out on people?
