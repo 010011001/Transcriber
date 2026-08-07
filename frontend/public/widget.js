@@ -49,6 +49,12 @@
     token: null, open: false, sending: false, started: false, closed: false,
     idleTimer: null, nudges: 0,
     voiceAvailable: false, voiceOn: false, ws: null, audioCtx: null,
+    // Set the INSTANT a start begins, because voiceOn is only true once
+    // the socket is up — and between those two points sits a microphone
+    // permission prompt, which can last as long as the visitor takes to
+    // click. Two starts in that window each open their own socket and the
+    // assistant talks over itself.
+    voiceStarting: false,
     // How the OWNER configured this widget: 'chat', 'voice' or 'both'.
     mode: 'chat',
     // What the VISITOR is actually using. In 'both' they pick once and it
@@ -600,7 +606,22 @@
   }
 
   async function startVoice() {
-    if (state.voiceOn || !state.token) return;
+    // Guard SYNCHRONOUSLY. Checking state.voiceOn alone is not enough: it is
+    // only set after getUserMedia and the socket, so a second click during the
+    // permission prompt sails past it and starts a whole second session —
+    // second microphone, second socket, second stream of replies. Reported as
+    // the voice overlapping itself, and it also burns one of the owner's
+    // streaming slots for nothing.
+    if (state.voiceOn || state.voiceStarting || !state.token) return;
+    state.voiceStarting = true;
+    try {
+      await beginVoice();
+    } finally {
+      state.voiceStarting = false;
+    }
+  }
+
+  async function beginVoice() {
     setVoiceState('Starting…');
 
     // Ask for the mic FIRST. Opening a socket we then can't feed would burn a
@@ -815,6 +836,7 @@
 
   function stopVoice(message) {
     clearAudioQueue();
+    state.voiceStarting = false;
     if (state.finishTimer) { clearTimeout(state.finishTimer); state.finishTimer = null; }
     state.finishing = false;
     state.voiceOn = false;

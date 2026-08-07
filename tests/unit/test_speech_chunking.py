@@ -116,3 +116,42 @@ def test_hanging_up_drops_queued_audio():
     js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
     stop = js[js.index("function stopVoice"):]
     assert "clearAudioQueue" in stop[:400]
+
+
+# ── one voice session, however many times you click ────────────────────────
+
+def test_voice_start_is_guarded_before_the_first_await():
+    """Reported as the assistant talking over itself in talk mode.
+
+    startVoice checked state.voiceOn, but that is only set AFTER getUserMedia
+    and the socket — and a microphone permission prompt sits between them,
+    lasting as long as the visitor takes to click. A second click in that
+    window sailed past the guard and opened a whole second session: second
+    microphone, second socket, second stream of replies. It also burns one of
+    the owner's AssemblyAI streaming slots for nothing.
+    """
+    from pathlib import Path
+    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    body = js[js.index("async function startVoice()"):]
+    body = body[:body.index("async function beginVoice()")]
+
+    # The flag must be checked AND set before anything can yield.
+    assert "state.voiceStarting" in body
+    assert body.index("state.voiceStarting = true") < body.index("await")
+
+
+def test_the_starting_flag_cannot_leak():
+    """A flag left set would block every later attempt to talk — trading an
+    overlap for a mic button that silently does nothing."""
+    from pathlib import Path
+    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    body = js[js.index("async function startVoice()"):]
+    body = body[:body.index("async function beginVoice()")]
+    assert "finally" in body, "the flag is not cleared on every exit path"
+
+
+def test_hanging_up_clears_it_too():
+    from pathlib import Path
+    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    stop = js[js.index("function stopVoice"):]
+    assert "voiceStarting = false" in stop[:400]
