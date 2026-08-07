@@ -382,7 +382,11 @@ def test_concurrent_turns_serialized(monkeypatch):
 class FakeAAISession:
     last = None
 
-    def __init__(self, on_partial=None, on_final=None, on_error=None, api_key=None):
+    # Mirrors AssemblyAIRealtimeSession exactly. A fake that omits an
+    # argument the real one takes does not fail loudly — the route
+    # raises before it sends anything and the test simply hangs.
+    def __init__(self, on_partial=None, on_final=None, on_error=None,
+                 api_key=None, speech_model=None, conversational=False):
         self.on_partial = on_partial
         self.on_final = on_final
         self.on_error = on_error
@@ -1261,3 +1265,56 @@ def test_a_real_goodbye_still_closes_the_session():
     _, _, close = _va.split_end_signal(
         "Take care!", already_asked=armed, user_text="no thanks")
     assert armed is True and close is True
+
+
+# ── it must not say goodbye while it is still asking ───────────────────────
+#
+# Reported from live transcripts: "the AI is throwing 'is there anything
+# else...' while they're still talking". Audited 30 conversations — 50 replies
+# carried a wrap-up question and 5 of those were still mid-task, e.g.
+#
+#   "I can forward a confirmation right away. Would you like me to do that?
+#    Is there anything else I can help you with?"
+#
+# Two questions at once, one of them a goodbye.
+
+def test_a_mid_task_question_does_not_get_a_goodbye_appended():
+    reply = ("I can forward a confirmation to you right away. Would you like me "
+             "to do that? [[END_CHAT]]")
+    text, asked, close = _va.split_end_signal(reply, already_asked=False, user_text="")
+    assert "anything else" not in text.lower()
+    assert close is False
+
+
+def test_and_it_does_not_count_as_a_check_in():
+    """Nothing was asked about finishing, so the caller's next "no" answers
+    THEIR question — not ours. Recording a check-in here is how a "no" to
+    something else ends the conversation."""
+    reply = "Could you share the phone number you booked with? [[END_CHAT]]"
+    _, asked, _ = _va.split_end_signal(reply, already_asked=False, user_text="")
+    assert asked is False
+
+
+def test_a_finished_reply_still_gets_the_check_in():
+    """The fallback exists so END never hangs up on someone unasked."""
+    reply = "Your appointment is cancelled. [[END_CHAT]]"
+    text, asked, close = _va.split_end_signal(reply, already_asked=False, user_text="")
+    assert "anything else" in text.lower()
+    assert asked is True and close is False
+
+
+@pytest.mark.parametrize("reply,waiting", [
+    ("Could you share your phone number?", True),
+    ("What time suits you best?", True),
+    ("Your appointment is confirmed.", False),
+    ("Take care!", False),
+    ("", False),
+])
+def test_waiting_on_an_answer_is_recognised(reply, waiting):
+    assert _va._ends_with_a_question(reply) is waiting
+
+
+def test_the_closing_rule_tells_the_model_too():
+    """Fixing it server-side stops the worst of it, but the model should not be
+    producing them in the first place."""
+    assert "same reply as a question of your own" in _va._CLOSING_RULE

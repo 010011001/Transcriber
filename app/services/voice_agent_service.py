@@ -151,6 +151,17 @@ _ASKS_ANYTHING_ELSE_RE = re.compile(
 )
 
 
+def _ends_with_a_question(text: str) -> bool:
+    """Is the assistant waiting on an answer?
+
+    Used to tell "the conversation is finishing" from "it just asked for a
+    phone number". If it is waiting on the caller, it is not finished, whatever
+    the model tagged the reply with.
+    """
+    stripped = (text or "").strip()
+    return stripped.endswith("?")
+
+
 def _already_asks_the_question(text: str) -> bool:
     """True when the reply has already made the check-in in its own words."""
     return bool(_ASKS_ANYTHING_ELSE_RE.search(text or ""))
@@ -167,6 +178,9 @@ _CLOSING_RULE = (
     f"{END_MARKER} at the very end of that reply. "
     "If they raise anything new instead, just carry on normally and use neither "
     "token. Never use either token at any other time. "
+    "NEVER ask whether there is anything else in the same reply as a question "
+    "of your own. If you are waiting on them for a time, a name, a number or a "
+    "yes, you are not finished — ask your question and nothing else. "
     "Never ask the check-in twice in a row: if your previous reply already asked "
     "it and they have now said there is nothing else, close — do not ask again."
 )
@@ -514,6 +528,18 @@ def split_end_signal(
         # help you with?" in a single message, which reads as a glitch.
         if _already_asks_the_question(clean):
             return clean, True, False
+        # Still mid-task. A reply that ends by asking the caller for something —
+        # a time, a phone number, a yes — is not a conversation winding down,
+        # and bolting "is there anything else?" onto it gives them two
+        # questions at once, one of which is a goodbye. Observed live:
+        #
+        #   "...I can forward a confirmation right away. Would you like me to
+        #    do that? Is there anything else I can help you with?"
+        #
+        # So deliver it untouched and do NOT record a check-in: nothing was
+        # asked, and the next "no" answers their question, not ours.
+        if _ends_with_a_question(clean):
+            return clean, False, False
         joined = (clean + " " + _FALLBACK_ASK).strip() if clean else _FALLBACK_ASK
         return joined, True, False
     if has_ask:
