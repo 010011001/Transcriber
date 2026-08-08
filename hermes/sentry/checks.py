@@ -917,3 +917,65 @@ def _booking_connections() -> Optional[Incident]:
         f"or paste a new key. {detail}",
         {"broken": len(broken), "checked": state.get("checked", 0)},
     )
+
+
+# ── who watches the watchman ──────────────────────────────
+@check("external_heartbeat", "infra")
+def _external_heartbeat() -> Optional[Incident]:
+    """Is anything OUTSIDE this machine still expecting to hear from Hermes?
+
+    Hermes watches the platform; heartbeat.py proves Hermes is alive. But that
+    proof only helps if something off this box is waiting for it, because a
+    watcher sharing a host with the thing it watches dies with it.
+
+    That job belonged to a GitHub Actions cron. On 2026-08-06 the repo's Actions
+    minutes ran out, and every workflow — CI, deploy, and the watchdog — started
+    failing two seconds in, before a single step ran. No step, no alert. The
+    dead-man's switch had been dead for over a day and the only evidence was a
+    red tick on a page nobody has open.
+
+    So the switch moved to an outbound ping, and THIS is what stops the same
+    thing happening again: a ping that is failing, or a HERMES_HEARTBEAT_URL
+    that was never set, is now an incident. It fires while Hermes is alive —
+    which is exactly when there is still somebody able to fix it. Once he is
+    gone this check goes with him, and that is fine: by then the external
+    watchdog is the one raising the alarm.
+
+    Not critical. Nothing is down; the platform is fine and Hermes is plainly
+    running or this code would not be executing. What is missing is the ability
+    to find out when he STOPS, and that deserves a nag, not a siren.
+    """
+    from hermes.sentry.heartbeat import ping_status
+
+    st = ping_status()
+    result = st.get("result")
+
+    if result in ("ok", "never", "unknown"):
+        # "never" is a process that has not finished its first sweep; "unknown"
+        # is Redis being unreadable, which _redis_reachable already reports.
+        return None
+
+    if result == "unconfigured":
+        return Incident(
+            "external_heartbeat", "infra", "medium",
+            "Nothing outside this machine is watching Hermes",
+            "HERMES_HEARTBEAT_URL is not set, so Hermes is not pinging any "
+            "external watchdog. If he stops — container killed, Redis gone, "
+            "model retired — the alerts simply end, and silence looks exactly "
+            "like a healthy platform. Create a free check at healthchecks.io "
+            "(or Cronitor / Better Stack), put its ping URL in .env as "
+            "HERMES_HEARTBEAT_URL, and restart. Takes about two minutes.",
+            {"configured": 0},
+        )
+
+    return Incident(
+        "external_heartbeat", "infra", "medium",
+        "Hermes cannot reach his external watchdog",
+        f"The outbound heartbeat ping is failing ({result}), so the watchdog "
+        f"will soon report Hermes as dead even though he is running — and, "
+        f"worse, a REAL death would now be indistinguishable from this. Check "
+        f"HERMES_HEARTBEAT_URL is still valid and that the container has "
+        f"outbound network.",
+        {"configured": 1, "last_result": result,
+         "age_seconds": st.get("age_seconds")},
+    )

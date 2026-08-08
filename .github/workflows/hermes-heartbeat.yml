@@ -42,7 +42,25 @@ on:
     # Hourly is also enough: this answers "has monitoring died", not "is the
     # platform down" — Hermes himself watches the platform every 2 minutes. The
     # check reports the beat's real AGE, so a late run still tells the truth.
-    - cron: '0 * * * *'
+    #
+    # 2026-08-08: hourly was NOT enough room, and the comment above turned out
+    # to be a prediction rather than a plan. Measured cost per push to main was
+    # 7 billed minutes (CI ran the suite, then deploy.yml ran the identical
+    # suite again), and at ~8 pushes a day that plus 720 watchdog minutes came
+    # to roughly 2,500/month against a 2,000 allowance. It ran out on 6 August
+    # and took CI, deploys AND this watchdog down together — the exact failure
+    # the note above was written to avoid.
+    #
+    # Two hours, not one. The duplicate suite is gone (see ci.yml), which is the
+    # real saving; this halves the watchdog's share on top, buying headroom so a
+    # busy week cannot empty the pool again. The cost is one extra hour of blind
+    # time in a failure that has not yet happened.
+    #
+    # This is now the BACKUP. The primary is Hermes pinging outward every sweep
+    # (HERMES_HEARTBEAT_URL), which costs no minutes and cannot be switched off
+    # by a billing page. Once that ping is confirmed arriving, drop this to
+    # '0 */6 * * *' — it exists only to catch the outbound ping itself failing.
+    - cron: '0 */2 * * *'
   workflow_dispatch:        # lets you prove the alarm works on demand
 
 permissions:

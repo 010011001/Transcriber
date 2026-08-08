@@ -51,16 +51,68 @@ def beat(checks_run: int = 0, enabled: bool = True) -> None:
     except Exception as e:  # noqa: BLE001 — liveness must never break the sweep
         logger.warning(f"heartbeat write failed: {e}")
 
-    # Optional external ping (healthchecks.io / Cronitor / …). Only on a real
-    # sweep: pinging while monitoring is disabled would tell the external
-    # watchdog everything is fine when nothing is being checked.
+    # Outbound ping to an external watchdog (healthchecks.io / Cronitor / …).
+    # Only on a real sweep: pinging while monitoring is disabled would tell the
+    # external watchdog everything is fine when nothing is being checked.
+    #
+    # This is the RIGHT dead-man's switch, and it is the one that was never
+    # switched on. The GitHub Actions probe that stood in for it shares a budget
+    # with CI and deploys; on 2026-08-06 that budget ran out and every workflow
+    # in the repo — including the watchdog — began failing before it started a
+    # single step. No runner, no step, no alert. It failed into silence, which
+    # is the one behaviour a dead-man's switch may not have.
+    #
+    # A push needs no inbound path, costs nothing, and cannot be switched off by
+    # someone else's billing page. The outcome is RECORDED so that a ping which
+    # is failing, or a URL that was never configured, becomes a visible incident
+    # rather than a log line nobody reads — see _external_heartbeat in checks.py.
     url = (settings.HERMES_HEARTBEAT_URL or "").strip()
-    if url and enabled:
-        try:
-            import httpx
-            httpx.get(url, timeout=10)
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"external heartbeat ping failed: {e}")
+    if not url:
+        _note_ping("unconfigured")
+        return
+    if not enabled:
+        return
+    try:
+        import httpx
+        response = httpx.get(url, timeout=10)
+        _note_ping("ok" if response.status_code < 400 else f"http_{response.status_code}")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"external heartbeat ping failed: {e}")
+        _note_ping(f"error: {type(e).__name__}")
+
+
+PING_KEY = "sentry:external_ping"
+PING_TTL_SECONDS = 7 * 24 * 3600
+
+
+def _note_ping(result: str) -> None:
+    """Record how the last outbound ping went. Never raises."""
+    try:
+        from hermes.sentry.rediscli import sentry_redis
+        sentry_redis().set(
+            PING_KEY, json.dumps({"ts": time.time(), "result": result}),
+            ex=PING_TTL_SECONDS)
+    except Exception as e:  # noqa: BLE001 — liveness must never break the sweep
+        logger.warning(f"external ping bookkeeping failed: {e}")
+
+
+def ping_status() -> dict:
+    """The last outbound ping's outcome, for the check that watches the watcher.
+
+    {"result": "never"} means the sweep has not reached the ping yet — a fresh
+    process, not a fault.
+    """
+    try:
+        from hermes.sentry.rediscli import sentry_redis
+        raw = sentry_redis().get(PING_KEY)
+        if not raw:
+            return {"result": "never", "age_seconds": None}
+        st = json.loads(raw)
+        return {"result": st.get("result") or "never",
+                "age_seconds": max(0, int(time.time() - float(st.get("ts") or 0)))}
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"external ping read failed: {e}")
+        return {"result": "unknown", "age_seconds": None}
 
 
 def _deploy_in_progress() -> bool:

@@ -1,12 +1,25 @@
 name: CI
 
-# Runs the test suite on every PR and on pushes to main / the migration branch.
-# Also callable by deploy.yml (workflow_call) so deploy gates on the same checks.
+# Runs the test suite on every PR, and via deploy.yml on pushes to main.
+#
+# NOT triggered by `push` to main. It used to be, and deploy.yml ALSO calls this
+# workflow — so every push to main ran the identical suite twice, four test jobs
+# where two would do, plus a duplicate red X in the Actions tab. Over the first
+# six days of August that was ~50 wasted job-runs, and the minutes come out of
+# the same 2000/month pool that pays for deploys and the Hermes watchdog. When
+# that pool ran dry on 6 August it took all three workflows down with it.
+#
+# main is still gated: deploy.yml runs this via workflow_call and refuses to
+# deploy if it fails.
 on:
   pull_request:
-  push:
-    branches: [main, chore/vm-migration-readiness]
   workflow_call:
+
+concurrency:
+  # Push three times to a branch and only the newest needs testing; the older
+  # runs are answering a question nobody is asking any more.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:

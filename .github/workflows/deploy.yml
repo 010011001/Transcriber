@@ -6,6 +6,18 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  # Five pushes in ten minutes used to mean five full pipelines, and only the
+  # last one's code ends up on the box anyway.
+  #
+  # cancel-in-progress is deliberately FALSE. Cancelling a run that has already
+  # reached the SSH step could stop deploy.sh midway through restarting thirteen
+  # containers, and half a deploy is worse than a duplicate one. Queueing is the
+  # right trade: the runs serialise instead of stacking, and a superseded one is
+  # cheap because the box is already at the newer commit by the time it lands.
+  group: deploy-main
+  cancel-in-progress: false
+
 jobs:
   # Re-run the same backend + frontend checks as CI. Deploy depends on this, so
   # a red test suite blocks the deploy.
