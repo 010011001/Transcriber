@@ -472,6 +472,57 @@ def collapse_spoken_digits(text: str, min_run: int = _MIN_SPOKEN_DIGIT_RUN) -> s
     return "".join(out)
 
 
+# ── Asking for contact details in writing ─────────────────────────────────
+#
+# The mis-transcribed booking that started all this had an email attached the
+# whole time — a wrong one. So a form triggered by MISSING details would never
+# have appeared for it. The moment that actually matters is when the assistant
+# ASKS: that is when a string speech-to-text cannot be trusted with is about to
+# be dictated, and it is also the moment a caller correcting a mis-heard
+# address is most likely to be listened to.
+#
+# Reading the assistant's own reply is the only signal available. The model is
+# not told the form exists — it should not have to be, and a marker it must
+# remember to emit is one more instruction to forget.
+_WANTS_EMAIL_RE = re.compile(r"\be[\-\s]?mail\b", re.IGNORECASE)
+_WANTS_PHONE_RE = re.compile(
+    # "number" on its own is not enough — a booking number and a reference
+    # number are both numbers nobody should be handed a phone box for.
+    r"\b(phone|mobile|cell(?:phone)?|contact)\s*(?:number|no\.?)?\b"
+    r"|\b(?:best|good|right)\s+number\b"
+    r"|\bnumber\s+to\s+(?:reach|call|text|contact)\b", re.IGNORECASE)
+
+# A question, or a polite imperative that is one in all but punctuation.
+_IS_A_REQUEST_RE = re.compile(
+    r"\?|\b(what|whats|can|could|may|would|please|give|share|need|provide|"
+    r"confirm|correct|right|spell|repeat)\b", re.IGNORECASE)
+
+# The assistant TELLING someone about email, not asking for theirs. These read
+# as requests to the rule above and are not.
+_NOT_A_REQUEST_RE = re.compile(
+    r"\b(e[\-\s]?mail(?:ed|ing)?\s+(?:you|it|that|the|a)\b|"
+    r"sent?\s+(?:you\s+)?(?:an?\s+)?(?:confirmation|invite|invitation|reminder|details)|"
+    r"(?:confirmation|invite|invitation|reminder)\s+(?:has|is|will|was)|"
+    r"check\s+your\s+(?:e[\-\s]?mail|inbox|spam))", re.IGNORECASE)
+
+
+def asks_for_contact(reply: str) -> List[str]:
+    """Which contact details, if any, this reply is asking the caller to give.
+
+    Sentence by sentence, because "I've emailed you the details. What's your
+    phone number?" is asking for exactly one thing.
+    """
+    wanted: List[str] = []
+    for sentence in _SENTENCE_END_RE.split(reply or ""):
+        if _NOT_A_REQUEST_RE.search(sentence) or not _IS_A_REQUEST_RE.search(sentence):
+            continue
+        if "email" not in wanted and _WANTS_EMAIL_RE.search(sentence):
+            wanted.append("email")
+        if "phone" not in wanted and _WANTS_PHONE_RE.search(sentence):
+            wanted.append("phone")
+    return wanted
+
+
 def split_end_signal(
     reply: str, already_asked: bool = False, user_text: str = ""
 ) -> Tuple[str, bool, bool]:

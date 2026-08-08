@@ -241,3 +241,75 @@ def test_sending_the_form_clears_the_grace():
 
     _run(c.submit_typed_contact(email="ada@example.com"))
     assert c.typing_until == 0.0
+
+
+# ── the trigger that would have caught the original incident ───────────────
+#
+# The booking that arrived at "Raymark.foliorina@gmail.com" had an email on it
+# the whole time. Nothing was missing, so a form triggered by MISSING details
+# would never have appeared. The form has to be on screen while the address is
+# being dictated.
+
+import app.services.voice_agent_service as VAS
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("reply, expected", [
+    ("What's your email address?", ["email"]),
+    ("Could you give me your phone number?", ["phone"]),
+    ("May I have your email and a contact number?", ["email", "phone"]),
+    ("Can you spell your email for me?", ["email"]),
+    ("And what's the best number to reach you on?", ["phone"]),
+    # A read-back is the best moment of all: they can correct a mis-heard
+    # address instead of confirming one they never said.
+    ("Your email is ada at example dot com, is that right?", ["email"]),
+])
+def test_a_reply_asking_for_details_opens_the_form(reply, expected):
+    assert VAS.asks_for_contact(reply) == expected
+
+
+@_pytest.mark.parametrize("reply", [
+    "A confirmation has been sent to your email.",
+    "Check your inbox for the confirmation.",
+    "I'll email you a reminder the day before.",
+    "Is there anything else I can help with?",
+    "Great, you're booked for Friday at 3pm.",
+    "We're at 12 High Street, and there's parking behind the building.",
+    # "number" alone must not do it: these are numbers nobody should be
+    # handed a phone box for.
+    "Your booking number is 4831 — can you confirm it?",
+    "What is your house number?",
+])
+def test_talking_about_email_is_not_asking_for_one(reply):
+    """A form that pops up while the assistant is telling you it already has
+    your address is noise, and noise is what gets a useful prompt ignored."""
+    assert VAS.asks_for_contact(reply) == []
+
+
+def test_one_sentence_does_not_speak_for_the_others():
+    assert VAS.asks_for_contact(
+        "I've emailed you the details. What is your phone number?") == ["phone"]
+
+
+def test_the_reply_trigger_reaches_the_client():
+    ctx = _ctx()
+    c = _controller(_WS(), ctx)
+    _run(c._maybe_request_typed_contact("And what's your email address?"))
+    assert c.websocket.sent and c.websocket.sent[0]["fields"] == ["email"]
+
+
+def test_the_tool_note_still_wins_and_is_always_cleared():
+    """Left behind, it would fire a turn later against an unrelated reply."""
+    ctx = _ctx()
+    ctx.extra["needs_typed_contact"] = ["email", "phone"]
+    c = _controller(_WS(), ctx)
+    _run(c._maybe_request_typed_contact("Thanks, one moment."))
+    assert c.websocket.sent[0]["fields"] == ["email", "phone"]
+    assert "needs_typed_contact" not in ctx.extra
+
+
+def test_an_ordinary_reply_shows_nothing():
+    ctx = _ctx()
+    c = _controller(_WS(), ctx)
+    _run(c._maybe_request_typed_contact("We're open until five on Saturdays."))
+    assert c.websocket.sent == []

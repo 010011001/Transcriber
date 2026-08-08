@@ -386,11 +386,12 @@ class VoiceTurnController:
         # hear a caller be read "[[END_CHAT]]". Two steps: it must first ask
         # whether there is anything else, and may only hang up once the caller
         # says there isn't. wrap_asked is that memory for this call.
-        # The booking tool cannot reach the socket, so it leaves a note on the
-        # context and this is where it is honoured: put a box on screen and let
-        # them TYPE their email or phone. Dictated contact details are the one
-        # thing speech-to-text gets wrong silently.
-        await self._maybe_request_typed_contact()
+        # Dictated contact details are the one thing speech-to-text gets wrong
+        # silently, so offer a box and let them TYPE it. Driven by the reply
+        # that is about to be spoken — an assistant asking for an email is the
+        # moment to offer one — and by any note the booking tool left on the
+        # context, which cannot reach this socket itself.
+        await self._maybe_request_typed_contact(reply)
         reply, self.wrap_asked, ended = va.split_end_signal(
             reply, already_asked=self.wrap_asked, user_text=user_text,
         )
@@ -457,17 +458,32 @@ class VoiceTurnController:
             logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
             await self._degrade_voice("error")
 
-    async def _maybe_request_typed_contact(self) -> None:
+    async def _maybe_request_typed_contact(self, reply: str = "") -> None:
         """Ask the client to show a small form, once per call.
 
-        Once, deliberately: a box that reappears every turn is worse than the
-        problem. If they ignore it the conversation carries on exactly as
-        before, and they can still say the address out loud.
+        Two triggers, because one of them is not enough:
+
+          - the booking tool refused for want of a contact detail, and
+          - the assistant is ASKING for one in this very reply.
+
+        The second is the one that would have caught the original incident. The
+        booking that arrived at "Raymark.foliorina@gmail.com" had an email all
+        along — a mis-heard one — so nothing was ever missing and the first
+        trigger would have stayed silent. The form has to be there while the
+        address is being dictated, not after something notices it is absent.
+
+        Once per call, deliberately: a box that reappears every turn is worse
+        than the problem. If they ignore it the conversation carries on exactly
+        as before, and they can still say the address out loud.
         """
         ctx = self.tool_context
         if not ctx:
             return
+        # Popped unconditionally: a flag left behind would fire a turn later,
+        # against a reply that has nothing to do with it.
         fields = (ctx.extra or {}).pop("needs_typed_contact", None)
+        if not fields and reply:
+            fields = va.asks_for_contact(reply)
         if not fields or self.asked_for_typed_contact:
             return
         self.asked_for_typed_contact = True
