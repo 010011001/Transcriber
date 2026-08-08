@@ -556,6 +556,34 @@ def _hold_for_later(conn: Dict[str, Any], context, start: datetime,
             "the booking is already made on our side.")
 
 
+def _ask_for_typed_contact(context, arguments: Dict[str, Any],
+                           config: Dict[str, Any]) -> None:
+    """Flag that the caller should TYPE their contact details.
+
+    Recorded on the tool context rather than returned, because the thing that
+    can put a box on screen is the websocket, and a tool has no reach there.
+    The turn controller picks this up after the reply and asks the client.
+
+    Voice only. In a chat the visitor is already typing, so the string is
+    already exact and a form would be an interruption for nothing.
+    """
+    if getattr(context, "channel", "") != "voice":
+        return
+    email = (arguments.get("email") or "").strip()
+    phone = (arguments.get("phone") or "").strip()
+    needed = []
+    if not email and (config.get("require_email") or not phone):
+        needed.append("email")
+    if not phone and (config.get("require_phone") or not email):
+        needed.append("phone")
+    if not needed:
+        return
+    try:
+        context.extra["needs_typed_contact"] = needed
+    except Exception:
+        pass
+
+
 def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -> str:
     """Create the booking."""
     import httpx
@@ -580,6 +608,14 @@ def book_appointment(arguments: Dict[str, Any], context, conn: Dict[str, Any]) -
     # policy. Naming the missing pieces lets the assistant ask for them.
     missing = _missing_requirements(arguments, config)
     if missing:
+        # On a SPOKEN call, ask for contact details in writing rather than by
+        # ear. Speech-to-text is excellent at conversation and bad at exact
+        # strings: a real booking was made against
+        # "Raymark.foliorina@gmail.com" - plausible enough that Cal.com
+        # accepted it, close enough that nobody noticed, and wrong enough that
+        # the confirmation reached no one. A phone number mis-heard by one
+        # digit fails the same way, silently.
+        _ask_for_typed_contact(context, arguments, config)
         wanted = missing[0] if len(missing) == 1 else \
             ", ".join(missing[:-1]) + " and " + missing[-1]
         return (f"NEED MORE DETAIL — don't book yet. Ask the person for {wanted}, "

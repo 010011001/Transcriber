@@ -128,6 +128,12 @@ class TurnState(Enum):
     REPLYING = "agent_turn"    # mic hard-locked — user audio discarded
 
 
+# How long a form on screen buys before the idle wind-down resumes. Long
+# enough to find an email address on a phone, short enough that an ignored form
+# does not keep a dead call alive.
+TYPING_GRACE_SEC = 75.0
+
+
 class VoiceTurnController:
     """Strict turn-based state machine for one voice-agent session.
 
@@ -186,6 +192,15 @@ class VoiceTurnController:
         # Consecutive turns where the model handed back nothing. Reset by any
         # real reply, so two bad turns an hour apart never escalate.
         self.empty_replies = 0
+        # Asked once per call. A form that reappears every turn is worse
+        # than the mis-hearing it is trying to prevent.
+        self.asked_for_typed_contact = False
+        # Someone typing an email address is not idle, but they are silent, and
+        # the wind-down below cannot tell the difference: it would interrupt
+        # them with "Are you still there?" after fifteen seconds — while they
+        # are answering the question. So showing the form buys a grace window.
+        # Bounded, so a form nobody fills in cannot hold a call open forever.
+        self.typing_until = 0.0
         # Wall-clock time the audio we have SENT will finish playing.
         #
         # The state machine returns to LISTENING as soon as the server has
@@ -371,6 +386,11 @@ class VoiceTurnController:
         # hear a caller be read "[[END_CHAT]]". Two steps: it must first ask
         # whether there is anything else, and may only hang up once the caller
         # says there isn't. wrap_asked is that memory for this call.
+        # The booking tool cannot reach the socket, so it leaves a note on the
+        # context and this is where it is honoured: put a box on screen and let
+        # them TYPE their email or phone. Dictated contact details are the one
+        # thing speech-to-text gets wrong silently.
+        await self._maybe_request_typed_contact()
         reply, self.wrap_asked, ended = va.split_end_signal(
             reply, already_asked=self.wrap_asked, user_text=user_text,
         )
@@ -436,6 +456,67 @@ class VoiceTurnController:
         except Exception as e:
             logger.warning(f"[VoiceAgentWS] TTS failed (text still sent): {e}")
             await self._degrade_voice("error")
+
+    async def _maybe_request_typed_contact(self) -> None:
+        """Ask the client to show a small form, once per call.
+
+        Once, deliberately: a box that reappears every turn is worse than the
+        problem. If they ignore it the conversation carries on exactly as
+        before, and they can still say the address out loud.
+        """
+        ctx = self.tool_context
+        if not ctx:
+            return
+        fields = (ctx.extra or {}).pop("needs_typed_contact", None)
+        if not fields or self.asked_for_typed_contact:
+            return
+        self.asked_for_typed_contact = True
+        self.typing_until = time.time() + TYPING_GRACE_SEC
+        await _safe_send(self.websocket, {
+            "type": "request_details",
+            "fields": fields,
+            "message": "Typing these is safer than saying them out loud.",
+        })
+
+    async def _wait_until_listening(self, limit: float = TYPING_GRACE_SEC) -> bool:
+        """Hold until the agent has finished its reply, so a typed answer is
+        queued rather than thrown away. Bounded: a turn that never ends is a
+        broken call, and waiting forever on it helps nobody."""
+        deadline = time.time() + limit
+        while not self.listening and time.time() < deadline:
+            await asyncio.sleep(0.15)
+        return self.listening
+
+    async def submit_typed_contact(self, email: str = "", phone: str = "") -> None:
+        """Take contact details the caller TYPED and carry on the conversation.
+
+        Fed in as an ordinary turn so everything downstream is unchanged - the
+        model sees it, the tools receive it, the transcript records it. The only
+        difference is that these characters came from a keyboard, so they are
+        exactly what the person meant.
+        """
+        email, phone = (email or "").strip(), (phone or "").strip()
+        if not email and not phone:
+            return
+        # The form appears at the same moment the assistant starts speaking, so
+        # a submission almost always lands mid-reply — and handle_turn DROPS
+        # anything that arrives then, by design, to stop the agent answering its
+        # own voice. That rule must not apply here: this is a button press, not
+        # a straggler from the microphone, and silently discarding it would
+        # leave the visitor staring at a form that did nothing.
+        if not await self._wait_until_listening():
+            logger.warning("[VoiceAgentWS] typed contact details waited out the reply")
+            return
+        self.typing_until = 0.0
+        parts = []
+        if email:
+            parts.append("my email is " + email)
+        if phone:
+            parts.append("my phone number is " + phone)
+        typed = "To be exact, " + " and ".join(parts) + "."
+        logger.info("[VoiceAgentWS] caller typed their contact details")
+        await _safe_send(self.websocket, {"type": "transcript_user", "text": typed})
+        await self.handle_turn(typed)
 
     async def _degrade_voice(self, reason: str) -> None:
         """Tell the visitor why the replies went quiet, once, and stop trying.
@@ -524,6 +605,10 @@ async def run_idle_watchdog(controller: "VoiceTurnController", websocket: WebSoc
                 controller.last_heard = now
                 continue
             if now - controller.last_heard < idle_seconds:
+                continue
+            if now < controller.typing_until:
+                # A form is on screen and they are filling it in. Silence here
+                # is the visitor doing exactly what was asked of them.
                 continue
 
             if controller.idle_nudges < limit:
@@ -767,6 +852,10 @@ async def voice_agent_ws(websocket: WebSocket):
                 try:
                     data = json.loads(message["text"])
                 except Exception:
+                    continue
+                if data.get("type") == "contact_details":
+                    await controller.submit_typed_contact(
+                        data.get("email") or "", data.get("phone") or "")
                     continue
                 if data.get("type") == "stop":
                     # Finish what they already said before tearing down.

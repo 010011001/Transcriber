@@ -155,7 +155,13 @@ async def widget_voice_ws(websocket: WebSocket):
                     await aai_session.send_audio(message["bytes"])
             elif message.get("text") is not None:
                 try:
-                    if json.loads(message["text"]).get("type") == "stop":
+                    payload = json.loads(message["text"])
+                    if payload.get("type") == "contact_details":
+                        # Typed, not spoken: exactly what the visitor meant.
+                        await controller.submit_typed_contact(
+                            payload.get("email") or "", payload.get("phone") or "")
+                        continue
+                    if payload.get("type") == "stop":
                         # A visitor who stops the mic mid-sentence must still
                         # get an answer — see drain_final_turn.
                         await drain_final_turn(controller, aai_session)

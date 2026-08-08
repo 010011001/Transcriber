@@ -189,6 +189,15 @@
     '.pick button{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:12px;padding:13px 16px;font-size:14px;font-weight:600;cursor:pointer}',
     '.pick button:hover{border-color:var(--accent);color:var(--accent)}',
     '.pick svg{width:17px;height:17px}',
+    '.details{display:none;flex-direction:column;gap:8px;padding:12px;margin:0 12px 8px;background:var(--input);border:1px solid var(--accent);border-radius:12px}',
+    '.details.show{display:flex}',
+    '.details p{margin:0;font-size:11px;color:var(--muted)}',
+    '.details input{width:100%;padding:9px 10px;font-size:14px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--fg)}',
+    '.details input:focus{outline:none;border-color:var(--accent)}',
+    '.details .d-row{display:flex;gap:8px}',
+    '.details button{flex:1;border:0;border-radius:8px;padding:9px;font-size:13px;font-weight:600;cursor:pointer}',
+    '.details .d-send{background:var(--accent);color:#fff}',
+    '.details .d-skip{background:transparent;color:var(--muted)}',
     '.restart{align-self:center;margin-top:4px;border:1px solid var(--accent);background:transparent;color:var(--accent);border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer}',
     '.restart:hover{background:var(--accent);color:#fff}',
     '.mic{border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:10px;width:42px;flex:none;cursor:pointer;display:none;align-items:center;justify-content:center}',
@@ -228,6 +237,15 @@
           'Type' +
         '</button>' +
       '</div>' +
+      '<div class="details">' +
+        '<p class="d-note"></p>' +
+        '<input class="d-email" type="email" inputmode="email" autocomplete="email" placeholder="Email address" aria-label="Email address">' +
+        '<input class="d-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Phone number" aria-label="Phone number">' +
+        '<div class="d-row">' +
+          '<button class="d-skip" type="button">Say it instead</button>' +
+          '<button class="d-send" type="button">Send</button>' +
+        '</div>' +
+      '</div>' +
       '<div class="row">' +
         '<textarea rows="1" placeholder="Type your message…" aria-label="Your message"></textarea>' +
         '<button class="mic" aria-label="Talk instead of typing" title="Talk instead">' +
@@ -256,6 +274,7 @@
   var vstate = root.querySelector('.vstate');
   var pick = root.querySelector('.pick');
   var composer = root.querySelector('.row');
+  var detailsBox = root.querySelector('.details');
 
   /** Apply appearance. Called twice: once immediately from data-* so the
    *  launcher is already branded on first paint, then again when the session
@@ -419,6 +438,53 @@
   /** Can this browser actually do voice, whatever the owner configured? */
   function voicePossible() {
     return state.voiceAvailable && !!navigator.mediaDevices && !!window.AudioWorklet;
+  }
+
+  // ── Typed contact details, during a spoken call ─────────────────────────
+  // Speech-to-text is excellent at conversation and bad at exact strings. A
+  // real booking was made against "Raymark.foliorina@gmail.com" — plausible
+  // enough that the calendar accepted it, close enough that nobody noticed,
+  // and wrong enough that the confirmation reached no one. A phone number
+  // mis-heard by one digit fails the same way, silently.
+  //
+  // So when the assistant needs contact details mid-call, ask for them in
+  // WRITING. The conversation carries on either way: this is an offer, not a
+  // gate, and ignoring it leaves the call exactly as it was.
+  function showDetailsForm(fields, note) {
+    if (detailsBox.classList.contains('show')) return;   // never stack
+    var wantEmail = fields.indexOf('email') !== -1;
+    var wantPhone = fields.indexOf('phone') !== -1;
+    detailsBox.querySelector('.d-email').style.display = wantEmail ? '' : 'none';
+    detailsBox.querySelector('.d-phone').style.display = wantPhone ? '' : 'none';
+    detailsBox.querySelector('.d-note').textContent = note || '';
+    detailsBox.classList.add('show');
+    setTimeout(function () {
+      var first = detailsBox.querySelector(wantEmail ? '.d-email' : '.d-phone');
+      if (first) first.focus();
+    }, 50);
+  }
+
+  function hideDetailsForm() {
+    detailsBox.classList.remove('show');
+    detailsBox.querySelector('.d-email').value = '';
+    detailsBox.querySelector('.d-phone').value = '';
+  }
+
+  function submitDetails() {
+    var email = detailsBox.querySelector('.d-email').value.trim();
+    var phone = detailsBox.querySelector('.d-phone').value.trim();
+    if (!email && !phone) return;
+    // Catch the obvious typo here rather than letting a booking be made
+    // against an address that can never receive anything.
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      detailsBox.querySelector('.d-note').textContent =
+        'That email address does not look complete.';
+      return;
+    }
+    if (state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: 'contact_details', email: email, phone: phone }));
+    }
+    hideDetailsForm();
   }
 
   function showComposer(show) {
@@ -695,6 +761,8 @@
         // reads as intended rather than as a dropped connection.
         state.finishing = true;
         setVoiceState('Voice ended — no one was speaking. Tap the mic to talk again.', false);
+      } else if (data.type === 'request_details') {
+        showDetailsForm(data.fields || ['email'], data.message || '');
       } else if (data.type === 'voice_degraded') {
         // Speech synthesis broke, but the conversation has NOT. The reply text
         // is still arriving and the mic still works, so the session deliberately
@@ -836,6 +904,7 @@
 
   function stopVoice(message) {
     clearAudioQueue();
+    hideDetailsForm();
     state.voiceStarting = false;
     if (state.finishTimer) { clearTimeout(state.finishTimer); state.finishTimer = null; }
     state.finishing = false;
@@ -876,6 +945,11 @@
   });
   root.querySelector('.pick-chat').addEventListener('click', function () {
     chooseChannel('chat');
+  });
+  detailsBox.querySelector('.d-send').addEventListener('click', submitDetails);
+  detailsBox.querySelector('.d-skip').addEventListener('click', hideDetailsForm);
+  detailsBox.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); submitDetails(); }
   });
   closeBtn.addEventListener('click', close);
   sendBtn.addEventListener('click', send);
