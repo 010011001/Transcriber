@@ -531,7 +531,9 @@ class VoiceTurnController:
             parts.append("my phone number is " + phone)
         typed = "To be exact, " + " and ".join(parts) + "."
         logger.info("[VoiceAgentWS] caller typed their contact details")
-        await _safe_send(self.websocket, {"type": "transcript_user", "text": typed})
+        # No transcript line here: handle_turn puts every user turn on screen,
+        # and sending one too meant the visitor watched their own address
+        # appear twice. Seen in the live call this was built for.
         await self.handle_turn(typed)
 
     async def _degrade_voice(self, reason: str) -> None:

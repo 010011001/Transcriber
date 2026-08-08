@@ -118,8 +118,11 @@ def test_typed_details_re_enter_the_conversation_normally(monkeypatch):
     _run(c.submit_typed_contact(email="ada@example.com", phone="555-0100"))
     assert "ada@example.com" in heard["text"]
     assert "555-0100" in heard["text"]
-    assert any(m.get("type") == "transcript_user" for m in c.websocket.sent), \
-        "the caller cannot see what was sent on their behalf"
+    # handle_turn is what puts a user turn on screen. Sending one from here as
+    # well had the visitor watching their own address appear twice — seen in
+    # the live call this was built for.
+    assert not [m for m in c.websocket.sent if m.get("type") == "transcript_user"], \
+        "the typed line is echoed twice"
 
 
 def test_an_empty_submission_does_nothing():

@@ -150,3 +150,6 @@ redis-data/
 # Intermediate render artefacts for the help-guide pipeline (the finished
 # mp4/jpg are committed under frontend/public/guides).
 scripts/guide_website_assistant/build/
+
+# Screenshots from the end-to-end voice run
+tests/e2e/artifacts/
