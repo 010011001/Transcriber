@@ -539,6 +539,15 @@ export default function Help() {
                 back and pick it again.
               </li>
               <li>
+                <span className="font-semibold text-on-surface">Check where the appointment
+                happens.</span> Cal.com makes every new appointment type a{' '}
+                <em>video call</em>, and it never mentions it. If people are coming to you,
+                the confirmation email will arrive with a meeting link instead of your
+                address — which is the first your customer hears of it. Fix it in Cal.com
+                under the appointment type's Location, and pick In Person. The list here
+                shows what each one is set to.
+              </li>
+              <li>
                 <span className="font-semibold text-on-surface">Set your timezone.</span> Without
                 one, "tomorrow at 2" is read as 2pm UTC, which is the wrong hour for most of the
                 world and quietly books people at the wrong time. It lives with your website

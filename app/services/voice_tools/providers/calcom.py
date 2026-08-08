@@ -732,6 +732,35 @@ def verify_credentials(api_key: str) -> tuple[bool, str]:
         return False, f"Could not reach Cal.com: {e}"
 
 
+def _describe_location(locations: Any) -> str:
+    """Where the appointment happens, in words an owner will recognise.
+
+    Surfaced when they pick an event type because Cal.com defaults every new
+    one to a VIDEO CALL, and a dental practice booking in-person visits does
+    not notice until a patient emails asking why they were sent a meeting link.
+    The setting lives in Cal.com; the least we can do is show it at the moment
+    they are choosing.
+    """
+    if not isinstance(locations, list) or not locations:
+        return ""
+    first = locations[0]
+    if not isinstance(first, dict):
+        return ""
+    kind = (first.get("type") or "").lower()
+    if "integration" in kind or first.get("integration"):
+        name = (first.get("integration") or "video call").replace("-", " ")
+        return "video call" if "cal video" in name else name
+    if "inperson" in kind.replace("_", "") or first.get("address"):
+        return "in person"
+    if "phone" in kind:
+        return "phone call"
+    if "link" in kind:
+        return "a link"
+    if "attendee" in kind:
+        return "the attendee's choice"
+    return ""
+
+
 def _parse_event_types(payload: Any) -> List[Dict[str, Any]]:
     """Pull event types out of whatever /v2/event-types returned.
 
@@ -771,6 +800,7 @@ def _parse_event_types(payload: Any) -> List[Dict[str, Any]]:
             "slug": item.get("slug") or "",
             "length_minutes": item.get("lengthInMinutes") or item.get("length") or 0,
             "hidden": bool(item.get("hidden")),
+            "location": _describe_location(item.get("locations")),
         })
     return out
 

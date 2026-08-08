@@ -30,6 +30,9 @@ interface EventType {
   slug: string;
   length_minutes: number;
   hidden: boolean;
+  /** Where the appointment happens. Shown because Cal.com defaults every new
+   *  event type to a VIDEO CALL, which is wrong for anyone booking visits. */
+  location?: string;
 }
 
 const ALL_TOOLS = [
@@ -237,6 +240,7 @@ export default function ConnectionsManager() {
             {eventTypes.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.title}{t.length_minutes ? ` · ${t.length_minutes} min` : ''}
+                {t.location ? ` · ${t.location}` : ''}
                 {t.hidden ? ' · hidden' : ''}
               </option>
             ))}
@@ -262,7 +266,7 @@ export default function ConnectionsManager() {
         )}
         <p className="text-[11px] text-on-surface-variant mt-1">
           {eventTypes && eventTypes.length > 0
-            ? 'Straight from your Cal.com account, so it can’t be a number that no longer exists.'
+            ? 'Straight from your Cal.com account, so it can’t be a number that no longer exists. Check where it says the appointment happens — Cal.com makes every new event type a video call, which is wrong if people are coming to you.'
             : canUseStoredKey
               ? 'Load your event types, or type the ID from the event type’s URL.'
               : 'Paste your API key above, then load your event types — or type the ID by hand.'}
