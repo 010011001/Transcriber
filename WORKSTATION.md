@@ -224,6 +224,18 @@ ssh -i ~/.ssh/soundinked ubuntu@15.134.108.140 \
 Because CI is not running, **your local `pytest tests/unit` is the only gate**.
 Run it before every push, not after.
 
+> ⚠️ **Your first deploy from Ubuntu will rebuild the Docker image.**
+> `scripts/deploy.sh:49` rebuilds whenever `Dockerfile` or `requirements*.txt`
+> changed, and the PyYAML declaration (2026-08-09) touched `requirements.txt`.
+> Several pins are loose (`assemblyai`, `pypdf>=4.0.0`, `python-docx>=1.1.0`),
+> so a rebuild can pull newer versions than production is running today. It was
+> deliberately **not** deployed from the laptop for that reason — a rebuild is
+> something to watch, not to fire on the way out of the door.
+>
+> Do it when you can see the output, and check `docker compose ps` shows
+> everything healthy afterwards. Production is already correct in the meantime:
+> the running image has PyYAML 6.0.3; only the declaration was missing.
+
 ---
 
 ## 6. Carried-over work
