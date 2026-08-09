@@ -1543,6 +1543,110 @@ Repaired by round-tripping cp1252 → utf-8, passing through the five cp1252-und
 
 ---
 
+## Typed contact details on voice calls (2026-08-08) — LIVE
+
+A real booking was made against `Raymark.foliorina@gmail.com`. Speech-to-text heard it, Cal.com accepted it, and the confirmation reached nobody. That is the shape of the failure: plausible enough to pass every check, wrong enough to be useless, and **silent**. A phone number off by one digit fails identically.
+
+Conversation is what speech is good at. Exact strings are what it is bad at. So when the assistant needs contact details mid-call, the widget offers a box and the caller **types** them. Voice only — in a chat the visitor is already typing, so a form there interrupts for nothing.
+
+**The trigger took two attempts, and the first was wrong in an instructive way.** It initially fired when `book_appointment` refused for *missing* details. That would never have caught the incident it was built for: the address was there from the first turn, mis-heard, so nothing was ever absent. The trigger is now the assistant's **own reply** — `va.asks_for_contact()` reads it sentence by sentence, and the box appears alongside the question, while the address is being dictated. It also fires on a read-back (*"your email is … is that right?"*), which is the single best moment: the caller corrects a mis-heard address instead of confirming one they never said.
+
+The opposite mistake matters as much, because a box that appears while the assistant is *telling* you it already has your address is noise, and noise is what gets a useful prompt ignored. Silent on: *"a confirmation has been sent to your email"*, *"I'll email you a reminder"*, *"your booking number is 4831"*, *"what is your house number?"*. The tool-side trigger remains as a backstop and still wins; its note is popped whether or not it is used, since one left behind fires a turn late against an unrelated reply.
+
+**Two ways a form like this fails quietly, both closed:**
+
+| | The trap |
+|---|---|
+| dropped submission | the box appears exactly as the assistant starts speaking, and `handle_turn` **discards** turns arriving mid-reply by design (so the agent cannot answer its own voice). A button press is not the microphone. `submit_typed_contact` now waits for `listening` — bounded by `TYPING_GRACE_SEC` — instead of vanishing. |
+| interrupted typist | filling in an email is ~15s of silence, which is also `VOICE_IDLE_SECONDS`. It would ask *"are you still there?"* while they answer the question just asked. Showing the form sets `typing_until`, a bounded grace the idle watchdog respects. |
+
+Typed text re-enters as an ordinary turn (`"To be exact, my email is …"`), so the model, tools and transcript are unchanged — only the characters' provenance differs.
+
+**Verified end to end, not with a stub.** `tests/e2e/voice-typed-details.mjs` replaces `getUserMedia` with a WebAudio stream it speaks pre-synthesized lines into (`tests/e2e/make_customer_audio.py` makes them via Orpheus), so AssemblyAI hears real words; everything downstream is production. The run:
+
+```
+CUSTOMER (spoken): "...book a dental check up on Friday the twenty first of
+                    August at three. My name is Reymark Fallorina."
+ROBIN            : "May I have your email address or phone number?"
+>>> box appears
+CUSTOMER (typed) : REDACTED_PRIVATE_CREDENTIAL / 09171234567
+
+Cal.com:  email  REDACTED_PRIVATE_CREDENTIAL   exact
+          name   "Raymark Falerina"               mis-heard
+```
+
+The whole argument in two lines. The name went through speech and came out wrong; the address was typed and came out right. Nobody notices a mangled name.
+
+That run also exposed a duplicate the stubbed test could not: `submit_typed_contact` sent a `transcript_user` frame **and** `handle_turn` sent one, so the visitor watched their own address appear twice.
+
+---
+
+## Three timezones, none of them chosen (2026-08-08) — OPEN, owner action needed
+
+A confirmation email rendered *3:00pm (UTC)*. Pulling the thread found three different answers to "what time is this business on", and **not one was set deliberately**:
+
+```
+SoundInked widget   UTC             theme.timezone is READ but NEVER WRITTEN
+Cal.com account     Europe/London   how Cal.com draws the owner's screen
+Cal.com schedule    Africa/Lome     UTC+0, no DST — decides what is BOOKABLE
+```
+
+`widget_service._owner_timezone()` reads `config.theme.timezone` and falls back to `"UTC"`. Nothing in the repo — no UI, no route, no migration — ever writes that key. **Every widget in the product is on UTC by construction**, and the fallback cannot announce itself as a guess.
+
+**⚠️ The account timezone is not the one that matters.** `/v2/me` says how Cal.com renders a screen. The *schedule's* timezone defines when the business is open. Deriving the widget's zone from `/v2/me` — which is what I first recommended — would have installed `Europe/London` and pulled the assistant's idea of the business day an hour away from the actually-bookable window. It would have looked like a fix and been worse at the edges of the day. **Seed from the event type's schedule, never the account.**
+
+`Africa/Lome` is not a place anyone picks; it is what tooling writes when it means "UTC without DST". All three values are defaults, which is the argument against silent inheritance: it launders a guess into a setting.
+
+Design agreed, not yet built: SoundInked owns the field (a widget needs a timezone even with no calendar connected — *"we're open until five today"* requires knowing what "today" is); the Cal.com **schedule** seeds it on connect; the owner confirms once, explicitly; disagreement is **shown**, not resolved, because one account legitimately serves widgets in two places; and there is never a silent UTC fallback — unknown must be a visible warning.
+
+---
+
+## The watchdog that a billing page switched off (2026-08-08) — LIVE
+
+On 2026-08-06 the repo's GitHub Actions minutes ran out. Every workflow began completing **two seconds** after start with `runner_name` empty and **zero steps executed** — CI, Deploy and the Hermes dead-man's switch together, because all three spend from one 2000-minute pool.
+
+```
+"The job was not started because recent account payments have failed or your
+ spending limit needs to be increased."   — GitHub check-run annotation
+```
+
+The switch is the part that matters: no step ran, so no alert was sent. **It failed into exactly the silence it exists to break.**
+
+**What ate the budget, measured.** 7 billed minutes per push to main, because `ci.yml` ran the suite on push *and* `deploy.yml` called the same workflow again — four test jobs where two would do, ~50 times in six days. Add 720 watchdog minutes and the month came to ~2,500 against 2,000.
+
+| | before | after |
+|---|---|---|
+| per push to main | 7 min | 4 min |
+| watchdog cron | hourly, 720/mo | 2-hourly, 360/mo |
+| month at observed rate | ~2,505 (125%) | ~1,380 (69%) |
+
+`ci.yml` no longer triggers on `push`. main is still gated — `deploy.yml` runs the identical suite via `workflow_call` and refuses to deploy on failure. Concurrency groups added: CI cancels superseded runs; **Deploy queues rather than cancels**, because stopping `deploy.sh` midway through restarting thirteen containers is worse than a duplicate run.
+
+**⚠️ CORRECTION to my own claim.** I told the owner "nothing has been watching Hermes since 7 August". False. `scripts/hermes_watchdog.sh` runs on the EC2 **host** from cron every 15 minutes, outside Docker — 380 runs, all `ok`, straight through the outage. Only the *external* layer was lost. The two layers are not interchangeable:
+
+- **host cron catches** hermes-worker crashed/wedged, celery-beat not scheduling, a sweep that always raises, the model retired, Docker down entirely.
+- **it structurally cannot catch** the instance stopped or terminated, disk full, the network gone, an SG change, an EIP released, a zone outage. In each of those it is dead or cannot reach Telegram.
+
+A watchdog on the box can only report problems the box is still healthy enough to report. GitHub was covering that gap by SSHing *in* from outside — so the real question was never "EC2 or GitHub" but **which outside observer**: one that costs minutes and shares a budget with deploys, or a free outbound ping that a billing page cannot switch off.
+
+**The fix was already in the code.** `heartbeat.py` has always known how to ping `HERMES_HEARTBEAT_URL` on every completed sweep. **Nobody had ever set it, so that branch had never once run.** The ping now records its outcome (`sentry:external_ping`) and a new check, `external_heartbeat`, turns *never configured* or *failing* into a visible incident — medium, not critical, because nothing is down; what is missing is the ability to learn when something goes down. It fires while Hermes is alive, which is exactly when somebody can still fix it.
+
+Verified on production: 8/8 smoke checks, incident recorded in `hermes_incidents` at 17:52:17, and the push after the change created **one** workflow run instead of two.
+
+**Still owner-action:** fix the Actions billing (nothing above turns the runners back on); create a free healthchecks.io check and set `HERMES_HEARTBEAT_URL`; then **delete** `hermes-heartbeat.yml` outright rather than reducing it — it becomes a third copy of a job two things already do better. Also note the host watchdog has alerted **zero times in 380 runs**, so its Telegram path has never been exercised in production; an alarm that has never rung is trusted on faith.
+
+---
+
+## PyYAML was never declared (2026-08-09) — FIXED
+
+`hermes/config.py` does `import yaml` at module level. **Neither `requirements.txt` nor `requirements-dev.txt` listed PyYAML**, and `pip show` reports `Required-by:` empty in both the dev venv and the production image — it was present only as some earlier transitive dependency, which a clean install on a new machine does not reproduce.
+
+Found while preparing a workstation move, which is the only reason it surfaced: every existing environment already had it. Now declared in `requirements.txt`.
+
+Worth generalising: **"it works on every machine we have" is not evidence a dependency is declared.** It is evidence that no machine we have is clean.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.

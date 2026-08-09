@@ -26,6 +26,13 @@ server for a fast UI hot-reload loop. Production config is untouched.
 ## Run it
 
 ```bash
+# 0. Python venv (3.11, matching the Dockerfile and CI)
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+
+# The browser the end-to-end tests drive - `npm ci` does NOT install it:
+#   cd frontend && npx playwright install chromium
+
 # 1. Start the backend stack (api on :8002, redis, 8 workers, hermes, beat)
 docker compose up -d
 docker compose ps          # all should be healthy after ~30s
@@ -62,11 +69,22 @@ allows `localhost:5173` via CORS.
 
 ```bash
 # Backend tests (what CI runs)
-./venv/bin/python -m pytest tests/unit
+.venv/bin/python -m pytest tests/unit
 
 # Frontend lint + build (what CI runs)
 cd frontend && npm run lint && npm run build
 ```
 
-If both pass locally, CI should pass too. See `DEPLOY.md` for how merges to
-`main` auto-deploy to EC2.
+If both pass locally, CI should pass too.
+
+> ⚠️ **CI is not running.** The repo's GitHub Actions minutes ran out on
+> 2026-08-06 and every workflow now fails two seconds in, before executing a
+> step — so merges to `main` no longer auto-deploy either, despite what
+> `DEPLOY.md` says. Until the billing is fixed, the two commands above are the
+> **only** gate, and deploys are by hand:
+>
+> ```bash
+> ssh -i <key> ubuntu@15.134.108.140 'cd /opt/soundinked/app && ./scripts/deploy.sh'
+> ```
+>
+> Setting up a different machine? Start with `WORKSTATION.md`.
