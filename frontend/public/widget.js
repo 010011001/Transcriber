@@ -526,7 +526,7 @@
       host.setAttribute('data-mode', state.mode);
       host.setAttribute('data-channel', state.channel);
       host.setAttribute('data-voice', state.voiceAvailable ? 'available' : 'no');
-    } catch (e) { /* never let a debug aid break the widget */ }
+    } catch { /* never let a debug aid break the widget */ }
   }
 
   function chooseChannel(channel) {
@@ -641,10 +641,6 @@
     msgs.scrollTop = msgs.scrollHeight;
   }
 
-  function showMicButton() {
-    if (!state.voiceAvailable) return;
-    micBtn.classList.add('show');
-  }
 
   /** Why the microphone would not start, in words that suggest the right fix.
    *
