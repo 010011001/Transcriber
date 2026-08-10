@@ -1647,6 +1647,114 @@ Worth generalising: **"it works on every machine we have" is not evidence a depe
 
 ---
 
+## Four things that reported green while being red (2026-08-10/11) — LIVE
+
+Deployed `b5fa6c2` (image rebuilt) and the legal-page pass on top. The theme of the
+session was not the fixes; it was that **four separate mechanisms were reporting
+success while doing nothing.** Each was invisible for a different reason.
+
+### 1. The suite passed or failed depending on the host
+
+Six `test_calcom_tools.py` tests failed on a clean machine. Not the .env sync —
+reproduced on the old one. `tests/unit/conftest.py` defined `fake_redis` but **not
+autouse**, and that file never asked for it, so `calcom._write_slots_cache()` wrote
+into whatever Redis was listening on `localhost:6379`. The first test cached its
+slots; every later one was served **from cache** and never reached its own `httpx`
+stub — hence `KeyError: 'headers'`, and a `FREE …` result from a test that had set
+the stub to raise.
+
+CI has no Redis, so the cache always missed there and the suite was green. This box
+runs one, so it was red. **A gate whose result depends on the host is not a gate** —
+and with CI down it is the only one we have. Fixed with `autouse=True`: 1374p/6f →
+**1380 passed**. Rule: any test whose path can reach `get_redis_client()` must get
+fakeredis.
+
+### 2. Frontend lint had been failing, and would have blocked every deploy
+
+Two unused variables in `frontend/public/widget.js`. Nobody noticed because Actions
+stopped on 2026-08-06. The chain that makes it matter:
+
+```
+deploy.yml:  test:   uses: ./.github/workflows/ci.yml
+             deploy: needs: test        <- blocked when lint is red
+ci.yml:65:   run: npm run lint
+```
+
+**Paying the Actions bill would not have restored deploys.** Both were genuinely dead
+code — `catch (e)` never read `e`, and `showMicButton()` had zero callers because
+`chooseChannel()` already does `micBtn.classList.add('show')` inline (widget.js:536).
+
+⚠️ **Method note, because I got this wrong first:** `npm run lint | tail` exits 0 even
+when lint fails — the pipeline takes `tail`'s status. I reported "lint clean" early in
+the session on that basis and had to retract it. **Capture `$?` directly, never
+through a pipe.** This is the same class of bug as everything else in this entry.
+
+### 3. Every dependency floated, and the next deploy was about to rebuild
+
+`deploy.sh:49` rebuilds on any `requirements*.txt` change, and the PyYAML declaration
+above had touched it. But 20 of 27 entries were `>=` and `assemblyai` had **no
+constraint at all**, so the rebuild would install "newest that satisfies the floor",
+not what production runs. Measured against PyPI, **10 of 20 would have moved** —
+`supabase 2.16→2.31`, `pydantic-settings 2.2→2.15`, `ollama 0.3.3→0.6.2`,
+`openai 2.44→2.53`, plus redis/httpx/groq/pypdf/dodopayments/assemblyai.
+
+All pinned to `pip freeze` **inside the healthy running container** — production is
+the source of truth, not PyPI and not the local venv. Verified before deploying with
+`docker run --rm -v requirements.txt:/req.txt python:3.11-slim pip install --dry-run
+-r /req.txt` → exit 0, which is what catches a yanked release. The rebuild then ran
+and every installed version matched its pin. **The scary deploy was uneventful
+because of the twenty minutes spent before it.**
+
+⚠️ The local venv is NOT prod's set — 7 packages differed, 3 of prod's weren't
+installed locally at all. `./venv/bin/pip install -r requirements.txt` to align.
+
+### 4. The watchdog had never once alerted
+
+`scripts/hermes_watchdog.sh`: **574 runs, 0 ALERTED, 0 telegram delivered.** Its
+`send()` had never executed in production, so the Telegram path was pure faith. Fired
+one deliberate test through the exact same code path (same `.env` parse, same
+endpoint, same `"ok":true` assertion) — **delivered.** Now verified rather than
+assumed.
+
+Related: the GitHub `hermes-heartbeat.yml` dead-man's switch was deleted. It was the
+only workflow spending Actions minutes while idle (cron every 2h ≈ 360 billed
+min/month), and it had been *failing* every 2 hours for four days, emailing the repo
+owner each time — alert fatigue about the alarm, not the platform. **The external
+check is now MISSING**; `HERMES_HEARTBEAT_URL` → healthchecks.io is the replacement
+and is parked by owner decision. The on-box cron cannot report that the box is dead.
+
+### Also fixed
+
+- **401 interceptor allowlist** (`frontend/src/lib/api.ts`) only knew the pre-redesign
+  auth routes. 9 of 13 current endpoints were misclassified, so a 401 from
+  `/auth/signin/email/complete` (wrong password) triggered silent-refresh →
+  `forceLogout()` → `window.location.href='/signin'`: a full page reload that wiped
+  the form and never showed the error. Severity caveat: 30 days of nginx logs show
+  **0 hits on email signin** — all traffic is Google OAuth — so it was hurting nobody.
+  `/auth/callback` was misclassified and *is* live, which is why it still shipped.
+- **Legal pages.** §10 claimed data is "processed in the Philippines". It is not —
+  AWS Sydney plus the §6 providers. Also dropped *"By using SoundInked, you consent to
+  this transfer"* (consent implied from use is not valid consent). Rights are no longer
+  attributed to RA 10173 but granted to all users. §1 identity now reads "from the
+  Philippines" — owner's framing, and a residence is not the same claim as an
+  establishment. ⚠️ **Terms §12 still selects Philippine law and exclusive Philippine
+  jurisdiction — unresolved, owner decision.**
+- **Housekeeping:** 3.86 GB build cache reclaimed (disk 37%→24%); remote branches
+  12→2 (each re-verified as 0 unmerged commits immediately before deletion); PR #6
+  cherry-picked and closed.
+
+### Left deliberately undone
+
+**PR #7 (removing the legacy `/auth/login` + `/auth/register` 307 shims).** The shims
+have **0 prod hits in 30 days** so removal is justified — but they have **12 dependent
+files**, nine of them prod verification scripts (`smoke_test_*`, `verify_pr*`, the
+Playwright specs) which are the manual safety net while CI is down, and which cannot
+be tested from here without prod credentials. Started it, measured the blast radius,
+reverted. My "about 20 lines" estimate was wrong by an order of magnitude. Do it when
+CI is back to catch the fallout.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
