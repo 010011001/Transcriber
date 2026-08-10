@@ -12,14 +12,15 @@ export default function Privacy() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Privacy Policy</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: July 31, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: August 11, 2026</p>
           </div>
 
           <div className="prose prose-sm max-w-none space-y-8 text-on-surface-variant leading-relaxed">
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">1. Who We Are</h2>
-              <p>SoundInked is operated by Reymark Fallorina, an independent developer based in the Philippines. When we say "SoundInked," "we," "us," or "our" in this policy, we mean Reymark Fallorina operating soundinked.com.</p>
+              <p>SoundInked is operated by Reymark Fallorina, an independent developer, working from the United Arab Emirates. SoundInked is not a registered company — the service is run by an individual. When we say "SoundInked," "we," "us," or "our" in this policy, we mean Reymark Fallorina operating soundinked.com.</p>
+              <p className="mt-2">Where the operator is based is separate from where your data is stored. Your data is processed on servers in Australia and by the providers listed in section 6 — see section 10.</p>
               <p className="mt-2">Contact: <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a></p>
             </section>
 
@@ -120,7 +121,7 @@ export default function Privacy() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">7. Your Rights</h2>
-              <p className="mb-2">Under the Philippines Data Privacy Act of 2012, you have the right to:</p>
+              <p className="mb-2">We grant these rights to every user, wherever you live, rather than only where a law requires them. If you are in the EEA or the UK, they broadly correspond to your rights under the GDPR. You have the right to:</p>
               <ul className="list-disc pl-5 space-y-1">
                 <li><strong className="text-on-surface">Access and portability</strong> — download a copy of your personal data at any time from Profile → Download my data. It arrives as a structured JSON file containing your profile, transcripts, AI assistant profiles, credit history and payment records.</li>
                 <li><strong className="text-on-surface">Correction</strong> — update inaccurate information (via Profile settings)</li>
@@ -165,7 +166,10 @@ export default function Privacy() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">10. International Users</h2>
-              <p>SoundInked is operated from the Philippines. If you access our service from outside the Philippines, your data may be transferred to and processed in the Philippines and other countries where our service providers operate. By using SoundInked, you consent to this transfer.</p>
+              <p>SoundInked is an international service, and using it necessarily means your data crosses borders. We would rather set out exactly where it goes than ask you to accept a vague clause.</p>
+              <p className="mt-2"><strong className="text-on-surface">Where your data is processed:</strong> the service runs on Amazon Web Services in Sydney, Australia. Your account data, transcripts and uploaded media are handled there and by the providers listed in section 6, each operating in their own regions. The operator is based in the United Arab Emirates but your data is not stored there.</p>
+              <p className="mt-2"><strong className="text-on-surface">One exception, for transparency:</strong> when you transcribe a public video from a URL, the download is routed through a residential internet connection in the United Arab Emirates before the audio is transcribed. This applies only to URL-based transcription, and only to the media being fetched.</p>
+              <p className="mt-2">If you are in a region with specific rules about international data transfers — such as the EEA or the United Kingdom — please review the provider list in section 6 before using SoundInked, so you can decide whether those transfers are acceptable to you.</p>
             </section>
 
             <section>
