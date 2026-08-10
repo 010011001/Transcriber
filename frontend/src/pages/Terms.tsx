@@ -20,7 +20,7 @@ export default function Terms() {
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">1. Agreement to Terms</h2>
               <p>By accessing or using SoundInked (soundinked.com), you agree to be bound by these Terms of Service. If you do not agree, do not use our service.</p>
-              <p className="mt-2">SoundInked is operated by Reymark Fallorina, an independent developer, working from the United Arab Emirates. SoundInked is not a registered company — the service is run by an individual.</p>
+              <p className="mt-2">SoundInked is operated by Reymark Fallorina, an independent developer from the Philippines. SoundInked is not a registered company — the service is run by an individual.</p>
             </section>
 
             <section>

@@ -19,8 +19,8 @@ export default function Privacy() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">1. Who We Are</h2>
-              <p>SoundInked is operated by Reymark Fallorina, an independent developer, working from the United Arab Emirates. SoundInked is not a registered company — the service is run by an individual. When we say "SoundInked," "we," "us," or "our" in this policy, we mean Reymark Fallorina operating soundinked.com.</p>
-              <p className="mt-2">Where the operator is based is separate from where your data is stored. Your data is processed on servers in Australia and by the providers listed in section 6 — see section 10.</p>
+              <p>SoundInked is operated by Reymark Fallorina, an independent developer from the Philippines. SoundInked is not a registered company — the service is run by an individual. When we say "SoundInked," "we," "us," or "our" in this policy, we mean Reymark Fallorina operating soundinked.com.</p>
+              <p className="mt-2">Where the operator lives is separate from where your data is stored. Your data is processed on servers in Australia and by the providers listed in section 6 — see section 10 for the full picture.</p>
               <p className="mt-2">Contact: <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a></p>
             </section>
 
@@ -167,7 +167,7 @@ export default function Privacy() {
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">10. International Users</h2>
               <p>SoundInked is an international service, and using it necessarily means your data crosses borders. We would rather set out exactly where it goes than ask you to accept a vague clause.</p>
-              <p className="mt-2"><strong className="text-on-surface">Where your data is processed:</strong> the service runs on Amazon Web Services in Sydney, Australia. Your account data, transcripts and uploaded media are handled there and by the providers listed in section 6, each operating in their own regions. The operator is based in the United Arab Emirates but your data is not stored there.</p>
+              <p className="mt-2"><strong className="text-on-surface">Where your data is processed:</strong> the service runs on Amazon Web Services in Sydney, Australia. Your account data, transcripts and uploaded media are handled there and by the providers listed in section 6, each operating in their own regions. Your data is not stored on the operator's own equipment.</p>
               <p className="mt-2"><strong className="text-on-surface">One exception, for transparency:</strong> when you transcribe a public video from a URL, the download is routed through a residential internet connection in the United Arab Emirates before the audio is transcribed. This applies only to URL-based transcription, and only to the media being fetched.</p>
               <p className="mt-2">If you are in a region with specific rules about international data transfers — such as the EEA or the United Kingdom — please review the provider list in section 6 before using SoundInked, so you can decide whether those transfers are acceptable to you.</p>
             </section>
