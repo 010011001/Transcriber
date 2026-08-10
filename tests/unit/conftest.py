@@ -2,9 +2,18 @@ import pytest
 import fakeredis
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def fake_redis(monkeypatch):
-    """One shared in-memory Redis for every layer the code reaches."""
+    """One shared in-memory Redis for every layer the code reaches.
+
+    AUTOUSE, so a test that never asks for Redis still cannot reach a real one.
+    Without this, any test whose code path caches through get_redis_client()
+    writes into whatever Redis happens to listen on localhost:6379 — the entry
+    then survives into later tests and the suite passes or fails depending on
+    whether a Redis is running. That is how test_calcom_tools stopped
+    exercising its own httpx stub: the first test cached the slots, and every
+    later one was served from cache instead of calling the fake client.
+    """
     fake = fakeredis.FakeStrictRedis()
 
     import app.services.redis_service as rs
