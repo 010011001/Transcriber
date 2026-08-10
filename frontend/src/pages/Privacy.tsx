@@ -19,8 +19,7 @@ export default function Privacy() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">1. Who We Are</h2>
-              <p>SoundInked is operated by Reymark Fallorina, an independent developer from the Philippines. SoundInked is not a registered company — the service is run by an individual. When we say "SoundInked," "we," "us," or "our" in this policy, we mean Reymark Fallorina operating soundinked.com.</p>
-              <p className="mt-2">Where the operator lives is separate from where your data is stored. Your data is processed on servers in Australia and by the providers listed in section 6 — see section 10 for the full picture.</p>
+              <p>SoundInked is operated by Reymark Fallorina, an independent developer from the Philippines. When we say "SoundInked," "we," "us," or "our" in this policy, we mean Reymark Fallorina operating soundinked.com.</p>
               <p className="mt-2">Contact: <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a></p>
             </section>
 
