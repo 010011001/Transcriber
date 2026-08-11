@@ -116,7 +116,18 @@ services:
   redis:
     image: redis:7-alpine
     container_name: transcriber_redis
-    command: redis-server --appendonly yes
+    # maxmemory must stay BELOW the 512M container limit below, so Redis refuses
+    # a write ("OOM command not allowed") instead of Docker killing the container
+    # outright. 384M is 75% of it — the gap absorbs fragmentation and the AOF
+    # buffer, which is why Redis reporting 5 MB of data shows ~12 MB of real
+    # process memory. Peak usage ever recorded is 8.7 MB, so this is ~44x headroom.
+    #
+    # noeviction is deliberate: this Redis holds task state and session data, and
+    # silently discarding a key to make room would lose a user's in-flight job.
+    # Failing the write is the honest outcome. Without a ceiling at all, a runaway
+    # would OOM-kill the HOST (7.6 GB, zero swap) rather than erroring — that was
+    # the state before 2026-08-11.
+    command: redis-server --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction
     ports:
       - "6379:6379"
     volumes:
