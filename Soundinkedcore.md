@@ -1805,6 +1805,68 @@ reset — check `git ls-files -s` before blaming the deploy.
 
 ---
 
+## Three users could sign in and use nothing (2026-08-11) — FIXED
+
+`auth.users` held 49 rows, `profiles` held 46. The three without a profile had
+**confirmed emails and successful sign-ins** — 2026-04-18, 05-04 and 07-08, so an
+intermittent failure of the `on_auth_user_created` → `handle_new_user` trigger rather
+than one outage. One came back three weeks later and still could not do anything.
+
+**Why it was total:** `/auth/me` answered `404 Profile not found` and did not self-heal.
+The SPA loads that endpoint first, so the lived experience was: sign in, then nothing
+works, forever. Part of the "signed up but never transcribed" cohort (30 of 46 at the
+time) may not have chosen not to.
+
+**Fix:** `_ensure_profile()` in `app/routes/auth.py` creates the row on `/me` instead of
+404-ing, which repairs existing cases on their next visit and any future one without
+having to first find the trigger's flaky edge. The three were also backfilled directly
+(49 = 49, 0 orphans).
+
+⚠️ **`signup_credits_granted` DEFAULTS TO TRUE in the database.** A bare insert would
+leave a self-healed user on the column-default 5 credits with no trial — quietly worse
+off than a normal signup, for a problem that was ours. Both the code and the backfill
+insert it **false** so the existing grant block in `/me` runs.
+
+Three tests pin it, and they were checked for vacuousness: stashing the fix makes two
+of them fail. A test that passes against the unfixed code proves nothing.
+
+---
+
+## Ops hardening, and one "fix" that was not (2026-08-11)
+
+Three gaps found by sweeping for things never examined. Two landed; one did not, and
+the difference is only visible because each was tested rather than assumed.
+
+**Logrotate — LIVE.** `/var/log/soundinked_backup.log` and `hermes_watchdog.log` had no
+rotation rule. ⚠️ The first config silently refused to run: `/var/log` is
+`drwxrwxr-x root:syslog` on Ubuntu, and logrotate skips any directory it considers
+group-writable unless told who to act as. **`su root syslog` is required.** Verified by
+forcing a rotation — the 39 KB watchdog log rolled to `.1`.
+
+**Redis memory ceiling — PARTIAL, runtime only.** `maxmemory` was `0` (unlimited) with
+`noeviction` on a 7.6 GB box with **zero swap**: a runaway would OOM-kill the host
+rather than erroring on write. Set to 1 GB live, but `CONFIG REWRITE` fails with
+*"The server is running without a config file"* — the container runs
+`redis-server --appendonly yes` with no `redis.conf`, so **the setting is lost on the
+next container restart.** Persisting it means adding `--maxmemory 1gb` to the redis
+`command:` in `docker-compose.yml`, which is on the Forbidden Operations list and needs
+an explicit decision.
+
+**Docker log rotation — NOT APPLIED, despite appearances.** 13 containers write
+unbounded JSON logs to a 29 GB disk. `/etc/docker/daemon.json` was created with
+`max-size 20m, max-file 3` and `systemctl reload docker` reported success — but a test
+container writing 30 MB produced a **single 48 MB log file with no rotation**.
+`log-opts` defaults are not among the options Docker's SIGHUP reload picks up; they
+need a full `systemctl restart docker`, which bounces every container. The file is in
+place and will take effect at the next daemon restart or reboot.
+
+**The lesson is the session's recurring one.** `daemon.json` existed, reload said OK,
+and `docker inspect` showed `map[]` — which is *expected* for daemon defaults and so
+proves nothing either way. Only generating 30 MB of logs revealed it had not worked. A
+config file present is not a config file in effect.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
