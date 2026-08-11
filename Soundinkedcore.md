@@ -1867,6 +1867,68 @@ config file present is not a config file in effect.
 
 ---
 
+## Rolling worker restarts + a Redis ceiling (2026-08-11) — LIVE
+
+**Redis had no memory ceiling.** `maxmemory 0` with `noeviction` on a 7.6 GB host with
+**zero swap**: a runaway would not have degraded, it would have exhausted host memory
+and let the OOM killer choose a victim (most likely `api`). Now
+`--maxmemory 384mb --maxmemory-policy noeviction` on the redis `command:` in
+`docker-compose.yml`.
+
+⚠️ **384M is deliberately BELOW the existing `mem_limit: 512m`.** The two limits do
+different jobs and the polite one must fire first:
+
+| | who says it | what happens |
+|---|---|---|
+| `mem_limit: 512m` | Docker | **kills the container** |
+| `maxmemory 384mb` | Redis | refuses the write, stays alive |
+
+A first attempt set 1gb at runtime — **above** the container limit, therefore useless:
+Redis could never reach it and Docker would have killed the container first. Measured
+rather than guessed: peak usage ever is 8.74 MB (44x headroom), and the 25% gap absorbs
+fragmentation plus the AOF buffer — 5.1 MB of data shows as 12.3 MB of process RSS.
+
+`noeviction` is kept on purpose: this Redis holds task state and sessions, and evicting
+a key to make room would silently lose someone's in-flight job.
+
+⚠️ **`CONFIG SET` does not persist here.** `CONFIG REWRITE` fails with *"The server is
+running without a config file"* — the container runs `redis-server` with no
+`redis.conf`. The command line is the only place it sticks. Verified by recreating the
+container and confirming the value came back.
+
+⚠️ **Testing maxmemory with a Lua script gives a false negative.** Redis checks OOM
+**once before EVAL starts**, not per command inside, so 200k writes sailed past a 6 MB
+ceiling and reported success. A plain `SET` from outside returns
+`OOM command not allowed when used memory > 'maxmemory'` correctly.
+
+### Rolling worker restarts
+
+`deploy.sh` restarted api + 8 workers + hermes-worker + celery-beat in one
+`docker compose restart`, so every source deploy had a window with **zero queue
+consumers**. Jobs were only delayed (they sit in Redis), never lost — but there was no
+reason to accept it.
+
+Workers consume from a queue rather than serving inbound traffic, which is exactly what
+makes them rollable. They now cycle **one at a time**, each waited on via
+`wait_healthy()` until Docker reports healthy. Verified on real containers: each worker
+healthy in ~6s, and the healthy-consumer count never dropped below 8.
+
+Waiting between each is what makes it *rolling* rather than merely sequential. **Aborting
+on the first failure is deliberate:** the new code is already on disk via the bind
+mount, so stopping leaves the remaining workers on the OLD process — degraded but still
+consuming. Carrying a broken change across all eight would be strictly worse.
+
+**The api is NOT rolled and cannot be.** `nginx.conf` has a single
+`upstream api_backend { server api:8002; }` and there is one api container, so it
+restarts first (a failure there should surface before eleven containers have cycled).
+Real zero-downtime HTTP needs a second api instance plus health-checked failover —
+deliberately not built. At 2 active users that means maintaining twice the containers on
+a host whose **memory limits already total 9,344 MB against 7,817 MB of RAM** (8 workers
+at 768m each are the bulk). Not a problem at ~1,066 MB actual usage, but those limits
+are not the safety net they appear to be, and sizing deserves a look before adding more.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
