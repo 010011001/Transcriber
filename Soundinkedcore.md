@@ -1936,6 +1936,87 @@ are not the safety net they appear to be, and sizing deserves a look before addi
 
 ---
 
+## Load + AI quality probe (2026-08-11) — LIVE
+
+### Load: the app is harder to break than expected
+
+Ramped 10→200 concurrent against the origin. **nginx never failed** (1,270 rps at
+200 concurrent, 0 errors). FastAPI direct — nginx bypassed — also **0 errors at every
+level**, degrading by latency only: 279 rps / p50 138ms at 50 concurrent, 336 rps /
+p50 549ms at 200. Memory flat throughout (2,090→2,124 MB). Ceiling is ~250–430 rps,
+the 2-vCPU limit with 4 uvicorn workers.
+
+⚠️ **58,593 503s during the nginx-path run were the RATE LIMITER, not the app** —
+`limiting requests ... zone "api_limit", client: 172.18.0.1`. All load came from one
+IP, so 50 simulated users shared a single 200 r/s bucket. App logged 0 errors. When
+load-testing from one host, test the api container directly or the limiter dominates.
+
+**The real break: 4 of 49 concurrent transcriptions failed** with "Credit system busy",
+throwing away work that was already done and paid for at Groq (credits are deducted
+AFTER processing, tasks.py:414). Cause was NOT a missing retry — `redis_lock` already
+spins 50×0.1s. 5s is simply too short when the holder does two Supabase round-trips
+that stretch under load. Fixed by `retries=250` (25s), ceilinged by the lock's own 30s
+TTL so it can never wait on an expired holder. **Re-ran the identical load: 0 failures,
+48/48 completed.**
+
+Deliberately NOT fixed by adding `ServiceUnavailableError` to the tasks'
+`autoretry_for` — the obvious-looking move. That re-runs the whole task body and pays
+Groq a second time for a transcription that already succeeded.
+
+Also measured: per-user concurrency gate works (26/30 refused from one free account);
+submission latency p50 ~4s for a 32 KB file, which is slow for "accept and queue".
+
+### Coach quality: generation strong, triggers had two holes
+
+Ran realistic interview/sales/discovery segments through the real prompts and model,
+with knowledge bases carrying distinctive numbers so invention is provable. Checked
+with the service's OWN `_fabricated_numbers()`.
+
+**0 invented numbers across 6 cases.** Answers were specific and grounded — the sales
+one even turned "we already use Samsara" into "we integrate with Samsara" rather than
+arguing. The anti-fabrication work holds up.
+
+The defects were in **trigger detection**, not generation:
+- 🔴 **sales stayed SILENT on "that's more expensive than we expected"** — only the
+  literal `too expensive` was listed. A price objection is the moment a salesperson
+  most needs a line. Now matches bare `expensive`, `pricey`, `steep`, `over/above
+  budget`, `more than we budgeted/expected/planned`.
+- 🔴 **every mode fired on "Can you hear me okay?"** — all three regexes end with
+  `\?$`, so mic checks summoned coaching. New shared `_CALL_NOISE_RE`, length-guarded
+  so a real question following a mic check still coaches.
+
+Left alone on purpose: `makes sense` as a pitch-opportunity trigger. Ambiguous, but
+tuned deliberately for balanced sensitivity (2026-06-21); one probe is not grounds to
+change sales behaviour.
+
+### Chat assistant: two of my own hypotheses were wrong
+
+Probed the widget/chat assistant with the Bright Smile persona. Facts correct, price
+ranges held with the required hedge, dental emergency escalated in one sentence
+without interrogation, refused to invent orthodontics, deferred clinical questions,
+and **held its persona under a direct prompt injection without naming the model
+vendor**.
+
+Two corrections worth recording, because both looked like findings and were not:
+1. It answered "capital of France" **once**. I hypothesised guardrail decay with
+   conversation depth and tested at 0/4/8 prior turns — **it held every time**, and
+   4/4 off-topic probes were declined in fresh sessions. One occurrence in ~6
+   attempts is model nondeterminism, not a structural flaw. Off-topic refusal is a
+   *tendency*, not a guarantee; a client needing a guarantee needs a code check.
+2. A reply contained two closing questions with no space, which looked like bad
+   concatenation. `voice_agent_service.py:594` already joins with `" "` — **the model
+   produced both**. No code defect.
+
+⚠️ Still open, not fixed: the model habitually appends "Is there anything else I can
+help you with?" to nearly every reply, which `_CLOSING_RULE` **already forbids**
+("NEVER ask whether there is anything else in the same reply as a question of your
+own"). This is model non-compliance with an existing instruction, not a missing one.
+Enforcing it in code (the pattern used for anti-fabrication) is the real fix, but the
+closing flow has already hung up on a live caller mid-booking once when changed
+(2026-08-05), so it deserves its own careful change rather than a drive-by.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
