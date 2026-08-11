@@ -199,7 +199,8 @@ export default function Terms() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">12. Governing Law</h2>
-              <p>These Terms are governed by the laws of the Republic of the Philippines. Any disputes shall be subject to the exclusive jurisdiction of the courts of the Philippines.</p>
+              <p>These Terms are governed by the laws of the Republic of the Philippines, and the courts of the Philippines have jurisdiction over any dispute arising from them.</p>
+              <p className="mt-2">If you are a consumer, nothing in these Terms takes away rights you have under the mandatory consumer protection laws of the country you live in, and nothing here prevents you from bringing a claim or complaint where those laws allow you to.</p>
             </section>
 
             <section>

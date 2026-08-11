@@ -58,6 +58,35 @@ export default function Privacy() {
                 <li>Detect and prevent fraud or abuse</li>
                 <li>Comply with legal obligations</li>
               </ul>
+
+              <h3 className="text-base font-semibold text-on-surface mt-5 mb-2">Why we are allowed to do this</h3>
+              <p className="mb-2">Data protection law asks us to name a lawful basis for each thing we do with your data, rather than just listing the activities. Ours are:</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm border border-outline/20 rounded-lg">
+                  <thead className="bg-surface-container">
+                    <tr>
+                      <th className="text-left p-3 font-semibold text-on-surface">What we do</th>
+                      <th className="text-left p-3 font-semibold text-on-surface">Lawful basis</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline/10">
+                    {[
+                      ["Run your account, transcribe your audio, generate AI content, apply credits", "Performance of our contract with you — this is the service you signed up for"],
+                      ["Take payment and keep payment records", "Performance of our contract, and legal obligation for the record-keeping"],
+                      ["Send account emails such as receipts, verification and password resets", "Performance of our contract"],
+                      ["Keep the service secure, detect fraud and abuse, and keep short-lived server logs", "Our legitimate interest in running a service that is not abused"],
+                      ["Improve the service using aggregate, non-identifying usage patterns", "Our legitimate interest in making the product better"],
+                      ["Retain payment records for 7 years", "Legal obligation"],
+                    ].map(([activity, basis]) => (
+                      <tr key={activity} className="hover:bg-surface-container/50">
+                        <td className="p-3 font-medium text-on-surface">{activity}</td>
+                        <td className="p-3">{basis}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-2">We do not sell your data, and we do not use your transcripts or recordings to train AI models. Where we rely on legitimate interest, you can object — see section 7.</p>
             </section>
 
             <section>
@@ -126,8 +155,10 @@ export default function Privacy() {
                 <li><strong className="text-on-surface">Correction</strong> — update inaccurate information (via Profile settings)</li>
                 <li><strong className="text-on-surface">Deletion</strong> — delete your account and all associated data (via Profile → Danger Zone)</li>
                 <li><strong className="text-on-surface">Objection</strong> — object to certain processing of your data</li>
+                <li><strong className="text-on-surface">Restriction</strong> — ask us to pause processing your data while a question about it is being resolved, instead of deleting it outright</li>
               </ul>
               <p className="mt-2">For anything the self-serve tools don't cover, email us at <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a>. We will respond within 30 days.</p>
+              <p className="mt-2">If you are in the EEA or the UK and you think we have handled your data wrongly, you can also complain to your national data protection authority. You do not have to raise it with us first, though we would rather you did so we can fix it.</p>
             </section>
 
             <section>
