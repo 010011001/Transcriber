@@ -207,3 +207,60 @@ def test_pitch_nudge_not_added_in_interview_mode():
     # Interview mode has no prospect to pitch — nudge must never appear.
     sys_p, user_p = coach._build_prompt("that sounds great", ["ctx"], "interview", "kb")
     assert "PITCH OPPORTUNITY" not in user_p
+
+
+# ── Grounding includes what was SAID, not just the profile ─────────────────────
+
+import asyncio
+
+
+def _run_coach(monkeypatch, fake_redis, reply, knowledge, segments):
+    """Drive the real maybe_send_coach_suggestion and capture what it pushes.
+
+    Goes through the entry point on purpose: the defect this guards was in what
+    the call site passed to the fabrication checks, not in the checks themselves,
+    so testing the detectors directly would pass either way.
+    """
+    sent = {}
+
+    class _WS:
+        async def send_json(self, payload):
+            sent.update(payload)
+
+    async def _fake_knowledge(profile_id, mode):
+        return knowledge
+
+    monkeypatch.setattr(coach, "_get_knowledge", _fake_knowledge)
+    monkeypatch.setattr(coach, "_call_ollama_sync", lambda *a, **k: reply)
+    asyncio.run(coach.maybe_send_coach_suggestion(
+        _WS(), "sess-fab-test", segments, "sales", profile_id="p1"))
+    return sent.get("text", "")
+
+
+_FLEET_KB = "Product: FleetTrack. Starter $49/month. Fuel costs down 18%. 30-day free trial."
+
+
+def test_a_number_the_customer_said_is_not_mangled(monkeypatch, fake_redis):
+    """Found 2026-08-11 probing the sales coach with "Can you do 50% off?".
+
+    The coach answered correctly — "I can't do 50% off, but we can start you with
+    a 30-day free trial" — and the guard, grounding only on the knowledge base,
+    rewrote it to "I can't do many off...", which the salesperson would then read
+    aloud. Refusing a number requires repeating it.
+    """
+    out = _run_coach(
+        monkeypatch, fake_redis,
+        "I can't do 50% off, but we can start you with a 30-day free trial.",
+        _FLEET_KB, ["Customer: Can you do 50% off if we sign today?"])
+    assert "50%" in out, f"the customer's own figure was mangled: {out!r}"
+    assert "many" not in out
+
+
+def test_a_genuinely_invented_number_is_still_stripped(monkeypatch, fake_redis):
+    """The relaxation must not blunt the guard: a figure in neither the profile
+    nor the conversation is still fabrication."""
+    out = _run_coach(
+        monkeypatch, fake_redis,
+        "We guarantee 99.99% uptime across 4,000 fleets.",
+        _FLEET_KB, ["Customer: How reliable is it?"])
+    assert "99.99" not in out, f"invented figure survived: {out!r}"

@@ -783,8 +783,18 @@ async def maybe_send_coach_suggestion(
         # fabricated name after the retry is logged for visibility). Only enforced
         # for KB-backed modes (no KB → nothing to ground against).
         if knowledge:
-            bad_nums = _fabricated_numbers(suggestion_text, knowledge)
-            bad_ents = _fabricated_entities(suggestion_text, knowledge)
+            # Ground against the CONVERSATION as well as the profile. A number the
+            # other person just said is not invented — quoting it back is often the
+            # correct move, especially to refuse it. Grounding on the KB alone
+            # turned a good answer into nonsense (found 2026-08-11):
+            #   "I can't do 50% off, but we can start you with a free trial"
+            #   -> "I can't do many off, but we can start you with a free trial"
+            # which the salesperson would then read aloud. The guard still catches
+            # genuine invention, because a fabricated figure appears in neither the
+            # profile nor anything that was said.
+            grounding = knowledge + "\n" + "\n".join(recent_segments or [])
+            bad_nums = _fabricated_numbers(suggestion_text, grounding)
+            bad_ents = _fabricated_entities(suggestion_text, grounding)
             if bad_nums or bad_ents:
                 logger.warning(
                     f"[CoachService] fabrication (numbers={bad_nums}, names={bad_ents}) "
@@ -800,16 +810,16 @@ async def maybe_send_coach_suggestion(
                 retry = await asyncio.get_event_loop().run_in_executor(
                     None, _call_ollama_sync, strict_system, user_prompt, 10
                 )
-                retry_clean = bool(retry) and not _fabricated_numbers(retry, knowledge) \
-                    and not _fabricated_entities(retry, knowledge)
+                retry_clean = bool(retry) and not _fabricated_numbers(retry, grounding) \
+                    and not _fabricated_entities(retry, grounding)
                 if retry_clean:
                     suggestion_text = retry
                 else:
                     # Prefer whichever attempt has fewer fabricated names (can't
                     # strip names), then strip any residual ungrounded numbers.
                     base = retry if retry else suggestion_text
-                    suggestion_text = _strip_fabricated_numbers(base, knowledge)
-                    residual_names = _fabricated_entities(suggestion_text, knowledge)
+                    suggestion_text = _strip_fabricated_numbers(base, grounding)
+                    residual_names = _fabricated_entities(suggestion_text, grounding)
                     if residual_names:
                         logger.warning(
                             f"[CoachService] residual fabricated names {residual_names} "
