@@ -634,3 +634,47 @@ def test_user_service_autocreate_has_no_gender():
     import app.services.user_service as us
     src = inspect.getsource(us.get_user_profile)
     assert "gender" not in src
+
+
+# ── /auth/me self-heals a missing profiles row ─────────────────────────────────
+
+def test_me_creates_the_profile_row_when_it_is_missing(ctx):
+    """The on_auth_user_created trigger normally makes this row. When it didn't,
+    /auth/me used to answer 404 forever — and since the SPA loads /auth/me first,
+    those users could sign in and then use nothing at all. Three real accounts
+    were in exactly that state (2026-04-18, 05-04, 07-08)."""
+    ctx.svc.rows = []                       # no profile exists
+    ctx.client.cookies.set(ACCESS_TOKEN_COOKIE, "tok")
+    r = ctx.client.get("/auth/me")
+
+    assert r.status_code == 200, "a missing profile must be created, not 404'd"
+    assert len(ctx.svc.rows) == 1
+    assert ctx.svc.rows[0]["id"] == "user-1"
+
+
+def test_self_healed_profile_still_gets_its_signup_credits(ctx):
+    """signup_credits_granted DEFAULTS to true in the database, so inserting a
+    bare row would silently leave the user on the column-default credits with no
+    trial — worse off than a normal signup for a problem that was our fault.
+    Inserting it false lets the existing grant block run."""
+    ctx.svc.rows = []
+    ctx.client.cookies.set(ACCESS_TOKEN_COOKIE, "tok")
+    r = ctx.client.get("/auth/me")
+
+    assert r.status_code == 200
+    row = ctx.svc.rows[0]
+    granted = any("signup_credits_granted" in patch
+                  for _f, patch in ctx.svc.updates)
+    assert row.get("signup_credits_granted") is False or granted, (
+        "a self-healed profile must end up with credits granted, not skipped")
+
+
+def test_me_still_returns_the_existing_profile_untouched(ctx):
+    """Self-healing must not fire when a profile is already there."""
+    ctx.svc.rows = [{"id": "user-1", "email": "u@example.com",
+                     "signup_credits_granted": True, "welcome_email_sent": True}]
+    ctx.client.cookies.set(ACCESS_TOKEN_COOKIE, "tok")
+    r = ctx.client.get("/auth/me")
+
+    assert r.status_code == 200
+    assert len(ctx.svc.rows) == 1, "must not insert a duplicate profile row"

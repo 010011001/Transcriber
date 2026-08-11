@@ -346,6 +346,46 @@ def _enrich_user_dict(user, profile: dict | None) -> dict:
     return user_dict
 
 
+def _ensure_profile(user_id: str, email: str | None) -> dict | None:
+    """Create the profiles row that the on_auth_user_created trigger should have.
+
+    The trigger (auth.users -> handle_new_user) normally makes this row, but three
+    accounts reached 2026-08-11 with a confirmed email, a successful sign-in and no
+    profiles row at all — 2026-04-18, 05-04 and 07-08, so intermittent rather than
+    one outage. /auth/me answered 404 for them permanently, and since that endpoint
+    is what the whole SPA loads first, those people could sign in and then do
+    nothing. Self-healing here fixes them on their next visit and any future case,
+    without needing to find the trigger's flaky edge first.
+
+    signup_credits_granted is set False deliberately. The column DEFAULTS to true,
+    so a bare insert would leave the user on the column-default 5 credits with no
+    trial — silently worse off than a normal signup. False lets the existing grant
+    block in /auth/me run and hand out the same credits everyone else gets.
+    """
+    svc = get_supabase_client()
+    try:
+        inserted = svc.from_("profiles").insert({
+            "id": user_id,
+            "email": email,
+            "signup_credits_granted": False,
+        }).execute()
+        if inserted and inserted.data:
+            logger.warning(
+                "[auth] profiles row was MISSING for %s — created it on /me. "
+                "The on_auth_user_created trigger did not fire or failed.", user_id)
+            return inserted.data[0]
+    except Exception as e:
+        # Most likely a concurrent request just created it; re-read rather than fail.
+        logger.warning("[auth] _ensure_profile insert failed for %s: %s", user_id, e)
+    try:
+        again = svc.from_("profiles").select("*").eq("id", user_id).execute()
+        if again and again.data:
+            return again.data[0]
+    except Exception as e:
+        logger.error("[auth] _ensure_profile re-read failed for %s: %s", user_id, e)
+    return None
+
+
 def _patch_profile(user_id: str, patch: dict, email: str | None = None) -> dict | None:
     """UPDATE the (trigger-created) profiles row; INSERT only if it's missing."""
     svc = get_supabase_client()
@@ -784,9 +824,14 @@ async def me(background_tasks: BackgroundTasks, payload: dict = Depends(require_
 
     result = get_supabase_client().from_("profiles").select("*").eq("id", user_id).execute()
     if not result or not result.data:
-        raise HTTPException(status_code=404, detail="Profile not found")
-
-    profile = result.data[0]
+        # A 404 here used to be terminal: the SPA loads /auth/me first, so a user
+        # whose profiles row was never created could sign in and then use nothing,
+        # forever. Create it instead — see _ensure_profile.
+        profile = _ensure_profile(user_id, payload.get("email"))
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Profile not found")
+    else:
+        profile = result.data[0]
 
     # Grant the signup free-credit trial once, on the first authenticated /me.
     # Confirmation gating already happened at register time (credits withheld
