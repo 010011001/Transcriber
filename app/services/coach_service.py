@@ -148,7 +148,13 @@ _INTERVIEW_QUESTION_RE = re.compile(
 # Sales: hesitation / objection language
 _SALES_OBJECTION_RE = re.compile(
     r"\b(but|however|although|i'm not sure|not sure|"
-    r"too expensive|costs? too much|out of budget|can't afford|"
+    # 'expensive' bare, not 'too expensive': a 2026-08-11 probe found
+    # "that's more expensive than we expected" — a textbook price objection —
+    # slipped through, because only the literal "too expensive" was listed.
+    # Bare covers too/more/quite/very expensive in one token.
+    r"expensive|pricey|steep|costs? too much|out of budget|over budget|"
+    r"above (?:our )?budget|more than (?:we|i) (?:budgeted|expected|planned)|"
+    r"can't afford|"
     r"need to think|think about it|get back to you|maybe later|"
     r"not convinced|not a priority|what if|concerned|concern|"
     r"already have|already use|we use)",
@@ -160,8 +166,10 @@ _SALES_OBJECTION_RE = re.compile(
 # narrower _SALES_OBJECTION_RE above is still used for category labelling.
 _SALES_RE = re.compile(
     r"\?$"
-    r"|\b(but|however|although|i'm not sure|not sure|too expensive|costs? too much|"
-    r"out of budget|can't afford|need to think|think about it|get back to you|maybe later|"
+    r"|\b(but|however|although|i'm not sure|not sure|expensive|pricey|steep|costs? too much|"
+    r"out of budget|over budget|above (?:our )?budget|"
+    r"more than (?:we|i) (?:budgeted|expected|planned)|"
+    r"can't afford|need to think|think about it|get back to you|maybe later|"
     r"not convinced|not a priority|what if|concerned|concern|already have|already use|we use|"
     r"how much|price|pricing|cost|does it|can it|what about|compare|vs|versus|competitor|"
     r"why should|worth it|discount|trial|how does|what's included|features?|"
@@ -205,6 +213,22 @@ def _is_pitch_opportunity(text: str) -> bool:
 # Discovery: questions about the user + conversational selling cues
 # (need/pain, budget/timeline, doubt, buying interest). Broader than interview
 # because a discovery call is a two-way conversation, not just Q&A.
+# Audio/screen-sharing chatter that opens almost every call. Suppressed in every
+# mode: none of it is a moment where a suggestion helps, and all of it would
+# otherwise match on the trailing `?` alone.
+NOISE_MAX_CHARS = 60
+_CALL_NOISE_RE = re.compile(
+    r"\b("
+    r"can you hear me|are you able to hear|am i audible|is my (?:audio|mic|video)|"
+    r"you'?re on mute|i'?m on mute|you'?re muted|"
+    r"can you see (?:my|the) screen|(?:let me|i'?ll) share my screen|"
+    r"is my screen (?:visible|showing)|"
+    r"(?:you'?re|it'?s|audio is) (?:breaking up|cutting out|frozen)|"
+    r"sorry,? (?:i )?(?:froze|cut out|lost you)|can you repeat that"
+    r")\b",
+    re.IGNORECASE,
+)
+
 _DISCOVERY_RE = re.compile(
     r"\?$"
     r"|\b(tell me about|have you|what's your experience|how would you|can you|why you|"
@@ -227,6 +251,16 @@ def _triggers(text: str, mode: str) -> bool:
     if not cfg:
         return False
     t = text.strip()
+
+    # Call logistics are not coachable moments. Every mode regex ends with
+    # `\?$`, so "Can you hear me okay?" fired the coach — it interrupts with
+    # advice while two people are still sorting out their microphones, which is
+    # the fastest way to get the feature switched off. Length-guarded so a real
+    # question that merely opens with a mic check still gets through:
+    # "Can you hear me? Good — tell me about your last role." is coachable.
+    if len(t) <= NOISE_MAX_CHARS and _CALL_NOISE_RE.search(t):
+        return False
+
     if cfg.trigger_re.search(t):
         return True
     # Pitch opportunities also fire the coach in sales/discovery. Checked here
