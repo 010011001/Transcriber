@@ -41,7 +41,10 @@ R2_PREFIX="backups"
 # under 1 MB means pg_dump died partway and must not overwrite a good slot.
 MIN_BYTES=1048576
 
-SLOT="$(date -u +%a)"          # Mon..Sun — set to a constant for single-file mode
+# Slot defaults to today's weekday. Overridable so the rotation can be exercised
+# without waiting a week, and so an ad-hoc backup can be parked in a named slot
+# (e.g. BACKUP_SLOT=pre-migration before something risky).
+SLOT="${BACKUP_SLOT:-$(date -u +%a)}"
 STAMP="$(date -u '+%Y-%m-%d %H:%M:%SZ')"
 NAME="soundinked-${SLOT}.sql.gz.enc"
 
@@ -81,7 +84,9 @@ On the box:
     exit 1
 }
 
-DB_URL=$(grep -m1 '^SUPABASE_DB_URL=' "$APP_DIR/.env" | cut -d= -f2- | tr -d '"'"'"' \r')
+# Source DB is .env's, unless overridden — which lets the failure path be tested
+# against a deliberately unreachable host without editing production .env.
+DB_URL="${BACKUP_DB_URL:-$(grep -m1 '^SUPABASE_DB_URL=' "$APP_DIR/.env" | cut -d= -f2- | tr -d '"'"'"' \r')}"
 PASS=$(grep -m1 '^BACKUP_PASSPHRASE=' "$APP_DIR/.env" | cut -d= -f2- | tr -d '"'"'"' \r')
 [ -z "$DB_URL" ] && fail "SUPABASE_DB_URL not found in .env"
 [ -z "$PASS" ]   && fail "BACKUP_PASSPHRASE not found in .env — the dump holds transcripts and emails and must not be written unencrypted"
