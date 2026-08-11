@@ -9,8 +9,29 @@
 # then only declares what is DIFFERENT (container_name, GROQ_API_KEY,
 # WORKER_NAME, and the --hostname celery argument).
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Log rotation. Without this every container's JSON log grows without limit —
+# 13 of them on a 29 GB disk, and a full disk stops the app, the database
+# writes AND the nightly backup at the same time.
+#
+# Set here per-service rather than as a daemon-wide default in
+# /etc/docker/daemon.json, because daemon.json only takes effect on a full
+# `systemctl restart docker`, which bounces every container. Declared here it
+# applies as containers are recreated on ordinary deploys — same result, no
+# downtime. (2026-08-11: daemon.json was tried first and silently did nothing;
+# `systemctl reload docker` accepts the command but does not apply log-opts.)
+#
+# 20m x 3 = 60 MB ceiling per container, ~780 MB total worst case.
+# ---------------------------------------------------------------------------
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 x-worker-base: &worker-base
   build: .
+  logging: *default-logging
   image: transcriber-worker:latest
   env_file:
     - .env
@@ -47,6 +68,7 @@ services:
   # ---------------------------------------------------------------------------
   api:
     build: .
+    logging: *default-logging
     container_name: transcriber_api
     image: transcriber-api:latest
     env_file:
@@ -92,6 +114,7 @@ services:
   # ---------------------------------------------------------------------------
   nginx:
     image: nginx:alpine
+    logging: *default-logging
     container_name: transcriber_nginx
     ports:
       - "80:80"
@@ -115,6 +138,7 @@ services:
   # ---------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
+    logging: *default-logging
     container_name: transcriber_redis
     # maxmemory must stay BELOW the 512M container limit below, so Redis refuses
     # a write ("OOM command not allowed") instead of Docker killing the container
