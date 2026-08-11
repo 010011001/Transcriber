@@ -767,6 +767,32 @@ def build_prompt(
             "a Greeting, use it only for your very first reply of the conversation "
             "— never repeat it on later turns:\n" + persona
         )
+        # Asking the model to "say so when you don't know" is not enough, and
+        # measurably so: on a fleet-tracking persona whose knowledge base never
+        # mentions them, it claimed a driver mobile app, a REST API and driver
+        # behaviour scoring in 17 of 24 tries — inventing plan tiers and feature
+        # lists to match. It was not guessing in any way it could notice. Every
+        # SaaS product it has ever read about has an API, so having one does not
+        # feel like a gap in its knowledge; it feels like knowing.
+        #
+        # What closes it is replacing the introspective test ("do I know this?")
+        # with one the model can actually run ("is it written above?"). The same
+        # 24 questions then produced zero invented features. The failure only
+        # ever appears where the knowledge base is SILENT — where it explicitly
+        # denies a capability, refusals were already reliable — and silence is
+        # the normal case, since owners write down what they offer and never
+        # list what they don't.
+        system_parts.append(
+            "CAPABILITY BOUNDARY — the persona above is the ONLY source of truth "
+            "about what this business offers. When someone asks whether you do, "
+            "support, offer or integrate with something that is not written "
+            "there, you do NOT know the answer, however ordinary the thing "
+            "sounds for a business like this one. Never answer such a question "
+            "with yes, and never describe how the feature works. Say plainly "
+            "that you cannot confirm it and will check with the team. Inventing "
+            "a service the business does not provide is worse than any answer "
+            "you could give — the person finds out after they have committed."
+        )
     system = "\n\n".join(system_parts)
 
     # Compact rolling transcript for context.

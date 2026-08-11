@@ -26,6 +26,30 @@ def test_build_prompt_includes_persona():
     assert "User just said: Hello" in user
 
 
+def test_build_prompt_persona_carries_capability_boundary():
+    """A persona must arrive with the rule that its knowledge base is the whole
+    truth about what the business offers.
+
+    Without it the model answers "do you have an API / a mobile app / driver
+    scoring?" with a confident yes and an invented feature description, because
+    those are things every product in its training data has. The generic "say so
+    when you don't know" line does not catch it — the model has to notice a gap
+    it does not experience as one. Naming the persona as the only source of
+    truth gives it a test it can actually apply.
+    """
+    system, _ = va.build_prompt("Do you have an API?", [], "We sell GPS trackers.")
+    assert "CAPABILITY BOUNDARY" in system
+    assert "ONLY source of truth" in system
+    assert "Never answer such a question with yes" in system
+
+
+def test_build_prompt_no_persona_no_capability_boundary():
+    """With no persona there is no knowledge base to be bounded by, and the rule
+    would only tell a general assistant to refuse things it legitimately knows."""
+    system, _ = va.build_prompt("Do you have an API?", [], "")
+    assert "CAPABILITY BOUNDARY" not in system
+
+
 def test_build_prompt_english_and_spoken_guidance():
     system, _ = va.build_prompt("hi", [], "")
     assert "ENGLISH" in system
