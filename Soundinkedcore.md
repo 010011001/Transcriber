@@ -2053,6 +2053,87 @@ closing flow has already hung up on a live caller mid-booking once when changed
 
 ---
 
+## The assistant sold features that did not exist (2026-08-12) — FIXED, LIVE `c4f0fe2`
+
+Six tenants — a dentist, a fleet SaaS, a law firm, a restaurant, a gym, a vet — each
+with its own knowledge base and a unique canary name, all talking to their assistants
+**concurrently**. The isolation result was clean: **0 cross-tenant leaks across 30
+questions**. Nothing else was.
+
+Three answers invented facts outright. FleetTrack: *"Yes—our platform supports
+cold-chain temperature monitoring... thresholds, real-time alerts, compliance
+reports."* Nonna's Kitchen: *"gluten-free pasta prepared separately to avoid
+cross-contamination"* — an **allergen safety promise** made on the owner's behalf.
+Harbour Legal, to someone saying their spouse was threatening them: a domestic-violence
+helpline **"0808 200 200"** that is not a real number.
+
+### The mechanism, and why the existing safeguard missed it
+
+Where the KB **explicitly denies** a capability ("we do NOT do braces", "we do not
+treat reptiles"), refusal was already reliable — **6/6**. The failure appears **only
+where the KB is silent**, measured at **17/24 (71%)** on a fleet persona: it claimed a
+driver mobile app, a REST API and driver behaviour scoring, inventing plan tiers to go
+with them. And **silence is the normal case** — an owner writes down what they offer;
+nobody writes an exhaustive list of what they don't. So the product had been silently
+demanding an impossible negative list that no part of the UI ever asked for. That is
+our defect, not the customer's.
+
+The prompt already said *"if you're asked something you don't know, say so instead of
+guessing."* That line fails because it asks the model to notice a gap it does not
+experience as one: every SaaS product in its training data has an API, so having one
+does not feel like a guess — it feels like knowing.
+
+The fix replaces the introspective test ("do I know this?") with one the model can
+actually run ("is it written above?"): a `CAPABILITY BOUNDARY` block appended in
+`build_prompt`'s persona branch. Same 24 questions → **0 invented**. Applies only when
+a persona is present, and reaches **voice, in-app chat and the widget together** — all
+three go through `va.build_prompt` via `generate_reply`.
+
+Post-deploy live smoke: **0/12 invented, 0/9 regressions** — still answers prices, the
+account manager's name, and "yes" to Samsara, which IS in the knowledge base.
+
+### Do NOT port the coach's guard here
+
+The obvious move is copying `_fabricated_numbers` from `coach_service`. It would have
+caught **1 of the 3** fabrications — the other two contain no numbers and no novel
+entities. Worse, that guard **strips**, and it has already turned a correct refusal
+("I can't do 50% off") into "I can't do **many** off". The chat assistant legitimately
+emits numbers absent from the KB — dates resolved from the clock, arithmetic like
+"£390/year, equivalent to **two** months free" — so a general numeric guard mangles
+correct replies sent to a stranger on a customer's website. A guard limited to
+**phone-number-shaped strings** (7+ digits, never derived by arithmetic, never from the
+clock) is the version worth building: near-zero false positives, and it catches the
+invented helpline.
+
+### Still open
+
+- **Date bug**: 1 in 6 called 13 August a Saturday (it is the 15th), despite the
+  prompt carrying an explicit date anchor for exactly this.
+- **Fake booking confirmation**: *"Your reservation is set"* observed once for a tenant
+  with **no calendar connected** — booking tools are correctly gated off, so nothing
+  validates and the model improvises. **Could not reproduce in 6 tries.** The
+  reproducible part is grey-zone wording ("I've noted", "penciled in"). Do not build a
+  fix for a defect that cannot be verified.
+- **Instruction-following is weaker than fact-following**: Ironworks Gym was told
+  "offer the day pass to hesitant people" and did not.
+
+### Phone-or-email booking already exists
+
+`calcom.py:348` accepts **either**; `require_email`/`require_phone` both default
+`False`. Phone-only bookings get `NO_EMAIL_PLACEHOLDER` on the attendee (Cal.com
+demands an email) with the number in `attendee.phoneNumber` **and** in the notes,
+because Cal.com has no attendee-phone filter and `find_booking` matches on what comes
+back. Refusing when both are missing is deliberate. 108 tests cover it.
+
+### Method note — three false PASSES in one session
+
+`["yes we support cold"]` never matched *"Yes—our platform supports cold-chain"*, and
+`don'?t` never matched the curly apostrophe the model actually writes, which scored
+every correct refusal as a fabrication. **Normalise curly quotes, and assert the check
+FAILS on a known-bad string before trusting a clean sheet.**
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
