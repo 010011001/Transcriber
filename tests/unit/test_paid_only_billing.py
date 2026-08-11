@@ -169,3 +169,42 @@ def test_estimate_is_ceil_per_3_minutes_for_file_url():
     assert user_svc.estimate_transcription_credits(30) == 10
     assert user_svc.estimate_transcription_credits(60) == 20
     assert user_svc.estimate_transcription_credits(0) == 1  # min charge
+
+
+# ── Credit lock patience under contention ──────────────────────────────────────
+
+def test_credit_lock_waits_long_enough_for_a_real_holder(monkeypatch, fake_redis):
+    """A load test on 2026-08-11 lost 4 of 49 concurrent jobs to "Credit system
+    busy". The lock's default patience is 5s (50 x 0.1s), but a holder does two
+    Supabase round-trips inside it and those stretch under load — so waiters gave
+    up on transcriptions that had already been done and paid for.
+
+    The lock's TTL is 30s, so the wait must be long enough to outlast realistic
+    contention while never exceeding what a legitimate holder can hold.
+    """
+    import inspect
+    from app.services import user_service
+
+    src = inspect.getsource(user_service.consume_credits)
+    assert "lock:user_credits:" in src
+
+    # pull the retries= that the credit lock is called with
+    import re
+    m = re.search(r"redis_lock\(\s*f?\"lock:user_credits:[^)]*?retries=(\d+)", src, re.S)
+    assert m, "credit lock should pass an explicit retries= rather than relying on the 5s default"
+    retries = int(m.group(1))
+
+    interval_m = re.search(r"redis_lock\(\s*f?\"lock:user_credits:[^)]*?interval=([\d.]+)", src, re.S)
+    interval = float(interval_m.group(1)) if interval_m else 0.1
+    wait_seconds = retries * interval
+
+    ttl_m = re.search(r"redis_lock\(\s*f?\"lock:user_credits:[^)]*?ttl=(\d+)", src, re.S)
+    ttl = int(ttl_m.group(1)) if ttl_m else 30
+
+    assert wait_seconds >= 15, (
+        f"credit lock waits only {wait_seconds}s — too short for contention "
+        f"seen under load (4/49 jobs lost at 5s)")
+    assert wait_seconds <= ttl, (
+        f"waiting {wait_seconds}s exceeds the {ttl}s TTL — that would outlast "
+        f"what any legitimate holder can hold, so it can only ever be waiting "
+        f"on a lock that has already expired")

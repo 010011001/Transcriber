@@ -497,8 +497,24 @@ def consume_credits(
     # risk a double-spend by proceeding unlocked. TTL 30s covers multiple
     # Supabase round-trips inside the lock so it can't auto-expire
     # mid-deduction and let a second request in (TOCTOU).
+    #
+    # retries=250 (25s) rather than the 5s default, because of WHERE this runs.
+    # A load test on 2026-08-11 (50 concurrent uploads, 10 users) lost 4 of 49
+    # jobs to "Credit system busy": the default 50x0.1s gave up while earlier
+    # holders were still doing their two Supabase round-trips, which stretch
+    # under load. Each waiter then failed a transcription that had ALREADY
+    # been done and paid for.
+    #
+    # Waiting is the cheap side of this trade. The alternative — adding
+    # ServiceUnavailableError to the task's autoretry_for — re-runs the whole
+    # task body, re-downloading and re-transcribing a file that succeeded, and
+    # paying Groq a second time. Waiting 25s costs nothing but a worker slot.
+    #
+    # The ceiling is the TTL: a holder cannot keep the lock beyond 30s, so
+    # waiting 25s can never outlast a legitimate holder — it only ever queues
+    # behind real work, never a stuck one.
     with redis_lock(
-        f"lock:user_credits:{user_id}", ttl=30,
+        f"lock:user_credits:{user_id}", ttl=30, retries=250, interval=0.1,
         busy_message="Credit system busy. Please try again.",
     ):
         # Re-fetch inside lock
