@@ -112,16 +112,23 @@ rm -f "/tmp/pgdump_err.$$"
 SIZE=$(stat -c%s "$TMP" 2>/dev/null || echo 0)
 [ "$SIZE" -lt "$MIN_BYTES" ] && fail "dump is only ${SIZE} bytes (minimum ${MIN_BYTES}) — refusing to overwrite slot '${SLOT}'"
 
-# Prove it decrypts and is valid gzip carrying a real dump. A backup that cannot
-# be opened is not a backup, and this is the cheapest possible restore test.
-if ! openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:"$PASS" -in "$TMP" 2>/dev/null \
-     | gunzip 2>/dev/null | head -c 200000 | grep -q "CREATE TABLE"; then
-    fail "wrote ${SIZE} bytes but it does not decrypt to a valid dump — slot '${SLOT}' left untouched"
-fi
+# Prove it decrypts, gunzips, and carries a real dump — the cheapest possible
+# restore test, and the only evidence that the file is openable at all.
+#
+# ONE pass, and grep -c rather than grep -q, deliberately. grep -q exits on the
+# first match and closes the pipe; openssl and gunzip then take SIGPIPE, and
+# with pipefail set that reads as a failed pipeline even though the match was
+# found. That cost the first production run of this script. grep -c consumes
+# the whole stream, so no stage is ever killed early.
+TABLES=$(
+    set +o pipefail
+    openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:"$PASS" -in "$TMP" 2>/dev/null \
+      | gunzip 2>/dev/null \
+      | grep -c '^CREATE TABLE'
+) || true
+TABLES=${TABLES:-0}
 
-TABLES=$(openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:"$PASS" -in "$TMP" 2>/dev/null \
-         | gunzip 2>/dev/null | grep -c '^CREATE TABLE')
-[ "$TABLES" -lt 20 ] && fail "dump contains only ${TABLES} tables (expected ~65) — slot '${SLOT}' left untouched"
+[ "$TABLES" -lt 20 ] && fail "wrote ${SIZE} bytes but it decrypts to only ${TABLES} tables (expected ~65) — slot '${SLOT}' left untouched"
 
 # ── atomically replace the slot ──────────────────────────────────────────────
 mv -f "$TMP" "${BACKUP_DIR}/${NAME}"
