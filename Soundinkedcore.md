@@ -1852,13 +1852,20 @@ next container restart.** Persisting it means adding `--maxmemory 1gb` to the re
 `command:` in `docker-compose.yml`, which is on the Forbidden Operations list and needs
 an explicit decision.
 
-**Docker log rotation — NOT APPLIED, despite appearances.** 13 containers write
-unbounded JSON logs to a 29 GB disk. `/etc/docker/daemon.json` was created with
-`max-size 20m, max-file 3` and `systemctl reload docker` reported success — but a test
-container writing 30 MB produced a **single 48 MB log file with no rotation**.
-`log-opts` defaults are not among the options Docker's SIGHUP reload picks up; they
-need a full `systemctl restart docker`, which bounces every container. The file is in
-place and will take effect at the next daemon restart or reboot.
+**Docker log rotation — RESOLVED, on the second attempt.** 13 containers wrote
+unbounded JSON logs to a 29 GB disk. The first fix created `/etc/docker/daemon.json`
+with `max-size 20m, max-file 3`, and `systemctl reload docker` reported success — but a
+test container writing 30 MB produced a **single 48 MB log file with no rotation**.
+`log-opts` defaults are not among the options Docker's SIGHUP reload picks up; they need
+a full `systemctl restart docker`, which bounces every container.
+
+Now declared **per-service in `docker-compose.yml`** via an `x-logging` anchor, matching
+the existing `x-worker-base` convention — all 13 services resolve to 20m x 3 (60 MB
+each, ~780 MB worst case). It applies as containers are recreated on ordinary deploys:
+no downtime, and visible in a versioned file rather than in host state nobody would
+think to check. `daemon.json` was deleted, since a config file that does nothing is a
+trap for the next person. Proven by writing 30 MB again — three files (20M/20M/9.7M)
+instead of one.
 
 **The lesson is the session's recurring one.** `daemon.json` existed, reload said OK,
 and `docker inspect` showed `map[]` — which is *expected* for daemon defaults and so
