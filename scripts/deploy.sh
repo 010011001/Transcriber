@@ -105,9 +105,63 @@ docker compose exec -T redis redis-cli SET sentry:deploy_in_progress 1 EX 300 >/
 echo "==> Bringing the stack up (docker compose up -d)"
 docker compose up -d
 
+# Wait for one compose service to report healthy. Returns non-zero on timeout so
+# a rolling restart can stop rather than carry a bad change across every worker.
+wait_healthy() {
+  local svc="$1" limit="${2:-90}" cid status waited=0
+  cid="$(docker compose ps -q "$svc" 2>/dev/null)"
+  [ -z "$cid" ] && { echo "    !! ${svc}: no container found"; return 1; }
+  while [ "${waited}" -lt "${limit}" ]; do
+    status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null)"
+    case "$status" in
+      healthy) echo "    ${svc}: healthy after ${waited}s"; return 0 ;;
+      none)    echo "    ${svc}: running (no healthcheck defined)";  return 0 ;;
+      *)       ;;   # starting / unhealthy — keep waiting
+    esac
+    sleep 3; waited=$((waited + 3))
+  done
+  echo "    !! ${svc}: still '${status}' after ${limit}s"
+  return 1
+}
+
 if [ "${RESTART_SOURCE}" = true ] && [ "${REBUILD_IMAGE}" = false ]; then
-  echo "==> app/ or hermes/ changed (bind-mounted, no image rebuild) — restarting containers to load new code"
-  docker compose restart api worker-1 worker-2 worker-3 worker-4 worker-5 worker-6 worker-7 worker-8 hermes-worker celery-beat
+  echo "==> app/ or hermes/ changed (bind-mounted, no image rebuild) — restarting to load new code"
+
+  # The api is a single container behind one nginx upstream, so it cannot be
+  # rolled — restarting it is unavoidably a brief gap. Do it first: it is the
+  # user-facing half, so a failure here should surface before eleven containers
+  # have been cycled.
+  echo "  -> api (single instance, brief gap)"
+  docker compose restart api
+  wait_healthy api 90 || { echo "!! api did not come back healthy"; docker compose logs --tail=40 api; exit 1; }
+
+  # Workers consume from a Redis queue rather than serving inbound traffic, so
+  # they can be cycled ONE AT A TIME — at no point are there zero consumers.
+  # Previously all eight bounced together, leaving a window with no workers at
+  # all; queued jobs were only delayed, never lost, but there is no reason to
+  # accept even that. stop_grace_period is 120s, so a worker mid-transcription
+  # finishes its job before exiting.
+  #
+  # Waiting for health between each is what makes this ROLLING rather than
+  # merely sequential, and stopping on the first failure is deliberate: the new
+  # code is already on disk (bind mount), so aborting leaves the remaining
+  # workers running the OLD process — degraded, but still consuming the queue.
+  # Carrying a broken change across all eight would be strictly worse.
+  for w in worker-1 worker-2 worker-3 worker-4 worker-5 worker-6 worker-7 worker-8 hermes-worker; do
+    echo "  -> ${w}"
+    docker compose restart "$w"
+    if ! wait_healthy "$w" 90; then
+      echo "!! ${w} did not come back healthy — stopping the roll."
+      echo "!! Remaining workers are still up on the previous process; the queue is still being consumed."
+      docker compose logs --tail=40 "$w"
+      exit 1
+    fi
+  done
+
+  echo "  -> celery-beat (scheduler, single instance)"
+  docker compose restart celery-beat
+  wait_healthy celery-beat 90 || echo "    !! celery-beat unhealthy — scheduled sweeps may not run"
+
 elif [ "${RESTART_SOURCE}" = true ]; then
   echo "==> app/ or hermes/ changed, but image was rebuilt — 'docker compose up -d' already recreated containers with new code"
 fi
