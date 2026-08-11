@@ -1755,6 +1755,56 @@ CI is back to catch the fallout.
 
 ---
 
+## The database had no backup at all (2026-08-11) — LIVE
+
+Supabase is on the **free tier**, which includes no automatic backups. Nothing
+anywhere held a copy of the database. `scripts/backup_db.sh` now runs from host cron
+at `15 3 * * *`.
+
+**Shape:** `pg_dump` (via `docker run --rm postgres:17-alpine` — it is not installed on
+the host or in any container) → `gzip -9` → **AES-256** → seven weekday slots
+`soundinked-{Mon..Sun}.sql.gz.enc`, written to `/opt/soundinked/backups` (0700) and
+pushed to R2 under `backups/`. ~21 MB raw, **~5.9 MB** encrypted, 65 tables.
+
+**Seven slots, not one, and not unbounded.** The request was "overwrite, don't
+accumulate", which a fixed slot set satisfies exactly — file count is constant at 7
+forever, ~41 MB, against an R2 free tier that was completely empty. A *single* slot
+would have been the wrong reading of that request: it covers losing the server, but
+not damage noticed three days late, because by then the good state has been copied
+over twice. Seven slots buy a week of hindsight for 35 MB.
+
+**Validate before overwriting.** The fresh dump must clear a size floor, decrypt,
+gunzip and yield ≥20 `CREATE TABLE` *before* it is allowed to replace a slot. A
+truncated dump aborts the run and alerts, leaving last week's copy intact. Replacing a
+good backup with a broken one is the failure mode this exists to prevent.
+
+**Restore-verified, not assumed.** Pulled the object back down **from R2** — the copy
+that matters if the box is gone — decrypted, restored into a throwaway
+`postgres:17-alpine`, and compared: profiles 46/46, transcriptions 487/487, payments
+33/33. ~19 stderr lines are Supabase-only roles/extensions and are harmless on vanilla
+PG. **Re-run this after any schema change.**
+
+🔑 `BACKUP_PASSPHRASE` exists only in prod `.env`. Lose it and every backup is
+permanently unreadable — an off-box copy of that one value is still owed and is now
+the single point of failure in the scheme.
+
+### Two traps, both self-inflicted, both worth recognising on sight
+
+**`grep -q` inside a `pipefail` pipeline reports failure when it succeeds.** The first
+production run refused to store a perfectly good 6,105,680-byte dump: `grep -q` exits
+at the first match and closes the pipe, so `openssl` and `gunzip` upstream take
+SIGPIPE, and `pipefail` surfaces that as a failed pipeline. Fixed with `grep -c`, which
+consumes the whole stream. Same shape as reading lint's exit status through `tail`
+earlier the same day — **knowing about a trap is not the same as not falling into it.**
+
+**`git add` re-reads the exec bit from disk.** The script was committed `100755` via
+`git update-index --chmod=+x`, but was never `chmod +x` locally; the next `git add`
+after an edit silently recorded `100644`, and the deploy landed a non-executable file
+("Permission denied"). This presents *identically* to the documented deploy.sh mode
+reset — check `git ls-files -s` before blaming the deploy.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
