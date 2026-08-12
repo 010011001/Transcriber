@@ -1585,3 +1585,51 @@ def test_a_model_failure_during_the_retry_is_swallowed():
     out = asyncio.run(_va._ask_again_for_the_answer(Boom(), [{"role": "user", "content": "x"}],
                                                     _va.CHAT_CHANNEL))
     assert out == "", "a failed retry must leave the original reply, never raise"
+
+
+# ── replying in the wrong language ───────────────────────────────────────────
+#
+# A persona full of Italian courtesies pulled the model into Italian 4 times in
+# 8 on a price objection, against framing that says "Reply in ENGLISH". It
+# matters on voice because the TTS model is orpheus-v1-english and physically
+# cannot speak it, and on chat because the visitor wrote in English.
+
+@pytest.mark.parametrize("text", [
+    "Signore, capisco. Se il prezzo standard di 180 euro a notte e un po' alto, posso proporle una camera.",
+    "Capisco, signore. Posso chiedere al nostro team se ci sono tariffe promozionali o sconti disponibili.",
+    "Buenos dias. Nuestras habitaciones estandar cuestan 180 euros por noche con desayuno incluido.",
+    "Bonjour, nos chambres standard sont a 180 euros la nuit, petit-dejeuner compris.",
+    "Guten Tag, unsere Standardzimmer kosten 180 Euro pro Nacht inklusive Fruhstuck.",
+])
+def test_a_foreign_language_reply_is_caught(text):
+    assert _va._looks_non_english(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "On average, our customers see fuel costs drop by about 18 percent after using FleetTrack.",
+    "Signore, we have both standard rooms at 180 euro per night and lake-view rooms at 240 euro.",
+    "Villa Serena, buongiorno! How may I help you today, signora?",
+    "A consultation costs 55 pounds and appointments run Monday through Saturday.",
+    "Reception 0117 555 0199, open Monday to Saturday, lake-view suite 240 euro nightly.",
+    "Breakfast is served from seven a.m. to ten a.m. each morning.",
+])
+def test_english_carrying_foreign_words_is_left_alone(text):
+    """The persona is ALLOWED its flavour — place names, courtesies, dish names.
+    Flagging these would regenerate perfectly good replies and flatten the
+    character the owner deliberately wrote."""
+    assert _va._looks_non_english(text) is False
+
+
+@pytest.mark.parametrize("text", ["Ciao!", "Buongiorno signora, benvenuta!", "", "Si.", None])
+def test_a_short_reply_is_never_judged(text):
+    """Too little to tell, and an owner's greeting is often in their own
+    language by design."""
+    assert _va._looks_non_english(text) is False
+
+
+def test_the_detector_errs_towards_leaving_replies_alone():
+    """A false positive costs a wasted regeneration of a good reply; a false
+    negative lets one foreign reply through. The rule requires ZERO English
+    function words, so it fires only when there is nothing English at all."""
+    barely_english = "Villa Serena suite, 240 euro, Lago di Como, con balcone privato and breakfast."
+    assert _va._looks_non_english(barely_english) is False

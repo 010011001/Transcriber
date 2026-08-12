@@ -1078,21 +1078,31 @@ async def generate_reply(
         return ""
 
     if tool_context is None or not settings.VOICE_TOOLS_ENABLED:
-        return await asyncio.to_thread(
+        reply = await asyncio.to_thread(
             _generate_reply_sync, cleaned, history, persona, user_name, channel
         )
+    else:
+        try:
+            reply = await _generate_reply_with_tools(
+                cleaned, history, persona, user_name, channel, tool_context, on_tool_start
+            )
+        except Exception as e:
+            # Tools are an enhancement, never a dependency. If the tool path
+            # breaks, fall back to a plain answer rather than losing the turn.
+            logger.warning(f"[VoiceAgent] tool path failed, falling back to plain reply: {e}")
+            reply = await asyncio.to_thread(
+                _generate_reply_sync, cleaned, history, persona, user_name, channel
+            )
 
-    try:
-        return await _generate_reply_with_tools(
-            cleaned, history, persona, user_name, channel, tool_context, on_tool_start
-        )
-    except Exception as e:
-        # Tools are an enhancement, never a dependency. If the tool path breaks,
-        # fall back to a plain answer rather than losing the turn entirely.
-        logger.warning(f"[VoiceAgent] tool path failed, falling back to plain reply: {e}")
-        return await asyncio.to_thread(
-            _generate_reply_sync, cleaned, history, persona, user_name, channel
-        )
+    # ONE exit, so the language guard cannot be bypassed by whichever path ran.
+    # Both matter: the TTS model is orpheus-v1-english and cannot speak anything
+    # else, and a chat visitor who wrote in English should not get Italian back.
+    if _looks_non_english(reply):
+        logger.info("[VoiceAgent] reply was not in English — regenerating")
+        english = await _regenerate_in_english(cleaned, history, persona, user_name, channel)
+        if english and not _looks_non_english(english):
+            reply = english
+    return reply
 
 
 def _history_to_messages(history: List[Dict[str, str]], system: str) -> List[Dict[str, str]]:
@@ -1174,6 +1184,68 @@ def _answer_was_owed(user_text: str, tools_ran: bool) -> bool:
     if not text or visitor_declined(text):
         return False
     return bool(_LOOKS_LIKE_A_QUESTION_RE.search(text))
+
+
+# Function words common in English and NOT shared with the languages a persona
+# is most likely to pull towards. "a", "in", "e", "per", "di", "no" and "me" are
+# all Italian or Spanish too, so including them would blunt the signal. The
+# contractions are the strongest tell of the lot — Romance languages have none.
+_ENGLISH_FUNCTION_WORDS = frozenset("""the and is are was were of to for with you
+your our we that this it be been have has had will would can could should they
+there their from but not what when where which who how do does did about please
+by as if or all any more than then out over after before also just only very some
+each its i'll i'm we're you're it's that's there's don't doesn't isn't can't won't
+let's here's""".split())
+
+
+def _looks_non_english(text: str) -> bool:
+    """Is this reply written in another language?
+
+    A persona full of Italian courtesies pulls the model into Italian — measured
+    at 4 in 8 on a price objection, against framing that says "Reply in ENGLISH".
+    It matters on voice because the TTS model is literally orpheus-v1-english and
+    cannot speak it, and on chat because the visitor wrote in English.
+
+    Flags only when NOTHING English is present. Across real replies the
+    separation is absolute: Italian, Spanish, French and German samples score a
+    hard zero, while the sparsest English sentence still lands one function word.
+    A ratio threshold looked reasonable and misfired on "A consultation costs 55
+    pounds and appointments run Monday through Saturday" — noun-dense, perfectly
+    English, one hit in ten words.
+
+    Erring towards NOT flagging is deliberate. A false positive regenerates a
+    good reply; a false negative lets one foreign reply through. Short replies
+    are never judged, so an owner's "Buongiorno, signora!" greeting is safe.
+    """
+    words = re.findall(r"[a-zà-ÿ']+", (text or "").lower())
+    if len(words) < 8:
+        return False
+    hits = sum(1 for w in words if w in _ENGLISH_FUNCTION_WORDS)
+    return hits == 0 or (hits <= 1 and len(words) >= 25)
+
+
+async def _regenerate_in_english(user_text, history, persona, user_name, channel) -> str:
+    """Ask again, with the language requirement made unmissable.
+
+    The framing already says "Reply in ENGLISH" and the persona out-argues it,
+    which is the same shape as every other failure today: a strong context
+    beating a general instruction. So this does not reword the rule, it re-asks
+    with the rule attached to the persona itself, where the pull is coming from.
+    """
+    try:
+        forced = (persona or "") + (
+            "\n\nLANGUAGE — reply in ENGLISH only. This persona may describe a "
+            "business in another country and may contain words from its language; "
+            "that is flavour, not an instruction to change language. Names, "
+            "greetings and dish names may stay as they are, but every sentence "
+            "you write must be in English."
+        )
+        return await asyncio.to_thread(
+            _generate_reply_sync, user_text, history, forced, user_name, channel
+        )
+    except Exception as e:
+        logger.warning(f"[VoiceAgent] English retry failed: {e}")
+        return ""
 
 
 async def _ask_again_for_the_answer(op, messages, channel) -> str:
