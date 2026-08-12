@@ -292,3 +292,42 @@ def test_an_untouched_timezone_field_does_not_break_the_whole_save():
 def test_whitespace_only_timezone_is_also_treated_as_absent():
     from app.routes.auth import ProfileUpdateRequest
     assert ProfileUpdateRequest(timezone="   ").timezone is None
+
+
+# ── the ROUTE must obey precedence, not write past it ────────────────────────
+
+def test_put_me_routes_the_timezone_through_the_precedence_rule(monkeypatch):
+    """PUT /auth/me used to UPDATE the column directly, which walked straight
+    past the rule that Cal.com owns this field — a typed value would silently
+    replace a connected calendar's timezone. The route must delegate."""
+    import app.routes.auth as auth_mod
+    seen = {}
+
+    def fake_record(user_id, tz, source):
+        seen.update(user_id=user_id, tz=tz, source=source)
+        return True
+
+    import app.services.timezone_service as tzs_mod
+    monkeypatch.setattr(tzs_mod, "record_timezone", fake_record)
+
+    captured = {}
+
+    class FakeTable:
+        def from_(self, *_a): return self
+        def select(self, *_a): return self
+        def update(self, payload): captured.update(payload); return self
+        def eq(self, *_a): return self
+        def limit(self, *_a): return self
+        def execute(self):
+            return type("R", (), {"data": [{"id": "u1", "timezone": "Africa/Lome"}]})()
+
+    monkeypatch.setattr(auth_mod, "get_supabase_client", lambda: FakeTable())
+
+    import asyncio
+    body = auth_mod.ProfileUpdateRequest(full_name="Ada", timezone="Asia/Dubai")
+    asyncio.run(auth_mod.update_me(body, {"sub": "u1"}))
+
+    assert seen == {"user_id": "u1", "tz": "Asia/Dubai", "source": tzs_mod.SOURCE_USER}
+    assert "timezone" not in captured, "timezone must not be written directly"
+    assert "timezone_source" not in captured
+    assert captured.get("full_name") == "Ada", "other fields still save normally"

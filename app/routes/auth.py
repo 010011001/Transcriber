@@ -948,12 +948,26 @@ async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields provided for update")
 
-    # A timezone set here was set BY THE OWNER, which outranks anything a later
-    # Cal.com sync will try to write. Without stamping the source, reconnecting
-    # a calendar would silently revert the person who noticed it was wrong.
-    if "timezone" in update_data:
-        from app.services.timezone_service import SOURCE_USER
-        update_data["timezone_source"] = SOURCE_USER
+    # Timezone does NOT go in with the rest. It is the one field with a
+    # precedence rule — Cal.com is the system of record and outranks a manual
+    # value — and a plain UPDATE here would write straight past that, silently
+    # replacing a connected calendar's timezone with a typed one. So it is
+    # handed to record_timezone(), which applies the rule and no-ops when the
+    # account has a calendar. Everything else is a straight field edit.
+    requested_tz = update_data.pop("timezone", None)
+    if requested_tz:
+        from app.services.timezone_service import record_timezone, SOURCE_USER
+        record_timezone(user_id, requested_tz, SOURCE_USER)
+        if not update_data:
+            # Timezone was the only thing sent. The write above already
+            # happened (or was correctly refused), so return the current row
+            # rather than failing the request as "no fields".
+            rows = (get_supabase_client().from_("profiles").select("*")
+                    .eq("id", user_id).limit(1).execute().data or [])
+            if not rows:
+                raise HTTPException(status_code=404, detail="Profile not found")
+            return ProfileResponse(**{k: v for k, v in rows[0].items()
+                                      if k in ProfileResponse.model_fields})
 
     try:
         result = get_supabase_client().from_("profiles").update(update_data).eq("id", user_id).execute()

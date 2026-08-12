@@ -13,6 +13,32 @@ import LinkGoogleAccountButton from '../components/auth/LinkGoogleAccountButton'
 
 import { PLANS, monthlyCredits } from '../lib/plans';
 
+/** Zones offered when the account has no calendar to inherit from.
+ *
+ * Intl.supportedValuesOf('timeZone') returns all ~400, which is an unusable
+ * dropdown and is missing in older Safari. Browser zone first — overwhelmingly
+ * the right answer — then the common business zones, de-duplicated. Anything
+ * outside the list can still be set through the API; the server validates
+ * against the full IANA database either way. */
+const COMMON_TIMEZONES = [
+  'UTC',
+  'Asia/Dubai', 'Asia/Manila', 'Asia/Singapore', 'Asia/Tokyo', 'Asia/Kolkata',
+  'Europe/London', 'Europe/Dublin', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid',
+  'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
+  'America/Toronto', 'America/Sao_Paulo',
+  'Australia/Sydney', 'Australia/Perth', 'Pacific/Auckland',
+];
+
+function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {
+    return '';
+  }
+}
+
+const TIMEZONES = Array.from(new Set([browserZone(), ...COMMON_TIMEZONES].filter(Boolean)));
+
 /** Where the timezone came from, and what to do if it is wrong.
  *
  * This is READ-ONLY on purpose. Cal.com is the system of record for
@@ -24,8 +50,8 @@ import { PLANS, monthlyCredits } from '../lib/plans';
  * point at the one place that can actually change it. */
 const TIMEZONE_SOURCE_NOTE: Record<string, string> = {
   calcom: 'From your Cal.com availability schedule. To change it, edit the schedule in Cal.com — that is what places the booking and emails your customer.',
-  user: 'Set manually. Connecting Cal.com will replace this with your schedule\u2019s timezone.',
-  browser: 'Detected from your browser when you signed up. Connect Cal.com and your schedule\u2019s timezone takes over.',
+  user: 'You set this. Connecting Cal.com will replace it with your availability schedule\u2019s timezone.',
+  browser: 'Detected from your browser when you signed up. Change it here, or connect Cal.com and your schedule\u2019s timezone takes over.',
   default: 'Not set — times are being read as UTC. Connect Cal.com and your availability schedule\u2019s timezone will be used.',
 };
 
@@ -39,7 +65,8 @@ export default function Profile() {
   const [formData, setFormData] = useState({
     full_name: '',
     birthdate: '',
-    phone: ''
+    phone: '',
+    timezone: ''
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -78,7 +105,8 @@ export default function Profile() {
       setFormData({
         full_name: user.full_name || '',
         birthdate: user.birthdate || '',
-        phone: user.phone || ''
+        phone: user.phone || '',
+        timezone: user.timezone || browserZone() || 'UTC'
       });
     }
   }, [user]);
@@ -451,7 +479,13 @@ export default function Profile() {
                       dropdown the owner has no reason to trust or revisit. */}
                   <div className="col-span-2">
                     <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Timezone</label>
-                    <input type="text" disabled value={user?.timezone || 'UTC'} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface opacity-70 cursor-not-allowed" />
+                    {user?.timezone_source === 'calcom' ? (
+                      <input type="text" disabled value={user?.timezone || 'UTC'} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface opacity-70 cursor-not-allowed" />
+                    ) : (
+                      <select name="timezone" value={formData.timezone} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors">
+                        {TIMEZONES.map((tz) => (<option key={tz} value={tz}>{tz}</option>))}
+                      </select>
+                    )}
                     <p className="text-[11px] text-on-surface-variant mt-1.5">
                       {TIMEZONE_SOURCE_NOTE[user?.timezone_source || 'default']}
                     </p>
