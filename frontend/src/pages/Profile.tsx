@@ -13,41 +13,20 @@ import LinkGoogleAccountButton from '../components/auth/LinkGoogleAccountButton'
 
 import { PLANS, monthlyCredits } from '../lib/plans';
 
-/** Zones offered in the picker.
+/** Where the timezone came from, and what to do if it is wrong.
  *
- * Intl.supportedValuesOf('timeZone') returns all ~400 of them, which is an
- * unusable dropdown and is missing in older Safari. This is the browser's own
- * zone first — the overwhelmingly likely answer — followed by the common
- * business zones, de-duplicated. Anything outside the list can still be set
- * through the API, and the server validates against the full IANA database
- * either way. */
-const COMMON_TIMEZONES = [
-  'UTC',
-  'Asia/Dubai', 'Asia/Manila', 'Asia/Singapore', 'Asia/Tokyo', 'Asia/Kolkata',
-  'Europe/London', 'Europe/Dublin', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid',
-  'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
-  'America/Toronto', 'America/Sao_Paulo',
-  'Australia/Sydney', 'Australia/Perth', 'Pacific/Auckland',
-];
-
-function browserZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-  } catch {
-    return '';
-  }
-}
-
-const TIMEZONES = Array.from(new Set([browserZone(), ...COMMON_TIMEZONES].filter(Boolean)));
-
-/** Why the timezone says what it says. Drift between SoundInked and a booking
- *  calendar is invisible until someone turns up at the wrong hour, so the
- *  provenance is shown rather than hidden. */
+ * This is READ-ONLY on purpose. Cal.com is the system of record for
+ * appointments — it checks availability against its own schedule's timezone,
+ * creates the booking and sends the confirmation. A setting here could not fix
+ * a wrong Cal.com schedule; it would only change the time printed on the
+ * customer's email while the owner's calendar and availability stayed wrong,
+ * which hides the problem instead of solving it. So we show the value and
+ * point at the one place that can actually change it. */
 const TIMEZONE_SOURCE_NOTE: Record<string, string> = {
-  calcom: 'Detected from your Cal.com availability schedule. Change it here if that is wrong.',
-  user: 'You set this. Reconnecting a calendar will not change it.',
-  browser: 'Detected from your browser when you signed up.',
-  default: 'Not set yet — appointment times are being read as UTC. Choose your timezone so "tomorrow at 2pm" means what your customers expect.',
+  calcom: 'From your Cal.com availability schedule. To change it, edit the schedule in Cal.com — that is what places the booking and emails your customer.',
+  user: 'Set manually. Connecting Cal.com will replace this with your schedule\u2019s timezone.',
+  browser: 'Detected from your browser when you signed up. Connect Cal.com and your schedule\u2019s timezone takes over.',
+  default: 'Not set — times are being read as UTC. Connect Cal.com and your availability schedule\u2019s timezone will be used.',
 };
 
 export default function Profile() {
@@ -60,8 +39,7 @@ export default function Profile() {
   const [formData, setFormData] = useState({
     full_name: '',
     birthdate: '',
-    phone: '',
-    timezone: ''
+    phone: ''
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -100,10 +78,7 @@ export default function Profile() {
       setFormData({
         full_name: user.full_name || '',
         birthdate: user.birthdate || '',
-        phone: user.phone || '',
-        // Never empty: an empty select would show a blank row and PUT a
-        // value the server has to reject.
-        timezone: user.timezone || browserZone() || 'UTC'
+        phone: user.phone || ''
       });
     }
   }, [user]);
@@ -476,9 +451,7 @@ export default function Profile() {
                       dropdown the owner has no reason to trust or revisit. */}
                   <div className="col-span-2">
                     <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Timezone</label>
-                    <select name="timezone" value={formData.timezone} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors">
-                      {TIMEZONES.map((tz) => (<option key={tz} value={tz}>{tz}</option>))}
-                    </select>
+                    <input type="text" disabled value={user?.timezone || 'UTC'} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface opacity-70 cursor-not-allowed" />
                     <p className="text-[11px] text-on-surface-variant mt-1.5">
                       {TIMEZONE_SOURCE_NOTE[user?.timezone_source || 'default']}
                     </p>

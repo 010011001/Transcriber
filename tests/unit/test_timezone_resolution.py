@@ -77,17 +77,30 @@ def test_calcom_sets_the_timezone_when_nothing_else_has(monkeypatch):
     assert captured["timezone_source"] == tzs.SOURCE_CALCOM
 
 
-def test_calcom_never_overwrites_what_the_owner_chose(monkeypatch):
-    """The failure this prevents is the cruellest one available: someone
-    notices the timezone is wrong, fixes it, reconnects their calendar weeks
-    later, and is silently put back to the value they already rejected."""
+def test_calcom_outranks_a_manual_value(monkeypatch):
+    """Cal.com is the system of record and therefore wins.
+
+    A manual override could not fix a wrong Cal.com schedule anyway: Cal.com
+    checks availability against its own schedule's timezone, renders the
+    owner's calendar in it, and sends the confirmation. Overriding here would
+    only change the time printed on the customer's email while the real
+    problem stayed — hiding it rather than fixing it.
+    """
     captured = _fake_supabase(monkeypatch, "Asia/Dubai", tzs.SOURCE_USER)
-    assert tzs.record_timezone("u1", "Africa/Lome", tzs.SOURCE_CALCOM) is False
+    assert tzs.record_timezone("u1", "Africa/Lome", tzs.SOURCE_CALCOM) is True
+    assert captured["timezone"] == "Africa/Lome"
+
+
+def test_a_manual_value_does_not_displace_calcom(monkeypatch):
+    captured = _fake_supabase(monkeypatch, "Africa/Lome", tzs.SOURCE_CALCOM)
+    assert tzs.record_timezone("u1", "Asia/Dubai", tzs.SOURCE_USER) is False
     assert captured == {}
 
 
-def test_the_owner_can_always_override_calcom(monkeypatch):
-    captured = _fake_supabase(monkeypatch, "Africa/Lome", tzs.SOURCE_CALCOM)
+def test_a_manual_value_still_beats_a_browser_guess(monkeypatch):
+    """The 48 of 49 accounts with no calendar connected have no Cal.com to
+    defer to, so a deliberate value still has to mean something for them."""
+    captured = _fake_supabase(monkeypatch, "Europe/Paris", tzs.SOURCE_BROWSER)
     assert tzs.record_timezone("u1", "Asia/Dubai", tzs.SOURCE_USER) is True
     assert captured["timezone"] == "Asia/Dubai"
 

@@ -29,9 +29,21 @@ SOURCE_DEFAULT = "default"
 
 # Higher wins. A source not listed here scores -1 and therefore never
 # overwrites anything, which is the safe direction for an unknown value.
+#
+# CAL.COM OUTRANKS THE OWNER, which looks backwards until you follow a booking
+# through. Cal.com is the system of record: it checks availability against its
+# own schedule's timezone, it creates the appointment, and it sends the
+# confirmation. SoundInked only decides how to READ "tomorrow at 2pm" and what
+# to put in attendee.timeZone on the way out.
+#
+# So an override here could never fix a wrong Cal.com schedule — the owner's
+# calendar would still render in the schedule's zone and their availability
+# would still be checked against it. All the override could change is the time
+# printed on the customer's email, which makes the underlying problem HARDER to
+# see while leaving it in place. One place to set this, and it is Cal.com.
 _PRECEDENCE = {
-    SOURCE_USER: 3,
-    SOURCE_CALCOM: 2,
+    SOURCE_CALCOM: 3,
+    SOURCE_USER: 2,
     SOURCE_BROWSER: 1,
     SOURCE_DEFAULT: 0,
 }
