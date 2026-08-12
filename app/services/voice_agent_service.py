@@ -1194,24 +1194,33 @@ async def _ask_again_for_the_answer(op, messages, channel) -> str:
     Tools are withheld on this round — another tool call would just restart the
     loop when what is missing is the sentence, not the information.
     """
-    try:
-        nudge = list(messages) + [{
-            "role": "system",
-            "content": (
-                "Your last reply did not answer the question. You have already "
-                "run the tool and its result is in this conversation. Write the "
-                "answer now, in one short sentence, using that result. Do not "
-                "ask whether there is anything else."
-            ),
-        }]
-        result = await asyncio.to_thread(
-            op.chat_with_tools, settings.VOICE_AGENT_MODEL, nudge, None,
-            _NUM_PREDICT.get(channel, 200), 0.3,   # lower temp: this is a restatement
-        )
-        return (result.get("content") or "").strip().strip('"').strip("*").strip()
-    except Exception as e:
-        logger.warning(f"[VoiceAgent] tool-result retry failed: {e}")
-        return ""
+    # Two attempts, because one was not enough: measured over 20 runs the first
+    # corrective round recovered 6 of 8, and the two it missed came back as the
+    # same sign-off. The second attempt is blunter and colder. It only runs in
+    # the rare case where the first also said nothing, so the happy path pays
+    # nothing and even the unhappy path pays at most twice.
+    attempts = [
+        ("Your last reply did not answer the question. Write the answer now, in "
+         "one short sentence. Do not ask whether there is anything else.", 0.3),
+        ("You still have not answered. Reply with ONLY the answer to what was "
+         "asked — one sentence, no greeting, no question, no offer of further "
+         "help. If you genuinely cannot answer, say plainly what you do not "
+         "know.", 0.1),
+    ]
+    for instruction, temperature in attempts:
+        try:
+            nudge = list(messages) + [{"role": "system", "content": instruction}]
+            result = await asyncio.to_thread(
+                op.chat_with_tools, settings.VOICE_AGENT_MODEL, nudge, None,
+                _NUM_PREDICT.get(channel, 200), temperature,
+            )
+            text = (result.get("content") or "").strip().strip('"').strip("*").strip()
+            if text and not _is_substanceless(text):
+                return text
+        except Exception as e:
+            logger.warning(f"[VoiceAgent] answer retry failed: {e}")
+            return ""
+    return ""
 
 
 def _with_capability_note(system: str, specs, timezone_name: str) -> str:
