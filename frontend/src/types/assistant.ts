@@ -89,13 +89,13 @@ export const SECTION_LABELS: Record<KnowledgeSection, string> = {
  * plainly is what stops that. */
 export const SECTION_HINTS: Partial<Record<KnowledgeSection, string>> = {
   voice_role:
-    'Who the assistant is and how it should come across. e.g. "You are Robin, the front-desk assistant for Bright Smile Dental. Warm and brief, never clinical."',
+    'Who the assistant is and how it should come across. e.g. "You are Robin, the front-desk assistant for Bright Smile Dental. Warm and brief, never clinical." Replies are always written in English, so a persona set in another country keeps its character without switching language.',
   voice_instructions:
-    'How it should handle a conversation — what to collect, when to hand off. e.g. "Take the caller\u2019s name and number before booking. Offer the free consultation to anyone unsure."',
+    'How it should handle a conversation — what to collect, when to hand off. e.g. "Take the caller\u2019s name and number before booking. Offer the free consultation to anyone unsure." Times like "tomorrow at 2pm" are read in your timezone, taken from your Cal.com availability schedule when one is connected.',
   voice_knowledge:
     'The facts it can rely on: hours, prices, services, location, who does what. It answers ONLY from what you write here, so anything missing is something it will decline to answer.',
   voice_greeting:
-    'The first line of a conversation, used once at the start. e.g. "Hi, Bright Smile Dental \u2014 how can I help?"',
+    'The first line of a conversation, used once at the start and never repeated. A greeting in your own language is fine; the conversation itself continues in English. e.g. "Hi, Bright Smile Dental \u2014 how can I help?"',
   voice_guardrails:
     'Things this assistant must never do, specific to your business. e.g. "Never quote a price for surgery \u2014 always ask them to speak to a vet." You don\u2019t need to tell it to be honest: it already refuses to invent services, prices or phone numbers it hasn\u2019t been given.',
 };
