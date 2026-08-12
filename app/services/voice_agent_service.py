@@ -1111,6 +1111,74 @@ _BOOKING_TOOLS = ("check_availability", "book_appointment",
                   "find_booking", "reschedule_appointment", "cancel_appointment")
 
 
+_REPORT_TOOL_RESULT_RULE = (
+    "REPORTING WHAT A TOOL FOUND — the person cannot see tool output. They see "
+    "ONLY the words you write. When you have run a tool, your very next reply "
+    "must TELL THEM what it found, in a sentence, before anything else. Running "
+    "a tool and then replying only 'is there anything else?' looks to them like "
+    "you ignored the question."
+)
+
+
+def _is_substanceless(text: str) -> bool:
+    """Did this reply say nothing at all?
+
+    True for an empty reply, and for one that is nothing but the "anything
+    else?" check-in. After a tool has run, either means the answer the tool
+    produced never reached the person who asked for it.
+    """
+    stripped = _END_MARKER_RE.sub("", _ASK_MARKER_RE.sub("", text or "")).strip()
+    if not stripped:
+        return True
+    if not _ASKS_ANYTHING_ELSE_RE.search(stripped):
+        return False
+
+    # Drop the whole sentence carrying the check-in and judge what is left.
+    # Counting characters instead got "Sure! Is there anything else..." wrong,
+    # because the pattern matches from "anything" and leaves the lead-in behind.
+    parts = re.split(r"(?<=[.!?])\s+", stripped)
+    remainder = " ".join(p for p in parts if not _ASKS_ANYTHING_ELSE_RE.search(p)).strip()
+    if not remainder:
+        return True
+    # A bare acknowledgement ("Sure!", "Of course") is not an answer. Anything
+    # carrying a number is — times, prices and dates are what tools return.
+    words = re.findall(r"[A-Za-z0-9']+", remainder)
+    return len(words) < 3 and not re.search(r"\d", remainder)
+
+
+async def _ask_again_for_the_answer(op, messages, channel) -> str:
+    """One corrective round when a tool ran and the reply said nothing.
+
+    Measured at 50% before this existed — and 9 times in 10 for "what time is
+    it right now?". The model calls the tool, receives the answer, and then
+    replies with only its sign-off, apparently treating the tool result as
+    something the person already saw. They did not: they see the words only.
+
+    A prompt rule alone is a tendency, which is exactly the lesson from the
+    capability-boundary work, so this is the part that makes it a guarantee.
+    Tools are withheld on this round — the model has what it needs and another
+    tool call would just restart the loop.
+    """
+    try:
+        nudge = list(messages) + [{
+            "role": "system",
+            "content": (
+                "Your last reply did not answer the question. You have already "
+                "run the tool and its result is in this conversation. Write the "
+                "answer now, in one short sentence, using that result. Do not "
+                "ask whether there is anything else."
+            ),
+        }]
+        result = await asyncio.to_thread(
+            op.chat_with_tools, settings.VOICE_AGENT_MODEL, nudge, None,
+            _NUM_PREDICT.get(channel, 200), 0.3,   # lower temp: this is a restatement
+        )
+        return (result.get("content") or "").strip().strip('"').strip("*").strip()
+    except Exception as e:
+        logger.warning(f"[VoiceAgent] tool-result retry failed: {e}")
+        return ""
+
+
 def _with_capability_note(system: str, specs, timezone_name: str) -> str:
     """Tell the model, in the SYSTEM prompt, that it can really book.
 
@@ -1189,8 +1257,12 @@ async def _generate_reply_with_tools(
         now=None, timezone_name=tool_context.timezone,
     )
     system = _with_capability_note(system, specs, tool_context.timezone)
+    # Applies to EVERY tool, not just booking: the clock tool showed the same
+    # failure, and a booking lookup that silently reports nothing is worse.
+    system = f"{system}\n\n{_REPORT_TOOL_RESULT_RULE}"
     messages = _history_to_messages(history, system)
     messages.append({"role": "user", "content": user_text})
+    tools_ran = False
 
     by_name = {s.name: s for s in specs}
     op = OllamaProcessor()
@@ -1212,6 +1284,13 @@ async def _generate_reply_with_tools(
         calls = result.get("tool_calls") or []
         if not calls or final_round:
             reply = (result.get("content") or "").strip().strip('"').strip("*").strip()
+            # A tool ran and the reply says nothing — the answer it produced
+            # never reached the person. Ask once more for it.
+            if tools_ran and _is_substanceless(reply):
+                logger.info("[VoiceAgent] tool ran but the reply was empty — retrying")
+                retried = await _ask_again_for_the_answer(op, messages, channel)
+                if retried and not _is_substanceless(retried):
+                    reply = retried
             # Tool output is grounding too: a booking lookup legitimately returns
             # the caller's own number, and the assistant must be able to read it
             # back without the guard deleting the confirmation.
@@ -1243,6 +1322,7 @@ async def _generate_reply_with_tools(
             )
             logger.info(f"[Tools] {call['name']} -> {output[:120]}")
             messages.append({"role": "tool", "content": output, "name": call["name"]})
+            tools_ran = True
 
     return ""
 

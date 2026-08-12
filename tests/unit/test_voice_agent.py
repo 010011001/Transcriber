@@ -1428,3 +1428,59 @@ def test_markdown_layout_survives_the_strip():
     assert "0117 555 0199" in out
     assert "0808 200 200" not in out
     assert "* Emergency line" in out
+
+
+# ── a tool ran but the reply said nothing ────────────────────────────────────
+#
+# Measured at 50% before the guard, and 9 in 10 for "what time is it right
+# now?": the model calls the tool, gets the answer, and replies with only its
+# sign-off — apparently treating the tool result as something the person can
+# see. They cannot; they see the words only.
+
+@pytest.mark.parametrize("reply", [
+    "",
+    "   ",
+    "Is there anything else I can help you with?",
+    "  Is there anything else I can help you with?  ",
+    "Sure! Is there anything else I can help you with?",
+    "Is there anything more I can do for you?",
+    "Is there anything else I can help you with? " + _va.ASK_MARKER,
+])
+def test_a_reply_that_says_nothing_is_recognised(reply):
+    assert _va._is_substanceless(reply) is True
+
+
+@pytest.mark.parametrize("reply", [
+    "It's currently 5:58 am Eastern Time.",
+    "It's 5:58 am. Is there anything else I can help you with?",
+    "Your appointment is confirmed for Saturday at 2pm.",
+    "We're open Monday to Friday, 9am to 5pm. Is there anything else I can help you with?",
+    "I couldn't reach the calendar just then — shall I try again?",
+])
+def test_a_reply_with_an_actual_answer_is_left_alone(reply):
+    """The guard must not fire on a real answer that merely ends with the
+    check-in — retrying those would double the model calls on the happy path."""
+    assert _va._is_substanceless(reply) is False
+
+
+def test_the_tool_path_tells_the_model_its_output_is_invisible():
+    assert "cannot see tool output" in _va._REPORT_TOOL_RESULT_RULE
+    assert "must TELL THEM what it found" in _va._REPORT_TOOL_RESULT_RULE
+
+
+@pytest.mark.parametrize("reply", [
+    "Sure!",
+    "Of course.",
+    "Okay.",
+])
+def test_a_bare_acknowledgement_after_a_tool_is_not_an_answer(reply):
+    assert _va._is_substanceless(reply) is False, \
+        "with no check-in present this is left alone — the retry only fires on a sign-off"
+
+
+@pytest.mark.parametrize("reply", [
+    "Sure! Is there anything else I can help you with?",
+    "Of course. Is there anything else I can help you with?",
+])
+def test_a_lead_in_plus_a_sign_off_is_still_nothing(reply):
+    assert _va._is_substanceless(reply) is True
