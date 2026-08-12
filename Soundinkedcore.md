@@ -2125,6 +2125,40 @@ demands an email) with the number in `attendee.phoneNumber` **and** in the notes
 because Cal.com has no attendee-phone filter and `find_booking` matches on what comes
 back. Refusing when both are missing is deliberate. 108 tests cover it.
 
+### Follow-up shipped 2026-08-12 — `de51b8b`
+
+**Ungrounded phone numbers are now dropped.** Grounding is knowledge base +
+conversation + tool output; a sentence quoting a phone-shaped run of 7+ digits
+found in none of them is removed, and what surrounds it survives. Verified live
+on the scenario that produced the fake helpline: the model invented
+`0808 200 200` again, the guard caught it (`[VoiceAgent] dropped ungrounded
+phone number(s)`), 0/4 reached the visitor, and the real reception number was
+still given 3/3.
+
+⚠️ Grounding MUST include the conversation — the commonest legitimate ungrounded
+number is the visitor's own mobile read back to confirm a booking. Only
+phone-SHAPED numbers are checked: prices, times, dates, comma-grouped
+quantities and year ranges are excluded and pinned by tests. Do not widen this
+to numbers generally — see the paragraph above about the coach guard.
+
+**The reflexive sign-off is reduced, NOT eliminated — by design.** The strip
+fires only where the model bolted the phrase on with NO marker, which is the
+branch that already recorded no check-in. Measured live: 1 of 3 ordinary replies
+stripped; the other 2 carried `[[ASK_IF_DONE]]`, where the question is not
+decorative — it arms the close so a visitor's "no thanks" ends the chat. Killing
+those too means changing the `has_ask` branch, which is the one that hung up on
+a live caller mid-booking. Not worth it for tidiness.
+
+⚠️ The strip SLICES the original string. An earlier version split into sentences
+and rejoined with spaces, flattening a priced bullet list onto one line —
+invisible in voice tests, and chat/widget is exactly where visitors read it.
+Caught by reading the diff, not by 1415 passing tests.
+
+**`scripts/probe_assistant_grounding.py`** measures both directions against the
+real model — fabrication AND over-refusal — and exits non-zero. `scripts/` is
+NOT bind-mounted, so run it with `docker cp … transcriber_api:/app/probe.py`
+first (the docstring has the command). Post-deploy: 0/15 invented, 0/15 refused.
+
 ### Method note — three false PASSES in one session
 
 `["yes we support cold"]` never matched *"Yes—our platform supports cold-chain"*, and
