@@ -262,3 +262,20 @@ def test_profile_response_exposes_the_timezone_and_its_source():
     r = ProfileResponse(id="u1", timezone="Asia/Dubai", timezone_source="calcom")
     assert r.timezone == "Asia/Dubai"
     assert r.timezone_source == "calcom"
+
+
+def test_an_untouched_timezone_field_does_not_break_the_whole_save():
+    """The profile form PUTs its entire state. When the timezone select was
+    never touched it arrives as "", and rejecting that would 422 the request —
+    failing the name and phone edits too, over a field nobody touched."""
+    from app.routes.auth import ProfileUpdateRequest
+    body = ProfileUpdateRequest(full_name="Ada", timezone="")
+    assert body.timezone is None
+    assert body.full_name == "Ada"
+    # None is filtered out by update_me, so no timezone write is attempted.
+    assert {k: v for k, v in body.model_dump().items() if v is not None} == {"full_name": "Ada"}
+
+
+def test_whitespace_only_timezone_is_also_treated_as_absent():
+    from app.routes.auth import ProfileUpdateRequest
+    assert ProfileUpdateRequest(timezone="   ").timezone is None

@@ -167,8 +167,12 @@ class ProfileUpdateRequest(BaseModel):
     @field_validator("timezone")
     @classmethod
     def _known_zone(cls, v):
-        if v is None:
-            return v
+        # The profile form PUTs its entire state, so an untouched timezone
+        # arrives as "". Treating that as a bad value would 422 the whole
+        # request and break Save for the name and phone fields too — over a
+        # field the user never touched. Empty means "not provided".
+        if v is None or not v.strip():
+            return None
         from app.services import timezone_service as tzs
         v = v.strip()
         if not tzs.is_valid(v):

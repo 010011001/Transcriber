@@ -11,6 +11,8 @@ import { usePwa } from '../contexts/PwaContext';
 import DeviceSplitIcon from '../components/common/DeviceSplitIcon';
 import LinkGoogleAccountButton from '../components/auth/LinkGoogleAccountButton';
 
+import { PLANS, monthlyCredits } from '../lib/plans';
+
 /** Zones offered in the picker.
  *
  * Intl.supportedValuesOf('timeZone') returns all ~400 of them, which is an
@@ -47,7 +49,6 @@ const TIMEZONE_SOURCE_NOTE: Record<string, string> = {
   browser: 'Detected from your browser when you signed up.',
   default: 'Not set yet — appointment times are being read as UTC. Choose your timezone so "tomorrow at 2pm" means what your customers expect.',
 };
-import { PLANS, monthlyCredits } from '../lib/plans';
 
 export default function Profile() {
   const { user, updateProfile, refreshUser, changePassword, deleteAccount } = useAuth();
@@ -100,7 +101,9 @@ export default function Profile() {
         full_name: user.full_name || '',
         birthdate: user.birthdate || '',
         phone: user.phone || '',
-        timezone: user.timezone || ''
+        // Never empty: an empty select would show a blank row and PUT a
+        // value the server has to reject.
+        timezone: user.timezone || browserZone() || 'UTC'
       });
     }
   }, [user]);
