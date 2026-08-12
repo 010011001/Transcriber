@@ -806,6 +806,7 @@ async def voice_agent_ws(websocket: WebSocket):
         loop = asyncio.get_event_loop()
 
         from app.services.voice_tools import ToolContext
+        from app.services.timezone_service import business_timezone
         controller = VoiceTurnController(
             websocket,
             history=history,
@@ -816,7 +817,7 @@ async def voice_agent_ws(websocket: WebSocket):
             tool_context=ToolContext(
                 user_id=user_id,
                 profile_id=profile_id,
-                timezone=(profile.get("timezone") or "UTC") if profile else "UTC",
+                timezone=business_timezone(profile),
                 channel=va.VOICE_CHANNEL,
                 surface="app",
             ),

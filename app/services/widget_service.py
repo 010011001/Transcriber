@@ -330,16 +330,30 @@ def start_session(public_key: str, origin: str) -> Dict[str, Any]:
     }
 
 
-def _owner_timezone(config: Dict[str, Any]) -> str:
+def _owner_timezone(config: Dict[str, Any], owner_id: str = "") -> str:
     """The business's own timezone, for resolving "tomorrow at 2".
 
-    Stored on the widget's theme blob rather than a column of its own — it is
-    small, optional, and edited alongside the rest of the widget's settings.
+    An explicit per-widget value on the theme blob still wins — a business may
+    genuinely want its public widget quoting a different zone from its own
+    dashboard. What changed is the fallback: this used to return "UTC" when
+    the theme said nothing, and nothing ever wrote to the theme, so every
+    widget in existence resolved times in UTC. It now falls back to the
+    owner's profile, which is the one place the timezone is actually kept.
     """
     try:
         tz = ((config.get("theme") or {}).get("timezone") or "").strip()
-        return tz or "UTC"
+        if tz:
+            return tz
     except Exception:
+        pass
+    if not owner_id:
+        return "UTC"
+    try:
+        from app.services.user_service import get_user_profile
+        from app.services.timezone_service import business_timezone
+        return business_timezone(get_user_profile(owner_id))
+    except Exception as e:
+        logger.warning(f"[Widget] could not read the owner's timezone: {e}")
         return "UTC"
 
 
@@ -459,7 +473,7 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
     tool_context = ToolContext(
         user_id=owner_id,
         profile_id=session.get("profile_id") or config.get("profile_id"),
-        timezone=_owner_timezone(config),
+        timezone=_owner_timezone(config, owner_id),
         channel=va.CHAT_CHANNEL,
         surface="widget",
     )

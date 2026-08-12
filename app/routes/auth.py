@@ -111,6 +111,11 @@ class OnboardingRequest(BaseModel):
     full_name: str | None = None
     password: str | None = None
     terms_accepted: bool = True
+    # Sent by the browser as Intl.DateTimeFormat().resolvedOptions().timeZone.
+    # Optional and never fatal: an old browser or a blocked API must not cost
+    # someone their signup, and a missing value simply leaves the UTC default
+    # in place for them to correct later.
+    timezone: str | None = None
 
     @field_validator("terms_accepted")
     @classmethod
@@ -154,6 +159,23 @@ class ProfileUpdateRequest(BaseModel):
     full_name: str | None = None
     birthdate: str | None = None
     phone: str | None = None
+    # The business's timezone. Validated against the SAME zone database
+    # ZoneInfo will use at booking time — a name that stored fine here and
+    # raised there would surface as a 500 in the middle of someone's call.
+    timezone: str | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_zone(cls, v):
+        if v is None:
+            return v
+        from app.services import timezone_service as tzs
+        v = v.strip()
+        if not tzs.is_valid(v):
+            raise ValueError(
+                "Unknown timezone. Use an IANA name such as Asia/Dubai or America/New_York."
+            )
+        return v
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -711,6 +733,17 @@ async def signup_onboarding(body: OnboardingRequest, payload: dict = Depends(req
     if body.full_name:
         patch["full_name"] = body.full_name.strip()
 
+    # The browser's own zone, which is right far more often than UTC is. Only
+    # applied when it validates, and stamped as `browser` so a later Cal.com
+    # sync — or the owner — still outranks it.
+    if body.timezone:
+        from app.services import timezone_service as tzs
+        if tzs.is_valid(body.timezone):
+            patch["timezone"] = body.timezone.strip()
+            patch["timezone_source"] = tzs.SOURCE_BROWSER
+        else:
+            logger.info(f"[auth] ignoring unusable signup timezone {body.timezone!r}")
+
     result = get_supabase_client().from_("profiles").update(patch).eq("id", user_id).execute()
     if not result or not result.data:
         raise HTTPException(status_code=404, detail="Profile not found")
@@ -910,6 +943,13 @@ async def update_me(body: ProfileUpdateRequest, payload: dict = Depends(require_
     update_data = {k: v for k, v in body.model_dump().items() if v is not None}
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields provided for update")
+
+    # A timezone set here was set BY THE OWNER, which outranks anything a later
+    # Cal.com sync will try to write. Without stamping the source, reconnecting
+    # a calendar would silently revert the person who noticed it was wrong.
+    if "timezone" in update_data:
+        from app.services.timezone_service import SOURCE_USER
+        update_data["timezone_source"] = SOURCE_USER
 
     try:
         result = get_supabase_client().from_("profiles").update(update_data).eq("id", user_id).execute()

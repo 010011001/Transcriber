@@ -220,7 +220,9 @@ def save_calcom_connection(
     The key is VERIFIED against Cal.com before it is stored, so a typo fails
     here rather than silently inside someone's first real conversation.
     """
-    from app.services.voice_tools.providers.calcom import verify_credentials
+    from app.services.voice_tools.providers.calcom import (
+        verify_credentials, fetch_schedule_timezone,
+    )
 
     api_key = (api_key or "").strip()
     if not api_key:
@@ -236,6 +238,17 @@ def save_calcom_connection(
 
     _assert_event_type_bookable(api_key, event_type_id)
 
+    # Cal.com already knows this business's timezone — asking the owner to type
+    # it in a second place would only give the two a way to drift. Recorded
+    # against profiles, and on the config as well so the settings page can show
+    # what Cal.com currently says next to what SoundInked is using: drift then
+    # becomes something you can see rather than something you find out about
+    # from a customer who arrived at the wrong hour.
+    schedule_tz = fetch_schedule_timezone(api_key)
+    if schedule_tz:
+        from app.services import timezone_service as tzs
+        tzs.record_timezone(user_id, schedule_tz, tzs.SOURCE_CALCOM)
+
     row = {
         "user_id": user_id,
         "provider": "calcom",
@@ -248,6 +261,10 @@ def save_calcom_connection(
             # overridable per connection rather than pinned in code.
             "slots_api_version": slots_api_version or "",
             "bookings_api_version": bookings_api_version or "",
+            # What Cal.com's schedule said at connect time. Kept even when it
+            # did not win precedence, so the UI can show "your calendar says
+            # X, SoundInked is using Y" instead of hiding the disagreement.
+            "schedule_timezone": schedule_tz or "",
             # What the owner insists on before a booking is taken, plus how
             # close to the appointment it may still be changed. Note that
             # "email or phone" is enforced in calcom._missing_requirements

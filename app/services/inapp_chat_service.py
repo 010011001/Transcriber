@@ -163,6 +163,7 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
     persona = await va.get_persona(profile_id, max_chars=settings.WIDGET_PERSONA_MAX_CHARS)
 
     from app.services.user_service import get_user_profile
+    from app.services.timezone_service import business_timezone
     try:
         user_name = va.get_user_display_name(get_user_profile(user_id))
     except Exception:
@@ -175,7 +176,7 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
         tool_context=ToolContext(
             user_id=user_id,
             profile_id=profile_id,
-            timezone=(get_user_profile(user_id) or {}).get("timezone") or "UTC",
+            timezone=business_timezone(get_user_profile(user_id)),
             channel=va.CHAT_CHANNEL,
             surface="app",
         ),

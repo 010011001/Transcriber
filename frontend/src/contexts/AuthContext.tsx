@@ -68,6 +68,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         // Auth redesign: drives the RequireOnboarding route guard and the
         // Linked-accounts section. `?? true` so older cached responses never
         // trap an existing user in onboarding.
+        // The business timezone and its provenance. Mapped explicitly like
+        // everything else here — this object is built field by field, so a
+        // response field with no line of its own never reaches the UI.
+        timezone: userData.timezone || undefined,
+        timezone_source: userData.timezone_source || 'default',
         profile_completed: userData.profile_completed ?? true,
         terms_accepted: userData.terms_accepted ?? true,
         provider: userData.provider || 'email',
@@ -259,7 +264,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     full_name?: string;
     password?: string;
   }) => {
-    const response = await api.post('/auth/signup/onboarding', data);
+    // Send the browser's timezone with signup. Everyone used to land on UTC,
+    // which is right for almost nobody and quietly resolved "tomorrow at 2pm"
+    // in the wrong zone. The server validates it and ignores anything it does
+    // not recognise, so a stale browser costs a default rather than a signup.
+    let timezone: string | undefined;
+    try {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+    } catch {
+      timezone = undefined;
+    }
+    const response = await api.post('/auth/signup/onboarding', { ...data, timezone });
     await checkAuth();
     return response.data;
   };

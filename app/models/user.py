@@ -15,6 +15,12 @@ class ProfileResponse(BaseModel):
     full_name: str | None = None
     avatar_url: str | None = None
     birthdate: str | None = None
+    # The business's own timezone, and where it came from (user > calcom >
+    # browser > default). Surfaced so the owner can see WHY it says what it
+    # says — "detected from your Cal.com schedule" is actionable in a way that
+    # a bare dropdown is not.
+    timezone: str | None = None
+    timezone_source: str | None = None
     subscription_tier: str | None = None
     free_credits: float | None = None
     # 2026-07-16 pool model: monthly subscription + never-expiring add-ons +

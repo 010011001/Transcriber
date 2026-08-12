@@ -768,6 +768,53 @@ def verify_credentials(api_key: str) -> tuple[bool, str]:
         return False, f"Could not reach Cal.com: {e}"
 
 
+# The schedules endpoint is versioned SEPARATELY from everything else here and
+# is fussier about it: verified against a live account 2026-08-12, "2024-06-11"
+# and "2024-06-14" both return 200 while "2024-08-13" and "2024-09-04" — the
+# versions this file uses for bookings and slots — return 404.
+DEFAULT_SCHEDULES_VERSION = "2024-06-11"
+
+
+def fetch_schedule_timezone(api_key: str) -> str:
+    """The timezone of the account's DEFAULT availability schedule, or "".
+
+    Read the SCHEDULE, never /me. They are genuinely different fields and they
+    disagree in practice — on the account this was built against, /me reported
+    Europe/London while the schedule said Africa/Lome. Between April and
+    October those are an hour apart, so seeding from /me would have booked
+    every appointment an hour out for half the year, correctly and silently.
+    The schedule is what Cal.com actually resolves availability against, so
+    the schedule is what SoundInked has to agree with.
+
+    Returns "" on any failure. A connection must still succeed when this does
+    not — the timezone is worth having, not worth blocking setup for.
+    """
+    import httpx
+    try:
+        with httpx.Client(timeout=10) as client:
+            response = client.get(
+                f"{CALCOM_BASE}/schedules",
+                headers=_headers(api_key, DEFAULT_SCHEDULES_VERSION),
+            )
+        if response.status_code != 200:
+            logger.info(f"[Calcom] schedules returned HTTP {response.status_code}")
+            return ""
+        payload = response.json()
+        schedules = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(schedules, list) or not schedules:
+            return ""
+        # An account may hold several schedules; the default one is the one an
+        # event type uses unless it was pointed elsewhere.
+        chosen = next(
+            (s for s in schedules if isinstance(s, dict) and s.get("isDefault")),
+            schedules[0] if isinstance(schedules[0], dict) else {},
+        )
+        return (chosen.get("timeZone") or "").strip()
+    except Exception as e:
+        logger.info(f"[Calcom] could not read the schedule timezone: {e}")
+        return ""
+
+
 def _describe_location(locations: Any) -> str:
     """Where the appointment happens, in words an owner will recognise.
 

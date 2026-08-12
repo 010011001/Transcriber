@@ -109,7 +109,7 @@ async def widget_voice_ws(websocket: WebSocket):
             tool_context=ToolContext(
                 user_id=owner_id,          # tools act as the OWNER, never the visitor
                 profile_id=admitted["profile_id"],
-                timezone=ws._owner_timezone(config),
+                timezone=ws._owner_timezone(config, owner_id),
                 channel=va.VOICE_CHANNEL,
                 surface="widget",
             ),

@@ -10,6 +10,43 @@ import ReportProblemModal from '../components/ReportProblemModal';
 import { usePwa } from '../contexts/PwaContext';
 import DeviceSplitIcon from '../components/common/DeviceSplitIcon';
 import LinkGoogleAccountButton from '../components/auth/LinkGoogleAccountButton';
+
+/** Zones offered in the picker.
+ *
+ * Intl.supportedValuesOf('timeZone') returns all ~400 of them, which is an
+ * unusable dropdown and is missing in older Safari. This is the browser's own
+ * zone first — the overwhelmingly likely answer — followed by the common
+ * business zones, de-duplicated. Anything outside the list can still be set
+ * through the API, and the server validates against the full IANA database
+ * either way. */
+const COMMON_TIMEZONES = [
+  'UTC',
+  'Asia/Dubai', 'Asia/Manila', 'Asia/Singapore', 'Asia/Tokyo', 'Asia/Kolkata',
+  'Europe/London', 'Europe/Dublin', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid',
+  'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
+  'America/Toronto', 'America/Sao_Paulo',
+  'Australia/Sydney', 'Australia/Perth', 'Pacific/Auckland',
+];
+
+function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {
+    return '';
+  }
+}
+
+const TIMEZONES = Array.from(new Set([browserZone(), ...COMMON_TIMEZONES].filter(Boolean)));
+
+/** Why the timezone says what it says. Drift between SoundInked and a booking
+ *  calendar is invisible until someone turns up at the wrong hour, so the
+ *  provenance is shown rather than hidden. */
+const TIMEZONE_SOURCE_NOTE: Record<string, string> = {
+  calcom: 'Detected from your Cal.com availability schedule. Change it here if that is wrong.',
+  user: 'You set this. Reconnecting a calendar will not change it.',
+  browser: 'Detected from your browser when you signed up.',
+  default: 'Not set yet — appointment times are being read as UTC. Choose your timezone so "tomorrow at 2pm" means what your customers expect.',
+};
 import { PLANS, monthlyCredits } from '../lib/plans';
 
 export default function Profile() {
@@ -22,7 +59,8 @@ export default function Profile() {
   const [formData, setFormData] = useState({
     full_name: '',
     birthdate: '',
-    phone: ''
+    phone: '',
+    timezone: ''
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -61,7 +99,8 @@ export default function Profile() {
       setFormData({
         full_name: user.full_name || '',
         birthdate: user.birthdate || '',
-        phone: user.phone || ''
+        phone: user.phone || '',
+        timezone: user.timezone || ''
       });
     }
   }, [user]);
@@ -427,6 +466,19 @@ export default function Profile() {
                   <div>
                     <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Phone (Optional)</label>
                     <input name="phone" type="text" value={formData.phone} onChange={handleInputChange} placeholder="+1 (555) 000-0000" className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors" />
+                  </div>
+                  {/* Timezone decides what "tomorrow at 2pm" means when the
+                      assistant books an appointment, so it is worth saying
+                      WHERE the value came from rather than showing a bare
+                      dropdown the owner has no reason to trust or revisit. */}
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-bold text-on-surface-variant mb-1.5 uppercase tracking-wider">Timezone</label>
+                    <select name="timezone" value={formData.timezone} onChange={handleInputChange} className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg text-[13px] text-on-surface focus:outline-none focus:border-primary transition-colors">
+                      {TIMEZONES.map((tz) => (<option key={tz} value={tz}>{tz}</option>))}
+                    </select>
+                    <p className="text-[11px] text-on-surface-variant mt-1.5">
+                      {TIMEZONE_SOURCE_NOTE[user?.timezone_source || 'default']}
+                    </p>
                   </div>
                 </div>
 

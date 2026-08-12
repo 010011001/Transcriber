@@ -8,6 +8,10 @@ export interface User {
   avatar_url?: string;
   birthdate?: string;
   phone?: string;
+  /** The business's timezone, and where it came from. Decides what "tomorrow
+   *  at 2pm" resolves to when the assistant books an appointment. */
+  timezone?: string;
+  timezone_source?: 'user' | 'calcom' | 'browser' | 'default';
   /** Auth redesign: drives the RequireOnboarding guard + Linked accounts. */
   profile_completed?: boolean;
   terms_accepted?: boolean;
