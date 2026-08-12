@@ -2159,12 +2159,109 @@ real model — fabrication AND over-refusal — and exits non-zero. `scripts/` i
 NOT bind-mounted, so run it with `docker cp … transcriber_api:/app/probe.py`
 first (the docstring has the command). Post-deploy: 0/15 invented, 0/15 refused.
 
-### Method note — three false PASSES in one session
+## Every business booked in UTC (2026-08-12) — FIXED, LIVE
 
-`["yes we support cold"]` never matched *"Yes—our platform supports cold-chain"*, and
-`don'?t` never matched the curly apostrophe the model actually writes, which scored
-every correct refusal as a fabrication. **Normalise curly quotes, and assert the check
-FAILS on a known-bad string before trusting a clean sheet.**
+`profiles.timezone` existed, defaulted to `'UTC'`, and **nothing could change
+it**: `handle_new_user()` hardcodes it at signup and `ProfileUpdateRequest`
+carried no timezone field. The widget read its own copy from `theme.timezone`,
+which no UI ever wrote. Cal.com's schedule — the value that decides when a
+booking actually lands — was never read. So "tomorrow at 2pm" resolved in UTC
+for every account: a Dubai clinic four hours out, a US customer's 2pm landing
+at 6am, no error anywhere because the booking itself succeeds.
+
+`profiles.timezone` is now the single value, with `timezone_source` recording
+provenance. **Precedence is calcom > user > browser > default** — Cal.com wins,
+which looks backwards until you follow a booking through: Cal.com checks
+availability against its own schedule's zone, renders the owner's calendar, and
+emails the customer. A SoundInked override could only change the time printed
+on that email while the owner's real availability stayed wrong, which hides the
+problem rather than fixing it. Where there is NO calendar (48 of 49 accounts)
+the owner's own value is used, and the Profile field is editable; with one
+connected it is read-only and points at Cal.com.
+
+🔥 **Read the SCHEDULE, never `/v2/me`.** Verified live: `/me` said
+`Europe/London` while the schedule said `Africa/Lome`. Those are an hour apart
+April–October, so seeding from `/me` books every appointment an hour out for
+half the year, correctly and silently. `/v2/schedules` also needs its OWN
+api-version — `2024-06-11` answers, and the `2024-08-13` / `2024-09-04` versions
+this file uses elsewhere both **404**, which would have made every lookup a
+quiet empty string.
+
+⚠️ `PUT /auth/me` must delegate to `record_timezone()`. It originally UPDATEd
+the column directly and walked past the precedence rule; the unit tests missed
+it because they exercised the service, not the route that bypassed it.
+
+---
+
+## The assistant said nothing at all (2026-08-12) — FIXED, LIVE
+
+Asked "what time is it right now?", the assistant replied **"Is there anything
+else I can help you with?"** — 1 in 10 answered. It was not losing a tool
+result: logging showed **zero** tool calls. It answers the clock from the date
+anchor already in the system prompt, then sometimes closes as though the
+question had been handled.
+
+Gated on whether an **answer was owed** — a tool ran, or the message reads as a
+question and is not a plain refusal (`visitor_declined()` reused, because
+retrying a legitimate sign-off would break the closing flow that once hung up on
+a live caller). Two corrective rounds, the second blunter and colder, because
+one recovered only 6 of 8. **40/40 across 8 phrasings** after.
+
+⚠️ The first gate was `tools_ran` and it never fired once. ⚠️ The end-to-end run
+after the two-round change came back 20/20 with the retry firing **zero** times
+— the model simply behaved. That validates nothing; the branches are now pinned
+by stubbed-model tests instead.
+
+---
+
+## Replying in the wrong language (2026-08-12) — FIXED, LIVE
+
+An Italian-flavoured persona dragged replies into Italian on **4 of 8** price
+objections, against framing that says "Reply in ENGLISH". Voice cannot survive
+this at all — the TTS model is literally `orpheus-v1-english`.
+
+Detection flags only a reply with **ZERO** English function words. The
+separation in real replies is absolute: Italian, Spanish, French and German all
+score a hard zero, the sparsest English sentence lands one. ⚠️ A ratio threshold
+looked reasonable and misfired on "A consultation costs 55 pounds and
+appointments run Monday through Saturday" — noun-dense, perfectly English.
+Contractions carry much of the signal; shared words (`a`, `in`, `per`, `di`,
+`no`) are excluded deliberately. Short replies are never judged, so an owner's
+"Buongiorno, signora!" survives. Now **0 of 24** replies in another language.
+
+`generate_reply` has ONE exit so the guard cannot be bypassed by whichever of
+its three paths ran.
+
+**Decision: English only.** Every competitor (Vapi, Retell, Intercom Fin,
+ElevenLabs) treats language as explicit configuration with an allowlist and
+opt-in detection — never something emerging from the persona. Retell is blunt
+that single-language is the accuracy-preferred default. Revisit only if a
+customer asks, and only for chat, never voice while Orpheus is English-only.
+
+---
+
+### Method note — EIGHT false results in one session, all my checks
+
+Every one was the same shape: **the check passed or failed for a reason other than
+the thing under test**, and every correction moved the number in the assistant's
+favour (fidelity read 73% → 80% → 93% across three attempts at one test).
+
+- `["yes we support cold"]` never matched *"Yes—our platform supports cold-chain"*
+- `don'?t` never matched the curly `don’t`, scoring every correct refusal as a
+  fabrication
+- read `docker logs` while the code ran under `docker exec` — wrong stream, so a
+  working retry looked like it never fired, and sent me down a wrong fix
+- a 20/20 end-to-end pass that proved nothing because the code path never executed
+- required the digit `18` where the model wrote "eighteen"
+- `no credit card` did not match "no credit-**card**"
+- a negative look**ahead** where a look**behind** was needed
+- scored a correct refusal as a factual failure, for two tenants whose KB genuinely
+  had no opening hours
+
+🔬 **THE RULE: assert your check REJECTS a known-bad answer before trusting a clean
+sheet.** `scripts/probe_assistant_grounding.py` and the fidelity probe both do this
+now. Also normalise curly quotes, accept digits AND words, and never judge a live
+model run by a log stream you are not actually reading.
 
 ---
 
