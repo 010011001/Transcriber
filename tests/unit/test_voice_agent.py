@@ -1484,3 +1484,39 @@ def test_a_bare_acknowledgement_after_a_tool_is_not_an_answer(reply):
 ])
 def test_a_lead_in_plus_a_sign_off_is_still_nothing(reply):
     assert _va._is_substanceless(reply) is True
+
+
+# ── was an answer owed? ──────────────────────────────────────────────────────
+#
+# The retry must fire on an unanswered question and NOT on a legitimate close.
+# Getting it backwards would retry every sign-off, and this flow has already
+# hung up on a live caller once.
+
+@pytest.mark.parametrize("text", [
+    "What time is it right now?",
+    "what's the time",
+    "Can you tell me the time?",
+    "Do you do braces?",
+    "How much is a crown?",
+    "Are you open on Monday?",
+    "tell me your hours",
+])
+def test_a_question_owes_an_answer(text):
+    assert _va._answer_was_owed(text, tools_ran=False) is True
+
+
+@pytest.mark.parametrize("text", [
+    "no thanks",
+    "that's all",
+    "nope",
+    "thanks, bye",
+    "",
+])
+def test_someone_winding_down_is_owed_nothing(text):
+    """A sign-off is the CORRECT reply here — retrying it would break the close."""
+    assert _va._answer_was_owed(text, tools_ran=False) is False
+
+
+def test_a_tool_run_always_owes_an_answer():
+    """Whatever they said, if a tool ran there is something to report."""
+    assert _va._answer_was_owed("no thanks", tools_ran=True) is True

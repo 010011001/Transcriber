@@ -1146,18 +1146,53 @@ def _is_substanceless(text: str) -> bool:
     return len(words) < 3 and not re.search(r"\d", remainder)
 
 
-async def _ask_again_for_the_answer(op, messages, channel) -> str:
-    """One corrective round when a tool ran and the reply said nothing.
+# A message that is asking for something. Crude on purpose: the cost of a false
+# positive is one extra model call, the cost of a false negative is a visitor
+# whose question went unanswered.
+_LOOKS_LIKE_A_QUESTION_RE = re.compile(
+    r"\?\s*$"
+    r"|^\s*(what|when|where|which|who|why|how|is|are|do|does|did|can|could|"
+    r"would|will|may|might|have|has|tell me|any)\b",
+    re.IGNORECASE,
+)
 
-    Measured at 50% before this existed — and 9 times in 10 for "what time is
-    it right now?". The model calls the tool, receives the answer, and then
-    replies with only its sign-off, apparently treating the tool result as
-    something the person already saw. They did not: they see the words only.
+
+def _answer_was_owed(user_text: str, tools_ran: bool) -> bool:
+    """Did this turn owe the person an actual answer?
+
+    A reply that says nothing is CORRECT when someone is winding down — "thanks,
+    bye" should get a farewell, not a retry — and wrong when they asked
+    something. Getting that backwards would retry every legitimate close, and
+    the closing flow has already hung up on a live caller once.
+
+    So: a tool ran (there was clearly something to report), or the person's
+    message reads as a question and is not a plain refusal.
+    """
+    if tools_ran:
+        return True
+    text = (user_text or "").strip()
+    if not text or visitor_declined(text):
+        return False
+    return bool(_LOOKS_LIKE_A_QUESTION_RE.search(text))
+
+
+async def _ask_again_for_the_answer(op, messages, channel) -> str:
+    """One corrective round when a reply owed an answer and gave none.
+
+    Measured at 50% before this existed — and 1 time in 10 for "what time is it
+    right now?", which came back as "Is there anything else I can help you
+    with?" and nothing else.
+
+    Note what it is NOT: the model was not losing a tool result. Logging showed
+    zero tool calls — it answers the clock from the date anchor already in the
+    system prompt, then sometimes replies with only its sign-off, marker and
+    all, as though the question had been handled. So this is gated on whether an
+    answer was OWED, not on whether a tool ran.
 
     A prompt rule alone is a tendency, which is exactly the lesson from the
     capability-boundary work, so this is the part that makes it a guarantee.
-    Tools are withheld on this round — the model has what it needs and another
-    tool call would just restart the loop.
+    Tools are withheld on this round — another tool call would just restart the
+    loop when what is missing is the sentence, not the information.
     """
     try:
         nudge = list(messages) + [{
@@ -1284,10 +1319,9 @@ async def _generate_reply_with_tools(
         calls = result.get("tool_calls") or []
         if not calls or final_round:
             reply = (result.get("content") or "").strip().strip('"').strip("*").strip()
-            # A tool ran and the reply says nothing — the answer it produced
-            # never reached the person. Ask once more for it.
-            if tools_ran and _is_substanceless(reply):
-                logger.info("[VoiceAgent] tool ran but the reply was empty — retrying")
+            # Nothing was said, and something was owed. Ask once more.
+            if _is_substanceless(reply) and _answer_was_owed(user_text, tools_ran):
+                logger.info("[VoiceAgent] reply said nothing to a question — retrying")
                 retried = await _ask_again_for_the_answer(op, messages, channel)
                 if retried and not _is_substanceless(retried):
                     reply = retried
