@@ -1520,3 +1520,68 @@ def test_someone_winding_down_is_owed_nothing(text):
 def test_a_tool_run_always_owes_an_answer():
     """Whatever they said, if a tool ran there is something to report."""
     assert _va._answer_was_owed("no thanks", tools_ran=True) is True
+
+
+# ── the corrective rounds themselves ─────────────────────────────────────────
+#
+# Proven with a stubbed model rather than by waiting for the real one to
+# misbehave: the live rate swings between runs, so an end-to-end pass says
+# nothing about whether the second attempt works.
+
+def _op_returning(*replies):
+    """A model stub that returns each reply in turn."""
+    calls = []
+
+    class OP:
+        def chat_with_tools(self, model, messages, tools, num_predict, temperature):
+            calls.append({"temperature": temperature, "tools": tools,
+                          "instruction": messages[-1]["content"]})
+            return {"content": replies[len(calls) - 1] if len(calls) <= len(replies) else ""}
+
+    return OP(), calls
+
+
+def test_the_first_corrective_round_is_enough_when_it_works():
+    op, calls = _op_returning("It's 5:58 am Eastern Time.")
+    out = asyncio.run(_va._ask_again_for_the_answer(op, [{"role": "user", "content": "time?"}],
+                                                    _va.CHAT_CHANNEL))
+    assert out == "It's 5:58 am Eastern Time."
+    assert len(calls) == 1, "must not spend a second call once it has an answer"
+
+
+def test_a_second_round_runs_when_the_first_also_says_nothing():
+    """Measured 6 of 8 recovered on one attempt — the two misses came back as
+    the same sign-off, so one round was not a guarantee."""
+    op, calls = _op_returning("Is there anything else I can help you with?",
+                              "It's 5:58 am Eastern Time.")
+    out = asyncio.run(_va._ask_again_for_the_answer(op, [{"role": "user", "content": "time?"}],
+                                                    _va.CHAT_CHANNEL))
+    assert out == "It's 5:58 am Eastern Time."
+    assert len(calls) == 2
+    assert calls[1]["temperature"] < calls[0]["temperature"], "second round is colder"
+
+
+def test_it_gives_up_after_two_rounds_rather_than_looping():
+    op, calls = _op_returning("Is there anything else I can help you with?",
+                              "Is there anything else I can help you with?")
+    out = asyncio.run(_va._ask_again_for_the_answer(op, [{"role": "user", "content": "time?"}],
+                                                    _va.CHAT_CHANNEL))
+    assert out == ""
+    assert len(calls) == 2, "bounded — a visitor must not wait on an endless retry"
+
+
+def test_the_corrective_rounds_withhold_tools():
+    """What is missing is the sentence, not the information — offering tools
+    again just restarts the loop."""
+    op, calls = _op_returning("It's 5:58 am.")
+    asyncio.run(_va._ask_again_for_the_answer(op, [{"role": "user", "content": "time?"}],
+                                              _va.CHAT_CHANNEL))
+    assert calls[0]["tools"] is None
+
+
+def test_a_model_failure_during_the_retry_is_swallowed():
+    class Boom:
+        def chat_with_tools(self, *a, **k): raise RuntimeError("ollama down")
+    out = asyncio.run(_va._ask_again_for_the_answer(Boom(), [{"role": "user", "content": "x"}],
+                                                    _va.CHAT_CHANNEL))
+    assert out == "", "a failed retry must leave the original reply, never raise"
