@@ -79,6 +79,27 @@ export const SECTION_LABELS: Record<KnowledgeSection, string> = {
   voice_guardrails: 'Guardrails',
 };
 
+/** One line of guidance per section, shown above the editor.
+ *
+ * Guardrails earns the longest note for a specific reason. Truthfulness is
+ * enforced by the platform — the assistant already refuses to claim services,
+ * prices or phone numbers it was not given, measured at 0% invention — so a
+ * customer who spends this field on "don't make things up" has protected
+ * themselves against nothing and skipped the rules only they know. Saying so
+ * plainly is what stops that. */
+export const SECTION_HINTS: Partial<Record<KnowledgeSection, string>> = {
+  voice_role:
+    'Who the assistant is and how it should come across. e.g. "You are Robin, the front-desk assistant for Bright Smile Dental. Warm and brief, never clinical."',
+  voice_instructions:
+    'How it should handle a conversation — what to collect, when to hand off. e.g. "Take the caller\u2019s name and number before booking. Offer the free consultation to anyone unsure."',
+  voice_knowledge:
+    'The facts it can rely on: hours, prices, services, location, who does what. It answers ONLY from what you write here, so anything missing is something it will decline to answer.',
+  voice_greeting:
+    'The first line of a conversation, used once at the start. e.g. "Hi, Bright Smile Dental \u2014 how can I help?"',
+  voice_guardrails:
+    'Things this assistant must never do, specific to your business. e.g. "Never quote a price for surgery \u2014 always ask them to speak to a vet." You don\u2019t need to tell it to be honest: it already refuses to invent services, prices or phone numbers it hasn\u2019t been given.',
+};
+
 // Sections that are valid for each mode. Used to filter the
 // "Add Section" dropdown in the UI.
 export const SECTIONS_BY_MODE: Record<ProfileMode, KnowledgeSection[]> = {

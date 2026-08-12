@@ -11,7 +11,7 @@ import type {
   Knowledge,
   KnowledgeSection,
 } from '../types/assistant';
-import { SECTION_LABELS, SECTIONS_BY_MODE, MODE_LABELS } from '../types/assistant';
+import { SECTION_LABELS, SECTION_HINTS, SECTIONS_BY_MODE, MODE_LABELS } from '../types/assistant';
 import type { ProfileMode } from '../types/assistant';
 import { ASSISTANT_TEMPLATES } from '../lib/assistantTemplates';
 
@@ -1038,6 +1038,11 @@ function SectionEditor({
 
       {editing ? (
         <>
+          {SECTION_HINTS[section.section] && (
+            <p className="px-3 pt-2 text-[11px] leading-relaxed text-on-surface-variant">
+              {SECTION_HINTS[section.section]}
+            </p>
+          )}
           <textarea
             value={local}
             autoFocus
