@@ -133,3 +133,91 @@ def test_chat_prompt_expands_day_abbreviations_but_keeps_digits():
     assert "monday to friday" in low
     assert "one digit at a time" not in low, \
         "chat is read on a screen — digit-splitting a phone number there is wrong"
+
+
+# ── the bolted-on check-in ───────────────────────────────────────────────────
+#
+# _CLOSING_RULE asks for "anything else?" only when the person seems finished,
+# and only with a marker. The model appends it to nearly every reply instead.
+# On the no-marker path nothing downstream reads it, so it is pure noise — and
+# spoken aloud it costs two seconds on every turn.
+
+def test_bolted_on_check_in_is_dropped_when_there_is_no_marker():
+    clean, asked, ended = VA.split_end_signal(
+        "We're open Monday to Friday, 8am to 6pm. "
+        "Is there anything else I can help you with?",
+        already_asked=False)
+    assert clean == "We're open Monday to Friday, 8am to 6pm."
+    assert (asked, ended) == (False, False)
+
+
+def test_a_reply_that_is_only_the_check_in_survives():
+    """Stripping everything would send an empty message."""
+    clean, _, _ = VA.split_end_signal("Is there anything else I can help you with?",
+                                      already_asked=False)
+    assert clean == "Is there anything else I can help you with?"
+
+
+def test_the_check_in_mid_reply_is_left_alone():
+    """Not a sign-off — it is how the sentence is worded."""
+    reply = ("Is there anything else I can help you with before I book that? "
+             "I'll need your phone number.")
+    clean, _, _ = VA.split_end_signal(reply, already_asked=False)
+    assert clean == reply
+
+
+def test_a_genuine_close_still_keeps_its_question():
+    """With ASK_MARKER the check-in is the whole point — stripping it would
+    leave a reply that closes the session having asked nothing."""
+    clean, asked, ended = VA.split_end_signal(
+        "Glad I could help. Is there anything else I can help you with? "
+        + VA.ASK_MARKER, already_asked=False)
+    assert "anything else" in clean
+    assert asked is True and ended is False
+
+
+def test_end_marker_path_still_appends_the_fallback_ask():
+    """The END path must be untouched: it hung up on a live caller once."""
+    clean, asked, ended = VA.split_end_signal(
+        "Thanks, goodbye. " + VA.END_MARKER, already_asked=False)
+    assert "anything else" in clean.lower()
+    assert asked is True and ended is False
+
+
+def test_a_question_of_its_own_is_never_stripped():
+    reply = "What time on Saturday suits you?"
+    clean, _, _ = VA.split_end_signal(reply, already_asked=False)
+    assert clean == reply
+
+
+def test_stripping_preserves_markdown_layout():
+    """Chat and widget replies are markdown. An earlier version of this strip
+    split the reply into sentences and rejoined with spaces, which flattened a
+    priced bullet list onto one line — the exact shape of a real pricing reply."""
+    reply = (
+        "Our plans are simple:\n\n"
+        "* **Starter** - $49 per vehicle per month\n"
+        "* **Pro** - $149 per vehicle per month\n\n"
+        "Is there anything else I can help you with?"
+    )
+    clean, _, _ = VA.split_end_signal(reply, already_asked=False)
+    assert clean == (
+        "Our plans are simple:\n\n"
+        "* **Starter** - $49 per vehicle per month\n"
+        "* **Pro** - $149 per vehicle per month"
+    )
+
+
+def test_stripping_removes_the_whole_sentence_not_just_the_match():
+    clean, _, _ = VA.split_end_signal(
+        "You're all set for Saturday. So, is there anything more I can do for you?",
+        already_asked=False)
+    assert clean == "You're all set for Saturday."
+
+
+def test_a_fused_check_in_is_left_alone():
+    """No sentence boundary to cut at — slicing mid-clause would produce
+    "We're open Monday to Friday, 8am to 6pm -" and look broken."""
+    reply = "We're open Monday to Friday - is there anything else I can help you with?"
+    clean, _, _ = VA.split_end_signal(reply, already_asked=False)
+    assert clean == reply

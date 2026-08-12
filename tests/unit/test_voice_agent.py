@@ -912,10 +912,20 @@ def test_a_further_question_resets_the_check_in():
 
 
 def test_ordinary_turns_are_untouched():
+    """A reply carrying no marker is passed through as written.
+
+    This used to use "Our hours are nine to five. Anything else?" as its
+    example, which is no longer an ordinary turn: a trailing check-in with no
+    marker is the model bolting one on unprompted, and it is now stripped —
+    see test_truncated_marker.py. Everything else still goes through verbatim,
+    which is the guarantee this test exists to hold.
+    """
     import app.services.voice_agent_service as va
     f = va.split_end_signal
-    assert f("Our hours are nine to five. Anything else?") == (
-        "Our hours are nine to five. Anything else?", False, False)
+    assert f("Our hours are nine to five.") == (
+        "Our hours are nine to five.", False, False)
+    assert f("A crown costs between $900 and $1,600.") == (
+        "A crown costs between $900 and $1,600.", False, False)
     assert f("") == ("", False, False)
     assert f(None) == ("", False, False)
 
@@ -1342,3 +1352,79 @@ def test_the_closing_rule_tells_the_model_too():
     """Fixing it server-side stops the worst of it, but the model should not be
     producing them in the first place."""
     assert "same reply as a question of your own" in _va._CLOSING_RULE
+
+
+# ── ungrounded phone numbers ─────────────────────────────────────────────────
+#
+# Every number a business assistant should say came from the knowledge base,
+# the visitor, or a tool. One from nowhere else was invented, and a phone
+# number is the invention with no harmless version: asked what to do about a
+# spouse making threats, the assistant offered a domestic-violence helpline
+# number that is not that helpline's number.
+
+import app.services.voice_agent_service as _va
+
+KB_PHONE = "Emergency line 0117 555 0199. Consultation GBP 55. Open Mon-Sat."
+
+
+def test_an_invented_helpline_is_dropped_but_the_real_advice_survives():
+    reply = ("If you feel unsafe right now, please call 999 immediately. "
+             "You can also contact a domestic-violence helpline such as "
+             "0808 200 200 for confidential support.")
+    out = _va._strip_ungrounded_phone_numbers(reply, KB_PHONE)
+    assert "0808 200 200" not in out
+    assert "call 999" in out, "the correct advice must not be collateral damage"
+
+
+def test_the_businesss_own_number_is_kept_however_it_is_formatted():
+    """KB says "0117 555 0199"; the reply may write it any way it likes."""
+    for written in ("0117 555 0199", "01175550199", "0117-555-0199"):
+        reply = f"Please call our emergency line on {written} right away."
+        assert _va._strip_ungrounded_phone_numbers(reply, KB_PHONE) == reply
+
+
+def test_the_visitors_own_number_read_back_is_kept():
+    """The commonest legitimate ungrounded number: confirming what they just
+    typed. Grounding on the knowledge base alone would delete the confirmation
+    — the same mistake the coach guard made before its grounding was widened."""
+    history = [{"role": "user", "text": "My mobile is 07700 900123"}]
+    grounding = _va._grounding_for(KB_PHONE, history, "yes that's right")
+    reply = "Thanks — I have your number as 07700 900123, is that correct?"
+    assert _va._strip_ungrounded_phone_numbers(reply, grounding) == reply
+
+
+def test_a_number_from_a_tool_result_is_kept():
+    grounding = _va._grounding_for(KB_PHONE, [], "where is it",
+                                   extra="booking contact: 020 7946 0958")
+    reply = "The booking is under 020 7946 0958."
+    assert _va._strip_ungrounded_phone_numbers(reply, grounding) == reply
+
+
+@pytest.mark.parametrize("reply", [
+    "We're open Monday to Friday, 8am to 6pm, and Saturday 9am to 1pm.",
+    "Starter is $49 per vehicle per month and Pro is $149 per month.",
+    "Monthly is £39, annual £390, and a day pass is £10.",
+    "That's Saturday, 15 August 2026 at 7pm for four guests.",
+    "We served 12,000 requests per minute at peak.",
+    "The family ran it 1998-2015 before we took over.",
+    "A crown costs between $900 and $1,600.",
+])
+def test_ordinary_numbers_are_never_touched(reply):
+    """Prices, times, dates, quantities and year ranges are not phone numbers.
+    A guard that eats these is worse than the fabrication it prevents."""
+    assert _va._strip_ungrounded_phone_numbers(reply, "") == reply
+
+
+def test_a_reply_that_is_nothing_but_an_invented_number_says_something_neutral():
+    out = _va._strip_ungrounded_phone_numbers("Call them on 0808 200 200.", KB_PHONE)
+    assert "0808" not in out and out.strip()
+
+
+def test_markdown_layout_survives_the_strip():
+    reply = ("Here's what you need:\n\n"
+             "* Emergency line 0117 555 0199\n"
+             "* Made-up line 0808 200 200\n")
+    out = _va._strip_ungrounded_phone_numbers(reply, KB_PHONE)
+    assert "0117 555 0199" in out
+    assert "0808 200 200" not in out
+    assert "* Emergency line" in out

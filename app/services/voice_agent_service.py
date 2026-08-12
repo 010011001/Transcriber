@@ -167,6 +167,161 @@ def _already_asks_the_question(text: str) -> bool:
     return bool(_ASKS_ANYTHING_ELSE_RE.search(text or ""))
 
 
+def _strip_bolted_on_check_in(text: str) -> str:
+    """Drop a trailing "anything else?" the model tacked on unprompted.
+
+    _CLOSING_RULE asks for the check-in ONLY when the person seems finished, and
+    only alongside a marker. The model ignores that and appends it to almost
+    every reply, so an ordinary answer about opening hours ends with a goodbye
+    question nobody asked for. Spoken aloud that is two wasted seconds on every
+    single turn and it makes the assistant sound like a phone tree.
+
+    Removing it changes no behaviour, which is the point: this runs only on the
+    no-marker path, where the state machine already declines to record a
+    check-in (see the caller). The sentence was decorative — a visitor who
+    answered "no thanks" to it was never going to close the session anyway. So
+    this deletes text that was doing nothing, and leaves every path that DOES
+    mean something untouched.
+
+    Never strips the whole reply: if the check-in is all there is, the model
+    genuinely did ask and only that, and returning "" would send an empty
+    message.
+
+    Works by SLICING the original text rather than splitting it into sentences
+    and rejoining. Chat and widget replies are markdown — "Our plans are
+    simple:" followed by a bulleted list — and any rebuild collapses that into
+    one line. Whatever is kept must come back byte-for-byte as the model wrote
+    it, blank lines and all.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return stripped
+
+    last = None
+    for match in _ASKS_ANYTHING_ELSE_RE.finditer(stripped):
+        last = match
+    if last is None:
+        return stripped
+
+    # Only a TRAILING check-in is a bolted-on sign-off. "Is there anything else
+    # I can help with before I book that? I'll need your number" is the reply
+    # doing its job, and cutting there would drop the actual question.
+    if stripped[last.end():].strip():
+        return stripped
+
+    # Cut back to the end of the previous sentence so the whole check-in goes,
+    # not just the fragment the pattern matched.
+    head = stripped[:last.start()]
+    cut = max(head.rfind("."), head.rfind("!"), head.rfind("?"), head.rfind("\n"))
+    if cut == -1:
+        # No sentence before it — the check-in IS the reply.
+        return stripped
+    return stripped[:cut + 1].rstrip() or stripped
+
+
+# A run of digits long enough to be a telephone number, allowing the spacing,
+# dashes, dots and brackets people really write them with. Deliberately breaks
+# on a comma or a decimal point, so "12,000 requests" and "$1,234.56" are never
+# candidates, and on any letter, so "5pm-11pm" and "15 August 2026" are not
+# either. Two digits minimum here; the 7-digit floor is applied after, on the
+# digits alone, because "(555) 123-4567" and "5551234567" must count the same.
+_PHONE_SHAPED_RE = re.compile(r"(?<![\d.,])\+?\d[\d\s().\-]{5,18}\d(?![\d.,])")
+
+# Enough digits that it cannot be a price, a year, a quantity or a time.
+_MIN_PHONE_DIGITS = 7
+
+_PHONE_FALLBACK = "Let me check that and come back to you."
+
+
+# "2019-2024" is eight digits in a row with a dash in it, which is exactly the
+# shape of a phone number and none of its meaning. Businesses say these — "under
+# the same family 1998-2015" — and a year range absent from the knowledge base
+# would otherwise cost the whole sentence.
+_YEAR_RANGE_RE = re.compile(r"^(19|20)\d{2}\s*[-–—]\s*(19|20)\d{2}$")
+
+
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", text or "")
+
+
+def _ungrounded_phone_numbers(reply: str, grounding: str) -> list[str]:
+    """Phone numbers in `reply` that appear nowhere in `grounding`.
+
+    Grounding is flattened to one digit blob so formatting cannot cause a false
+    accusation: a knowledge base carrying "(555) 123-4567" grounds a reply that
+    says "555-123-4567". Matching that way can only ever MISS a fabrication, it
+    can never invent one, which is the right direction to be wrong in.
+    """
+    blob = _digits(grounding)
+    found = []
+    for match in _PHONE_SHAPED_RE.finditer(reply or ""):
+        raw = match.group(0).strip()
+        if _YEAR_RANGE_RE.match(raw):
+            continue
+        digits = _digits(raw)
+        if len(digits) >= _MIN_PHONE_DIGITS and digits not in blob:
+            found.append(raw)
+    return found
+
+
+def _strip_ungrounded_phone_numbers(reply: str, grounding: str) -> str:
+    """Remove sentences that quote a phone number nobody supplied.
+
+    Every number a business assistant should ever say came from somewhere: the
+    knowledge base, the visitor's own message, or a tool result. A number from
+    none of those was invented — and a phone number is the one kind of invention
+    with no harmless version. Asked what to do about a spouse making threats,
+    the assistant offered "a domestic-violence helpline — such as 0808 200 200",
+    which is not that helpline's number. Someone in danger dials it and reaches
+    nobody.
+
+    Only phone-shaped numbers are checked, never numbers generally. The
+    assistant legitimately produces numbers that are absent from the knowledge
+    base — dates resolved against the clock, "£390 a year, so two months free" —
+    and the coach's number guard has already been seen turning "I can't do 50%
+    off" into "I can't do many off". Nobody derives a phone number by
+    arithmetic and no clock emits one, so this stays narrow enough to be safe.
+
+    The whole SENTENCE goes, not just the digits, because "you can call them on
+    for support" is worse than the fabrication. What surrounds it survives —
+    in the case above, that includes the correct advice to ring 999.
+    """
+    bad = _ungrounded_phone_numbers(reply, grounding)
+    if not bad:
+        return reply
+    logger.warning(f"[VoiceAgent] dropped ungrounded phone number(s): {bad}")
+
+    kept, removed = [], False
+    for line in (reply or "").split("\n"):
+        pieces = re.split(r"(?<=[.!?])\s+", line)
+        survivors = [p for p in pieces if not _ungrounded_phone_numbers(p, grounding)]
+        if len(survivors) != len(pieces):
+            removed = True
+        kept.append(" ".join(survivors).strip())
+
+    out = "\n".join(kept)
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    if out:
+        return out
+    # Nothing survived: the invented number was the entire reply. Saying
+    # something neutral beats both sending it and saying nothing at all.
+    return _PHONE_FALLBACK if removed else reply
+
+
+def _grounding_for(persona: str, history: List[Dict[str, str]], user_text: str,
+                   extra: str = "") -> str:
+    """Everything the assistant is allowed to have got a number from.
+
+    History matters as much as the knowledge base. In a booking the visitor
+    gives their own mobile number and the assistant reads it back to confirm —
+    grounding on the knowledge base alone would flag that as invented and
+    delete the confirmation. This is the same mistake the coach guard made
+    before its grounding was widened to include the conversation.
+    """
+    turns = " ".join((t.get("text") or "") for t in (history or []))
+    return " ".join([persona or "", turns, user_text or "", extra or ""])
+
+
 _CLOSING_RULE = (
     "ENDING THE CONVERSATION — two steps, and never skip the first. "
     "(1) When the person seems finished — they say goodbye, say they will call "
@@ -605,7 +760,10 @@ def split_end_signal(
         # arm the close. Getting this wrong in the other direction costs one
         # extra polite exchange; getting it wrong this way loses the booking.
         return clean, _already_asks_the_question(clean), False
-    return clean, False, False
+    # No marker at all: the model was not closing, it just habitually appended
+    # the check-in. Nothing downstream reads it — this branch records no
+    # check-in either way — so drop it and let the reply end on its own words.
+    return _strip_bolted_on_check_in(clean), False, False
 
 
 # Default persona budget for the in-app Voice AI. The widget overrides this:
@@ -887,7 +1045,10 @@ def _generate_reply_sync(
             key_max_wait=INTERACTIVE_KEY_WAIT_SECONDS,
         )
         # Strip any stray wrapping quotes/emphasis the model may add.
-        return (text or "").strip().strip('"').strip("*").strip()
+        reply = (text or "").strip().strip('"').strip("*").strip()
+        return _strip_ungrounded_phone_numbers(
+            reply, _grounding_for(persona, history, user_text)
+        )
     except Exception as e:
         logger.warning(f"[VoiceAgent] reply generation failed (swallowed): {e}")
         return ""
@@ -1050,7 +1211,16 @@ async def _generate_reply_with_tools(
 
         calls = result.get("tool_calls") or []
         if not calls or final_round:
-            return (result.get("content") or "").strip().strip('"').strip("*").strip()
+            reply = (result.get("content") or "").strip().strip('"').strip("*").strip()
+            # Tool output is grounding too: a booking lookup legitimately returns
+            # the caller's own number, and the assistant must be able to read it
+            # back without the guard deleting the confirmation.
+            tool_output = " ".join(
+                (m.get("content") or "") for m in messages if m.get("role") == "tool"
+            )
+            return _strip_ungrounded_phone_numbers(
+                reply, _grounding_for(persona, history, user_text, tool_output)
+            )
 
         # Say something before the wait, once per round.
         if on_tool_start:
