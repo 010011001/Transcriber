@@ -548,10 +548,23 @@ export default function Help() {
                 shows what each one is set to.
               </li>
               <li>
-                <span className="font-semibold text-on-surface">Set your timezone.</span> Without
-                one, "tomorrow at 2" is read as 2pm UTC, which is the wrong hour for most of the
-                world and quietly books people at the wrong time. It lives with your website
-                assistant's settings.
+                <span className="font-semibold text-on-surface">Check the timezone we picked
+                up.</span> "Tomorrow at 2" has to mean 2pm somewhere, and the somewhere we use is
+                the timezone on your <em>Cal.com availability schedule</em> — read automatically
+                when you connect, and shown on your Profile page. We follow Cal.com rather than
+                asking you twice, because Cal.com is what actually books the appointment and
+                emails your customer, so the two can never drift apart.
+                <br />
+                It is worth a look, because the zone on that schedule is not always the one you
+                expect and is easy to leave at a default. If it says something other than where
+                you take appointments, a customer asking for 2pm gets booked at 2pm{' '}
+                <em>there</em>. That is a real choice some businesses make deliberately — book in
+                head-office time, or in the timezone most of your customers are in — so we do not
+                override it. Just make it a decision rather than an accident: change it on the
+                schedule in Cal.com and reconnect, and this follows.
+                <br />
+                With no calendar connected there is nothing to read, so you set it yourself on
+                your Profile page.
               </li>
               <li>
                 <span className="font-semibold text-on-surface">Keep your written hours and your
@@ -679,7 +692,8 @@ export default function Help() {
                 ['My Studio AI cards ran out', `The daily allowance resets at ${RESET}. Until then you can keep generating cards for ${RATES.cardOverflow} credit each.`],
                 ['A job failed', 'Nothing is charged for a failed transcription. Check the file opens and plays normally, then try again.'],
                 ['My assistant says it can\'t book, or offers to take a message instead', 'Check your profile first — a line like "never take the booking yourself" or "you cannot access the diary" is obeyed exactly, even with a healthy calendar connected. If your profile is clear, use Send a test call on the connection: it shows the real reason. The usual one is an appointment type that no longer exists, which happens when you delete and recreate it in Cal.com, or when the number came from a page other than the appointment type itself.'],
-                ['It offers times I\'m not open, or books an hour out', 'Your calendar decides what is bookable, your profile only decides what it says — if they disagree you get times that can never be booked. An hour\'s difference is usually a missing timezone on your website assistant, which makes everything read as UTC.'],
+                ['It offers times I\'m not open, or books an hour out', 'Your calendar decides what is bookable, your profile only decides what it says — if they disagree you get times that can never be booked. A whole-hours difference is almost always the timezone on your Cal.com availability schedule: that is the one we read and the one Cal.com books against, and it is easy to leave sitting on a default that is not where you actually work. Your Profile page shows which zone is in use. Change it on the schedule in Cal.com, reconnect, and both sides move together.'],
+                ['My assistant replied in another language', 'It should not — replies are always in English, whatever language your profile is written in. Names, greetings and dish names can stay as they are. If you see a whole reply in another language, that is a bug worth reporting.'],
               ].map(([q, a]) => (
                 <div key={q}>
                   <dt className="font-semibold text-on-surface">{q}</dt>
