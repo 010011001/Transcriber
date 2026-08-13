@@ -164,7 +164,9 @@ def test_a_long_reply_is_split_to_meta_s_limit(monkeypatch):
         def __init__(self, *a, **k): pass
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def post(self, url, params=None, json=None):
+        def post(self, url, params=None, json=None, headers=None):
+            assert headers and headers.get("Authorization", "").startswith("Bearer "), \
+                "the token must ride in the header, not the URL"
             sent.append(json["message"]["text"])
             return FakeResponse()
 
@@ -220,3 +222,97 @@ def test_an_unknown_page_has_no_owner(monkeypatch):
     monkeypatch.setattr(sc, "get_supabase_client", lambda: Table())
     assert ms.page_owner("NOPE") is None
     assert ms.page_owner("") is None
+
+
+# ── identifying a Page from a pasted token ───────────────────────────────────
+#
+# The first version called Graph /me, which needs pages_read_engagement — a
+# permission a messaging token does not carry. A perfectly valid token came
+# back "(#100) ... requires the pages_read_engagement permission" and the owner
+# was told their token was rejected. debug_token is inspected with the APP's
+# own credentials, so it needs nothing from the Page.
+
+def _debug_token_returning(monkeypatch, payload, status=200):
+    from app.routes import messenger as mr
+
+    class R:
+        status_code = status
+        def json(self): return payload
+
+    class C:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, *a, **k): return R()
+        def post(self, *a, **k): return R()
+
+    monkeypatch.setattr(mr.httpx, "Client", C)
+    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_ID", "APP123")
+    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_SECRET", "sekret")
+
+
+def _connect(token="EAA" + "x" * 40):
+    import asyncio
+    from app.routes import messenger as mr
+    return asyncio.run(mr.connect_with_token(
+        mr.ManualPageRequest(page_access_token=token), {"sub": "u1"}))
+
+
+def test_a_token_from_a_DIFFERENT_app_is_refused(monkeypatch):
+    """Meta routes messages to the app that owns the subscription, so a token
+    minted by someone else's app would store cleanly and then silently never
+    deliver a single message."""
+    from fastapi import HTTPException
+    _debug_token_returning(monkeypatch, {"data": {
+        "is_valid": True, "type": "PAGE", "app_id": "SOMEONE_ELSE",
+        "profile_id": "PAGE1"}})
+    with pytest.raises(HTTPException) as err:
+        _connect()
+    assert err.value.detail["code"] == "wrong_app"
+
+
+def test_a_user_token_is_named_as_such(monkeypatch):
+    """The mistake people actually make. 'Facebook rejected that token' would
+    not tell them what to do differently."""
+    from fastapi import HTTPException
+    _debug_token_returning(monkeypatch, {"data": {
+        "is_valid": True, "type": "USER", "app_id": "APP123",
+        "profile_id": "12345"}})
+    with pytest.raises(HTTPException) as err:
+        _connect()
+    assert err.value.detail["code"] == "not_a_page_token"
+
+
+def test_an_expired_token_says_so(monkeypatch):
+    from fastapi import HTTPException
+    _debug_token_returning(monkeypatch, {"data": {
+        "is_valid": False, "type": "PAGE", "app_id": "APP123",
+        "profile_id": "PAGE1"}})
+    with pytest.raises(HTTPException) as err:
+        _connect()
+    assert err.value.detail["code"] == "token_invalid"
+
+
+def test_a_page_token_with_no_page_is_refused(monkeypatch):
+    from fastapi import HTTPException
+    _debug_token_returning(monkeypatch, {"data": {
+        "is_valid": True, "type": "PAGE", "app_id": "APP123"}})
+    with pytest.raises(HTTPException) as err:
+        _connect()
+    assert err.value.detail["code"] == "no_page_on_token"
+
+
+def test_tokens_are_never_put_in_a_query_string():
+    """httpx logs the request URL at INFO, so ?access_token=... wrote a live
+    Page credential into the container logs on every call — where Docker keeps
+    it for 60MB. Every Graph call must use the Authorization header."""
+    import inspect
+    from app.routes import messenger as mr
+    from app.services import messenger_service as ms
+    for mod in (mr, ms):
+        src = inspect.getsource(mod)
+        for bad in ('"access_token": token', '"access_token": body',
+                    '"access_token": page_token'):
+            assert bad not in src, f"{mod.__name__} leaks a user token into a URL"
+        # debug_token's app-token param is fine: it is APP_ID|APP_SECRET, not a
+        # user credential, and Graph requires it as a query parameter.

@@ -57,6 +57,16 @@ def _redis():
     return redis_service.get_redis_client()
 
 
+def _auth(token: str) -> Dict[str, str]:
+    """Send the token as a header, never as a query parameter.
+
+    httpx logs the request URL at INFO, so ?access_token=... wrote a live Page
+    credential into the container logs on every single call — and Docker keeps
+    those for 60MB. Graph accepts a bearer header and it never reaches a log.
+    """
+    return {"Authorization": f"Bearer {token}"}
+
+
 class MessengerError(Exception):
     def __init__(self, message: str, code: str = "messenger_error"):
         super().__init__(message)
@@ -197,7 +207,7 @@ def send_text(page_id: str, token: str, psid: str, text: str) -> bool:
             with httpx.Client(timeout=10) as client:
                 r = client.post(
                     f"{GRAPH}/{settings.FACEBOOK_GRAPH_VERSION}/me/messages",
-                    params={"access_token": token},
+                    headers=_auth(token),
                     json={"recipient": {"id": psid},
                           "messaging_type": "RESPONSE",
                           "message": {"text": chunk}},
@@ -219,7 +229,7 @@ def mark_seen_and_typing(token: str, psid: str) -> None:
         try:
             with httpx.Client(timeout=5) as client:
                 client.post(f"{GRAPH}/{settings.FACEBOOK_GRAPH_VERSION}/me/messages",
-                            params={"access_token": token},
+                            headers=_auth(token),
                             json={"recipient": {"id": psid}, "sender_action": action})
         except Exception:
             pass

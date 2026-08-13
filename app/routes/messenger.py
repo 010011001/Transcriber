@@ -41,6 +41,12 @@ manage_router = APIRouter(prefix="/api/messenger", tags=["messenger"])
 GRAPH = f"https://graph.facebook.com/{settings.FACEBOOK_GRAPH_VERSION}"
 
 
+def _auth(token: str) -> dict:
+    """Bearer header, never a query parameter — httpx logs URLs at INFO, so
+    ?access_token=... wrote live credentials into the container logs."""
+    return {"Authorization": f"Bearer {token}"}
+
+
 # ── Meta's webhook ────────────────────────────────────────────────────────
 
 @public_router.get("/webhook", response_class=PlainTextResponse)
@@ -131,8 +137,8 @@ async def available_pages(token: str, user=Depends(require_auth)):
     try:
         with httpx.Client(timeout=15) as client:
             r = client.get(f"{GRAPH}/me/accounts",
-                           params={"access_token": token,
-                                   "fields": "id,name,access_token"})
+                           params={"fields": "id,name,access_token"},
+                           headers=_auth(token))
         if r.status_code != 200:
             raise HTTPException(status_code=400,
                                 detail="Facebook refused that token.")
@@ -175,29 +181,80 @@ async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)
     — the lesson Cal.com's _assert_event_type_bookable already encodes.
     """
     token = body.page_access_token.strip()
+    if not settings.FACEBOOK_APP_ID or not settings.FACEBOOK_APP_SECRET:
+        raise HTTPException(status_code=503, detail={
+            "code": "not_configured",
+            "message": "Facebook is not configured on this server."})
     try:
+        # IDENTIFY THE PAGE VIA debug_token, NOT /me.
+        #
+        # /me on a Page token needs pages_read_engagement, which a token minted
+        # for messaging does not carry — so a perfectly good token came back
+        # "(#100) ... requires the pages_read_engagement permission" and the
+        # owner was told their token was rejected. debug_token is inspected
+        # with the APP's own credentials instead, so it needs nothing from the
+        # Page, and it answers three questions at once: is this token valid, is
+        # it a PAGE token, and was it issued for OUR app.
+        #
+        # That last one matters. Without it, a token minted by somebody else's
+        # Facebook app would be accepted here and then silently never deliver,
+        # because Meta routes messages to the app that owns the subscription.
         with httpx.Client(timeout=15) as client:
-            me = client.get(f"{GRAPH}/me",
-                            params={"access_token": token, "fields": "id,name"})
-        if me.status_code != 200:
+            dbg = client.get(
+                f"{GRAPH}/debug_token",
+                params={"input_token": token,
+                        "access_token": f"{settings.FACEBOOK_APP_ID}"
+                                        f"|{settings.FACEBOOK_APP_SECRET}"},
+            )
+        if dbg.status_code != 200:
             raise HTTPException(status_code=400, detail={
                 "code": "token_rejected",
-                "message": "Facebook rejected that token. Check you copied the "
-                           "whole Page access token, and that it hasn't expired."})
-        data = me.json()
-        page_id, page_name = str(data.get("id") or ""), data.get("name") or ""
-        if not page_id:
+                "message": "Facebook couldn't read that token. Check you copied "
+                           "the whole thing — it's long and starts with EAA."})
+        info = (dbg.json() or {}).get("data") or {}
+
+        if not info.get("is_valid"):
+            raise HTTPException(status_code=400, detail={
+                "code": "token_invalid",
+                "message": "Facebook says that token is no longer valid. Generate "
+                           "a fresh one and paste it again."})
+        if str(info.get("app_id") or "") != str(settings.FACEBOOK_APP_ID):
+            raise HTTPException(status_code=400, detail={
+                "code": "wrong_app",
+                "message": "That token was created by a different Facebook app, so "
+                           "messages would never reach us. Generate it from the app "
+                           "whose webhook points at SoundInked."})
+        if (info.get("type") or "").upper() != "PAGE":
             raise HTTPException(status_code=400, detail={
                 "code": "not_a_page_token",
-                "message": "That looks like a user token, not a Page token. In "
-                           "Graph API Explorer, pick your Page from the dropdown "
-                           "before generating it."})
+                "message": "That's a user token, not a Page token. In Messenger → "
+                           "Access Tokens, pick your Page first, then click "
+                           "Generate Token next to it."})
+
+        page_id = str(info.get("profile_id") or "")
+        if not page_id:
+            raise HTTPException(status_code=400, detail={
+                "code": "no_page_on_token",
+                "message": "That token isn't tied to a Page. Generate it from the "
+                           "Page row in Messenger → Access Tokens."})
+
+        # The name is cosmetic, so a permission problem here must not block
+        # setup — the Page id is a perfectly usable label.
+        page_name = ""
+        try:
+            with httpx.Client(timeout=10) as client:
+                pr = client.get(f"{GRAPH}/{page_id}", params={"fields": "name"},
+                                headers=_auth(token))
+            if pr.status_code == 200:
+                page_name = (pr.json() or {}).get("name") or ""
+        except Exception:
+            pass
 
         # Subscribe BEFORE recording, so a stored Page is always a live one.
         with httpx.Client(timeout=15) as client:
             sub = client.post(f"{GRAPH}/{page_id}/subscribed_apps",
-                              params={"access_token": token,
-                                      "subscribed_fields": "messages,messaging_postbacks"})
+                              params={"subscribed_fields": "messages,messaging_postbacks"},
+                              headers=_auth(token))
         if sub.status_code != 200:
             logger.warning(f"[Messenger] subscribe failed: {sub.text[:200]}")
             raise HTTPException(status_code=400, detail={
@@ -241,8 +298,8 @@ async def connect_page(body: SelectPageRequest, user=Depends(require_auth)):
     try:
         with httpx.Client(timeout=15) as client:
             accounts = client.get(f"{GRAPH}/me/accounts",
-                                  params={"access_token": body.user_access_token,
-                                          "fields": "id,name,access_token"})
+                                  params={"fields": "id,name,access_token"},
+                                  headers=_auth(body.user_access_token))
         if accounts.status_code != 200:
             raise HTTPException(status_code=400, detail={
                 "code": "facebook_rejected",
@@ -261,8 +318,8 @@ async def connect_page(body: SelectPageRequest, user=Depends(require_auth)):
         with httpx.Client(timeout=15) as client:
             sub = client.post(
                 f"{GRAPH}/{body.page_id}/subscribed_apps",
-                params={"access_token": page_token,
-                        "subscribed_fields": "messages,messaging_postbacks"},
+                params={"subscribed_fields": "messages,messaging_postbacks"},
+                headers=_auth(page_token),
             )
         if sub.status_code != 200:
             logger.warning(f"[Messenger] subscribe failed: {sub.text[:200]}")
