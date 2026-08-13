@@ -308,6 +308,15 @@ app.include_router(widget_voice_router)
 from app.routes.connections import router as connections_router
 app.include_router(connections_router, dependencies=_origin_guard)
 
+# Facebook Messenger. The webhook is called by META, so it gets NO browser
+# origin guard — Meta sends no Origin header and every message would 403.
+# Authenticity is the X-Hub-Signature-256 HMAC instead. The owner's Page
+# management is a normal dashboard surface and keeps the guard.
+from app.routes.messenger import public_router as messenger_public_router
+from app.routes.messenger import manage_router as messenger_manage_router
+app.include_router(messenger_public_router)
+app.include_router(messenger_manage_router, dependencies=_origin_guard)
+
 # Text chat with your own assistant (the Chat tab on Voice/Chat AI).
 from app.routes.inapp_chat import router as inapp_chat_router
 app.include_router(inapp_chat_router, dependencies=_origin_guard)

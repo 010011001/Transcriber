@@ -1,0 +1,222 @@
+"""Facebook Messenger — the assistant's third surface.
+
+Most of this feature is code that already existed. What is new is the handful
+of places where Meta behaves in a way that turns a small mistake into a real
+outage, so that is what these tests pin:
+
+  echoes     every message we send comes back to us; answering one starts an
+             infinite loop on the owner's credits, in public, on their Page
+  retries    Meta redelivers anything slow; without idempotency the visitor is
+             answered twice and the owner charged twice
+  signature  the HMAC is over the RAW body — parsing the JSON first breaks it
+             for every request, and an unverified webhook would let anyone
+             make a customer's Page say anything
+  ownership  one Page must belong to exactly one account, or a stranger's
+             message reaches the wrong business
+"""
+import hashlib
+import hmac
+import json
+
+import pytest
+
+from app.services import messenger_service as ms
+
+
+# ── echoes: the infinite-loop guard ──────────────────────────────────────────
+
+def _envelope(**message):
+    return {"object": "page", "entry": [{"id": "PAGE1", "messaging": [
+        {"sender": {"id": "USER1"}, "recipient": {"id": "PAGE1"},
+         "message": message}]}]}
+
+
+def test_our_own_messages_are_never_treated_as_input():
+    """The single most destructive bug available here: Meta echoes everything
+    the Page sends, so answering an echo means answering yourself forever."""
+    assert ms.extract_messages(_envelope(mid="m1", text="hello", is_echo=True)) == []
+
+
+def test_a_real_visitor_message_is_picked_up():
+    got = ms.extract_messages(_envelope(mid="m1", text="are you open?"))
+    assert len(got) == 1
+    assert got[0]["page_id"] == "PAGE1"
+    assert got[0]["psid"] == "USER1"
+    assert got[0]["text"] == "are you open?"
+
+
+def test_a_voice_note_is_picked_up_as_audio():
+    got = ms.extract_messages(_envelope(mid="m2", attachments=[
+        {"type": "audio", "payload": {"url": "https://cdn.fb/voice.mp4"}}]))
+    assert len(got) == 1
+    assert got[0]["audio_url"] == "https://cdn.fb/voice.mp4"
+    assert got[0]["text"] == ""
+
+
+@pytest.mark.parametrize("message", [
+    {"mid": "m3", "attachments": [{"type": "image", "payload": {"url": "x"}}]},
+    {"mid": "m4", "text": "   "},
+    {"mid": "m5"},
+])
+def test_nothing_answerable_is_skipped(message):
+    """Stickers, images and reactions are not questions. Replying to them
+    would spend a conversation's credit on nothing."""
+    assert ms.extract_messages(_envelope(**message)) == []
+
+
+def test_an_empty_or_foreign_payload_is_harmless():
+    assert ms.extract_messages({}) == []
+    assert ms.extract_messages({"object": "page", "entry": []}) == []
+    assert ms.extract_messages({"entry": [{"id": "P", "messaging": []}]}) == []
+
+
+# ── retries: the double-charge guard ─────────────────────────────────────────
+
+def test_a_redelivered_message_is_only_handled_once(fake_redis):
+    """Meta redelivers anything it has not seen acknowledged in a few seconds,
+    and a slow Ollama reply is easily slow enough."""
+    assert ms.already_handled("mid-123") is False     # first sighting
+    assert ms.already_handled("mid-123") is True      # Meta tried again
+
+
+def test_distinct_messages_do_not_collide(fake_redis):
+    assert ms.already_handled("mid-a") is False
+    assert ms.already_handled("mid-b") is False
+
+
+def test_a_message_with_no_id_is_never_suppressed(fake_redis):
+    """No id means no way to tell a retry from a new message. Answering twice
+    is bad; never answering at all is worse."""
+    assert ms.already_handled("") is False
+    assert ms.already_handled("") is False
+
+
+# ── signature: the raw-body rule ─────────────────────────────────────────────
+
+def _sign(secret: str, raw: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+
+
+def test_a_correctly_signed_body_is_accepted(monkeypatch):
+    from app.routes import messenger as mr
+    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_SECRET", "s3cret")
+    raw = b'{"object":"page","entry":[]}'
+    assert mr._signature_ok(raw, _sign("s3cret", raw)) is True
+
+
+def test_a_tampered_body_is_refused(monkeypatch):
+    from app.routes import messenger as mr
+    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_SECRET", "s3cret")
+    raw = b'{"object":"page","entry":[]}'
+    good = _sign("s3cret", raw)
+    assert mr._signature_ok(b'{"object":"page","entry":[{"evil":1}]}', good) is False
+
+
+def test_reserialising_the_json_would_break_the_signature(monkeypatch):
+    """Why the route reads request.body() before .json(): the HMAC is over the
+    exact bytes Meta sent, and re-encoding changes spacing and key order."""
+    from app.routes import messenger as mr
+    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_SECRET", "s3cret")
+    raw = b'{"object": "page",  "entry": []}'          # note the double space
+    header = _sign("s3cret", raw)
+    reserialised = json.dumps(json.loads(raw), separators=(",", ":")).encode()
+    assert mr._signature_ok(raw, header) is True
+    assert mr._signature_ok(reserialised, header) is False
+
+
+@pytest.mark.parametrize("header", ["", "garbage", "sha1=abc", "sha256=", "sha256=zz"])
+def test_a_missing_or_malformed_signature_is_refused(monkeypatch, header):
+    from app.routes import messenger as mr
+    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_SECRET", "s3cret")
+    assert mr._signature_ok(b"{}", header) is False
+
+
+def test_an_unset_app_secret_fails_CLOSED(monkeypatch):
+    """An unverified webhook would let anyone on the internet put words in a
+    customer's Page and spend their credits. Refusing everything is correct."""
+    from app.routes import messenger as mr
+    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_SECRET", "")
+    raw = b"{}"
+    assert mr._signature_ok(raw, _sign("anything", raw)) is False
+
+
+# ── the webhook handshake ────────────────────────────────────────────────────
+
+def test_the_verify_token_must_match_exactly(monkeypatch):
+    from app.routes import messenger as mr
+    monkeypatch.setattr(mr.settings, "FACEBOOK_VERIFY_TOKEN", "correct-token")
+    assert hmac.compare_digest("correct-token", mr.settings.FACEBOOK_VERIFY_TOKEN)
+    assert not hmac.compare_digest("wrong-token", mr.settings.FACEBOOK_VERIFY_TOKEN)
+
+
+# ── sending ──────────────────────────────────────────────────────────────────
+
+def test_a_long_reply_is_split_to_meta_s_limit(monkeypatch):
+    """Messenger rejects a message over 2000 characters outright, so a long
+    answer must be chunked rather than silently lost."""
+    sent = []
+
+    class FakeResponse:
+        status_code = 200
+        text = ""
+
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def post(self, url, params=None, json=None):
+            sent.append(json["message"]["text"])
+            return FakeResponse()
+
+    monkeypatch.setattr(ms.httpx, "Client", FakeClient)
+    assert ms.send_text("PAGE1", "tok", "USER1", "x" * 4500) is True
+    assert len(sent) == 3
+    assert all(len(c) <= ms.settings.MESSENGER_SEND_LIMIT for c in sent)
+    assert "".join(sent) == "x" * 4500, "no characters may be dropped"
+
+
+def test_sending_without_a_token_does_not_call_facebook(monkeypatch):
+    def explode(*a, **k):
+        raise AssertionError("must not reach Facebook without a token")
+    monkeypatch.setattr(ms.httpx, "Client", explode)
+    assert ms.send_text("PAGE1", "", "USER1", "hi") is False
+
+
+# ── ownership ────────────────────────────────────────────────────────────────
+
+def test_a_page_already_owned_by_someone_else_is_refused(monkeypatch):
+    """Silently reassigning a Page would route a stranger's messages to a
+    different customer's assistant — a cross-account leak by configuration."""
+    import app.services.connection_service as cs
+
+    class Table:
+        def from_(self, *_a): return self
+        def select(self, *_a): return self
+        def eq(self, *_a): return self
+        def limit(self, *_a): return self
+        def execute(self):
+            return type("R", (), {"data": [{"id": "x", "user_id": "SOMEONE_ELSE"}]})()
+        def update(self, *_a): raise AssertionError("must not overwrite")
+        def insert(self, *_a): raise AssertionError("must not insert")
+
+    monkeypatch.setattr(cs, "_client", lambda: Table())
+    monkeypatch.setattr(cs, "get_connection", lambda *a, **k: None)
+    monkeypatch.setattr(cs, "encrypt_dict", lambda d: "cipher")
+
+    with pytest.raises(cs.ConnectionError_) as err:
+        cs.save_facebook_page("ME", "PAGE1", "My Page", "token")
+    assert err.value.code == "page_taken"
+
+
+def test_an_unknown_page_has_no_owner(monkeypatch):
+    class Table:
+        def from_(self, *_a): return self
+        def select(self, *_a): return self
+        def eq(self, *_a): return self
+        def limit(self, *_a): return self
+        def execute(self): return type("R", (), {"data": []})()
+
+    import app.services.supabase_client as sc
+    monkeypatch.setattr(sc, "get_supabase_client", lambda: Table())
+    assert ms.page_owner("NOPE") is None
+    assert ms.page_owner("") is None

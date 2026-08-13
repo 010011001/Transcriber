@@ -17,7 +17,7 @@ from app.services.secret_box import decrypt_dict, encrypt_dict
 
 logger = logging.getLogger(__name__)
 
-PROVIDERS = ("webhook", "calcom", "google_calendar")
+PROVIDERS = ("webhook", "calcom", "google_calendar", "facebook")
 
 
 class ConnectionError_(Exception):
@@ -358,6 +358,129 @@ def update_calcom_settings(
     saved = data[0] if data else {"provider": "calcom", "config": config}
     saved.pop("secret_ciphertext", None)
     return saved
+
+
+# ── Facebook Pages ────────────────────────────────────────────────────────
+# Two stores on purpose. The ROUTING row lives in messenger_pages, because an
+# inbound webhook carries only a Page id and has to find the owner from it on
+# every message — that needs a unique index, which a JSON blob cannot be. The
+# TOKENS live here in the encrypted connection alongside every other secret,
+# keyed by Page, because one account may connect several Pages and each has a
+# token of its own.
+
+def save_facebook_page(user_id: str, page_id: str, page_name: str,
+                       page_token: str, profile_id: Optional[str] = None
+                       ) -> Dict[str, Any]:
+    """Record a connected Page and stash its token.
+
+    The token is merged into the existing blob rather than replacing it, so
+    connecting a second Page does not silently disconnect the first.
+    """
+    page_id = str(page_id).strip()
+    if not page_id or not page_token:
+        raise ConnectionError_("Missing Page details.", 400, "bad_page")
+
+    # OWNERSHIP FIRST, before a single write. Checking later meant the access
+    # token was already saved by the time we refused the Page — leaving a live
+    # credential for something this account does not own.
+    existing_page = (_client().from_("messenger_pages").select("id, user_id")
+                     .eq("page_id", page_id).limit(1).execute().data) or []
+    if existing_page and existing_page[0]["user_id"] != user_id:
+        # Silently reassigning would route a stranger's messages to a
+        # different customer's assistant.
+        raise ConnectionError_(
+            "That Page is already connected to another SoundInked account.",
+            409, "page_taken")
+
+    existing = get_connection(user_id, "facebook")
+    tokens: Dict[str, str] = {}
+    if existing:
+        try:
+            tokens = (decrypt_dict(existing["secret_ciphertext"]) or {}).get("pages") or {}
+        except Exception as e:
+            logger.warning(f"[Connections] could not read existing FB tokens: {e}")
+    tokens[page_id] = page_token
+
+    row = {
+        "user_id": user_id,
+        "provider": "facebook",
+        "status": "active",
+        "account_label": page_name or page_id,
+        "secret_ciphertext": encrypt_dict({"pages": tokens}),
+        "config": {"page_ids": sorted(tokens.keys())},
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "last_error": None,
+    }
+    if existing:
+        (_client().from_("user_connections").update(row)
+         .eq("user_id", user_id).eq("provider", "facebook").execute())
+    else:
+        _client().from_("user_connections").insert(row).execute()
+
+    # The routing row. Upsert on page_id: reconnecting the same Page — after a
+    # password change, or a token expiry — must refresh it, not fail on the
+    # unique constraint.
+    page_row = {"user_id": user_id, "page_id": page_id,
+                "page_name": page_name or page_id, "enabled": True,
+                "last_error": None}
+    if profile_id:
+        page_row["profile_id"] = profile_id
+    if existing_page:
+        (_client().from_("messenger_pages").update(page_row)
+         .eq("page_id", page_id).execute())
+    else:
+        _client().from_("messenger_pages").insert(page_row).execute()
+
+    logger.info(f"[Connections] facebook page {page_id} connected for {user_id}")
+    return {"status": "connected", "page_id": page_id,
+            "page_name": page_row["page_name"]}
+
+
+def update_messenger_page(user_id: str, page_id: str,
+                          enabled: Optional[bool] = None,
+                          profile_id: Optional[str] = None) -> Dict[str, Any]:
+    patch: Dict[str, Any] = {}
+    if enabled is not None:
+        patch["enabled"] = enabled
+    if profile_id is not None:
+        patch["profile_id"] = profile_id or None
+    if not patch:
+        raise ConnectionError_("Nothing to update.", 400, "no_changes")
+    res = (_client().from_("messenger_pages").update(patch)
+           .eq("user_id", user_id).eq("page_id", str(page_id)).execute())
+    if not getattr(res, "data", None):
+        raise ConnectionError_("That Page isn't connected.", 404, "not_connected")
+    return res.data[0]
+
+
+def delete_facebook_page(user_id: str, page_id: str) -> None:
+    """Disconnect one Page, keeping any others this account has.
+
+    The token is dropped too — a disconnected Page must not leave a working
+    credential behind — and the whole connection row goes only once the last
+    Page is gone.
+    """
+    page_id = str(page_id)
+    (_client().from_("messenger_pages").delete()
+     .eq("user_id", user_id).eq("page_id", page_id).execute())
+
+    existing = get_connection(user_id, "facebook")
+    if not existing:
+        return
+    try:
+        tokens = (decrypt_dict(existing["secret_ciphertext"]) or {}).get("pages") or {}
+    except Exception:
+        tokens = {}
+    tokens.pop(page_id, None)
+
+    if tokens:
+        (_client().from_("user_connections").update({
+            "secret_ciphertext": encrypt_dict({"pages": tokens}),
+            "config": {"page_ids": sorted(tokens.keys())},
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }).eq("user_id", user_id).eq("provider", "facebook").execute())
+    else:
+        delete_connection(user_id, "facebook")
 
 
 def delete_connection(user_id: str, provider: str) -> None:

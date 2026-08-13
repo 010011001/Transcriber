@@ -562,6 +562,39 @@ class Settings:
     # to sign; set explicitly to rotate widget tokens independently.
     WIDGET_TOKEN_SECRET: str = os.getenv("WIDGET_TOKEN_SECRET", "") or os.getenv("ADMIN_JWT_SECRET", "")
 
+    # ── Facebook Messenger ────────────────────────────────────────────────
+    # A THIRD SURFACE for the same assistant, not a new product: the owner's
+    # persona, guardrails, booking tools and credit ceilings are exactly the
+    # ones the website widget already uses. What differs is only who delivers
+    # the message.
+    MESSENGER_ENABLED: bool = os.getenv("MESSENGER_ENABLED", "true").lower() == "true"
+    # The Facebook App that owns the webhook subscription. One app serves every
+    # customer; each Page grants it a token of its own.
+    FACEBOOK_APP_ID: str = os.getenv("FACEBOOK_APP_ID", "")
+    FACEBOOK_APP_SECRET: str = os.getenv("FACEBOOK_APP_SECRET", "")
+    # Echoed back during Meta's webhook handshake. Any unguessable string; it
+    # only proves the endpoint belongs to whoever configured the app.
+    FACEBOOK_VERIFY_TOKEN: str = os.getenv("FACEBOOK_VERIFY_TOKEN", "")
+    # PINNED deliberately. Meta retires Graph versions on a schedule and an
+    # unversioned call starts failing the day the oldest one is dropped —
+    # exactly the trap Cal.com's cal-api-version already sprang on us.
+    FACEBOOK_GRAPH_VERSION: str = os.getenv("FACEBOOK_GRAPH_VERSION", "v21.0")
+    # Conversation memory, Redis only, same as the widget. Meta's own rule is
+    # that a business may reply freely for 24h after the visitor's last
+    # message, so remembering longer than that has no use.
+    MESSENGER_SESSION_TTL_SEC: int = int(os.getenv("MESSENGER_SESSION_TTL_SEC", "86400"))
+    MESSENGER_PERSONA_MAX_CHARS: int = int(os.getenv("MESSENGER_PERSONA_MAX_CHARS", "12000"))
+    MESSENGER_MSGS_PER_MIN: int = int(os.getenv("MESSENGER_MSGS_PER_MIN", "10"))
+    MESSENGER_MAX_MESSAGE_CHARS: int = int(os.getenv("MESSENGER_MAX_MESSAGE_CHARS", "2000"))
+    MESSENGER_MAX_MESSAGES_PER_SESSION: int = int(os.getenv("MESSENGER_MAX_MESSAGES_PER_SESSION", "50"))
+    MESSENGER_DAILY_CAP: int = int(os.getenv("MESSENGER_DAILY_CAP", "200"))
+    # Charged on the FIRST reply of a conversation, never on receipt, so a
+    # message the assistant refuses to answer costs the owner nothing.
+    MESSENGER_CREDITS_PER_CONVERSATION: float = float(
+        os.getenv("MESSENGER_CREDITS_PER_CONVERSATION", "1"))
+    # Messenger caps a single text message at 2000 characters.
+    MESSENGER_SEND_LIMIT: int = 2000
+
     # Hermes bug-report feature
     BUG_REPORT_RATE_PER_HOUR: int = int(os.getenv("BUG_REPORT_RATE_PER_HOUR", "5"))
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
