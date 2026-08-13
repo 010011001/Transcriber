@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
-import { MessagesSquare, Trash2, AlertCircle, Loader2 } from 'lucide-react';
+import { MessagesSquare, Trash2, Loader2, ChevronDown, ExternalLink } from 'lucide-react';
 import { SaaSCard } from '../index';
 import { api } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 
 /** Connect a Facebook Page so the assistant answers its messages.
  *
- * Three states, and the first one matters most. Facebook Login cannot even be
- * offered until the server has an App ID, so rather than render a button that
- * fails on click, the card says plainly that it is not set up yet. `configured`
- * comes from the API for exactly this — the browser has no way to know.
+ * WHY A PASTED TOKEN RATHER THAN A LOGIN BUTTON. A "Sign in with Facebook"
+ * flow is the nicer experience and it is coming, but it cannot work until Meta
+ * approves pages_messaging — weeks of waiting behind business verification.
+ * A token field needs neither, so a Page can be connected today.
+ *
+ * This is also exactly what the Cal.com connector does, and for the same
+ * stated reason its hand-typed field never goes away: the only route to setup
+ * must not sit behind someone else's approval queue.
+ *
+ * The guide is inline and collapsed. Getting a Page token means five steps in
+ * a developer console most business owners have never opened, and sending them
+ * elsewhere to discover that is where they give up.
  */
 
 type Page = {
@@ -22,18 +30,68 @@ type Page = {
   last_error: string | null;
 };
 
+const STEPS: { title: string; body: React.ReactNode }[] = [
+  {
+    title: 'Create an app on Meta for Developers',
+    body: (
+      <>
+        Go to{' '}
+        <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer"
+           className="text-primary hover:underline">developers.facebook.com/apps</a>{' '}
+        → <strong>Create App</strong> → choose <strong>Other</strong>, then{' '}
+        <strong>Business</strong>. Registering is free and takes a minute.
+      </>
+    ),
+  },
+  {
+    title: 'Add the Messenger product',
+    body: <>In your new app: <strong>Add Product</strong> → <strong>Messenger</strong> → Set up.</>,
+  },
+  {
+    title: 'Generate a Page access token',
+    body: (
+      <>
+        Messenger → Settings → <strong>Access Tokens</strong> →{' '}
+        <strong>Add or Remove Pages</strong>, pick your Page, then{' '}
+        <strong>Generate Token</strong> and copy the whole thing. You need to be
+        an <strong>admin</strong> of that Page.
+      </>
+    ),
+  },
+  {
+    title: 'Paste it below',
+    body: (
+      <>
+        We check it with Facebook and subscribe your Page automatically. There is
+        no Page ID to hunt for — the token already says which Page it belongs to.
+      </>
+    ),
+  },
+  {
+    title: 'Message your Page to test it',
+    body: (
+      <>
+        While your app is in <strong>Development</strong> mode only people with a
+        role on it can reach the bot. Add yourself under{' '}
+        <strong>App Roles → Testers</strong> and message the Page from that account.
+      </>
+    ),
+  },
+];
+
 export default function FacebookPagesManager() {
   const { showError, showSuccess } = useToast();
   const [pages, setPages] = useState<Page[]>([]);
-  const [configured, setConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
+  const [token, setToken] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const load = async () => {
     try {
       const res = await api.get('/api/messenger/pages');
       setPages(res.data?.pages || []);
-      setConfigured(res.data?.configured !== false);
     } catch {
       setPages([]);
     } finally {
@@ -42,6 +100,23 @@ export default function FacebookPagesManager() {
   };
 
   useEffect(() => { load(); }, []);
+
+  const connect = async () => {
+    if (!token.trim()) { showError('Paste your Page access token first.'); return; }
+    setSaving(true);
+    try {
+      const res = await api.post('/api/messenger/connect-token',
+                                 { page_access_token: token.trim() });
+      showSuccess(`${res.data?.page_name || 'Page'} connected.`);
+      setToken('');
+      await load();
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message
+        || 'Could not connect that Page. Check the token and try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const toggle = async (page: Page) => {
     setBusy(page.page_id);
@@ -56,8 +131,9 @@ export default function FacebookPagesManager() {
   };
 
   const disconnect = async (page: Page) => {
-    if (!window.confirm(`Disconnect ${page.page_name}? Messages to this Page will `
-      + `stop being answered.`)) return;
+    if (!window.confirm(
+      `Disconnect ${page.page_name}? Messages to this Page will stop being answered.`
+    )) return;
     setBusy(page.page_id);
     try {
       await api.delete(`/api/messenger/pages/${page.page_id}`);
@@ -77,83 +153,127 @@ export default function FacebookPagesManager() {
         <h3 className="text-[14px] font-semibold text-on-surface">Facebook Page</h3>
       </div>
       <p className="text-[12.5px] text-on-surface-variant mb-4">
-        Your assistant replies to people who message your Page — same knowledge,
-        same rules as your website assistant.
+        Your assistant replies to people who message your Page — the same knowledge
+        and the same rules as your website assistant.
       </p>
 
       {loading ? (
         <div className="flex items-center gap-2 text-[13px] text-on-surface-variant">
           <Loader2 size={14} className="animate-spin" /> Checking…
         </div>
-      ) : !configured ? (
-        /* Honest about WHY, so it does not read as a broken button. */
-        <div className="flex items-start gap-2.5 p-3 rounded-lg bg-surface-container">
-          <AlertCircle size={14} className="text-on-surface-variant mt-0.5 shrink-0" />
-          <div className="text-[12.5px] text-on-surface-variant">
-            <span className="font-medium text-on-surface">Not available yet.</span>{' '}
-            Facebook connections aren't switched on for this server. Everything else
-            here works normally — this one is waiting on setup at our end.
-          </div>
-        </div>
-      ) : pages.length === 0 ? (
-        <div className="space-y-3">
-          <p className="text-[12.5px] text-on-surface-variant">
-            You'll be asked to sign in to Facebook and choose which Page to connect.
-            You need to be an <strong>admin</strong> of that Page.
-          </p>
-          <button
-            type="button"
-            onClick={() => showError('Facebook login is being set up — check back shortly.')}
-            className="px-4 py-2 rounded-lg bg-primary text-on-primary text-[13px] font-semibold
-                       hover:opacity-90 transition-opacity"
-          >
-            Connect a Page
-          </button>
-        </div>
       ) : (
-        <div className="space-y-2.5">
-          {pages.map((page) => (
-            <div
-              key={page.page_id}
-              className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg
-                         bg-surface-container"
-            >
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-on-surface truncate">
-                  {page.page_name}
+        <div className="space-y-4">
+          {pages.length > 0 && (
+            <div className="space-y-2.5">
+              {pages.map((page) => (
+                <div key={page.page_id}
+                     className="flex items-center justify-between gap-3 px-3.5 py-3
+                                rounded-lg bg-surface-container">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-on-surface truncate">
+                      {page.page_name}
+                    </div>
+                    <div className="text-[11.5px] text-on-surface-variant mt-0.5">
+                      {page.last_error
+                        ? <span className="text-red-500">{page.last_error}</span>
+                        : page.last_message_at
+                          ? `Last message ${new Date(page.last_message_at).toLocaleDateString()}`
+                          : 'Connected — no messages yet'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button type="button" onClick={() => toggle(page)}
+                            disabled={busy === page.page_id}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold
+                              transition-colors ${page.enabled
+                                ? 'bg-green/10 text-green'
+                                : 'bg-surface-container-high text-on-surface-variant'}`}>
+                      {page.enabled ? 'Answering' : 'Paused'}
+                    </button>
+                    <button type="button" onClick={() => disconnect(page)}
+                            disabled={busy === page.page_id}
+                            className="text-on-surface-variant hover:text-red-500
+                                       transition-colors p-1" title="Disconnect">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
-                <div className="text-[11.5px] text-on-surface-variant mt-0.5">
-                  {page.last_error
-                    ? <span className="text-red-500">{page.last_error}</span>
-                    : page.last_message_at
-                      ? `Last message ${new Date(page.last_message_at).toLocaleDateString()}`
-                      : 'No messages yet'}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => toggle(page)}
-                  disabled={busy === page.page_id}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors
-                    ${page.enabled
-                      ? 'bg-green/10 text-green'
-                      : 'bg-surface-container-high text-on-surface-variant'}`}
-                >
-                  {page.enabled ? 'Answering' : 'Paused'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => disconnect(page)}
-                  disabled={busy === page.page_id}
-                  className="text-on-surface-variant hover:text-red-500 transition-colors p-1"
-                  title="Disconnect"
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
+              ))}
             </div>
-          ))}
+          )}
+
+          <div className="space-y-2">
+            <label htmlFor="fb-page-token"
+                   className="block text-[11px] font-semibold uppercase tracking-wider
+                              text-on-surface-variant">
+              {pages.length ? 'Connect another Page' : 'Page access token'}
+            </label>
+            <input
+              id="fb-page-token"
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="EAAG… paste your Page access token"
+              autoComplete="off"
+              className="w-full px-3 py-2 bg-background border border-outline/50 rounded-lg
+                         text-[13px] text-on-surface placeholder:text-on-surface-variant/60
+                         focus:outline-none focus:border-primary transition-colors"
+            />
+            <div className="flex items-center gap-2 flex-wrap">
+              <button type="button" onClick={connect} disabled={saving || !token.trim()}
+                      className="px-4 py-2 rounded-lg bg-primary text-on-primary text-[13px]
+                                 font-semibold hover:opacity-90 transition-opacity
+                                 disabled:opacity-50">
+                {saving ? 'Connecting…' : 'Connect Page'}
+              </button>
+              <span className="text-[11.5px] text-on-surface-variant">
+                We check it with Facebook before saving.
+              </span>
+            </div>
+          </div>
+
+          {/* Collapsed by default: five steps in a console most owners have never
+              opened is intimidating sitting above the field, and useless below it
+              if they cannot find it. */}
+          <div className="border-t border-outline/20 pt-3">
+            <button type="button" onClick={() => setGuideOpen((v) => !v)}
+                    className="flex items-center gap-1.5 text-[12.5px] font-medium
+                               text-primary hover:underline">
+              <ChevronDown size={14}
+                           className={`transition-transform ${guideOpen ? '' : '-rotate-90'}`} />
+              How do I get a Page access token?
+            </button>
+
+            {guideOpen && (
+              <ol className="mt-3 space-y-3">
+                {STEPS.map((step, i) => (
+                  <li key={step.title} className="flex gap-2.5">
+                    <span className="shrink-0 w-5 h-5 rounded-full bg-surface-container
+                                     text-[11px] font-semibold text-on-surface-variant
+                                     flex items-center justify-center mt-0.5">
+                      {i + 1}
+                    </span>
+                    <div>
+                      <div className="text-[12.5px] font-medium text-on-surface">
+                        {step.title}
+                      </div>
+                      <div className="text-[12px] text-on-surface-variant mt-0.5 leading-relaxed">
+                        {step.body}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+                <li className="text-[11.5px] text-on-surface-variant/80 pt-1">
+                  Tokens can expire. If your Page stops answering, generate a new one
+                  and paste it here again.{' '}
+                  <a href="/help#connectors"
+                     className="text-primary hover:underline inline-flex items-center gap-1">
+                    Full guide <ExternalLink size={10} />
+                  </a>
+                </li>
+              </ol>
+            )}
+          </div>
         </div>
       )}
     </SaaSCard>

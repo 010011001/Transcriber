@@ -151,6 +151,78 @@ class SelectPageRequest(BaseModel):
     profile_id: Optional[str] = None
 
 
+class ManualPageRequest(BaseModel):
+    """Connect by pasting a Page Access Token.
+
+    The OAuth button is the nicer flow and it is coming, but it cannot work
+    until Meta approves pages_messaging — which takes weeks and needs business
+    verification. This path needs neither, so a Page can be connected today.
+
+    It is also the same shape the Cal.com connector already uses, and there for
+    the same reason its hand-typed field never goes away: a setup route that
+    depends on someone else's approval queue must not be the only one.
+    """
+    page_access_token: str = Field(..., min_length=20, max_length=1000)
+    profile_id: Optional[str] = None
+
+
+@manage_router.post("/connect-token")
+async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)):
+    """Verify a pasted Page token, subscribe the Page, then store it.
+
+    The token is checked against Facebook BEFORE anything is written, so a typo
+    fails here rather than silently inside a customer's first real conversation
+    — the lesson Cal.com's _assert_event_type_bookable already encodes.
+    """
+    token = body.page_access_token.strip()
+    try:
+        with httpx.Client(timeout=15) as client:
+            me = client.get(f"{GRAPH}/me",
+                            params={"access_token": token, "fields": "id,name"})
+        if me.status_code != 200:
+            raise HTTPException(status_code=400, detail={
+                "code": "token_rejected",
+                "message": "Facebook rejected that token. Check you copied the "
+                           "whole Page access token, and that it hasn't expired."})
+        data = me.json()
+        page_id, page_name = str(data.get("id") or ""), data.get("name") or ""
+        if not page_id:
+            raise HTTPException(status_code=400, detail={
+                "code": "not_a_page_token",
+                "message": "That looks like a user token, not a Page token. In "
+                           "Graph API Explorer, pick your Page from the dropdown "
+                           "before generating it."})
+
+        # Subscribe BEFORE recording, so a stored Page is always a live one.
+        with httpx.Client(timeout=15) as client:
+            sub = client.post(f"{GRAPH}/{page_id}/subscribed_apps",
+                              params={"access_token": token,
+                                      "subscribed_fields": "messages,messaging_postbacks"})
+        if sub.status_code != 200:
+            logger.warning(f"[Messenger] subscribe failed: {sub.text[:200]}")
+            raise HTTPException(status_code=400, detail={
+                "code": "subscribe_failed",
+                "message": "The token works, but Facebook wouldn't subscribe the "
+                           "Page. Make sure the token has pages_messaging and "
+                           "pages_manage_metadata permissions."})
+
+        from app.services.connection_service import save_facebook_page
+        from app.services.connection_service import ConnectionError_
+        try:
+            return save_facebook_page(user["sub"], page_id, page_name, token,
+                                      body.profile_id)
+        except ConnectionError_ as e:
+            raise HTTPException(status_code=e.status_code,
+                                detail={"code": e.code, "message": str(e)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[Messenger] token connect failed: {e}")
+        raise HTTPException(status_code=502, detail={
+            "code": "facebook_unreachable",
+            "message": "Couldn't reach Facebook just then. Please try again."})
+
+
 @manage_router.post("/connect")
 async def connect_page(body: SelectPageRequest, user=Depends(require_auth)):
     """Wire one Page to this account.
