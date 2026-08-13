@@ -124,7 +124,7 @@ async def list_pages(user=Depends(require_auth)):
     from app.services.supabase_client import get_supabase_client
     rows = (get_supabase_client().from_("messenger_pages")
             .select("id, page_id, page_name, enabled, connected_at, "
-                    "last_message_at, last_error")
+                    "last_message_at, last_error, store_conversations")
             .eq("user_id", user["sub"]).order("connected_at").execute().data) or []
     return {"pages": rows, "configured": bool(settings.FACEBOOK_APP_ID)}
 
@@ -344,12 +344,17 @@ async def connect_page(body: SelectPageRequest, user=Depends(require_auth)):
 class PageSettings(BaseModel):
     enabled: Optional[bool] = None
     profile_id: Optional[str] = None
+    # Off by default. These are the owner's VISITORS' messages — they are the
+    # data controller, so retaining them is their decision to make and their
+    # duty to disclose.
+    store_conversations: Optional[bool] = None
 
 
 @manage_router.put("/pages/{page_id}")
 async def update_page(page_id: str, body: PageSettings, user=Depends(require_auth)):
     from app.services.connection_service import update_messenger_page
-    return update_messenger_page(user["sub"], page_id, body.enabled, body.profile_id)
+    return update_messenger_page(user["sub"], page_id, body.enabled,
+                                 body.profile_id, body.store_conversations)
 
 
 @manage_router.delete("/pages/{page_id}")

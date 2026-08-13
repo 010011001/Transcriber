@@ -52,6 +52,10 @@ GRAPH = "https://graph.facebook.com"
 # not hours; a day is generous and costs a handful of tiny keys.
 SEEN_TTL_SEC = 86400
 
+# Quiet for this long and a conversation is treated as finished. A Messenger
+# visitor never says goodbye, they just stop replying.
+STALE_GRACE_SEC = 900
+
 
 def _redis():
     return redis_service.get_redis_client()
@@ -440,6 +444,82 @@ async def handle_message(page_id: str, psid: str, text: str, mid: str = "") -> O
             pass
 
     return reply
+
+
+def store_conversation(page: Dict[str, Any], psid: str) -> bool:
+    """Write a Messenger thread into the owner's Transcripts — opt-in only.
+
+    Shaped like a voice_ai transcript (role/start/end/text) so it lands in the
+    existing Transcripts view with no new UI, exactly as the widget does.
+
+    Called when a thread goes quiet rather than after every message: a
+    conversation is the unit an owner wants to read, and writing per-turn would
+    produce a page of one-line transcripts nobody can use.
+    """
+    if not page.get("store_conversations"):
+        return False
+    history = _load_history(page["page_id"], psid)
+    if not history:
+        return False
+    try:
+        turns = [{"role": t.get("role", "user"), "start": 0.0, "end": 0.0,
+                  "text": t.get("text", "")} for t in history]
+        va.save_voice_ai_transcript(
+            user_id=page["user_id"],
+            session_id=f"messenger-{page['page_id']}-{psid[:12]}",
+            turns=turns,
+            duration_seconds=0.0,
+            credits_used=float(settings.MESSENGER_CREDITS_PER_CONVERSATION),
+            # Its own source_type: a Facebook visitor and a website visitor are
+            # different audiences, and merging them makes "how is my Page
+            # doing?" impossible to answer at a glance.
+            source_type="messenger",
+            title_prefix="Facebook message",
+        )
+        logger.info(f"[Messenger] stored transcript for page {page['page_id']}")
+        return True
+    except Exception as e:
+        logger.error(f"[Messenger] transcript store failed: {e}")
+        return False
+
+
+def sweep_stale_threads() -> int:
+    """Persist conversations that have gone quiet.
+
+    A Messenger visitor never says goodbye — they simply stop replying — so
+    idleness is the only reliable end-of-conversation signal, the same problem
+    the widget solves with sweep_stale_widget_sessions.
+    """
+    stored = 0
+    try:
+        from app.services.supabase_client import get_supabase_client
+        pages = (get_supabase_client().from_("messenger_pages")
+                 .select("*").eq("store_conversations", True).execute().data) or []
+        if not pages:
+            return 0
+        by_id = {str(p["page_id"]): p for p in pages}
+        client = _redis()
+        cutoff = time.time() - STALE_GRACE_SEC
+        for key in client.scan_iter(match=f"{SESSION_PREFIX}*", count=500):
+            name = key.decode() if isinstance(key, bytes) else key
+            try:
+                page_id, psid = name[len(SESSION_PREFIX):].split(":", 1)
+            except ValueError:
+                continue
+            page = by_id.get(page_id)
+            if not page:
+                continue
+            session = _load_session(page_id, psid)
+            if session.get("stored") == "1":
+                continue
+            if float(session.get("last_at") or 0) > cutoff:
+                continue                      # still live — leave it alone
+            if store_conversation(page, psid):
+                stored += 1
+                _save_session(page_id, psid, {"stored": "1"})
+    except Exception as e:
+        logger.warning(f"[Messenger] stale sweep failed: {e}")
+    return stored
 
 
 async def handle_payload(payload: Dict[str, Any]) -> int:

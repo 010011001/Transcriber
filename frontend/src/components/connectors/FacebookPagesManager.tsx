@@ -28,6 +28,7 @@ type Page = {
   connected_at: string;
   last_message_at: string | null;
   last_error: string | null;
+  store_conversations: boolean;
 };
 
 const STEPS: { title: string; body: React.ReactNode }[] = [
@@ -118,6 +119,19 @@ export default function FacebookPagesManager() {
     }
   };
 
+  const setStorage = async (page: Page) => {
+    setBusy(page.page_id);
+    try {
+      await api.put(`/api/messenger/pages/${page.page_id}`,
+                    { store_conversations: !page.store_conversations });
+      await load();
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message || 'Could not update that Page.');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const toggle = async (page: Page) => {
     setBusy(page.page_id);
     try {
@@ -198,6 +212,33 @@ export default function FacebookPagesManager() {
                     </button>
                   </div>
                 </div>
+              ))}
+
+              {/* Off by default. These are the owner's VISITORS' messages, so
+                  keeping them is their call to make and their duty to
+                  disclose — the same stance the website widget takes. */}
+              {pages.map((page) => (
+                <label key={`store-${page.page_id}`}
+                       className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg
+                                  bg-surface-container/50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={page.store_conversations}
+                    disabled={busy === page.page_id}
+                    onChange={() => setStorage(page)}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <span className="text-[12px] text-on-surface-variant">
+                    <span className="font-medium text-on-surface">
+                      Save these conversations to Transcripts
+                    </span>
+                    <br />
+                    Off by default. These are your customers' messages — turning
+                    this on means you're keeping them, so tell people if your
+                    privacy policy requires it. Without it, conversations are
+                    forgotten after 24 hours.
+                  </span>
+                </label>
               ))}
             </div>
           )}

@@ -438,12 +438,15 @@ def save_facebook_page(user_id: str, page_id: str, page_name: str,
 
 def update_messenger_page(user_id: str, page_id: str,
                           enabled: Optional[bool] = None,
-                          profile_id: Optional[str] = None) -> Dict[str, Any]:
+                          profile_id: Optional[str] = None,
+                          store_conversations: Optional[bool] = None) -> Dict[str, Any]:
     patch: Dict[str, Any] = {}
     if enabled is not None:
         patch["enabled"] = enabled
     if profile_id is not None:
         patch["profile_id"] = profile_id or None
+    if store_conversations is not None:
+        patch["store_conversations"] = bool(store_conversations)
     if not patch:
         raise ConnectionError_("Nothing to update.", 400, "no_changes")
     res = (_client().from_("messenger_pages").update(patch)

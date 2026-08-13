@@ -316,3 +316,57 @@ def test_tokens_are_never_put_in_a_query_string():
             assert bad not in src, f"{mod.__name__} leaks a user token into a URL"
         # debug_token's app-token param is fine: it is APP_ID|APP_SECRET, not a
         # user credential, and Graph requires it as a query parameter.
+
+
+# ── keeping the conversation ─────────────────────────────────────────────────
+#
+# Transcripts are OFF by default. These are the owner's visitors' messages —
+# the owner is their data controller, so retaining them is their decision and
+# their duty to disclose. Same stance the website widget takes.
+
+def test_nothing_is_stored_unless_the_owner_opted_in(fake_redis, monkeypatch):
+    called = []
+    import app.services.voice_agent_service as va
+    monkeypatch.setattr(va, "save_voice_ai_transcript",
+                        lambda **k: called.append(k))
+    ms._append_history("PAGE1", "USER1", "user", "are you open?")
+    assert ms.store_conversation(
+        {"page_id": "PAGE1", "user_id": "u1", "store_conversations": False}, "USER1") is False
+    assert called == [], "a transcript was written without consent"
+
+
+def test_an_opted_in_thread_is_written_as_a_transcript(fake_redis, monkeypatch):
+    captured = {}
+    import app.services.voice_agent_service as va
+    monkeypatch.setattr(va, "save_voice_ai_transcript",
+                        lambda **k: captured.update(k))
+    ms._append_history("PAGE2", "USER2", "user", "what are your hours?")
+    ms._append_history("PAGE2", "USER2", "assistant", "Monday to Friday, 9 to 5.")
+
+    assert ms.store_conversation(
+        {"page_id": "PAGE2", "user_id": "u1", "store_conversations": True}, "USER2") is True
+    assert captured["user_id"] == "u1"
+    assert len(captured["turns"]) == 2
+    assert captured["turns"][0]["text"] == "what are your hours?"
+
+
+def test_a_messenger_transcript_is_its_own_source_type(fake_redis, monkeypatch):
+    """Not widget_chat. A Facebook visitor and a website visitor are different
+    audiences, and merging them makes "how is my Page doing?" unanswerable."""
+    captured = {}
+    import app.services.voice_agent_service as va
+    monkeypatch.setattr(va, "save_voice_ai_transcript", lambda **k: captured.update(k))
+    ms._append_history("PAGE3", "USER3", "user", "hi")
+    ms.store_conversation({"page_id": "PAGE3", "user_id": "u1",
+                           "store_conversations": True}, "USER3")
+    assert captured["source_type"] == "messenger"
+    assert captured["title_prefix"] == "Facebook message"
+
+
+def test_an_empty_thread_is_not_written(fake_redis, monkeypatch):
+    called = []
+    import app.services.voice_agent_service as va
+    monkeypatch.setattr(va, "save_voice_ai_transcript", lambda **k: called.append(k))
+    assert ms.store_conversation({"page_id": "EMPTY", "user_id": "u1",
+                                  "store_conversations": True}, "NOBODY") is False
+    assert called == []

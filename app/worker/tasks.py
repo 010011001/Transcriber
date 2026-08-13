@@ -1331,6 +1331,18 @@ def sweep_stale_widget_sessions():
     return _sweep()
 
 
+@celery_app.task(name="app.worker.tasks.sweep_stale_messenger_threads")
+def sweep_stale_messenger_threads():
+    """Every 5 min: persist Messenger conversations that have gone quiet.
+
+    A Messenger visitor never says goodbye — they simply stop replying — so
+    idleness is the only end-of-conversation signal there is. Writes a
+    transcript when (and only when) the Page owner opted into storage.
+    """
+    from app.services.messenger_service import sweep_stale_threads
+    return sweep_stale_threads()
+
+
 @celery_app.task(name="app.worker.tasks.send_subscription_ended_email")
 def send_subscription_ended_email(email: str, name: str, plan_label: str, reason: str):
     """Send the 'your plan ended — you're on Free' email off the request path.

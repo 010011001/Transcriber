@@ -181,6 +181,13 @@ celery_app.conf.beat_schedule = {
     },
     # Same idea for in-app text chats: people close the tab rather than
     # clicking End, and the transcript only lands when the session finalises.
+    # Facebook Messenger threads. Same reasoning as the widget sweep: nothing
+    # is billed here, this only decides whether an opted-in conversation is
+    # written down before its Redis keys expire.
+    "sweep-stale-messenger-threads": {
+        "task": "app.worker.tasks.sweep_stale_messenger_threads",
+        "schedule": 300.0,
+    },
     "sweep-stale-chat-sessions": {
         "task": "app.worker.tasks.sweep_stale_chat_sessions",
         "schedule": 300.0,
