@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { Code2, Copy, Check, RefreshCw, Webhook, ChevronDown, ChevronUp, Lock } from 'lucide-react';
 import { SaaSCard } from '../components';
 import WidgetManager from '../components/WidgetManager';
-import ConnectionsManager from '../components/ConnectionsManager';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
@@ -164,9 +163,11 @@ def verify(secret, payload_bytes, signature_header):
           so it should not sit below an API-key card most people will skip. */}
       <WidgetManager />
 
-      {/* Connections sit next to the widget: both are "make the assistant do
-          something real", and neither needs code. */}
-      <ConnectionsManager />
+      {/* Calendars and webhooks MOVED to /connectors. They were never developer
+          work — connecting Cal.com is something a dentist does — and burying
+          them under an API-key heading aimed them at the wrong audience. This
+          page keeps only what genuinely belongs to a developer: the embed
+          snippet and the API key. */}
 
       {/* API Access */}
       <SaaSCard className="p-5">
