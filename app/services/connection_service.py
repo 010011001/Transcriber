@@ -498,21 +498,30 @@ def save_facebook_page(user_id: str, page_id: str, page_name: str,
             409, "page_taken")
 
     existing = get_connection(user_id, "facebook")
-    tokens: Dict[str, str] = {}
+    secrets_blob: Dict[str, Any] = {}
+    config: Dict[str, Any] = {}
     if existing:
         try:
-            tokens = (decrypt_dict(existing["secret_ciphertext"]) or {}).get("pages") or {}
+            secrets_blob = decrypt_dict(existing["secret_ciphertext"]) or {}
         except Exception as e:
-            logger.warning(f"[Connections] could not read existing FB tokens: {e}")
+            logger.warning(f"[Connections] could not read existing FB secrets: {e}")
+        # MERGE, never replace. Rebuilding config from scratch here wiped the
+        # customer's app_id and webhook_slug the moment they connected a Page —
+        # so their webhook stopped working immediately after setup, silently,
+        # with the UI still showing everything connected.
+        config = dict(existing.get("config") or {})
+    tokens: Dict[str, str] = dict(secrets_blob.get("pages") or {})
     tokens[page_id] = page_token
+    secrets_blob["pages"] = tokens
+    config["page_ids"] = sorted(tokens.keys())
 
     row = {
         "user_id": user_id,
         "provider": "facebook",
         "status": "active",
         "account_label": page_name or page_id,
-        "secret_ciphertext": encrypt_dict({"pages": tokens}),
-        "config": {"page_ids": sorted(tokens.keys())},
+        "secret_ciphertext": encrypt_dict(secrets_blob),
+        "config": config,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "last_error": None,
     }
@@ -582,9 +591,17 @@ def delete_facebook_page(user_id: str, page_id: str) -> None:
     tokens.pop(page_id, None)
 
     if tokens:
+        blob = {}
+        try:
+            blob = decrypt_dict(existing["secret_ciphertext"]) or {}
+        except Exception:
+            pass
+        blob["pages"] = tokens
+        config = dict(existing.get("config") or {})
+        config["page_ids"] = sorted(tokens.keys())
         (_client().from_("user_connections").update({
-            "secret_ciphertext": encrypt_dict({"pages": tokens}),
-            "config": {"page_ids": sorted(tokens.keys())},
+            "secret_ciphertext": encrypt_dict(blob),   # keeps app_secret + verify_token
+            "config": config,                          # keeps app_id + webhook_slug
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }).eq("user_id", user_id).eq("provider", "facebook").execute())
     else:

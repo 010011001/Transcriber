@@ -458,3 +458,39 @@ def test_the_webhook_slug_survives_a_resave(monkeypatch):
     out = cs.save_facebook_app("u1", "222", "newsecret12345678", "newverify123")
     assert out["webhook_slug"] == "KEEP-THIS-SLUG"
     assert captured["config"]["app_id"] == "222", "other fields still update"
+
+
+def test_connecting_a_page_does_not_wipe_the_app_settings(monkeypatch):
+    """Found by the end-to-end smoke test, and it was severe: save_facebook_page
+    rebuilt the whole config blob, so connecting a Page erased app_id and
+    webhook_slug. The customer finished setup, connected their Page, and their
+    webhook stopped working — silently, with the UI still showing connected."""
+    import app.services.connection_service as cs
+    captured = {}
+
+    class Table:
+        def from_(self, *_a): return self
+        def select(self, *_a): return self
+        def eq(self, *_a): return self
+        def limit(self, *_a): return self
+        def execute(self): return type("R", (), {"data": []})()
+        def update(self, row): captured.update(row); return self
+        def insert(self, row): captured.update(row); return self
+
+    monkeypatch.setattr(cs, "_client", lambda: Table())
+    monkeypatch.setattr(cs, "encrypt_dict", lambda d: d)      # inspect it directly
+    monkeypatch.setattr(cs, "decrypt_dict",
+                        lambda c: {"app_secret": "S", "verify_token": "V", "pages": {}})
+    monkeypatch.setattr(cs, "get_connection", lambda *a, **k: {
+        "secret_ciphertext": "cipher",
+        "config": {"app_id": "111", "webhook_slug": "MUST-SURVIVE"},
+        "account_label": "App 111",
+    })
+
+    cs.save_facebook_page("u1", "PAGE9", "My Page", "page-token")
+
+    assert captured["config"]["webhook_slug"] == "MUST-SURVIVE", "the webhook slug was lost"
+    assert captured["config"]["app_id"] == "111", "the app id was lost"
+    assert captured["config"]["page_ids"] == ["PAGE9"], "the page was still recorded"
+    assert captured["secret_ciphertext"]["app_secret"] == "S", "the app secret was lost"
+    assert captured["secret_ciphertext"]["pages"]["PAGE9"] == "page-token"
