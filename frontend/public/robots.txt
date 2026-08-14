@@ -1,0 +1,31 @@
+# soundinked.com
+#
+# Disallow stops CRAWLING, not indexing. A page listed here can never be
+# fetched, so Google would never see a <meta name="robots" content="noindex">
+# on it — which is why the thin-but-public pages (/signin, /signup, password
+# reset) are deliberately NOT listed below. They stay crawlable so the noindex
+# the app sets on them in src/seo.ts can actually be read. Adding them here
+# would have the opposite of the intended effect.
+#
+# Everything below this line is behind a login. Crawling it returns the same
+# empty app shell every time and burns crawl budget on nothing.
+
+User-agent: *
+
+Disallow: /transcripts
+Disallow: /transcript/
+Disallow: /processing/
+Disallow: /live
+Disallow: /assistant
+Disallow: /voice-agent
+Disallow: /tts-translator
+Disallow: /connectors
+Disallow: /developer
+Disallow: /profile
+Disallow: /payment/
+Disallow: /admin
+Disallow: /signup/onboarding
+Disallow: /auth/callback
+Disallow: /api/
+
+Sitemap: https://soundinked.com/sitemap.xml

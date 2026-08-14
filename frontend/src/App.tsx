@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { Navbar, Footer, AdminRoute, AppLayout } from './components';
+import { usePageMeta } from './seo';
 import { ActivityTracker } from './components/common/ActivityTracker';
 import Home from './pages/Home';
 import Signin from './pages/Signin';
@@ -92,12 +93,21 @@ const ActivityTrackerWrapper = ({ children }: { children: React.ReactNode }) => 
   );
 };
 
+// Renders nothing; keeps <title>, description and canonical in step with the
+// route. Every route serves the same index.html, so without it each page would
+// claim the homepage as its canonical and drop out of search results.
+const PageMeta = () => {
+  usePageMeta();
+  return null;
+};
+
 const Providers = ({ children }: { children: React.ReactNode }) => (
   <AuthProvider>
     <ToastProvider>
       <NotificationProvider>
         <PwaProvider>
           <ActivityTrackerWrapper>
+            <PageMeta />
             {children}
           </ActivityTrackerWrapper>
         </PwaProvider>
