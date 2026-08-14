@@ -156,6 +156,7 @@ export default function Help() {
             ['credits', 'How credits work'],
             ['plans', 'Plans'],
             ['tools', 'The tools'],
+            ['connectors', 'Facebook Page'],
             ['results', 'Better results'],
             ['account', 'Your account'],
             ['trouble', 'Troubleshooting'],
@@ -439,6 +440,71 @@ export default function Help() {
               live examples for every endpoint, the webhook payloads and a signature-verification snippet.
               Rate limits are {LIMITS.apiPerMinute.creator} requests a minute on {PLANS.creator.name} and{' '}
               {LIMITS.apiPerMinute.pro} on {PLANS.pro.name}. Voice/Chat AI endpoints are {PLANS.pro.name} only.
+            </p>
+          </Section>
+
+          <Section id="connectors" title="Facebook Page messages">
+            <p>
+              Your assistant can answer people who message your Facebook Page —
+              the same knowledge and the same rules as your website assistant.
+              Set it up under <a href="/connectors" className="text-primary font-medium">Connectors</a>.
+            </p>
+            <p>
+              <span className="font-semibold text-on-surface">You'll create your own
+              free Facebook app.</span> That sounds heavier than it is, and it's the
+              reason this works at all: Facebook only vets businesses that want to
+              message Pages they don't own. You own both, so there's nothing to apply
+              for and nothing to wait for. Budget about fifteen minutes.
+            </p>
+            <ol className="list-decimal pl-5 space-y-1.5">
+              <li>
+                Create a free app at{' '}
+                <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer"
+                   className="text-primary font-medium">developers.facebook.com</a> —
+                choose <strong>Other</strong>, then <strong>Business</strong> — and add
+                the <strong>Messenger</strong> product to it.
+              </li>
+              <li>
+                Copy its <strong>App ID</strong> and <strong>App Secret</strong> into
+                Connectors, and make up a <strong>Verify Token</strong> — any long random
+                string. Facebook doesn't give you that one; it's just a password the two
+                systems share.
+              </li>
+              <li>
+                Save, and we show you a <strong>webhook URL</strong> that belongs only to
+                you. Paste it back into your app under Messenger → Webhooks with the same
+                Verify Token, and subscribe to <strong>messages</strong> and{' '}
+                <strong>messaging_postbacks</strong>.
+              </li>
+              <li>
+                Generate a <strong>Page access token</strong> for your Page and paste that
+                into Connectors too. You need to be an admin of the Page.
+              </li>
+            </ol>
+            <p className="text-on-surface-variant">
+              <span className="font-semibold text-on-surface">Do those in order.</span>{' '}
+              The webhook URL doesn't exist until you've saved the app details, so
+              starting in Facebook means coming back.
+            </p>
+            <h3 className="text-base font-bold text-on-surface pt-2">While you're testing</h3>
+            <p>
+              A new Facebook app starts in <strong>Development</strong> mode, which means
+              only people with a role on it can get a reply — message from the account
+              that made the app, or add testers under App Roles. When you're happy, switch
+              the app to <strong>Live</strong> and real customers get answered.
+            </p>
+            <h3 className="text-base font-bold text-on-surface pt-2">Keeping the conversations</h3>
+            <p>
+              Off by default. These are your customers' messages, so whether to keep them
+              is your call — tick the box on the Page if you want each conversation saved
+              to your Transcripts once it goes quiet. Left off, nothing is kept beyond 24
+              hours.
+            </p>
+            <h3 className="text-base font-bold text-on-surface pt-2">If it stops replying</h3>
+            <p>
+              Almost always an expired Page token — generate a new one and paste it in
+              again. If it never replied at all, check the webhook URL in Facebook matches
+              the one shown in Connectors exactly, and that both subscriptions are ticked.
             </p>
           </Section>
 

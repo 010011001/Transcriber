@@ -2,23 +2,22 @@ import { useEffect, useState } from 'react';
 import { MessagesSquare, Trash2, Loader2, ChevronDown, ExternalLink, Copy, Check } from 'lucide-react';
 import { SaaSCard } from '../index';
 import { api } from '../../lib/api';
-import { loadFacebookSdk, loginForPages } from '../../lib/facebookSdk';
 import { useToast } from '../../contexts/ToastContext';
 
 /** Connect a Facebook Page so the assistant answers its messages.
  *
- * WHY A PASTED TOKEN RATHER THAN A LOGIN BUTTON. A "Sign in with Facebook"
- * flow is the nicer experience and it is coming, but it cannot work until Meta
- * approves pages_messaging — weeks of waiting behind business verification.
- * A token field needs neither, so a Page can be connected today.
+ * EVERY CUSTOMER BRINGS THEIR OWN FACEBOOK APP. Meta only gates messaging
+ * Pages you do NOT own, so an owner who creates their own app and points it at
+ * their own Page needs no App Review, no business verification and no waiting.
+ * That was a deliberate product decision over pursuing platform approval.
  *
- * This is also exactly what the Cal.com connector does, and for the same
- * stated reason its hand-typed field never goes away: the only route to setup
- * must not sit behind someone else's approval queue.
+ * There is deliberately no "Sign in with Facebook" button. It would only work
+ * for people holding a role on OUR app, so a customer clicking it would get a
+ * permissions error with nothing explaining why — worse than not offering it.
  *
- * The guide is inline and collapsed. Getting a Page token means five steps in
- * a developer console most business owners have never opened, and sending them
- * elsewhere to discover that is where they give up.
+ * The setup is four ordered steps and the ORDER MATTERS: the webhook URL does
+ * not exist until the app details are saved, so anyone who wanders off to
+ * Facebook first has to come back. The UI numbers them for that reason.
  */
 
 type Page = {
@@ -34,48 +33,63 @@ type Page = {
 
 const STEPS: { title: string; body: React.ReactNode }[] = [
   {
-    title: 'Create an app on Meta for Developers',
+    title: 'Create a free Facebook app',
     body: (
       <>
-        Go to{' '}
         <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer"
            className="text-primary hover:underline">developers.facebook.com/apps</a>{' '}
-        → <strong>Create App</strong> → choose <strong>Other</strong>, then{' '}
-        <strong>Business</strong>. Registering is free and takes a minute.
+        → <strong>Create App</strong> → pick <strong>Other</strong>, then{' '}
+        <strong>Business</strong>. It's free and there's no approval to wait for —
+        because you own both the app and the Page, Facebook doesn't need to review
+        anything.
       </>
     ),
   },
   {
-    title: 'Add the Messenger product',
-    body: <>In your new app: <strong>Add Product</strong> → <strong>Messenger</strong> → Set up.</>,
+    title: 'Add Messenger to it',
+    body: <>In the app: <strong>Add Product</strong> → <strong>Messenger</strong> → Set up.</>,
+  },
+  {
+    title: 'Copy your App ID and Secret into Step 1 above',
+    body: (
+      <>
+        Both are under <strong>App Settings → Basic</strong> (click <em>Show</em> for the
+        secret). For the Verify Token, invent any long random string — Facebook doesn't
+        issue it, it's just a password the two of us share. Save, and your webhook URL
+        appears.
+      </>
+    ),
+  },
+  {
+    title: 'Paste that webhook URL back into Facebook',
+    body: (
+      <>
+        Messenger → Settings → <strong>Webhooks</strong> → Add Callback URL. Use the URL
+        we showed you and the same Verify Token. Then <strong>Add Subscriptions</strong>{' '}
+        and tick <strong>messages</strong> and <strong>messaging_postbacks</strong> —
+        nothing else.
+      </>
+    ),
   },
   {
     title: 'Generate a Page access token',
     body: (
       <>
-        Messenger → Settings → <strong>Access Tokens</strong> →{' '}
+        Still in Messenger → Settings → <strong>Access Tokens</strong> →{' '}
         <strong>Add or Remove Pages</strong>, pick your Page, then{' '}
-        <strong>Generate Token</strong> and copy the whole thing. You need to be
-        an <strong>admin</strong> of that Page.
+        <strong>Generate Token</strong>. Copy the whole thing into Step 3 above. You must
+        be an <strong>admin</strong> of that Page.
       </>
     ),
   },
   {
-    title: 'Paste it below',
+    title: 'Message your own Page to test',
     body: (
       <>
-        We check it with Facebook and subscribe your Page automatically. There is
-        no Page ID to hunt for — the token already says which Page it belongs to.
-      </>
-    ),
-  },
-  {
-    title: 'Message your Page to test it',
-    body: (
-      <>
-        While your app is in <strong>Development</strong> mode only people with a
-        role on it can reach the bot. Add yourself under{' '}
-        <strong>App Roles → Testers</strong> and message the Page from that account.
+        Your app starts in <strong>Development</strong> mode, so only people with a role
+        on it can reach the bot. Message from the account that created the app, or add
+        someone under <strong>App Roles → Testers</strong> first. Switch the app to{' '}
+        <strong>Live</strong> when you want real customers to get replies.
       </>
     ),
   },
@@ -89,9 +103,6 @@ export default function FacebookPagesManager() {
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [appId, setAppId] = useState('');
-  const [choices, setChoices] = useState<{ id: string; name: string }[] | null>(null);
-  const [userToken, setUserToken] = useState('');
   const [app, setApp] = useState<any>({});
   const [ownAppId, setOwnAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
@@ -102,7 +113,6 @@ export default function FacebookPagesManager() {
     try {
       const res = await api.get('/api/messenger/pages');
       setPages(res.data?.pages || []);
-      setAppId(res.data?.app_id || '');
       try {
         const a = await api.get('/api/messenger/app');
         setApp(a.data || {});
@@ -134,58 +144,6 @@ export default function FacebookPagesManager() {
     }
   };
 
-  /** The three-click path: log in, pick a Page, done. Works today for anyone
-   *  with a role on the Facebook app; works for everyone once App Review
-   *  approves pages_messaging. */
-  const connectWithFacebook = async () => {
-    setSaving(true);
-    try {
-      await loadFacebookSdk(appId);
-      const result = await loginForPages();
-      if ('error' in result) {
-        if (result.error !== 'cancelled') showError(result.error);
-        return;
-      }
-      const res = await api.post('/api/messenger/available',
-                                 { user_access_token: result.token });
-      const available = res.data?.pages || [];
-      if (!available.length) {
-        showError("You don't seem to admin any Facebook Pages.");
-        return;
-      }
-      setUserToken(result.token);
-      // One Page is the common case — skip a picker with a single option.
-      if (available.length === 1) {
-        await pickPage(available[0].id, result.token);
-      } else {
-        setChoices(available);
-      }
-    } catch (e: any) {
-      showError(e?.response?.data?.detail?.message
-        || 'Could not reach Facebook. Please try again.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const pickPage = async (pageId: string, tok?: string) => {
-    setSaving(true);
-    try {
-      const res = await api.post('/api/messenger/connect', {
-        user_access_token: tok || userToken,
-        page_id: pageId,
-      });
-      showSuccess(`${res.data?.page_name || 'Page'} connected.`);
-      setChoices(null);
-      setUserToken('');
-      await load();
-    } catch (e: any) {
-      showError(e?.response?.data?.detail?.message || 'Could not connect that Page.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const saveApp = async () => {
     if (!ownAppId.trim() || !appSecret.trim() || !verifyToken.trim()) {
       showError('App ID, App Secret and Verify Token are all needed.');
@@ -197,7 +155,7 @@ export default function FacebookPagesManager() {
         app_id: ownAppId.trim(), app_secret: appSecret.trim(),
         verify_token: verifyToken.trim(),
       });
-      showSuccess('Saved. Now paste the webhook URL below into your Facebook app.');
+      showSuccess('Saved. Now copy the webhook URL into your Facebook app.');
       setAppSecret(''); setVerifyToken('');
       await load();
     } catch (e: any) {
@@ -212,7 +170,9 @@ export default function FacebookPagesManager() {
       await navigator.clipboard.writeText(app.webhook_url);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch { showError('Could not copy — select and copy it manually.'); }
+    } catch {
+      showError('Could not copy — select and copy it manually.');
+    }
   };
 
   const setStorage = async (page: Page) => {
@@ -339,45 +299,6 @@ export default function FacebookPagesManager() {
             </div>
           )}
 
-          {appId && !choices && (
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={connectWithFacebook}
-                disabled={saving}
-                className="w-full px-4 py-2.5 rounded-lg bg-[#1877F2] text-white text-[13px]
-                           font-semibold hover:opacity-90 transition-opacity
-                           disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {saving ? 'Connecting…' : 'Connect with Facebook'}
-              </button>
-              <p className="text-[11.5px] text-on-surface-variant text-center">
-                You'll pick which Page from a list. Nothing is posted on your behalf.
-              </p>
-            </div>
-          )}
-
-          {choices && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider
-                              text-on-surface-variant">Choose a Page</div>
-              {choices.map((c) => (
-                <button key={c.id} type="button" onClick={() => pickPage(c.id)}
-                        disabled={saving}
-                        className="w-full text-left px-3.5 py-2.5 rounded-lg
-                                   bg-surface-container hover:bg-surface-container-high
-                                   text-[13px] text-on-surface transition-colors
-                                   disabled:opacity-50">
-                  {c.name}
-                </button>
-              ))}
-              <button type="button" onClick={() => { setChoices(null); setUserToken(''); }}
-                      className="text-[12px] text-on-surface-variant hover:underline">
-                Cancel
-              </button>
-            </div>
-          )}
-
           {/* Bring your own Facebook app. Needs no App Review, because the
               customer owns both the app and the Page — Meta only gates
               messaging Pages you do NOT own. */}
@@ -496,7 +417,7 @@ export default function FacebookPagesManager() {
                                text-primary hover:underline">
               <ChevronDown size={14}
                            className={`transition-transform ${guideOpen ? '' : '-rotate-90'}`} />
-              How do I get a Page access token?
+Full setup guide — six steps, about 15 minutes
             </button>
 
             {guideOpen && (
@@ -519,8 +440,10 @@ export default function FacebookPagesManager() {
                   </li>
                 ))}
                 <li className="text-[11.5px] text-on-surface-variant/80 pt-1">
-                  Tokens can expire. If your Page stops answering, generate a new one
-                  and paste it here again.{' '}
+                  <strong>Order matters:</strong> the webhook URL doesn't exist until you
+                  save Step 1, so do these in sequence. If your Page stops answering
+                  later, the usual cause is an expired token — generate a new one and
+                  paste it in again.{' '}
                   <a href="/help#connectors"
                      className="text-primary hover:underline inline-flex items-center gap-1">
                     Full guide <ExternalLink size={10} />
