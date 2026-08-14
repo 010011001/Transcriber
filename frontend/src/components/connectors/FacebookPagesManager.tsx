@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MessagesSquare, Trash2, Loader2, ChevronDown, ExternalLink } from 'lucide-react';
+import { MessagesSquare, Trash2, Loader2, ChevronDown, ExternalLink, Copy, Check } from 'lucide-react';
 import { SaaSCard } from '../index';
 import { api } from '../../lib/api';
 import { loadFacebookSdk, loginForPages } from '../../lib/facebookSdk';
@@ -92,12 +92,22 @@ export default function FacebookPagesManager() {
   const [appId, setAppId] = useState('');
   const [choices, setChoices] = useState<{ id: string; name: string }[] | null>(null);
   const [userToken, setUserToken] = useState('');
+  const [app, setApp] = useState<any>({});
+  const [ownAppId, setOwnAppId] = useState('');
+  const [appSecret, setAppSecret] = useState('');
+  const [verifyToken, setVerifyToken] = useState('');
+  const [copied, setCopied] = useState(false);
 
   const load = async () => {
     try {
       const res = await api.get('/api/messenger/pages');
       setPages(res.data?.pages || []);
       setAppId(res.data?.app_id || '');
+      try {
+        const a = await api.get('/api/messenger/app');
+        setApp(a.data || {});
+        setOwnAppId(a.data?.app_id || '');
+      } catch { setApp({}); }
     } catch {
       setPages([]);
     } finally {
@@ -174,6 +184,35 @@ export default function FacebookPagesManager() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const saveApp = async () => {
+    if (!ownAppId.trim() || !appSecret.trim() || !verifyToken.trim()) {
+      showError('App ID, App Secret and Verify Token are all needed.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post('/api/messenger/app', {
+        app_id: ownAppId.trim(), app_secret: appSecret.trim(),
+        verify_token: verifyToken.trim(),
+      });
+      showSuccess('Saved. Now paste the webhook URL below into your Facebook app.');
+      setAppSecret(''); setVerifyToken('');
+      await load();
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message || 'Could not save those details.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const copyWebhook = async () => {
+    try {
+      await navigator.clipboard.writeText(app.webhook_url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch { showError('Could not copy — select and copy it manually.'); }
   };
 
   const setStorage = async (page: Page) => {
@@ -339,11 +378,90 @@ export default function FacebookPagesManager() {
             </div>
           )}
 
+          {/* Bring your own Facebook app. Needs no App Review, because the
+              customer owns both the app and the Page — Meta only gates
+              messaging Pages you do NOT own. */}
+          <details className="border border-outline/25 rounded-lg" open={!app.app_id}>
+            <summary className="cursor-pointer px-3.5 py-2.5 text-[12.5px] font-medium
+                                text-on-surface">
+              {app.app_id ? `Your Facebook app (${app.app_id})` : 'Step 1 — Your Facebook app'}
+            </summary>
+            <div className="px-3.5 pb-3.5 space-y-3">
+              <p className="text-[12px] text-on-surface-variant">
+                Create a free app at{' '}
+                <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer"
+                   className="text-primary hover:underline">developers.facebook.com</a>, add
+                the Messenger product, then copy its details here. You own the app, so
+                Facebook needs no review.
+              </p>
+
+              <div className="grid gap-2">
+                <input value={ownAppId} onChange={(e) => setOwnAppId(e.target.value)}
+                       placeholder="App ID (all digits)" autoComplete="off"
+                       className="w-full px-3 py-2 bg-background border border-outline/50
+                                  rounded-lg text-[13px] text-on-surface
+                                  placeholder:text-on-surface-variant/60
+                                  focus:outline-none focus:border-primary" />
+                <input value={appSecret} onChange={(e) => setAppSecret(e.target.value)}
+                       type="password"
+                       placeholder={app.has_secret ? 'App Secret (saved — retype to change)' : 'App Secret'}
+                       autoComplete="off"
+                       className="w-full px-3 py-2 bg-background border border-outline/50
+                                  rounded-lg text-[13px] text-on-surface
+                                  placeholder:text-on-surface-variant/60
+                                  focus:outline-none focus:border-primary" />
+                <input value={verifyToken} onChange={(e) => setVerifyToken(e.target.value)}
+                       type="password"
+                       placeholder={app.has_verify_token
+                         ? 'Verify Token (saved — retype to change)'
+                         : 'Verify Token — invent any long random string'}
+                       autoComplete="off"
+                       className="w-full px-3 py-2 bg-background border border-outline/50
+                                  rounded-lg text-[13px] text-on-surface
+                                  placeholder:text-on-surface-variant/60
+                                  focus:outline-none focus:border-primary" />
+              </div>
+
+              <button type="button" onClick={saveApp} disabled={saving}
+                      className="px-4 py-2 rounded-lg bg-surface-container-high
+                                 text-on-surface text-[13px] font-semibold
+                                 hover:opacity-90 disabled:opacity-50">
+                {saving ? 'Saving…' : 'Save app details'}
+              </button>
+
+              {app.webhook_url && (
+                <div className="pt-2 border-t border-outline/20 space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider
+                                  text-on-surface-variant">
+                    Step 2 — paste this into your app's Messenger → Webhooks
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-[11.5px] text-on-surface break-all
+                                     bg-surface-container px-2.5 py-2 rounded-md">
+                      {app.webhook_url}
+                    </code>
+                    <button type="button" onClick={copyWebhook}
+                            className="shrink-0 p-2 rounded-md bg-surface-container
+                                       hover:bg-surface-container-high" title="Copy">
+                      {copied ? <Check size={13} className="text-green" />
+                              : <Copy size={13} className="text-on-surface-variant" />}
+                    </button>
+                  </div>
+                  <p className="text-[11.5px] text-on-surface-variant">
+                    Use your Verify Token there, and subscribe to{' '}
+                    <strong>messages</strong> and <strong>messaging_postbacks</strong>.
+                    This URL is yours alone — don't share it.
+                  </p>
+                </div>
+              )}
+            </div>
+          </details>
+
           <div className="space-y-2">
             <label htmlFor="fb-page-token"
                    className="block text-[11px] font-semibold uppercase tracking-wider
                               text-on-surface-variant">
-              {appId ? 'Or paste a Page access token' : 'Page access token'}
+              Step 3 — Page access token
             </label>
             <input
               id="fb-page-token"

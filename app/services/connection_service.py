@@ -368,6 +368,111 @@ def update_calcom_settings(
 # keyed by Page, because one account may connect several Pages and each has a
 # token of its own.
 
+def save_facebook_app(user_id: str, app_id: str, app_secret: str,
+                      verify_token: str) -> Dict[str, Any]:
+    """Store a customer's OWN Facebook app, and mint their webhook path.
+
+    App Review is only needed to message Pages you do not own. A customer's own
+    app messaging their own Page needs none of it, so this is the route that
+    works today — the bring-your-own-app sibling of the bring-your-own-webhook
+    connector.
+
+    The slug is generated once and never regenerated on re-save: it is pasted
+    into their Facebook app's settings, and changing it would silently detach a
+    working webhook with nothing anywhere reporting a problem.
+    """
+    import secrets as _secrets
+
+    app_id = (app_id or "").strip()
+    app_secret = (app_secret or "").strip()
+    verify_token = (verify_token or "").strip()
+    if not (app_id and app_secret and verify_token):
+        raise ConnectionError_("App ID, App Secret and Verify Token are all required.",
+                               400, "missing_app_fields")
+    if not app_id.isdigit():
+        raise ConnectionError_("That App ID doesn't look right — it should be all digits.",
+                               400, "bad_app_id")
+
+    existing = get_connection(user_id, "facebook")
+    secrets_blob: Dict[str, Any] = {}
+    config: Dict[str, Any] = {}
+    if existing:
+        try:
+            secrets_blob = decrypt_dict(existing["secret_ciphertext"]) or {}
+        except Exception as e:
+            logger.warning(f"[Connections] could not read existing FB secrets: {e}")
+        config = dict(existing.get("config") or {})
+
+    secrets_blob["app_secret"] = app_secret
+    secrets_blob["verify_token"] = verify_token
+    secrets_blob.setdefault("pages", {})
+    config["app_id"] = app_id
+    # Keep any slug already handed out — see the docstring.
+    config.setdefault("webhook_slug", _secrets.token_urlsafe(24))
+
+    row = {
+        "user_id": user_id,
+        "provider": "facebook",
+        "status": "active",
+        "account_label": existing.get("account_label") if existing else f"App {app_id}",
+        "secret_ciphertext": encrypt_dict(secrets_blob),
+        "config": config,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "last_error": None,
+    }
+    if existing:
+        (_client().from_("user_connections").update(row)
+         .eq("user_id", user_id).eq("provider", "facebook").execute())
+    else:
+        _client().from_("user_connections").insert(row).execute()
+
+    logger.info(f"[Connections] facebook app {app_id} saved for {user_id}")
+    return {"app_id": app_id, "webhook_slug": config["webhook_slug"]}
+
+
+def facebook_app_by_slug(slug: str) -> Optional[Dict[str, Any]]:
+    """Whose app is this webhook path? Returns the decrypted credentials.
+
+    The ONLY way an inbound webhook is authenticated, so it runs before the
+    request body is read at all.
+    """
+    if not slug:
+        return None
+    try:
+        rows = (_client().from_("user_connections")
+                .select("*").eq("provider", "facebook")
+                .eq("config->>webhook_slug", slug).limit(1).execute().data) or []
+        if not rows:
+            return None
+        row = rows[0]
+        secrets_blob = decrypt_dict(row.get("secret_ciphertext") or "") or {}
+        return {
+            "user_id": row["user_id"],
+            "app_id": (row.get("config") or {}).get("app_id") or "",
+            "app_secret": secrets_blob.get("app_secret") or "",
+            "verify_token": secrets_blob.get("verify_token") or "",
+        }
+    except Exception as e:
+        logger.warning(f"[Connections] slug lookup failed: {e}")
+        return None
+
+
+def facebook_app_for_user(user_id: str) -> Dict[str, Any]:
+    """What the owner's settings screen shows. Never returns the secret."""
+    conn = get_connection(user_id, "facebook")
+    if not conn:
+        return {}
+    config = conn.get("config") or {}
+    secrets_blob = conn.get("secrets") or {}
+    return {
+        "app_id": config.get("app_id") or "",
+        "webhook_slug": config.get("webhook_slug") or "",
+        # Presence only — the values themselves never travel to a browser.
+        "has_secret": bool(secrets_blob.get("app_secret")),
+        "has_verify_token": bool(secrets_blob.get("verify_token")),
+    }
+
+
 def save_facebook_page(user_id: str, page_id: str, page_name: str,
                        page_token: str, profile_id: Optional[str] = None
                        ) -> Dict[str, Any]:

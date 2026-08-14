@@ -370,3 +370,91 @@ def test_an_empty_thread_is_not_written(fake_redis, monkeypatch):
     assert ms.store_conversation({"page_id": "EMPTY", "user_id": "u1",
                                   "store_conversations": True}, "NOBODY") is False
     assert called == []
+
+
+# ── bring your own Facebook app ──────────────────────────────────────────────
+#
+# App Review only gates messaging Pages you do NOT own. A customer's own app
+# talking to their own Page needs none of it, so this route works today. The
+# thing that makes it safe is that each connection gets its OWN webhook path:
+# a shared one would force us to parse an unverified body to work out whose
+# secret to check it against.
+
+def test_each_connection_gets_its_own_signature_check():
+    """Two customers, two app secrets. A body signed by one must never verify
+    against the other — that would let any customer forge messages into any
+    other customer's Page."""
+    from app.routes import messenger as mr
+    raw = b'{"object":"page","entry":[]}'
+    sig_a = "sha256=" + hmac.new(b"secret-A", raw, hashlib.sha256).hexdigest()
+    assert mr._signature_ok_with("secret-A", raw, sig_a) is True
+    assert mr._signature_ok_with("secret-B", raw, sig_a) is False
+
+
+def test_a_missing_secret_still_fails_closed():
+    from app.routes import messenger as mr
+    raw = b"{}"
+    assert mr._signature_ok_with("", raw, "sha256=anything") is False
+
+
+def test_an_unknown_slug_looks_the_same_as_a_bad_signature():
+    """403, not 404. A 404 would let anyone enumerate which webhook paths
+    exist, which is the first step to targeting a specific customer."""
+    import asyncio
+    from fastapi import HTTPException
+    from app.routes import messenger as mr
+    import app.services.connection_service as cs
+    original = cs.facebook_app_by_slug
+    cs.facebook_app_by_slug = lambda slug: None
+    try:
+        with pytest.raises(HTTPException) as err:
+            mr._app_or_404("does-not-exist")
+        assert err.value.status_code == 403
+    finally:
+        cs.facebook_app_by_slug = original
+
+
+def test_app_details_are_all_required(monkeypatch):
+    import app.services.connection_service as cs
+    monkeypatch.setattr(cs, "get_connection", lambda *a, **k: None)
+    for args in (("", "secret", "verify"), ("123", "", "verify"), ("123", "secret", "")):
+        with pytest.raises(cs.ConnectionError_) as err:
+            cs.save_facebook_app("u1", *args)
+        assert err.value.code == "missing_app_fields"
+
+
+def test_an_app_id_that_is_not_digits_is_rejected(monkeypatch):
+    """People paste the app NAME here. Saying so beats a Graph error later."""
+    import app.services.connection_service as cs
+    monkeypatch.setattr(cs, "get_connection", lambda *a, **k: None)
+    with pytest.raises(cs.ConnectionError_) as err:
+        cs.save_facebook_app("u1", "My Cool App", "secret1234567890", "verify123")
+    assert err.value.code == "bad_app_id"
+
+
+def test_the_webhook_slug_survives_a_resave(monkeypatch):
+    """It has been pasted into their Facebook app. Regenerating it would
+    silently detach a working webhook with nothing reporting a problem."""
+    import app.services.connection_service as cs
+    captured = {}
+
+    class Table:
+        def from_(self, *_a): return self
+        def select(self, *_a): return self
+        def eq(self, *_a): return self
+        def limit(self, *_a): return self
+        def execute(self): return type("R", (), {"data": []})()
+        def update(self, row): captured.update(row); return self
+        def insert(self, row): captured.update(row); return self
+
+    monkeypatch.setattr(cs, "_client", lambda: Table())
+    monkeypatch.setattr(cs, "encrypt_dict", lambda d: "cipher")
+    monkeypatch.setattr(cs, "decrypt_dict", lambda c: {"pages": {}})
+    monkeypatch.setattr(cs, "get_connection", lambda *a, **k: {
+        "secret_ciphertext": "cipher",
+        "config": {"app_id": "111", "webhook_slug": "KEEP-THIS-SLUG"},
+        "account_label": "App 111",
+    })
+    out = cs.save_facebook_app("u1", "222", "newsecret12345678", "newverify123")
+    assert out["webhook_slug"] == "KEEP-THIS-SLUG"
+    assert captured["config"]["app_id"] == "222", "other fields still update"

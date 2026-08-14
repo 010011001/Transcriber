@@ -63,21 +63,24 @@ async def verify_webhook(request: Request):
     raise HTTPException(status_code=403, detail="Verification failed")
 
 
-def _signature_ok(raw: bytes, header: str) -> bool:
-    """HMAC-SHA256 of the RAW body, keyed by the app secret.
+def _signature_ok_with(secret: str, raw: bytes, header: str) -> bool:
+    """HMAC-SHA256 of the RAW body, keyed by a specific app secret.
 
-    Fails CLOSED when the secret is unset: an unverified endpoint would let
-    anyone on the internet make a customer's Page say anything, on that
-    customer's credits.
+    Fails CLOSED on a missing secret: an unverified endpoint would let anyone
+    on the internet make a customer's Page say anything, on their credits.
     """
-    if not settings.FACEBOOK_APP_SECRET:
-        logger.error("[Messenger] FACEBOOK_APP_SECRET unset — refusing webhook")
+    if not secret:
+        logger.error("[Messenger] no app secret available — refusing webhook")
         return False
     if not header or not header.startswith("sha256="):
         return False
-    expected = hmac.new(settings.FACEBOOK_APP_SECRET.encode(), raw,
-                        hashlib.sha256).hexdigest()
+    expected = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, header.split("=", 1)[1])
+
+
+def _signature_ok(raw: bytes, header: str) -> bool:
+    """The shared endpoint: SoundInked's own app."""
+    return _signature_ok_with(settings.FACEBOOK_APP_SECRET, raw, header)
 
 
 @public_router.post("/webhook")
@@ -105,6 +108,61 @@ async def _process(payload: Dict[str, Any]) -> None:
             logger.info(f"[Messenger] answered {answered} message(s)")
     except Exception as e:
         logger.error(f"[Messenger] payload processing failed: {e}")
+
+
+# ── per-customer webhook: their own Facebook app ──────────────────────────
+#
+# The shared /webhook above belongs to SoundInked's own app, for when App
+# Review eventually approves it. These routes serve customers who brought their
+# own app, which needs no review at all because they own both the app and the
+# Page.
+#
+# The slug identifies WHOSE app is calling before the body is touched, so the
+# signature is checked against the right secret rather than guessed at.
+
+def _app_or_404(slug: str) -> dict:
+    from app.services.connection_service import facebook_app_by_slug
+    app = facebook_app_by_slug(slug)
+    if not app:
+        # Deliberately the same 403 an unsigned request gets: a 404 here would
+        # let anyone probe which slugs exist.
+        raise HTTPException(status_code=403, detail="Unknown webhook")
+    return app
+
+
+@public_router.get("/webhook/{slug}", response_class=PlainTextResponse)
+async def verify_customer_webhook(slug: str, request: Request):
+    """Meta's handshake, against THIS customer's verify token."""
+    app = _app_or_404(slug)
+    params = request.query_params
+    if (params.get("hub.mode") == "subscribe"
+            and app["verify_token"]
+            and hmac.compare_digest(params.get("hub.verify_token", ""),
+                                    app["verify_token"])):
+        logger.info(f"[Messenger] webhook verified for user {app['user_id']}")
+        return PlainTextResponse(params.get("hub.challenge", ""))
+    logger.warning(f"[Messenger] verification refused for slug {slug[:8]}…")
+    raise HTTPException(status_code=403, detail="Verification failed")
+
+
+@public_router.post("/webhook/{slug}")
+async def receive_customer_webhook(slug: str, request: Request,
+                                   background: BackgroundTasks):
+    app = _app_or_404(slug)
+    raw = await request.body()          # raw bytes, before any parsing
+    if not _signature_ok_with(app["app_secret"], raw,
+                              request.headers.get("X-Hub-Signature-256", "")):
+        raise HTTPException(status_code=403, detail="Bad signature")
+
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Malformed payload")
+    if payload.get("object") != "page":
+        return {"status": "ignored"}
+
+    background.add_task(_process, payload)
+    return {"status": "ok"}
 
 
 # ── connecting a Page ─────────────────────────────────────────────────────
@@ -173,6 +231,44 @@ class SelectPageRequest(BaseModel):
     profile_id: Optional[str] = None
 
 
+class FacebookAppRequest(BaseModel):
+    """A customer's own Facebook app.
+
+    Needs no App Review: they own the app and they own the Page, and Meta only
+    gates messaging Pages you do NOT own.
+    """
+    app_id: str = Field(..., min_length=5, max_length=40)
+    app_secret: str = Field(..., min_length=16, max_length=200)
+    verify_token: str = Field(..., min_length=8, max_length=200)
+
+
+@manage_router.get("/app")
+async def get_app(request: Request, user=Depends(require_auth)):
+    """What the owner has configured, plus the URL to paste into Facebook."""
+    from app.services.connection_service import facebook_app_for_user
+    info = facebook_app_for_user(user["sub"])
+    slug = info.get("webhook_slug")
+    base = str(request.base_url).rstrip("/")
+    return {
+        **info,
+        "webhook_url": f"{base}/api/messenger/webhook/{slug}" if slug else "",
+        # The platform app, if this deployment has one configured — that is the
+        # three-click route and it needs no developer console at all.
+        "platform_app_available": bool(settings.FACEBOOK_APP_ID),
+    }
+
+
+@manage_router.post("/app")
+async def save_app(body: FacebookAppRequest, user=Depends(require_auth)):
+    from app.services.connection_service import save_facebook_app, ConnectionError_
+    try:
+        return save_facebook_app(user["sub"], body.app_id, body.app_secret,
+                                 body.verify_token)
+    except ConnectionError_ as e:
+        raise HTTPException(status_code=e.status_code,
+                            detail={"code": e.code, "message": str(e)})
+
+
 class ManualPageRequest(BaseModel):
     """Connect by pasting a Page Access Token.
 
@@ -197,10 +293,24 @@ async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)
     — the lesson Cal.com's _assert_event_type_bookable already encodes.
     """
     token = body.page_access_token.strip()
-    if not settings.FACEBOOK_APP_ID or not settings.FACEBOOK_APP_SECRET:
+
+    # WHOSE app should this token belong to? A customer who brought their own
+    # gets checked against theirs; everyone else against the platform app. Using
+    # the wrong one would reject a perfectly good token with "wrong app", which
+    # is the most confusing failure available here.
+    from app.services.connection_service import facebook_app_for_user
+    from app.services.connection_service import facebook_app_by_slug
+    own = facebook_app_for_user(user["sub"])
+    if own.get("app_id") and own.get("has_secret"):
+        creds = facebook_app_by_slug(own["webhook_slug"]) or {}
+        expect_app_id, app_secret = creds.get("app_id", ""), creds.get("app_secret", "")
+    else:
+        expect_app_id, app_secret = settings.FACEBOOK_APP_ID, settings.FACEBOOK_APP_SECRET
+
+    if not expect_app_id or not app_secret:
         raise HTTPException(status_code=503, detail={
             "code": "not_configured",
-            "message": "Facebook is not configured on this server."})
+            "message": "Add your Facebook App ID and Secret above first."})
     try:
         # IDENTIFY THE PAGE VIA debug_token, NOT /me.
         #
@@ -219,8 +329,7 @@ async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)
             dbg = client.get(
                 f"{GRAPH}/debug_token",
                 params={"input_token": token,
-                        "access_token": f"{settings.FACEBOOK_APP_ID}"
-                                        f"|{settings.FACEBOOK_APP_SECRET}"},
+                        "access_token": f"{expect_app_id}|{app_secret}"},
             )
         if dbg.status_code != 200:
             raise HTTPException(status_code=400, detail={
@@ -234,7 +343,7 @@ async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)
                 "code": "token_invalid",
                 "message": "Facebook says that token is no longer valid. Generate "
                            "a fresh one and paste it again."})
-        if str(info.get("app_id") or "") != str(settings.FACEBOOK_APP_ID):
+        if str(info.get("app_id") or "") != str(expect_app_id):
             raise HTTPException(status_code=400, detail={
                 "code": "wrong_app",
                 "message": "That token was created by a different Facebook app, so "
