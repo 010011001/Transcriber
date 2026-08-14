@@ -167,15 +167,6 @@ async def receive_customer_webhook(slug: str, request: Request,
 
 # ── connecting a Page ─────────────────────────────────────────────────────
 
-class ConnectRequest(BaseModel):
-    """What the browser hands back after Facebook Login.
-
-    The short-lived USER token is exchanged server-side; it never lands in the
-    database. Only per-Page tokens are stored, encrypted.
-    """
-    user_access_token: str = Field(..., min_length=20, max_length=1000)
-
-
 @manage_router.get("/pages")
 async def list_pages(user=Depends(require_auth)):
     """Pages this account has connected."""
@@ -184,58 +175,16 @@ async def list_pages(user=Depends(require_auth)):
             .select("id, page_id, page_name, enabled, connected_at, "
                     "last_message_at, last_error, store_conversations")
             .eq("user_id", user["sub"]).order("connected_at").execute().data) or []
-    return {
-        "pages": rows,
-        "configured": bool(settings.FACEBOOK_APP_ID),
-        # Public by design: an App ID appears in the source of every Facebook
-        # login button on the web. The SECRET never leaves the server.
-        "app_id": settings.FACEBOOK_APP_ID,
-    }
-
-
-class AvailablePagesRequest(BaseModel):
-    user_access_token: str = Field(..., min_length=20, max_length=1000)
-
-
-@manage_router.post("/available")
-async def available_pages(body: AvailablePagesRequest, user=Depends(require_auth)):
-    """Pages the person admins, so they can choose which to wire up.
-
-    POST rather than GET because the token is a live credential: a query
-    parameter would be written into our own access logs, which is the same leak
-    just fixed for outbound Graph calls, one layer up.
-    """
-    token = body.user_access_token.strip()
-    if not token:
-        raise HTTPException(status_code=400, detail="Missing token")
-    try:
-        with httpx.Client(timeout=15) as client:
-            r = client.get(f"{GRAPH}/me/accounts",
-                           params={"fields": "id,name,access_token"},
-                           headers=_auth(token))
-        if r.status_code != 200:
-            raise HTTPException(status_code=400,
-                                detail="Facebook refused that token.")
-        return {"pages": [{"id": p["id"], "name": p.get("name") or p["id"]}
-                          for p in (r.json().get("data") or [])]}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"[Messenger] /me/accounts failed: {e}")
-        raise HTTPException(status_code=502, detail="Could not reach Facebook.")
-
-
-class SelectPageRequest(BaseModel):
-    user_access_token: str = Field(..., min_length=20, max_length=1000)
-    page_id: str = Field(..., min_length=1, max_length=64)
-    profile_id: Optional[str] = None
+    return {"pages": rows}
 
 
 class FacebookAppRequest(BaseModel):
     """A customer's own Facebook app.
 
-    Needs no App Review: they own the app and they own the Page, and Meta only
-    gates messaging Pages you do NOT own.
+    Every customer brings one. Meta only gates messaging Pages you do NOT own,
+    so an owner whose app talks to their own Page needs no App Review, no
+    business verification and no waiting — which is why this is the only setup
+    path rather than a fallback behind a nicer one.
     """
     app_id: str = Field(..., min_length=5, max_length=40)
     app_secret: str = Field(..., min_length=16, max_length=200)
@@ -252,9 +201,6 @@ async def get_app(request: Request, user=Depends(require_auth)):
     return {
         **info,
         "webhook_url": f"{base}/api/messenger/webhook/{slug}" if slug else "",
-        # The platform app, if this deployment has one configured — that is the
-        # three-click route and it needs no developer console at all.
-        "platform_app_available": bool(settings.FACEBOOK_APP_ID),
     }
 
 
@@ -301,16 +247,14 @@ async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)
     from app.services.connection_service import facebook_app_for_user
     from app.services.connection_service import facebook_app_by_slug
     own = facebook_app_for_user(user["sub"])
-    if own.get("app_id") and own.get("has_secret"):
-        creds = facebook_app_by_slug(own["webhook_slug"]) or {}
-        expect_app_id, app_secret = creds.get("app_id", ""), creds.get("app_secret", "")
-    else:
-        expect_app_id, app_secret = settings.FACEBOOK_APP_ID, settings.FACEBOOK_APP_SECRET
-
+    creds = (facebook_app_by_slug(own["webhook_slug"])
+             if own.get("app_id") and own.get("has_secret") else None) or {}
+    expect_app_id, app_secret = creds.get("app_id", ""), creds.get("app_secret", "")
     if not expect_app_id or not app_secret:
-        raise HTTPException(status_code=503, detail={
-            "code": "not_configured",
-            "message": "Add your Facebook App ID and Secret above first."})
+        raise HTTPException(status_code=400, detail={
+            "code": "no_app_configured",
+            "message": "Add your Facebook App ID, Secret and Verify Token in Step 1 "
+                       "first — we check the token against your own app."})
     try:
         # IDENTIFY THE PAGE VIA debug_token, NOT /me.
         #
@@ -405,73 +349,12 @@ async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)
             "message": "Couldn't reach Facebook just then. Please try again."})
 
 
-@manage_router.post("/connect")
-async def connect_page(body: SelectPageRequest, user=Depends(require_auth)):
-    """Wire one Page to this account.
-
-    Three things have to happen together, and the order matters: get the Page's
-    own token, subscribe that Page to our webhook, and only then record it. A
-    Page recorded but not subscribed looks connected and silently never
-    receives anything.
-    """
-    if not settings.FACEBOOK_APP_ID or not settings.FACEBOOK_APP_SECRET:
-        raise HTTPException(status_code=503, detail={
-            "code": "not_configured",
-            "message": "Facebook is not configured on this server."})
-
-    user_id = user["sub"]
-    try:
-        with httpx.Client(timeout=15) as client:
-            accounts = client.get(f"{GRAPH}/me/accounts",
-                                  params={"fields": "id,name,access_token"},
-                                  headers=_auth(body.user_access_token))
-        if accounts.status_code != 200:
-            raise HTTPException(status_code=400, detail={
-                "code": "facebook_rejected",
-                "message": "Facebook refused that login. Try connecting again."})
-
-        page = next((p for p in (accounts.json().get("data") or [])
-                     if str(p.get("id")) == body.page_id), None)
-        if not page or not page.get("access_token"):
-            raise HTTPException(status_code=403, detail={
-                "code": "not_an_admin",
-                "message": "You don't appear to manage that Page."})
-
-        page_token = page["access_token"]
-
-        # Subscribe BEFORE recording, so a stored Page is always a live one.
-        with httpx.Client(timeout=15) as client:
-            sub = client.post(
-                f"{GRAPH}/{body.page_id}/subscribed_apps",
-                params={"subscribed_fields": "messages,messaging_postbacks"},
-                headers=_auth(page_token),
-            )
-        if sub.status_code != 200:
-            logger.warning(f"[Messenger] subscribe failed: {sub.text[:200]}")
-            raise HTTPException(status_code=400, detail={
-                "code": "subscribe_failed",
-                "message": "Facebook wouldn't subscribe that Page. Check you're "
-                           "an admin of it, then try again."})
-
-        from app.services.connection_service import save_facebook_page
-        return save_facebook_page(user_id, body.page_id,
-                                  page.get("name") or body.page_id,
-                                  page_token, body.profile_id)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"[Messenger] connect failed: {e}")
-        raise HTTPException(status_code=500, detail={
-            "code": "connect_failed",
-            "message": "Could not connect that Page. Please try again."})
-
-
 class PageSettings(BaseModel):
     enabled: Optional[bool] = None
     profile_id: Optional[str] = None
     # Off by default. These are the owner's VISITORS' messages — they are the
-    # data controller, so retaining them is their decision to make and their
-    # duty to disclose.
+    # data controller, so retaining them is their decision and their duty to
+    # disclose.
     store_conversations: Optional[bool] = None
 
 

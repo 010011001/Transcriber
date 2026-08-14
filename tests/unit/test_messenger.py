@@ -247,8 +247,15 @@ def _debug_token_returning(monkeypatch, payload, status=200):
         def post(self, *a, **k): return R()
 
     monkeypatch.setattr(mr.httpx, "Client", C)
-    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_ID", "APP123")
-    monkeypatch.setattr(mr.settings, "FACEBOOK_APP_SECRET", "sekret")
+    # The token is checked against the CUSTOMER'S OWN app now — there is no
+    # platform app to fall back to, by design.
+    import app.services.connection_service as cs
+    monkeypatch.setattr(cs, "facebook_app_for_user", lambda uid: {
+        "app_id": "APP123", "webhook_slug": "slug-1",
+        "has_secret": True, "has_verify_token": True})
+    monkeypatch.setattr(cs, "facebook_app_by_slug", lambda slug: {
+        "user_id": "u1", "app_id": "APP123",
+        "app_secret": "sekret", "verify_token": "verify"})
 
 
 def _connect(token="EAA" + "x" * 40):
@@ -494,3 +501,19 @@ def test_connecting_a_page_does_not_wipe_the_app_settings(monkeypatch):
     assert captured["config"]["page_ids"] == ["PAGE9"], "the page was still recorded"
     assert captured["secret_ciphertext"]["app_secret"] == "S", "the app secret was lost"
     assert captured["secret_ciphertext"]["pages"]["PAGE9"] == "page-token"
+
+
+def test_connecting_without_an_app_configured_says_what_to_do(monkeypatch):
+    """There is no platform app to fall back to. Verifying a customer's token
+    against SoundInked's app would reject it as "created by a different app",
+    which tells them nothing about the actual problem."""
+    import asyncio
+    from fastapi import HTTPException
+    from app.routes import messenger as mr
+    import app.services.connection_service as cs
+    monkeypatch.setattr(cs, "facebook_app_for_user", lambda uid: {})
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(mr.connect_with_token(
+            mr.ManualPageRequest(page_access_token="EAA" + "x" * 40), {"sub": "u1"}))
+    assert err.value.detail["code"] == "no_app_configured"
+    assert "Step 1" in err.value.detail["message"]
