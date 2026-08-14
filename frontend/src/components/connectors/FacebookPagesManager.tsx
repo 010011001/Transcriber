@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { MessagesSquare, Trash2, Loader2, ChevronDown, ExternalLink } from 'lucide-react';
 import { SaaSCard } from '../index';
 import { api } from '../../lib/api';
+import { loadFacebookSdk, loginForPages } from '../../lib/facebookSdk';
 import { useToast } from '../../contexts/ToastContext';
 
 /** Connect a Facebook Page so the assistant answers its messages.
@@ -88,11 +89,15 @@ export default function FacebookPagesManager() {
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [appId, setAppId] = useState('');
+  const [choices, setChoices] = useState<{ id: string; name: string }[] | null>(null);
+  const [userToken, setUserToken] = useState('');
 
   const load = async () => {
     try {
       const res = await api.get('/api/messenger/pages');
       setPages(res.data?.pages || []);
+      setAppId(res.data?.app_id || '');
     } catch {
       setPages([]);
     } finally {
@@ -114,6 +119,58 @@ export default function FacebookPagesManager() {
     } catch (e: any) {
       showError(e?.response?.data?.detail?.message
         || 'Could not connect that Page. Check the token and try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** The three-click path: log in, pick a Page, done. Works today for anyone
+   *  with a role on the Facebook app; works for everyone once App Review
+   *  approves pages_messaging. */
+  const connectWithFacebook = async () => {
+    setSaving(true);
+    try {
+      await loadFacebookSdk(appId);
+      const result = await loginForPages();
+      if ('error' in result) {
+        if (result.error !== 'cancelled') showError(result.error);
+        return;
+      }
+      const res = await api.post('/api/messenger/available',
+                                 { user_access_token: result.token });
+      const available = res.data?.pages || [];
+      if (!available.length) {
+        showError("You don't seem to admin any Facebook Pages.");
+        return;
+      }
+      setUserToken(result.token);
+      // One Page is the common case — skip a picker with a single option.
+      if (available.length === 1) {
+        await pickPage(available[0].id, result.token);
+      } else {
+        setChoices(available);
+      }
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message
+        || 'Could not reach Facebook. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pickPage = async (pageId: string, tok?: string) => {
+    setSaving(true);
+    try {
+      const res = await api.post('/api/messenger/connect', {
+        user_access_token: tok || userToken,
+        page_id: pageId,
+      });
+      showSuccess(`${res.data?.page_name || 'Page'} connected.`);
+      setChoices(null);
+      setUserToken('');
+      await load();
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message || 'Could not connect that Page.');
     } finally {
       setSaving(false);
     }
@@ -243,11 +300,50 @@ export default function FacebookPagesManager() {
             </div>
           )}
 
+          {appId && !choices && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={connectWithFacebook}
+                disabled={saving}
+                className="w-full px-4 py-2.5 rounded-lg bg-[#1877F2] text-white text-[13px]
+                           font-semibold hover:opacity-90 transition-opacity
+                           disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {saving ? 'Connecting…' : 'Connect with Facebook'}
+              </button>
+              <p className="text-[11.5px] text-on-surface-variant text-center">
+                You'll pick which Page from a list. Nothing is posted on your behalf.
+              </p>
+            </div>
+          )}
+
+          {choices && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider
+                              text-on-surface-variant">Choose a Page</div>
+              {choices.map((c) => (
+                <button key={c.id} type="button" onClick={() => pickPage(c.id)}
+                        disabled={saving}
+                        className="w-full text-left px-3.5 py-2.5 rounded-lg
+                                   bg-surface-container hover:bg-surface-container-high
+                                   text-[13px] text-on-surface transition-colors
+                                   disabled:opacity-50">
+                  {c.name}
+                </button>
+              ))}
+              <button type="button" onClick={() => { setChoices(null); setUserToken(''); }}
+                      className="text-[12px] text-on-surface-variant hover:underline">
+                Cancel
+              </button>
+            </div>
+          )}
+
           <div className="space-y-2">
             <label htmlFor="fb-page-token"
                    className="block text-[11px] font-semibold uppercase tracking-wider
                               text-on-surface-variant">
-              {pages.length ? 'Connect another Page' : 'Page access token'}
+              {appId ? 'Or paste a Page access token' : 'Page access token'}
             </label>
             <input
               id="fb-page-token"

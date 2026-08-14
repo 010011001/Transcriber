@@ -126,12 +126,28 @@ async def list_pages(user=Depends(require_auth)):
             .select("id, page_id, page_name, enabled, connected_at, "
                     "last_message_at, last_error, store_conversations")
             .eq("user_id", user["sub"]).order("connected_at").execute().data) or []
-    return {"pages": rows, "configured": bool(settings.FACEBOOK_APP_ID)}
+    return {
+        "pages": rows,
+        "configured": bool(settings.FACEBOOK_APP_ID),
+        # Public by design: an App ID appears in the source of every Facebook
+        # login button on the web. The SECRET never leaves the server.
+        "app_id": settings.FACEBOOK_APP_ID,
+    }
 
 
-@manage_router.get("/available")
-async def available_pages(token: str, user=Depends(require_auth)):
-    """Pages the person admins, so they can choose which to wire up."""
+class AvailablePagesRequest(BaseModel):
+    user_access_token: str = Field(..., min_length=20, max_length=1000)
+
+
+@manage_router.post("/available")
+async def available_pages(body: AvailablePagesRequest, user=Depends(require_auth)):
+    """Pages the person admins, so they can choose which to wire up.
+
+    POST rather than GET because the token is a live credential: a query
+    parameter would be written into our own access logs, which is the same leak
+    just fixed for outbound Graph calls, one layer up.
+    """
+    token = body.user_access_token.strip()
     if not token:
         raise HTTPException(status_code=400, detail="Missing token")
     try:
