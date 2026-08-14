@@ -517,3 +517,42 @@ def test_connecting_without_an_app_configured_says_what_to_do(monkeypatch):
             mr.ManualPageRequest(page_access_token="EAA" + "x" * 40), {"sub": "u1"}))
     assert err.value.detail["code"] == "no_app_configured"
     assert "Step 1" in err.value.detail["message"]
+
+
+def test_disconnecting_the_last_page_keeps_the_app_setup(monkeypatch):
+    """Removing a Page must not destroy the App ID, secret, verify token or
+    webhook slug. It did — so disconnecting one Page wiped the whole setup, and
+    reconnecting minted a NEW slug that no longer matched the URL already
+    pasted into their Facebook app. Nothing would have told them."""
+    import app.services.connection_service as cs
+    captured = {}
+    deleted = []
+
+    class Table:
+        def from_(self, name): self._t = name; return self
+        def select(self, *_a): return self
+        def eq(self, *_a): return self
+        def limit(self, *_a): return self
+        def execute(self): return type("R", (), {"data": []})()
+        def update(self, row): captured.update(row); return self
+        def delete(self): deleted.append(self._t); return self
+
+    monkeypatch.setattr(cs, "_client", lambda: Table())
+    monkeypatch.setattr(cs, "encrypt_dict", lambda d: d)
+    monkeypatch.setattr(cs, "decrypt_dict",
+                        lambda c: {"app_secret": "S", "verify_token": "V",
+                                   "pages": {"PAGE1": "tok"}})
+    monkeypatch.setattr(cs, "get_connection", lambda *a, **k: {
+        "secret_ciphertext": "cipher",
+        "config": {"app_id": "111", "webhook_slug": "MUST-SURVIVE",
+                   "page_ids": ["PAGE1"]},
+    })
+
+    cs.delete_facebook_page("u1", "PAGE1")          # the LAST page
+
+    assert "messenger_pages" in deleted, "the page row should go"
+    assert "user_connections" not in deleted, "the app must NOT be deleted"
+    assert captured["config"]["webhook_slug"] == "MUST-SURVIVE"
+    assert captured["config"]["app_id"] == "111"
+    assert captured["secret_ciphertext"]["app_secret"] == "S"
+    assert captured["secret_ciphertext"]["pages"] == {}, "but its token is gone"

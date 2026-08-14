@@ -95,6 +95,32 @@ const STEPS: { title: string; body: React.ReactNode }[] = [
   },
 ];
 
+/** One visual frame for all three steps.
+ *
+ * The first draft used a <details> for step 1 and a bare <label> for step 3,
+ * so they read as unrelated widgets — and step 2 lived INSIDE step 1, which is
+ * why the card jumped from "Step 1" straight to "STEP 3" and looked broken.
+ * Same shell, same casing, done state visible at a glance.
+ */
+function Step({ n, title, done, children }: {
+  n: number; title: string; done?: boolean; children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-lg border border-outline/25 overflow-hidden">
+      <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-surface-container/40">
+        <span className={`shrink-0 w-5 h-5 rounded-full text-[11px] font-bold
+                          flex items-center justify-center
+                          ${done ? 'bg-green/15 text-green'
+                                 : 'bg-surface-container-high text-on-surface-variant'}`}>
+          {done ? '✓' : n}
+        </span>
+        <span className="text-[13px] font-semibold text-on-surface">{title}</span>
+      </div>
+      <div className="px-3.5 py-3 space-y-3">{children}</div>
+    </div>
+  );
+}
+
 export default function FacebookPagesManager() {
   const { showError, showSuccess } = useToast();
   const [pages, setPages] = useState<Page[]>([]);
@@ -302,88 +328,81 @@ export default function FacebookPagesManager() {
           {/* Bring your own Facebook app. Needs no App Review, because the
               customer owns both the app and the Page — Meta only gates
               messaging Pages you do NOT own. */}
-          <details className="border border-outline/25 rounded-lg" open={!app.app_id}>
-            <summary className="cursor-pointer px-3.5 py-2.5 text-[12.5px] font-medium
-                                text-on-surface">
-              {app.app_id ? `Your Facebook app (${app.app_id})` : 'Step 1 — Your Facebook app'}
-            </summary>
-            <div className="px-3.5 pb-3.5 space-y-3">
-              <p className="text-[12px] text-on-surface-variant">
-                Create a free app at{' '}
-                <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer"
-                   className="text-primary hover:underline">developers.facebook.com</a>, add
-                the Messenger product, then copy its details here. You own the app, so
-                Facebook needs no review.
-              </p>
-
-              <div className="grid gap-2">
-                <input value={ownAppId} onChange={(e) => setOwnAppId(e.target.value)}
-                       placeholder="App ID (all digits)" autoComplete="off"
-                       className="w-full px-3 py-2 bg-background border border-outline/50
-                                  rounded-lg text-[13px] text-on-surface
-                                  placeholder:text-on-surface-variant/60
-                                  focus:outline-none focus:border-primary" />
-                <input value={appSecret} onChange={(e) => setAppSecret(e.target.value)}
-                       type="password"
-                       placeholder={app.has_secret ? 'App Secret (saved — retype to change)' : 'App Secret'}
-                       autoComplete="off"
-                       className="w-full px-3 py-2 bg-background border border-outline/50
-                                  rounded-lg text-[13px] text-on-surface
-                                  placeholder:text-on-surface-variant/60
-                                  focus:outline-none focus:border-primary" />
-                <input value={verifyToken} onChange={(e) => setVerifyToken(e.target.value)}
-                       type="password"
-                       placeholder={app.has_verify_token
-                         ? 'Verify Token (saved — retype to change)'
-                         : 'Verify Token — invent any long random string'}
-                       autoComplete="off"
-                       className="w-full px-3 py-2 bg-background border border-outline/50
-                                  rounded-lg text-[13px] text-on-surface
-                                  placeholder:text-on-surface-variant/60
-                                  focus:outline-none focus:border-primary" />
-              </div>
-
-              <button type="button" onClick={saveApp} disabled={saving}
-                      className="px-4 py-2 rounded-lg bg-surface-container-high
-                                 text-on-surface text-[13px] font-semibold
-                                 hover:opacity-90 disabled:opacity-50">
-                {saving ? 'Saving…' : 'Save app details'}
-              </button>
-
-              {app.webhook_url && (
-                <div className="pt-2 border-t border-outline/20 space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider
-                                  text-on-surface-variant">
-                    Step 2 — paste this into your app's Messenger → Webhooks
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 text-[11.5px] text-on-surface break-all
-                                     bg-surface-container px-2.5 py-2 rounded-md">
-                      {app.webhook_url}
-                    </code>
-                    <button type="button" onClick={copyWebhook}
-                            className="shrink-0 p-2 rounded-md bg-surface-container
-                                       hover:bg-surface-container-high" title="Copy">
-                      {copied ? <Check size={13} className="text-green" />
-                              : <Copy size={13} className="text-on-surface-variant" />}
-                    </button>
-                  </div>
-                  <p className="text-[11.5px] text-on-surface-variant">
-                    Use your Verify Token there, and subscribe to{' '}
-                    <strong>messages</strong> and <strong>messaging_postbacks</strong>.
-                    This URL is yours alone — don't share it.
-                  </p>
-                </div>
-              )}
+          <Step n={1} title="Your Facebook app" done={!!app.app_id}>
+            <p className="text-[12px] text-on-surface-variant">
+              Create a free app at{' '}
+              <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer"
+                 className="text-primary hover:underline">developers.facebook.com</a>, add the
+              Messenger product, then copy its details here. You own the app, so Facebook
+              needs no review.
+            </p>
+            <div className="grid gap-2">
+              <input value={ownAppId} onChange={(e) => setOwnAppId(e.target.value)}
+                     placeholder="App ID (all digits)" autoComplete="off"
+                     className="w-full px-3 py-2 bg-background border border-outline/50
+                                rounded-lg text-[13px] text-on-surface
+                                placeholder:text-on-surface-variant/60
+                                focus:outline-none focus:border-primary" />
+              <input value={appSecret} onChange={(e) => setAppSecret(e.target.value)}
+                     type="password" autoComplete="off"
+                     placeholder={app.has_secret ? 'App Secret — saved, retype to change' : 'App Secret'}
+                     className="w-full px-3 py-2 bg-background border border-outline/50
+                                rounded-lg text-[13px] text-on-surface
+                                placeholder:text-on-surface-variant/60
+                                focus:outline-none focus:border-primary" />
+              <input value={verifyToken} onChange={(e) => setVerifyToken(e.target.value)}
+                     type="password" autoComplete="off"
+                     placeholder={app.has_verify_token
+                       ? 'Verify Token — saved, retype to change'
+                       : 'Verify Token — invent any long random string'}
+                     className="w-full px-3 py-2 bg-background border border-outline/50
+                                rounded-lg text-[13px] text-on-surface
+                                placeholder:text-on-surface-variant/60
+                                focus:outline-none focus:border-primary" />
             </div>
-          </details>
+            <button type="button" onClick={saveApp} disabled={saving}
+                    className="px-4 py-2 rounded-lg bg-surface-container-high text-on-surface
+                               text-[13px] font-semibold hover:opacity-90 disabled:opacity-50">
+              {saving ? 'Saving…' : app.app_id ? 'Update app details' : 'Save app details'}
+            </button>
+          </Step>
 
-          <div className="space-y-2">
-            <label htmlFor="fb-page-token"
-                   className="block text-[11px] font-semibold uppercase tracking-wider
-                              text-on-surface-variant">
-              Step 3 — Page access token
-            </label>
+          {/* Always shown, even before it exists — a step that appears out of
+              nowhere is why the card looked like it skipped from 1 to 3. */}
+          <Step n={2} title="Tell Facebook where to send messages" done={!!app.webhook_url}>
+            {app.webhook_url ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[11.5px] text-on-surface break-all
+                                   bg-surface-container px-2.5 py-2 rounded-md">
+                    {app.webhook_url}
+                  </code>
+                  <button type="button" onClick={copyWebhook}
+                          className="shrink-0 p-2 rounded-md bg-surface-container
+                                     hover:bg-surface-container-high" title="Copy">
+                    {copied ? <Check size={13} className="text-green" />
+                            : <Copy size={13} className="text-on-surface-variant" />}
+                  </button>
+                </div>
+                <p className="text-[12px] text-on-surface-variant">
+                  In your app: Messenger → Settings → <strong>Webhooks</strong> → Add Callback
+                  URL. Paste this, use the same Verify Token, and subscribe to{' '}
+                  <strong>messages</strong> and <strong>messaging_postbacks</strong>. This URL
+                  is yours alone.
+                </p>
+              </>
+            ) : (
+              <p className="text-[12px] text-on-surface-variant">
+                Your personal webhook URL appears here once you've saved step 1.
+              </p>
+            )}
+          </Step>
+
+          <Step n={3} title="Connect your Page" done={pages.length > 0}>
+            <p className="text-[12px] text-on-surface-variant">
+              In Messenger → Settings → <strong>Access Tokens</strong>, add your Page,
+              then <strong>Generate Token</strong> and paste it here.
+            </p>
             <input
               id="fb-page-token"
               type="password"
@@ -406,7 +425,7 @@ export default function FacebookPagesManager() {
                 We check it with Facebook before saving.
               </span>
             </div>
-          </div>
+          </Step>
 
           {/* Collapsed by default: five steps in a console most owners have never
               opened is intimidating sitting above the field, and useless below it

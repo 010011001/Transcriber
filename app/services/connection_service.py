@@ -590,22 +590,25 @@ def delete_facebook_page(user_id: str, page_id: str) -> None:
         tokens = {}
     tokens.pop(page_id, None)
 
-    if tokens:
-        blob = {}
-        try:
-            blob = decrypt_dict(existing["secret_ciphertext"]) or {}
-        except Exception:
-            pass
-        blob["pages"] = tokens
-        config = dict(existing.get("config") or {})
-        config["page_ids"] = sorted(tokens.keys())
-        (_client().from_("user_connections").update({
-            "secret_ciphertext": encrypt_dict(blob),   # keeps app_secret + verify_token
-            "config": config,                          # keeps app_id + webhook_slug
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }).eq("user_id", user_id).eq("provider", "facebook").execute())
-    else:
-        delete_connection(user_id, "facebook")
+    # Drop the PAGE and its token — never the app. Deleting the whole
+    # connection when the last Page went took the App ID, App Secret, Verify
+    # Token and webhook slug with it, so disconnecting one Page silently
+    # destroyed the entire setup: reconnecting then minted a NEW slug, which
+    # no longer matched the URL already pasted into their Facebook app. The
+    # customer would have had to notice that on their own.
+    blob = {}
+    try:
+        blob = decrypt_dict(existing["secret_ciphertext"]) or {}
+    except Exception:
+        pass
+    blob["pages"] = tokens
+    config = dict(existing.get("config") or {})
+    config["page_ids"] = sorted(tokens.keys())
+    (_client().from_("user_connections").update({
+        "secret_ciphertext": encrypt_dict(blob),   # keeps app_secret + verify_token
+        "config": config,                          # keeps app_id + webhook_slug
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("user_id", user_id).eq("provider", "facebook").execute())
 
 
 def delete_connection(user_id: str, provider: str) -> None:
