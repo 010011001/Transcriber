@@ -221,6 +221,94 @@ async def get_app(user=Depends(require_auth)):
     }
 
 
+@manage_router.post("/app/test")
+async def test_webhook(user=Depends(require_auth)):
+    """Run Meta's handshake against our own webhook, over the public internet.
+
+    Deliberately goes out through DNS, Cloudflare and nginx instead of calling
+    the handler in-process. The bug this exists to catch was a callback URL
+    that read http:// — which worked perfectly in-process and was refused by
+    Meta. A test that skips the path under test proves nothing.
+
+    urllib rather than httpx, and this is the one place it matters: Meta's
+    handshake carries the verify token as a QUERY PARAMETER, and httpx logs
+    full request URLs at INFO. Using it here would write the customer's shared
+    secret into the container logs — the exact mistake already corrected once
+    in _auth() above. urllib logs nothing.
+
+    Meta's own error for every failure below is the same sentence — "The
+    callback URL or verify token couldn't be validated" — which is why setting
+    this up is guesswork without it. Each branch names the actual cause.
+    """
+    import asyncio
+    import secrets as _secrets
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    from app.services.connection_service import (facebook_app_by_slug,
+                                                 facebook_app_for_user)
+
+    info = facebook_app_for_user(user["sub"])
+    slug = info.get("webhook_slug")
+    if not slug:
+        return {"ok": False, "problem": "No app saved yet. Fill in App ID, App "
+                                        "Secret and Verify Token above, then press "
+                                        "Save app details."}
+
+    stored = facebook_app_by_slug(slug) or {}
+    if not stored.get("verify_token"):
+        return {"ok": False, "problem": "No Verify Token is saved. Type one above "
+                                        "and press Update app details — typing it "
+                                        "alone does not save it."}
+
+    url = f"{_public_base()}/api/messenger/webhook/{slug}"
+    challenge = _secrets.token_hex(8)
+    query = urllib.parse.urlencode({
+        "hub.mode": "subscribe",
+        "hub.challenge": challenge,
+        "hub.verify_token": stored["verify_token"],
+    })
+
+    def _call():
+        # A browser-ish UA on purpose: Cloudflare answers 403 to default
+        # library agents, which would read as "our webhook is down".
+        req = urllib.request.Request(f"{url}?{query}", headers={
+            "User-Agent": "Mozilla/5.0 (compatible; SoundInkedSelfTest/1.0)"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read(200).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(200).decode("utf-8", "replace")
+
+    try:
+        status, body = await asyncio.to_thread(_call)
+    except Exception as e:
+        logger.warning(f"[Messenger] self-test could not reach {url}: {e!r}")
+        return {"ok": False, "webhook_url": url,
+                "problem": f"Could not reach {url} from the public internet "
+                           f"({type(e).__name__}). Facebook will not reach it either."}
+
+    if status == 200 and body == challenge:
+        return {"ok": True, "webhook_url": url,
+                "message": "Facebook can reach this URL and the saved Verify Token "
+                           "works. If Facebook still refuses it, the token typed "
+                           "into Facebook is not the same as the one saved here — "
+                           "retype it in both places."}
+
+    if status == 403 and "Unknown webhook" in body:
+        return {"ok": False, "webhook_url": url,
+                "problem": "That webhook address is not recognised. Re-copy it from "
+                           "the box above — it may have been edited."}
+    if status == 403:
+        return {"ok": False, "webhook_url": url,
+                "problem": "The webhook rejected its own saved Verify Token, which "
+                           "should not happen. Re-save your app details."}
+    return {"ok": False, "webhook_url": url,
+            "problem": f"The webhook answered {status} instead of echoing the "
+                       f"challenge. Facebook needs a 200."}
+
+
 @manage_router.post("/app")
 async def save_app(body: FacebookAppRequest, user=Depends(require_auth)):
     from app.services.connection_service import save_facebook_app, ConnectionError_

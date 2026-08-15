@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MessagesSquare, Trash2, Loader2, ChevronDown, ExternalLink, Copy, Check } from 'lucide-react';
+import { MessagesSquare, Trash2, Loader2, ChevronDown, ExternalLink, Copy, Check, AlertCircle } from 'lucide-react';
 import { SaaSCard } from '../index';
 import { api } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
@@ -134,6 +134,8 @@ export default function FacebookPagesManager() {
   const [appSecret, setAppSecret] = useState('');
   const [verifyToken, setVerifyToken] = useState('');
   const [copied, setCopied] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<any>(null);
 
   const load = async () => {
     try {
@@ -188,6 +190,24 @@ export default function FacebookPagesManager() {
       showError(e?.response?.data?.detail?.message || 'Could not save those details.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Meta answers every failure with the same sentence, so the only way to know
+  // which one you have hit is to perform its handshake ourselves and report the
+  // real cause. Deliberately re-runs against the live URL rather than trusting
+  // what is on screen.
+  const testWebhook = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.post('/api/messenger/app/test', {});
+      setTestResult(res.data);
+    } catch (e: any) {
+      setTestResult({ ok: false,
+        problem: e?.response?.data?.detail?.message || 'Could not run the test.' });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -360,6 +380,13 @@ export default function FacebookPagesManager() {
                                 placeholder:text-on-surface-variant/60
                                 focus:outline-none focus:border-primary" />
             </div>
+            {(appSecret || verifyToken) && (
+              <p className="flex items-center gap-1.5 text-[11.5px] text-amber">
+                <AlertCircle size={12} className="shrink-0" />
+                Not saved yet — press the button below, or Facebook still sees your
+                previous Verify Token.
+              </p>
+            )}
             <button type="button" onClick={saveApp} disabled={saving}
                     className="px-4 py-2 rounded-lg bg-surface-container-high text-on-surface
                                text-[13px] font-semibold hover:opacity-90 disabled:opacity-50">
@@ -390,6 +417,29 @@ export default function FacebookPagesManager() {
                   <strong>messages</strong> and <strong>messaging_postbacks</strong>. This URL
                   is yours alone.
                 </p>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button type="button" onClick={testWebhook} disabled={testing}
+                          className="px-3 py-1.5 rounded-lg bg-surface-container-high
+                                     text-on-surface text-[12px] font-semibold
+                                     hover:opacity-90 disabled:opacity-50">
+                    {testing ? 'Testing…' : 'Test this webhook'}
+                  </button>
+                  <span className="text-[11.5px] text-on-surface-variant">
+                    Checks it the way Facebook will, before you paste it over there.
+                  </span>
+                </div>
+
+                {testResult && (
+                  <div className={`flex gap-2 px-3 py-2.5 rounded-lg text-[12px] leading-relaxed
+                                   ${testResult.ok
+                                     ? 'bg-green/10 text-green'
+                                     : 'bg-error/10 text-error'}`}>
+                    {testResult.ok ? <Check size={14} className="shrink-0 mt-0.5" />
+                                   : <AlertCircle size={14} className="shrink-0 mt-0.5" />}
+                    <span>{testResult.ok ? testResult.message : testResult.problem}</span>
+                  </div>
+                )}
               </>
             ) : (
               <p className="text-[12px] text-on-surface-variant">

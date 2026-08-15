@@ -604,3 +604,117 @@ def test_a_trailing_slash_in_config_does_not_double(monkeypatch):
 def test_no_slug_means_no_url_to_paste(monkeypatch):
     client = _app_client(monkeypatch, "https://soundinked.com", slug="")
     assert client.get("/api/messenger/app").json()["webhook_url"] == ""
+
+
+# ── the self-test button ──────────────────────────────────────────────────────
+# Meta answers every setup failure with one sentence — "The callback URL or
+# verify token couldn't be validated" — whether the URL is unreachable, the
+# scheme is wrong, or the token was simply never saved. These pin that each
+# distinct cause is reported as itself, because that sentence is what made this
+# take two days to diagnose by hand.
+
+class _FakeResponse:
+    def __init__(self, status, body):
+        self.status, self._body = status, body
+
+    def read(self, n=None):
+        return self._body.encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _selftest_client(monkeypatch, *, slug="SLUG123", token="tok", answer=None):
+    """answer(challenge) -> _FakeResponse, or raises to simulate no connection."""
+    import urllib.parse
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import app.routes.messenger as messenger
+    from app.middleware.auth import require_auth
+    import app.services.connection_service as cs
+
+    monkeypatch.setattr(messenger.settings, "FRONTEND_URL", "https://soundinked.com")
+    monkeypatch.setattr(cs, "facebook_app_for_user",
+                        lambda uid: {"webhook_slug": slug} if slug else {})
+    monkeypatch.setattr(cs, "facebook_app_by_slug",
+                        lambda s: {"verify_token": token} if token else {})
+
+    def fake_urlopen(req, timeout=None):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(req.full_url).query)
+        return answer(q["hub.challenge"][0], q["hub.verify_token"][0])
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    api = FastAPI()
+    api.dependency_overrides[require_auth] = lambda: {"sub": "u1", "email": "u@x.com"}
+    api.include_router(messenger.manage_router)
+    return TestClient(api)
+
+
+def test_the_self_test_passes_when_the_webhook_echoes_the_challenge(monkeypatch):
+    seen = {}
+
+    def answer(challenge, token):
+        seen["token"] = token
+        return _FakeResponse(200, challenge)
+
+    client = _selftest_client(monkeypatch, answer=answer)
+    body = client.post("/api/messenger/app/test").json()
+
+    assert body["ok"] is True
+    assert body["webhook_url"] == "https://soundinked.com/api/messenger/webhook/SLUG123"
+    assert seen["token"] == "tok", "it must send the SAVED token, not a placeholder"
+
+
+def test_echoing_the_wrong_thing_is_not_a_pass(monkeypatch):
+    """A 200 alone proves nothing — Meta requires the challenge back verbatim."""
+    client = _selftest_client(monkeypatch,
+                              answer=lambda ch, tok: _FakeResponse(200, "OK"))
+    body = client.post("/api/messenger/app/test").json()
+    assert body["ok"] is False
+
+
+def test_an_unsaved_verify_token_is_named_as_such(monkeypatch):
+    client = _selftest_client(monkeypatch, token="",
+                              answer=lambda ch, tok: _FakeResponse(200, ch))
+    body = client.post("/api/messenger/app/test").json()
+    assert body["ok"] is False
+    assert "Verify Token" in body["problem"]
+    assert "does not save it" in body["problem"], "must say typing is not saving"
+
+
+def test_no_app_at_all_says_save_first(monkeypatch):
+    client = _selftest_client(monkeypatch, slug="",
+                              answer=lambda ch, tok: _FakeResponse(200, ch))
+    body = client.post("/api/messenger/app/test").json()
+    assert body["ok"] is False
+    assert "Save app details" in body["problem"]
+
+
+def test_an_unreachable_webhook_is_not_blamed_on_the_token(monkeypatch):
+    def boom(challenge, token):
+        raise OSError("connection refused")
+
+    client = _selftest_client(monkeypatch, answer=boom)
+    body = client.post("/api/messenger/app/test").json()
+    assert body["ok"] is False
+    assert "Could not reach" in body["problem"]
+    assert "Verify Token" not in body["problem"], "wrong cause would restart the hunt"
+
+
+def test_an_unrecognised_slug_says_so(monkeypatch):
+    import urllib.error
+
+    def refuse(challenge, token):
+        raise urllib.error.HTTPError(
+            "u", 403, "Forbidden", {},
+            __import__("io").BytesIO(b'{"detail":"Unknown webhook"}'))
+
+    client = _selftest_client(monkeypatch, answer=refuse)
+    body = client.post("/api/messenger/app/test").json()
+    assert body["ok"] is False
+    assert "not recognised" in body["problem"]
