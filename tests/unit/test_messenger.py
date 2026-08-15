@@ -435,7 +435,8 @@ def test_app_details_are_all_required(monkeypatch):
     cases = [
         (("", "s" * 32, "verify-token"), "missing_app_id"),
         (("123", "", "verify-token"), "missing_app_secret"),
-        (("123", "s" * 32, ""), "missing_verify_token"),
+        # A blank Verify Token is NOT in this list: we issue one rather than
+        # refusing. See test_a_blank_verify_token_is_issued_not_refused.
     ]
     for args, expected in cases:
         with pytest.raises(cs.ConnectionError_) as err:
@@ -806,3 +807,71 @@ def test_a_blank_app_id_is_still_refused(monkeypatch):
     cs, _ = _app_save_fixture(monkeypatch, SAVED)
     with pytest.raises(cs.ConnectionError_):
         cs.save_facebook_app("u1", "", "", "a-long-enough-token")
+
+
+# ── the Verify Token is issued, not invented ──────────────────────────────────
+# Meta does not care what the value is, only that both sides hold the same one.
+# A string somebody has to think up is pure opportunity for the two copies to
+# disagree — and Meta reports that disagreement with the same sentence it uses
+# for every other failure, so the mismatch is invisible from its end.
+
+def test_a_blank_verify_token_is_issued_not_refused(monkeypatch):
+    cs, captured = _app_save_fixture(monkeypatch, None)      # first-ever save
+
+    cs.save_facebook_app("u1", "111", "s" * 32, "")
+
+    issued = captured["secret_ciphertext"]["verify_token"]
+    assert issued, "a blank Verify Token must be issued, not left empty"
+    assert len(issued) >= 16, f"issued token is too short to be worth issuing: {len(issued)}"
+
+
+def test_two_accounts_never_get_the_same_issued_token(monkeypatch):
+    seen = set()
+    for _ in range(5):
+        cs, captured = _app_save_fixture(monkeypatch, None)
+        cs.save_facebook_app("u1", "111", "s" * 32, "")
+        seen.add(captured["secret_ciphertext"]["verify_token"])
+    assert len(seen) == 5, "issued tokens must not repeat"
+
+
+def test_a_supplied_token_is_still_honoured(monkeypatch):
+    """Issuing is the default, not a rule — the API still accepts a chosen one."""
+    cs, captured = _app_save_fixture(monkeypatch, None)
+    cs.save_facebook_app("u1", "111", "s" * 32, "my-own-chosen-token")
+    assert captured["secret_ciphertext"]["verify_token"] == "my-own-chosen-token"
+
+
+def test_regenerating_replaces_only_the_token(monkeypatch):
+    cs, captured = _app_save_fixture(monkeypatch, SAVED)
+
+    fresh = cs.regenerate_verify_token("u1")
+
+    assert fresh != SAVED["verify_token"], "it must actually change"
+    assert captured["secret_ciphertext"]["verify_token"] == fresh
+    assert captured["secret_ciphertext"]["app_secret"] == SAVED["app_secret"], \
+        "rotating the token must not disturb the App Secret"
+    assert "config" not in captured, "the webhook slug must not be rewritten"
+
+
+def test_regenerating_without_a_saved_app_is_refused(monkeypatch):
+    cs, _ = _app_save_fixture(monkeypatch, None)
+    with pytest.raises(cs.ConnectionError_) as err:
+        cs.regenerate_verify_token("u1")
+    assert err.value.code == "no_facebook_app"
+
+
+def test_the_dashboard_sees_the_token_but_never_the_app_secret(monkeypatch):
+    """The asymmetry is the point: the App Secret signs every inbound payload,
+    so it must never leave the server. The Verify Token only gates Meta's setup
+    handshake, and the owner has to read it to paste it into their own app."""
+    import app.services.connection_service as cs
+    monkeypatch.setattr(cs, "get_connection", lambda *a, **k: {
+        "config": {"app_id": "111", "webhook_slug": "S"},
+        "secrets": {"app_secret": "TOP-SECRET", "verify_token": "shown-to-owner"},
+    })
+
+    out = cs.facebook_app_for_user("u1")
+
+    assert out["verify_token"] == "shown-to-owner"
+    assert "TOP-SECRET" not in str(out), "the App Secret must never be returned"
+    assert out["has_secret"] is True

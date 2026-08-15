@@ -227,6 +227,23 @@ async def get_app(user=Depends(require_auth)):
     }
 
 
+@manage_router.post("/app/verify-token")
+async def new_verify_token(user=Depends(require_auth)):
+    """Issue a fresh Verify Token for this owner's webhook.
+
+    Breaks the existing Facebook setup on purpose — the copy over there stops
+    matching the instant this returns — so the dashboard says so before and
+    after. That is the whole cost of rotating a shared password.
+    """
+    from app.services.connection_service import (ConnectionError_,
+                                                 regenerate_verify_token)
+    try:
+        return {"verify_token": regenerate_verify_token(user["sub"])}
+    except ConnectionError_ as e:
+        raise HTTPException(status_code=e.status_code,
+                            detail={"code": e.code, "message": str(e)})
+
+
 @manage_router.post("/app/test")
 async def test_webhook(user=Depends(require_auth)):
     """Run Meta's handshake against our own webhook, over the public internet.

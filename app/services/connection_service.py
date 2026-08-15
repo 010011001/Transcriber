@@ -411,6 +411,15 @@ def save_facebook_app(user_id: str, app_id: str, app_secret: str,
     app_secret = app_secret or (secrets_blob.get("app_secret") or "")
     verify_token = verify_token or (secrets_blob.get("verify_token") or "")
 
+    # WE ISSUE THIS, the customer does not invent it. Meta does not care what
+    # the value is, only that both sides hold the same one — so a string
+    # somebody has to think up is pure opportunity for the two copies to
+    # disagree, with Meta reporting the mismatch as the same unhelpful sentence
+    # it reports everything else as. A value that can only be copied cannot be
+    # mistyped into a different one.
+    if not verify_token:
+        verify_token = _secrets.token_urlsafe(24)
+
     # Checked here, not on the request model: a Field(...) rejection is a 422
     # whose detail is a list, which the dashboard cannot read, so the real
     # reason never reaches the person who can fix it.
@@ -420,9 +429,9 @@ def save_facebook_app(user_id: str, app_id: str, app_secret: str,
     if len(app_secret) < 16:
         raise ConnectionError_("That App Secret looks too short — copy the whole value.",
                                400, "bad_app_secret")
-    if not verify_token:
-        raise ConnectionError_("Verify Token is required — invent any string, then use "
-                               "the identical one in Facebook.", 400, "missing_verify_token")
+    # No "missing verify token" branch: a blank one is issued above, never
+    # refused. The length check still applies to a value supplied through the
+    # API, which remains allowed for anyone who wants to choose their own.
     if len(verify_token) < 8:
         raise ConnectionError_(
             f"The Verify Token needs at least 8 characters — yours is {len(verify_token)}. "
@@ -484,7 +493,16 @@ def facebook_app_by_slug(slug: str) -> Optional[Dict[str, Any]]:
 
 
 def facebook_app_for_user(user_id: str) -> Dict[str, Any]:
-    """What the owner's settings screen shows. Never returns the secret."""
+    """What the owner's settings screen shows. Never returns the App Secret.
+
+    The Verify Token IS returned, and the difference is deliberate. The App
+    Secret signs every inbound payload, so anyone holding it can make a Page
+    say anything — it must never leave the server. The Verify Token only gates
+    Meta's one-time setup handshake and grants nothing on its own; the owner
+    has to read it to paste it into their own Facebook app, so hiding it would
+    mean asking them to invent one instead, which is what produced two copies
+    that silently disagreed.
+    """
     conn = get_connection(user_id, "facebook")
     if not conn:
         return {}
@@ -493,10 +511,41 @@ def facebook_app_for_user(user_id: str) -> Dict[str, Any]:
     return {
         "app_id": config.get("app_id") or "",
         "webhook_slug": config.get("webhook_slug") or "",
-        # Presence only — the values themselves never travel to a browser.
+        "verify_token": secrets_blob.get("verify_token") or "",
         "has_secret": bool(secrets_blob.get("app_secret")),
         "has_verify_token": bool(secrets_blob.get("verify_token")),
     }
+
+
+def regenerate_verify_token(user_id: str) -> str:
+    """Issue a fresh Verify Token, keeping everything else untouched.
+
+    Whatever is in Facebook stops matching the moment this runs, so the caller
+    must tell the owner to paste the new value over there. Kept separate from
+    save_facebook_app so rotating cannot be a side effect of editing something
+    else.
+    """
+    import secrets as _secrets
+
+    conn = get_connection(user_id, "facebook")
+    if not conn:
+        raise ConnectionError_("Save your Facebook app details first.",
+                               400, "no_facebook_app")
+    try:
+        secrets_blob = decrypt_dict(conn["secret_ciphertext"]) or {}
+    except Exception as e:
+        logger.warning(f"[Connections] could not read existing FB secrets: {e}")
+        raise ConnectionError_("Could not read your saved app details.",
+                               500, "unreadable_secrets")
+
+    token = _secrets.token_urlsafe(24)
+    secrets_blob["verify_token"] = token
+    (_client().from_("user_connections")
+     .update({"secret_ciphertext": encrypt_dict(secrets_blob),
+              "updated_at": datetime.now(timezone.utc).isoformat()})
+     .eq("user_id", user_id).eq("provider", "facebook").execute())
+    logger.info(f"[Connections] verify token regenerated for {user_id}")
+    return token
 
 
 def save_facebook_page(user_id: str, page_id: str, page_name: str,

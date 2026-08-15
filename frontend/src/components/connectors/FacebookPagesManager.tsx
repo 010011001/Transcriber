@@ -54,9 +54,8 @@ const STEPS: { title: string; body: React.ReactNode }[] = [
     body: (
       <>
         Both are under <strong>App Settings → Basic</strong> (click <em>Show</em> for the
-        secret). For the Verify Token, invent any long random string — Facebook doesn't
-        issue it, it's just a password the two of us share. Save, and your webhook URL
-        appears.
+        secret). Save, and your webhook URL and Verify Token both appear below — we
+        issue the token, so there is nothing for you to invent.
       </>
     ),
   },
@@ -64,10 +63,10 @@ const STEPS: { title: string; body: React.ReactNode }[] = [
     title: 'Paste that webhook URL back into Facebook',
     body: (
       <>
-        Messenger → Settings → <strong>Webhooks</strong> → Add Callback URL. Use the URL
-        we showed you and the same Verify Token. Then <strong>Add Subscriptions</strong>{' '}
-        and tick <strong>messages</strong> and <strong>messaging_postbacks</strong> —
-        nothing else.
+        Messenger → Settings → <strong>Webhooks</strong> → Add Callback URL. Copy both
+        the URL and the Verify Token from step 2 — they must match exactly. Then{' '}
+        <strong>Add Subscriptions</strong> and tick <strong>messages</strong> and{' '}
+        <strong>messaging_postbacks</strong> — nothing else.
       </>
     ),
   },
@@ -132,11 +131,11 @@ export default function FacebookPagesManager() {
   const [app, setApp] = useState<any>({});
   const [ownAppId, setOwnAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
-  const [verifyToken, setVerifyToken] = useState('');
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
-  const [savingToken, setSavingToken] = useState(false);
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
 
   const load = async () => {
     try {
@@ -174,18 +173,21 @@ export default function FacebookPagesManager() {
   };
 
   const saveApp = async () => {
-    if (!ownAppId.trim() || !appSecret.trim() || !verifyToken.trim()) {
-      showError('App ID, App Secret and Verify Token are all needed.');
+    if (!ownAppId.trim()) { showError('App ID is needed.'); return; }
+    if (!app.has_secret && !appSecret.trim()) {
+      showError('App Secret is needed — find it under App Settings → Basic.');
       return;
     }
     setSaving(true);
     try {
+      // A blank App Secret means "keep the saved one", so correcting an App ID
+      // no longer means fetching the Secret out of Facebook again.
       await api.post('/api/messenger/app', {
-        app_id: ownAppId.trim(), app_secret: appSecret.trim(),
-        verify_token: verifyToken.trim(),
+        app_id: ownAppId.trim(),
+        ...(appSecret.trim() ? { app_secret: appSecret.trim() } : {}),
       });
-      showSuccess('Saved. Now copy the webhook URL into your Facebook app.');
-      setAppSecret(''); setVerifyToken('');
+      showSuccess('Saved. Your webhook URL and Verify Token are below.');
+      setAppSecret('');
       await load();
     } catch (e: any) {
       showError(e?.response?.data?.detail?.message || 'Could not save those details.');
@@ -194,29 +196,39 @@ export default function FacebookPagesManager() {
     }
   };
 
+  const copyToken = async () => {
+    try {
+      await navigator.clipboard.writeText(app.verify_token || '');
+      setTokenCopied(true);
+      setTimeout(() => setTokenCopied(false), 1800);
+    } catch {
+      showError('Could not copy — select and copy it manually.');
+    }
+  };
+
+  // Rotating breaks the Facebook side until the new value is pasted over
+  // there, so it asks first rather than being a one-click trap.
+  const regenerateToken = async () => {
+    if (!window.confirm(
+      'Issue a new Verify Token?\n\nYour Facebook webhook will stop working '
+      + 'until you paste the new one into Facebook and press Verify and save.')) return;
+    setRegenerating(true);
+    try {
+      await api.post('/api/messenger/app/verify-token', {});
+      showSuccess('New Verify Token issued. Paste it into Facebook now.');
+      setTestResult(null);
+      await load();
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message || 'Could not issue a new token.');
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
   // Meta answers every failure with the same sentence, so the only way to know
   // which one you have hit is to perform its handshake ourselves and report the
   // real cause. Deliberately re-runs against the live URL rather than trusting
   // what is on screen.
-  const saveVerifyToken = async () => {
-    if (!verifyToken.trim()) { showError('Type a Verify Token first.'); return; }
-    setSavingToken(true);
-    try {
-      await api.post('/api/messenger/app', {
-        app_id: (ownAppId || app.app_id || '').trim(),
-        verify_token: verifyToken.trim(),
-      });
-      showSuccess('Verify Token saved. Use the identical value in Facebook.');
-      setVerifyToken('');
-      setTestResult(null);
-      await load();
-    } catch (e: any) {
-      showError(e?.response?.data?.detail?.message || 'Could not save the Verify Token.');
-    } finally {
-      setSavingToken(false);
-    }
-  };
-
   const testWebhook = async () => {
     setTesting(true);
     setTestResult(null);
@@ -433,36 +445,26 @@ export default function FacebookPagesManager() {
                     Verify Token
                   </label>
                   <p className="text-[11.5px] text-on-surface-variant">
-                    A password you invent. It has to be typed identically here and in
-                    Facebook — it is not issued by anyone, and neither side can see the
-                    other's copy.
+                    We issue this for you — Facebook doesn't. Copy it across exactly
+                    as shown; both sides have to hold the identical value.
                   </p>
-                  <div className="flex gap-2">
-                    <input value={verifyToken}
-                           onChange={(e) => setVerifyToken(e.target.value)}
-                           type="password" autoComplete="off"
-                           placeholder={app.has_verify_token
-                             ? 'Saved — type a new one to replace it'
-                             : 'At least 8 characters'}
-                           className="flex-1 px-3 py-2 bg-background border border-outline/50
-                                      rounded-lg text-[13px] text-on-surface
-                                      placeholder:text-on-surface-variant/60
-                                      focus:outline-none focus:border-primary" />
-                    <button type="button" onClick={saveVerifyToken}
-                            disabled={savingToken || !verifyToken.trim()}
-                            className="shrink-0 px-4 py-2 rounded-lg bg-surface-container-high
-                                       text-on-surface text-[13px] font-semibold
-                                       hover:opacity-90 disabled:opacity-50">
-                      {savingToken ? 'Saving…' : 'Save token'}
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-[11.5px] text-on-surface break-all
+                                     bg-surface-container px-2.5 py-2 rounded-md">
+                      {app.verify_token || '—'}
+                    </code>
+                    <button type="button" onClick={copyToken}
+                            className="shrink-0 p-2 rounded-md bg-surface-container
+                                       hover:bg-surface-container-high" title="Copy">
+                      {tokenCopied ? <Check size={13} className="text-green" />
+                                   : <Copy size={13} className="text-on-surface-variant" />}
                     </button>
                   </div>
-                  {verifyToken && (
-                    <p className="flex items-center gap-1.5 text-[11.5px] text-amber">
-                      <AlertCircle size={12} className="shrink-0" />
-                      Not saved yet — press Save token, or Facebook keeps checking
-                      against the previous one.
-                    </p>
-                  )}
+                  <button type="button" onClick={regenerateToken} disabled={regenerating}
+                          className="justify-self-start text-[11.5px] text-on-surface-variant
+                                     underline hover:text-on-surface disabled:opacity-50">
+                    {regenerating ? 'Issuing…' : 'Generate a new one'}
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
