@@ -75,7 +75,20 @@ services:
       - .env
     expose:
       - "8002"
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8002 --workers 4
+    # --proxy-headers: TLS ends at Cloudflare and again at nginx, so without it
+    # the app believes every request arrived over plain HTTP. That is how the
+    # Messenger callback URL came out as http:// — a URL Meta refuses, reported
+    # back as "callback URL or verify token couldn't be validated", which points
+    # at the wrong thing entirely.
+    #
+    # Cloudflare already sends X-Forwarded-Proto: https and nginx passes it
+    # through untouched (measured, not assumed). This flag is only what makes
+    # uvicorn read it. It also makes request.client.host the real visitor rather
+    # than nginx's container address, which is a straight improvement for logs.
+    #
+    # forwarded-allow-ips=* is safe here: port 8002 is `expose`, not published,
+    # so nginx on the compose network is the only thing that can reach it.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8002 --workers 4 --proxy-headers --forwarded-allow-ips=*
     environment:
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
