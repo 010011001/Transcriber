@@ -875,3 +875,77 @@ def test_the_dashboard_sees_the_token_but_never_the_app_secret(monkeypatch):
     assert out["verify_token"] == "shown-to-owner"
     assert "TOP-SECRET" not in str(out), "the App Secret must never be returned"
     assert out["has_secret"] is True
+
+
+# ── naming the speakers in a saved transcript ────────────────────────────────
+# A stored conversation rendered as one run-on paragraph with no idea who said
+# what, because 'messenger' was missing from the front end's list of
+# CONVERSATIONS and fell through to the grouper built for YouTube and files.
+# The labels are resolved once, at save time, and written into the transcript:
+# it has to stay readable after the Page is renamed or disconnected.
+
+def test_the_page_name_is_used_to_label_the_assistant():
+    import app.services.messenger_service as ms
+    assert ms._assistant_label({"page_name": "Bright Smile Dental"}) == "Bright Smile Dental"
+
+
+def test_a_numeric_page_name_is_not_used_as_a_label():
+    """page_name falls back to the page id when Meta gave us nothing, and
+    '841132002427548:' in front of every reply is worse than no name."""
+    import app.services.messenger_service as ms
+    assert ms._assistant_label({"page_name": "841132002427548"}) == "Assistant"
+    assert ms._assistant_label({"page_name": ""}) == "Assistant"
+    assert ms._assistant_label({}) == "Assistant"
+
+
+def test_the_visitor_name_never_breaks_the_sweep(monkeypatch):
+    """Graph being slow or refusing must cost the label, never the transcript."""
+    import app.services.messenger_service as ms
+
+    class Boom:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, *a, **k): raise RuntimeError("graph is down")
+
+    monkeypatch.setattr(ms.httpx, "Client", lambda **k: Boom())
+    assert ms._visitor_name("PSID", "token") == ""
+
+
+def test_a_stored_conversation_names_both_speakers(monkeypatch):
+    import app.services.messenger_service as ms
+    captured = {}
+
+    monkeypatch.setattr(ms, "_load_history", lambda p, s: [
+        {"role": "user", "text": "heloo"},
+        {"role": "assistant", "text": "Hi, you've reached Bright Smile Dental."},
+    ])
+    monkeypatch.setattr(ms, "page_access_token", lambda u, p: "tok")
+    monkeypatch.setattr(ms, "_visitor_name", lambda psid, token: "Reymark Fallorina")
+    monkeypatch.setattr(ms.va, "save_voice_ai_transcript",
+                        lambda **kw: captured.update(kw) or "id")
+
+    ok = ms.store_conversation(
+        {"page_id": "P1", "user_id": "u1", "page_name": "Bright Smile Dental",
+         "store_conversations": True}, "PSID1")
+
+    assert ok is True
+    turns = captured["turns"]
+    assert turns[0]["speaker"] == "Reymark Fallorina"
+    assert turns[1]["speaker"] == "Bright Smile Dental"
+    assert turns[0]["role"] == "user", "role must survive alongside the label"
+    assert captured["source_type"] == "messenger"
+
+
+def test_an_unnamed_visitor_is_still_labelled(monkeypatch):
+    import app.services.messenger_service as ms
+    captured = {}
+    monkeypatch.setattr(ms, "_load_history", lambda p, s: [{"role": "user", "text": "hi"}])
+    monkeypatch.setattr(ms, "page_access_token", lambda u, p: "tok")
+    monkeypatch.setattr(ms, "_visitor_name", lambda psid, token: "")
+    monkeypatch.setattr(ms.va, "save_voice_ai_transcript",
+                        lambda **kw: captured.update(kw) or "id")
+
+    ms.store_conversation({"page_id": "P1", "user_id": "u1", "page_name": "Clinic",
+                           "store_conversations": True}, "PSID1")
+
+    assert captured["turns"][0]["speaker"] == "Visitor"

@@ -115,7 +115,8 @@ export default function TranscriptView() {
   const isLiveTranscript = useMemo(() => {
     const sourceType = task?.source_type;
     const raw = task?.transcript || '';
-    if (sourceType === 'live' || sourceType === 'voice_ai' || sourceType === 'widget_chat') return true;
+    if (sourceType === 'live' || sourceType === 'voice_ai'
+        || sourceType === 'widget_chat' || sourceType === 'messenger') return true;
     if (sourceType === 'url' || sourceType === 'file') return false;
     if (!raw.trim()) return false;
     // Fallback when API omits source_type: live saves "[MM:SS] sentence" per line
@@ -621,8 +622,10 @@ export default function TranscriptView() {
         if (segments.length > 0) return segments;
       }
 
-      // Live segments are now stored speaker-free by the backend.
-      // (We intentionally do not carry a `speaker` field through.)
+      // Live capture is stored speaker-free, so nothing is carried through for
+      // it. Saved CONVERSATIONS take this same branch and do name their
+      // speakers, and dropping that field was why a Messenger transcript could
+      // only ever be labelled by role.
       try {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0 && 'text' in parsed[0]) {
@@ -632,6 +635,7 @@ export default function TranscriptView() {
             text: String(s.text).trim(),
             // Voice/Chat AI Assistant conversations carry a role (user|assistant) per turn.
             ...(s.role ? { role: s.role } : {}),
+            ...(s.speaker ? { speaker: s.speaker } : {}),
           }));
         }
       } catch {
@@ -723,6 +727,25 @@ export default function TranscriptView() {
     return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
   };
 
+  // Who to print in front of a turn.
+  //
+  // A stored conversation names its own speakers (`speaker` per turn) — the
+  // Page name and the visitor's real name, resolved when it was saved, so a
+  // transcript stays readable after the Page is renamed or disconnected.
+  //
+  // Older transcripts have no `speaker`, so they fall back by source. "You" is
+  // right for voice_ai, where the owner is the one talking, and wrong for a
+  // Messenger or website conversation, where the owner is READING what a
+  // stranger said to their assistant.
+  const speakerLabel = (seg: Segment): string => {
+    if (seg.speaker) return seg.speaker;
+    const src = task?.source_type;
+    if (seg.role === 'user') {
+      return src === 'messenger' || src === 'widget_chat' ? 'Visitor' : 'You';
+    }
+    return 'Assistant';
+  };
+
   const getFormattedTranscript = (rawTranscript: string) => {
     try {
       const segments = parseTranscript(rawTranscript, isLiveTranscript);
@@ -734,8 +757,9 @@ export default function TranscriptView() {
           .map((seg) => {
             const cleaned = seg.text.trim();
             const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-            // Voice/Chat AI Assistant turns are labeled by role; live segments stay bare.
-            const who = seg.role ? (seg.role === 'user' ? 'You: ' : 'AI: ') : '';
+            // Voice/Chat AI turns are labelled; live/url/file segments carry no
+            // role and stay bare, so those transcripts render exactly as before.
+            const who = seg.role ? `${speakerLabel(seg)}: ` : '';
             return `[${formatSegmentTimestamp(seg.start)}] ${who}${display}`;
           })
           .join('\n');

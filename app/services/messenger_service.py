@@ -446,6 +446,52 @@ async def handle_message(page_id: str, psid: str, text: str, mid: str = "") -> O
     return reply
 
 
+def _visitor_name(psid: str, token: str) -> str:
+    """The visitor's real name, for labelling a saved transcript.
+
+    Graph will name anyone who has messaged the Page, which is the only reason
+    this is reachable at all — it is not a lookup of strangers. Called once per
+    stored conversation, never per message.
+
+    Returns "" on ANY failure. A transcript that says "Visitor" is a small loss;
+    a sweep that dies because Graph was slow would lose the conversation.
+    """
+    if not (psid and token):
+        return ""
+    try:
+        with httpx.Client(timeout=8) as client:
+            r = client.get(f"{GRAPH}/{settings.FACEBOOK_GRAPH_VERSION}/{psid}",
+                           params={"fields": "first_name,last_name"},
+                           headers=_auth(token))
+        if r.status_code != 200:
+            return ""
+        data = r.json() or {}
+        name = " ".join(p for p in (data.get("first_name"), data.get("last_name")) if p)
+        return name.strip()
+    except Exception as e:
+        logger.info(f"[Messenger] visitor name unavailable: {e}")
+        return ""
+
+
+def _assistant_label(page: Dict[str, Any]) -> str:
+    """What to call the assistant in a saved transcript.
+
+    The Page's own name is what the visitor believes they are talking to, so it
+    reads better than anything internal. Two things it is deliberately NOT:
+
+      the assistant profile name  an owner's private label for a configuration
+                                  ("Example — Support agent"), which would put
+                                  a sample name in front of every reply
+      a bare page id              page_name falls back to the numeric id when
+                                  Meta gave us nothing, and "841132002427548:"
+                                  is worse than no name at all
+    """
+    name = str(page.get("page_name") or "").strip()
+    if name and not name.isdigit():
+        return name
+    return "Assistant"
+
+
 def store_conversation(page: Dict[str, Any], psid: str) -> bool:
     """Write a Messenger thread into the owner's Transcripts — opt-in only.
 
@@ -462,8 +508,19 @@ def store_conversation(page: Dict[str, Any], psid: str) -> bool:
     if not history:
         return False
     try:
+        # Who said it, resolved ONCE and written into the transcript itself
+        # rather than looked up when someone opens it. A stored conversation has
+        # to stay readable after the Page is renamed, the assistant profile is
+        # edited, or the Page is disconnected entirely.
+        assistant_label = _assistant_label(page)
+        visitor_label = _visitor_name(
+            psid, page_access_token(page["user_id"], page["page_id"])) or "Visitor"
+
         turns = [{"role": t.get("role", "user"), "start": 0.0, "end": 0.0,
-                  "text": t.get("text", "")} for t in history]
+                  "text": t.get("text", ""),
+                  "speaker": assistant_label if t.get("role") == "assistant"
+                  else visitor_label}
+                 for t in history]
         va.save_voice_ai_transcript(
             user_id=page["user_id"],
             session_id=f"messenger-{page['page_id']}-{psid[:12]}",
