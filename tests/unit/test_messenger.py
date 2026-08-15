@@ -556,3 +556,51 @@ def test_disconnecting_the_last_page_keeps_the_app_setup(monkeypatch):
     assert captured["config"]["app_id"] == "111"
     assert captured["secret_ciphertext"]["app_secret"] == "S"
     assert captured["secret_ciphertext"]["pages"] == {}, "but its token is gone"
+
+
+# ── the callback URL we print for Meta ────────────────────────────────────────
+# Meta refuses any callback URL that is not HTTPS. TLS terminates at Cloudflare
+# and again at nginx, and nginx forwards no X-Forwarded-Proto, so the app only
+# ever sees a plain HTTP connection: request.base_url rendered
+# "http://api.soundinked.com/...". Meta rejected it and reported "The callback
+# URL or verify token couldn't be validated", which sends you hunting for a
+# token problem that does not exist. TestClient speaks http://testserver, which
+# reproduces the fault exactly.
+
+def _app_client(monkeypatch, frontend_url, slug="SLUG123"):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import app.routes.messenger as messenger
+    from app.middleware.auth import require_auth
+    import app.services.connection_service as cs
+
+    monkeypatch.setattr(messenger.settings, "FRONTEND_URL", frontend_url)
+    monkeypatch.setattr(cs, "facebook_app_for_user",
+                        lambda uid: {"webhook_slug": slug, "app_id": "111"})
+
+    api = FastAPI()
+    api.dependency_overrides[require_auth] = lambda: {"sub": "u1", "email": "u@x.com"}
+    api.include_router(messenger.manage_router)
+    return TestClient(api)
+
+
+def test_the_callback_url_is_built_from_config_not_the_request(monkeypatch):
+    client = _app_client(monkeypatch, "https://soundinked.com")
+    body = client.get("/api/messenger/app").json()
+
+    assert body["webhook_url"] == "https://soundinked.com/api/messenger/webhook/SLUG123"
+    assert "testserver" not in body["webhook_url"], \
+        "the origin must not come from whichever host the request arrived on"
+    assert body["webhook_url"].startswith("https://"), "Meta rejects plain HTTP"
+
+
+def test_a_trailing_slash_in_config_does_not_double(monkeypatch):
+    client = _app_client(monkeypatch, "https://soundinked.com/")
+    body = client.get("/api/messenger/app").json()
+    assert body["webhook_url"] == "https://soundinked.com/api/messenger/webhook/SLUG123"
+
+
+def test_no_slug_means_no_url_to_paste(monkeypatch):
+    client = _app_client(monkeypatch, "https://soundinked.com", slug="")
+    assert client.get("/api/messenger/app").json()["webhook_url"] == ""

@@ -191,13 +191,30 @@ class FacebookAppRequest(BaseModel):
     verify_token: str = Field(..., min_length=8, max_length=200)
 
 
+def _public_base() -> str:
+    """The origin to print in the dashboard for pasting into Meta.
+
+    Deliberately NOT request.base_url. TLS terminates at Cloudflare and again
+    at nginx, and nginx forwards no X-Forwarded-Proto, so the app only ever
+    sees a plain HTTP connection — base_url renders as "http://...". Meta
+    refuses any callback URL that is not HTTPS, so the URL we printed could
+    never validate. Worse, Meta reports that as "The callback URL or verify
+    token couldn't be validated", which sends you hunting for a token problem
+    that isn't there.
+
+    FRONTEND_URL is configured, already backs payment returns and email links,
+    and cannot drift with whichever hostname a request arrived on.
+    """
+    return settings.FRONTEND_URL.rstrip("/")
+
+
 @manage_router.get("/app")
-async def get_app(request: Request, user=Depends(require_auth)):
+async def get_app(user=Depends(require_auth)):
     """What the owner has configured, plus the URL to paste into Facebook."""
     from app.services.connection_service import facebook_app_for_user
     info = facebook_app_for_user(user["sub"])
     slug = info.get("webhook_slug")
-    base = str(request.base_url).rstrip("/")
+    base = _public_base()
     return {
         **info,
         "webhook_url": f"{base}/api/messenger/webhook/{slug}" if slug else "",
