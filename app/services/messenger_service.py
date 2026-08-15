@@ -446,6 +446,61 @@ async def handle_message(page_id: str, psid: str, text: str, mid: str = "") -> O
     return reply
 
 
+def refresh_page_name(user_id: str, page_id: str) -> str:
+    """Fill in a Page's real name once Facebook will tell us it.
+
+    Reading a Page's own name needs `pages_read_engagement`, which a token
+    generated without it does not have — so setup deliberately falls back to
+    the page id rather than failing over something cosmetic. The cost only
+    became visible later: the id ends up printed in the Connectors card AND in
+    front of every assistant line in a saved transcript.
+
+    Rather than making the owner reconnect, this retries whenever they open
+    Connectors and heals the moment the permission appears. The one-hour
+    cooldown is what stops a token that will never have the permission from
+    buying a Graph round trip on every page load.
+
+    Returns the new name, or "" when nothing changed.
+    """
+    if not page_id:
+        return ""
+    cooldown = f"msgr:namechk:{page_id}"
+    try:
+        client = _redis()
+        if client.get(cooldown):
+            return ""
+        client.setex(cooldown, 3600, "1")
+    except Exception:
+        pass                      # Redis down is no reason to skip the lookup
+
+    token = page_access_token(user_id, page_id)
+    if not token:
+        return ""
+    try:
+        with httpx.Client(timeout=8) as c:
+            r = c.get(f"{GRAPH}/{settings.FACEBOOK_GRAPH_VERSION}/{page_id}",
+                      params={"fields": "name"}, headers=_auth(token))
+        if r.status_code != 200:
+            logger.info(f"[Messenger] page name still unavailable: {r.text[:120]}")
+            return ""
+        name = ((r.json() or {}).get("name") or "").strip()
+    except Exception as e:
+        logger.info(f"[Messenger] page name lookup failed: {e}")
+        return ""
+
+    if not name or name == str(page_id):
+        return ""
+    try:
+        from app.services.supabase_client import get_supabase_client
+        (get_supabase_client().from_("messenger_pages").update({"page_name": name})
+         .eq("user_id", user_id).eq("page_id", page_id).execute())
+        logger.info(f"[Messenger] page {page_id} is named {name!r}")
+    except Exception as e:
+        logger.warning(f"[Messenger] could not store page name: {e}")
+        return ""
+    return name
+
+
 def _visitor_name(psid: str, token: str) -> str:
     """The visitor's real name, for labelling a saved transcript.
 

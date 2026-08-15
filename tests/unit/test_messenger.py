@@ -949,3 +949,85 @@ def test_an_unnamed_visitor_is_still_labelled(monkeypatch):
                            "store_conversations": True}, "PSID1")
 
     assert captured["turns"][0]["speaker"] == "Visitor"
+
+
+# ── healing a Page that only knows its own number ────────────────────────────
+# Reading a Page's name needs pages_read_engagement. A token generated without
+# it cannot, so setup falls back to the page id rather than failing over
+# something cosmetic — and the id then appears in the Connectors card and in
+# front of every assistant line in a saved transcript.
+
+def _name_fixture(monkeypatch, status=200, payload=None, token="tok"):
+    import app.services.messenger_service as ms
+    updated = {}
+
+    class Resp:
+        status_code = status
+        text = "err"
+        def json(self): return payload or {}
+
+    class Client:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, *a, **k): return Resp()
+
+    class Redis:
+        store = {}
+        def get(self, k): return self.store.get(k)
+        def setex(self, k, ttl, v): self.store[k] = v
+
+    monkeypatch.setattr(ms, "httpx", type("H", (), {"Client": lambda **k: Client()}))
+    monkeypatch.setattr(ms, "_redis", lambda: Redis())
+    monkeypatch.setattr(ms, "page_access_token", lambda u, p: token)
+
+    class Table:
+        def from_(self, *_a): return self
+        def update(self, row): updated.update(row); return self
+        def eq(self, *_a): return self
+        def execute(self): return type("R", (), {"data": []})()
+
+    monkeypatch.setattr("app.services.supabase_client.get_supabase_client",
+                        lambda: Table())
+    return ms, updated
+
+
+def test_a_page_name_is_stored_once_facebook_will_give_it(monkeypatch):
+    ms, updated = _name_fixture(monkeypatch, payload={"name": "Bright Smile Dental"})
+    assert ms.refresh_page_name("u1", "8411") == "Bright Smile Dental"
+    assert updated == {"page_name": "Bright Smile Dental"}
+
+
+def test_a_missing_permission_changes_nothing(monkeypatch):
+    """The real failure: (#100) requires pages_read_engagement. It must leave
+    the stored name alone rather than blanking it."""
+    ms, updated = _name_fixture(monkeypatch, status=400)
+    assert ms.refresh_page_name("u1", "8411") == ""
+    assert updated == {}
+
+
+def test_the_lookup_is_not_repeated_on_every_page_load(monkeypatch):
+    """Without the cooldown, a token that will never have the permission buys a
+    Graph round trip every time the owner opens Connectors."""
+    ms, _ = _name_fixture(monkeypatch, status=400)
+    ms.refresh_page_name("u1", "8411")
+    calls = []
+    monkeypatch.setattr(ms, "page_access_token",
+                        lambda u, p: calls.append(1) or "tok")
+    ms.refresh_page_name("u1", "8411")
+    assert calls == [], "the cooldown should have short-circuited the second call"
+
+
+def test_no_token_means_no_lookup(monkeypatch):
+    ms, updated = _name_fixture(monkeypatch, token="")
+    assert ms.refresh_page_name("u1", "8411") == ""
+    assert updated == {}
+
+
+def test_a_200_with_no_usable_name_writes_nothing(monkeypatch):
+    """Graph can answer 200 and still not name the Page. Writing "" would erase
+    the id we were using as a label, leaving the card blank; writing the id back
+    would look like a successful lookup and stop the retries forever."""
+    for payload in ({"name": ""}, {}, {"name": "8411"}):
+        ms, updated = _name_fixture(monkeypatch, payload=payload)
+        assert ms.refresh_page_name("u1", "8411") == "", payload
+        assert updated == {}, f"{payload} should not have been stored"

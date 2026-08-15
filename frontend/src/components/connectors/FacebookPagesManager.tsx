@@ -67,6 +67,11 @@ const STEPS: { title: string; body: React.ReactNode }[] = [
         the URL and the Verify Token from step 2 — they must match exactly. Then{' '}
         <strong>Add Subscriptions</strong> and tick <strong>messages</strong> and{' '}
         <strong>messaging_postbacks</strong> — nothing else.
+        <br /><br />
+        When you generate the Page token, also tick{' '}
+        <strong>pages_read_engagement</strong>. Without it Facebook won't tell us your
+        Page's name, and the card below — and every saved transcript — shows the Page
+        number instead. Add it later and the name fills itself in.
       </>
     ),
   },

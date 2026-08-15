@@ -175,6 +175,17 @@ async def list_pages(user=Depends(require_auth)):
             .select("id, page_id, page_name, enabled, connected_at, "
                     "last_message_at, last_error, store_conversations")
             .eq("user_id", user["sub"]).order("connected_at").execute().data) or []
+
+    # A Page whose name is still its id was connected with a token lacking
+    # pages_read_engagement, so setup could not read the name. Retry here — it
+    # heals the moment the owner adds that permission, without asking them to
+    # reconnect. ms.refresh_page_name carries its own hourly cooldown, so a
+    # token that will never have it does not cost a Graph call per page load.
+    for row in rows:
+        if str(row.get("page_name") or "").strip().isdigit():
+            better = ms.refresh_page_name(user["sub"], str(row["page_id"]))
+            if better:
+                row["page_name"] = better
     return {"pages": rows}
 
 
