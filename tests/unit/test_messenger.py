@@ -422,12 +422,25 @@ def test_an_unknown_slug_looks_the_same_as_a_bad_signature():
 
 
 def test_app_details_are_all_required(monkeypatch):
+    """Nothing is stored yet, so nothing can be inherited — every field must be
+    supplied on a first save.
+
+    The codes are per-field now rather than one shared "missing_app_fields".
+    That is the point: the dashboard renders the message, so "App Secret is
+    required" has to be distinguishable from "Verify Token is required" or the
+    person reading it cannot tell which box to fill.
+    """
     import app.services.connection_service as cs
     monkeypatch.setattr(cs, "get_connection", lambda *a, **k: None)
-    for args in (("", "secret", "verify"), ("123", "", "verify"), ("123", "secret", "")):
+    cases = [
+        (("", "s" * 32, "verify-token"), "missing_app_id"),
+        (("123", "", "verify-token"), "missing_app_secret"),
+        (("123", "s" * 32, ""), "missing_verify_token"),
+    ]
+    for args, expected in cases:
         with pytest.raises(cs.ConnectionError_) as err:
             cs.save_facebook_app("u1", *args)
-        assert err.value.code == "missing_app_fields"
+        assert err.value.code == expected, f"{args} gave {err.value.code}"
 
 
 def test_an_app_id_that_is_not_digits_is_rejected(monkeypatch):
@@ -718,3 +731,78 @@ def test_an_unrecognised_slug_says_so(monkeypatch):
     body = client.post("/api/messenger/app/test").json()
     assert body["ok"] is False
     assert "not recognised" in body["problem"]
+
+
+# ── changing one credential without retyping the others ───────────────────────
+# A saved App Secret never travels back to the browser, so a form that demands
+# all three fields makes the Verify Token unchangeable in practice: the save is
+# refused before it leaves the page while Facebook goes on checking against the
+# old value, and nothing anywhere says so.
+
+def _app_save_fixture(monkeypatch, existing_secrets=None):
+    import app.services.connection_service as cs
+    captured = {}
+
+    class Table:
+        def from_(self, *_a): return self
+        def select(self, *_a): return self
+        def eq(self, *_a): return self
+        def limit(self, *_a): return self
+        def execute(self): return type("R", (), {"data": []})()
+        def update(self, row): captured.update(row); return self
+        def insert(self, row): captured.update(row); return self
+
+    monkeypatch.setattr(cs, "_client", lambda: Table())
+    monkeypatch.setattr(cs, "encrypt_dict", lambda d: d)
+    if existing_secrets is None:
+        monkeypatch.setattr(cs, "get_connection", lambda *a, **k: None)
+    else:
+        monkeypatch.setattr(cs, "decrypt_dict", lambda c: dict(existing_secrets))
+        monkeypatch.setattr(cs, "get_connection", lambda *a, **k: {
+            "secret_ciphertext": "cipher",
+            "config": {"app_id": "111", "webhook_slug": "KEEP-ME"},
+            "account_label": "App 111",
+        })
+    return cs, captured
+
+
+SAVED = {"app_secret": "s" * 32, "verify_token": "original-token-value", "pages": {}}
+
+
+def test_the_verify_token_can_change_without_retyping_the_app_secret(monkeypatch):
+    cs, captured = _app_save_fixture(monkeypatch, SAVED)
+
+    cs.save_facebook_app("u1", "111", "", "brand-new-token")
+
+    assert captured["secret_ciphertext"]["verify_token"] == "brand-new-token"
+    assert captured["secret_ciphertext"]["app_secret"] == "s" * 32, \
+        "a blank App Secret must mean 'leave it alone', not 'erase it'"
+    assert captured["config"]["webhook_slug"] == "KEEP-ME"
+
+
+def test_the_app_secret_can_change_without_retyping_the_verify_token(monkeypatch):
+    cs, captured = _app_save_fixture(monkeypatch, SAVED)
+
+    cs.save_facebook_app("u1", "111", "n" * 32, "")
+
+    assert captured["secret_ciphertext"]["app_secret"] == "n" * 32
+    assert captured["secret_ciphertext"]["verify_token"] == "original-token-value"
+
+
+def test_a_short_verify_token_says_how_short_it_is(monkeypatch):
+    """'Reymark' is 7 characters. As a 422 from the request model this arrived
+    as an unreadable list and showed up as 'Could not save those details'."""
+    cs, _ = _app_save_fixture(monkeypatch, SAVED)
+
+    with pytest.raises(cs.ConnectionError_) as err:
+        cs.save_facebook_app("u1", "111", "", "Reymark")
+
+    msg = str(err.value)
+    assert "8 characters" in msg and "yours is 7" in msg, msg
+
+
+
+def test_a_blank_app_id_is_still_refused(monkeypatch):
+    cs, _ = _app_save_fixture(monkeypatch, SAVED)
+    with pytest.raises(cs.ConnectionError_):
+        cs.save_facebook_app("u1", "", "", "a-long-enough-token")

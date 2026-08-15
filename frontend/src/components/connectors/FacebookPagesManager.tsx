@@ -136,6 +136,7 @@ export default function FacebookPagesManager() {
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
+  const [savingToken, setSavingToken] = useState(false);
 
   const load = async () => {
     try {
@@ -197,6 +198,25 @@ export default function FacebookPagesManager() {
   // which one you have hit is to perform its handshake ourselves and report the
   // real cause. Deliberately re-runs against the live URL rather than trusting
   // what is on screen.
+  const saveVerifyToken = async () => {
+    if (!verifyToken.trim()) { showError('Type a Verify Token first.'); return; }
+    setSavingToken(true);
+    try {
+      await api.post('/api/messenger/app', {
+        app_id: (ownAppId || app.app_id || '').trim(),
+        verify_token: verifyToken.trim(),
+      });
+      showSuccess('Verify Token saved. Use the identical value in Facebook.');
+      setVerifyToken('');
+      setTestResult(null);
+      await load();
+    } catch (e: any) {
+      showError(e?.response?.data?.detail?.message || 'Could not save the Verify Token.');
+    } finally {
+      setSavingToken(false);
+    }
+  };
+
   const testWebhook = async () => {
     setTesting(true);
     setTestResult(null);
@@ -370,21 +390,11 @@ export default function FacebookPagesManager() {
                                 rounded-lg text-[13px] text-on-surface
                                 placeholder:text-on-surface-variant/60
                                 focus:outline-none focus:border-primary" />
-              <input value={verifyToken} onChange={(e) => setVerifyToken(e.target.value)}
-                     type="password" autoComplete="off"
-                     placeholder={app.has_verify_token
-                       ? 'Verify Token — saved, retype to change'
-                       : 'Verify Token — invent any long random string'}
-                     className="w-full px-3 py-2 bg-background border border-outline/50
-                                rounded-lg text-[13px] text-on-surface
-                                placeholder:text-on-surface-variant/60
-                                focus:outline-none focus:border-primary" />
             </div>
-            {(appSecret || verifyToken) && (
+            {appSecret && (
               <p className="flex items-center gap-1.5 text-[11.5px] text-amber">
                 <AlertCircle size={12} className="shrink-0" />
-                Not saved yet — press the button below, or Facebook still sees your
-                previous Verify Token.
+                Not saved yet — press the button below.
               </p>
             )}
             <button type="button" onClick={saveApp} disabled={saving}
@@ -417,6 +427,43 @@ export default function FacebookPagesManager() {
                   <strong>messages</strong> and <strong>messaging_postbacks</strong>. This URL
                   is yours alone.
                 </p>
+
+                <div className="grid gap-1.5">
+                  <label className="text-[12px] font-medium text-on-surface">
+                    Verify Token
+                  </label>
+                  <p className="text-[11.5px] text-on-surface-variant">
+                    A password you invent. It has to be typed identically here and in
+                    Facebook — it is not issued by anyone, and neither side can see the
+                    other's copy.
+                  </p>
+                  <div className="flex gap-2">
+                    <input value={verifyToken}
+                           onChange={(e) => setVerifyToken(e.target.value)}
+                           type="password" autoComplete="off"
+                           placeholder={app.has_verify_token
+                             ? 'Saved — type a new one to replace it'
+                             : 'At least 8 characters'}
+                           className="flex-1 px-3 py-2 bg-background border border-outline/50
+                                      rounded-lg text-[13px] text-on-surface
+                                      placeholder:text-on-surface-variant/60
+                                      focus:outline-none focus:border-primary" />
+                    <button type="button" onClick={saveVerifyToken}
+                            disabled={savingToken || !verifyToken.trim()}
+                            className="shrink-0 px-4 py-2 rounded-lg bg-surface-container-high
+                                       text-on-surface text-[13px] font-semibold
+                                       hover:opacity-90 disabled:opacity-50">
+                      {savingToken ? 'Saving…' : 'Save token'}
+                    </button>
+                  </div>
+                  {verifyToken && (
+                    <p className="flex items-center gap-1.5 text-[11.5px] text-amber">
+                      <AlertCircle size={12} className="shrink-0" />
+                      Not saved yet — press Save token, or Facebook keeps checking
+                      against the previous one.
+                    </p>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
                   <button type="button" onClick={testWebhook} disabled={testing}

@@ -185,10 +185,16 @@ class FacebookAppRequest(BaseModel):
     so an owner whose app talks to their own Page needs no App Review, no
     business verification and no waiting — which is why this is the only setup
     path rather than a fallback behind a nicer one.
+
+    Blank means "leave this one alone", and the lengths are checked in the
+    service rather than here on purpose. A Field(...) rejection becomes a 422
+    whose `detail` is a LIST, so the dashboard's `detail.message` lookup finds
+    nothing and shows "Could not save those details" — which is how a Verify
+    Token one character under the minimum looked like a broken save for a day.
     """
     app_id: str = Field(..., min_length=5, max_length=40)
-    app_secret: str = Field(..., min_length=16, max_length=200)
-    verify_token: str = Field(..., min_length=8, max_length=200)
+    app_secret: str = Field("", max_length=200)
+    verify_token: str = Field("", max_length=200)
 
 
 def _public_base() -> str:

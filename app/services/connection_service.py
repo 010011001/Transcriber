@@ -386,9 +386,9 @@ def save_facebook_app(user_id: str, app_id: str, app_secret: str,
     app_id = (app_id or "").strip()
     app_secret = (app_secret or "").strip()
     verify_token = (verify_token or "").strip()
-    if not (app_id and app_secret and verify_token):
-        raise ConnectionError_("App ID, App Secret and Verify Token are all required.",
-                               400, "missing_app_fields")
+
+    if not app_id:
+        raise ConnectionError_("App ID is required.", 400, "missing_app_id")
     if not app_id.isdigit():
         raise ConnectionError_("That App ID doesn't look right — it should be all digits.",
                                400, "bad_app_id")
@@ -402,6 +402,32 @@ def save_facebook_app(user_id: str, app_id: str, app_secret: str,
         except Exception as e:
             logger.warning(f"[Connections] could not read existing FB secrets: {e}")
         config = dict(existing.get("config") or {})
+
+    # A BLANK FIELD MEANS "LEAVE THIS ONE ALONE". A saved App Secret never
+    # travels back to the browser, so demanding it again made changing the
+    # Verify Token on its own impossible — the save was refused before it left
+    # the page, and Facebook went on checking against a token the dashboard had
+    # already replaced on screen. Nothing reported that anywhere.
+    app_secret = app_secret or (secrets_blob.get("app_secret") or "")
+    verify_token = verify_token or (secrets_blob.get("verify_token") or "")
+
+    # Checked here, not on the request model: a Field(...) rejection is a 422
+    # whose detail is a list, which the dashboard cannot read, so the real
+    # reason never reaches the person who can fix it.
+    if not app_secret:
+        raise ConnectionError_("App Secret is required — it's under App Settings → "
+                               "Basic in your Facebook app.", 400, "missing_app_secret")
+    if len(app_secret) < 16:
+        raise ConnectionError_("That App Secret looks too short — copy the whole value.",
+                               400, "bad_app_secret")
+    if not verify_token:
+        raise ConnectionError_("Verify Token is required — invent any string, then use "
+                               "the identical one in Facebook.", 400, "missing_verify_token")
+    if len(verify_token) < 8:
+        raise ConnectionError_(
+            f"The Verify Token needs at least 8 characters — yours is {len(verify_token)}. "
+            "It's a shared password between Facebook and us, so make it long.",
+            400, "weak_verify_token")
 
     secrets_blob["app_secret"] = app_secret
     secrets_blob["verify_token"] = verify_token
