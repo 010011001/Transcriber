@@ -335,6 +335,19 @@ async def health_check():
     }
 
 
+# TEMPORARY — remove after measuring. Answers one question: does Cloudflare's
+# X-Forwarded-Proto actually survive the hop through nginx to this process?
+# Everything else about the scheme fix depends on that, and guessing at it is
+# how the messenger callback URL shipped broken in the first place.
+@app.get("/health/__proto_probe", tags=["health"])
+async def _proto_probe(request: Request):
+    return {
+        "scheme_app_sees": request.url.scheme,
+        "x_forwarded_proto": request.headers.get("x-forwarded-proto", "<absent>"),
+        "cf_visitor": request.headers.get("cf-visitor", "<absent>"),
+    }
+
+
 @app.get("/health/hermes", tags=["health"])
 async def hermes_liveness(response: Response):
     """Dead-man's switch for the monitor itself.
