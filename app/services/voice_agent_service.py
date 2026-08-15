@@ -137,9 +137,45 @@ _END_MARKER_RE = re.compile(r"\[\[\s*END[\s_-]?CHAT\s*\]\]", re.IGNORECASE)
 # it was trying to be. Anchored to the end: a "[[" in the middle is real content.
 _TRUNCATED_MARKER_RE = re.compile(r"\[\[[^\]]{0,40}$")
 
+
+# A marker together with any horizontal space hugging it. The spaces have to
+# come too, or removing a marker that had its own spacing leaves the gap behind
+# instead of the marker. [ \t] and never \n: replies are markdown, and a
+# swallowed newline turns a bulleted list into one run-on line.
+_MARKER_RUN_RE = re.compile(
+    r"[ \t]*(?:" + _ASK_MARKER_RE.pattern + r"|" + _END_MARKER_RE.pattern + r")[ \t]*",
+    re.IGNORECASE,
+)
+
+
+def _strip_state_markers(text: str) -> str:
+    """Remove both state markers without gluing or gapping the text around them.
+
+    A marker becomes a single space, and _MARKER_RUN_RE takes the marker's own
+    spacing with it so the result is one space however the model spaced it.
+    Both halves matter:
+
+      deleting outright  welds the sentences either side of a mid-reply marker
+                         together — observed live as "...complete the booking?
+                         Could you let me know...", with no space at the join,
+                         which reads as the same question asked twice
+      keeping the spaces would leave "booking?   Could" instead: a visible gap
+                         in a Messenger bubble, which does not collapse runs of
+                         spaces the way a browser does in HTML
+
+    The trailing space left on an ordinary reply — where markers normally sit —
+    is removed by the caller's .strip().
+    """
+    return _MARKER_RUN_RE.sub(" ", text)
+
 # Used only if the model reaches for END without having asked first — it still
 # gets a check-in rather than hanging up on someone.
 _FALLBACK_ASK = "Is there anything else I can help you with?"
+
+# Said when the visitor has answered the check-in with a plain no. Voice ends
+# the call on this; a chat thread has nothing to hang up, so the close has to
+# be the words themselves.
+_SIGN_OFF = "You're welcome. Have a great day!"
 
 # Does the reply already end by asking whether there is anything else? Matched
 # loosely because the model phrases it a dozen ways ("anything else I can help
@@ -704,7 +740,7 @@ def split_end_signal(
 
     has_ask = bool(_ASK_MARKER_RE.search(reply))
     has_end = bool(_END_MARKER_RE.search(reply))
-    clean = _END_MARKER_RE.sub("", _ASK_MARKER_RE.sub("", reply)).strip()
+    clean = _strip_state_markers(reply).strip()
 
     # Recover a marker the token budget cut in half. Whatever it says, the
     # fragment must never reach a screen or the TTS.
@@ -721,8 +757,26 @@ def split_end_signal(
             has_ask = True
 
     # Step 2 by the visitor's own words: they were asked, and they said no.
+    #
+    # The conversation is over, so asking AGAIN is the one thing that must not
+    # happen here — and the model does it anyway. Observed live on Messenger:
+    #
+    #   assistant  ...confirmed. Is there anything else I can help you with?
+    #   visitor    Nothing, Thank you
+    #   assistant  Is there anything else I can assist you with today?
+    #
+    # On voice that redundant question is spoken and THEN the line drops, which
+    # is worse than the extra round trip it costs in chat. Nothing about this
+    # branch reopens the session, so replacing the words is safe: the close was
+    # already decided a line above.
     if already_asked and visitor_declined(user_text):
-        return clean, True, True
+        closing = _strip_bolted_on_check_in(clean)
+        if _already_asks_the_question(closing):
+            # The check-in WAS the whole reply, so there is nothing underneath
+            # to keep — _strip_bolted_on_check_in leaves it intact rather than
+            # returning an empty message. Say goodbye instead.
+            closing = _SIGN_OFF
+        return closing, True, True
 
     if has_end:
         if already_asked:

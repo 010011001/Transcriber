@@ -1633,3 +1633,91 @@ def test_the_detector_errs_towards_leaving_replies_alone():
     function words, so it fires only when there is nothing English at all."""
     barely_english = "Villa Serena suite, 240 euro, Lago di Como, con balcone privato and breakfast."
     assert _va._looks_non_english(barely_english) is False
+
+
+# ── after the visitor says no ────────────────────────────────────────────────
+# Observed live on a Messenger booking:
+#
+#   assistant  ...confirmed. Is there anything else I can help you with?
+#   visitor    Nothing, Thank you
+#   assistant  Is there anything else I can assist you with today?
+#
+# split_end_signal had already decided the conversation was over — the session
+# showed wrap_asked=1 and visitor_declined("Nothing, Thank you") is True — but
+# the model's redundant question was still what got sent. On voice that gets
+# SPOKEN and then the line drops, which is worse than the wasted turn in chat.
+
+def test_the_check_in_is_not_repeated_after_a_refusal():
+    reply, asked, ended = va.split_end_signal(
+        "Is there anything else I can assist you with today?",
+        already_asked=True, user_text="Nothing, Thank you")
+
+    assert ended is True
+    assert "anything else" not in reply.lower(), \
+        "they already said no; asking again is the whole bug"
+    assert reply.strip(), "and it must not become an empty message"
+
+
+def test_content_underneath_a_check_in_survives_the_close():
+    """Only the trailing question goes. Replacing the whole reply would throw
+    away the confirmation the visitor actually needs to read."""
+    reply, _, ended = va.split_end_signal(
+        "Your appointment is confirmed for Monday, 17 August at 10:00 am. "
+        "Is there anything else I can help you with?",
+        already_asked=True, user_text="Nothing, thanks")
+
+    assert ended is True
+    assert "confirmed for Monday, 17 August at 10:00 am" in reply
+    assert "anything else" not in reply.lower()
+
+
+# ── markers must not weld sentences together ─────────────────────────────────
+# A marker belongs at the very end, and sub("") is right there. Put one mid
+# reply and sub("") deletes the separator too, which produced this live:
+#
+#   "...so I can complete the booking?Could you let me know whether..."
+
+def test_a_mid_reply_marker_does_not_glue_the_sentences_together():
+    reply, _, _ = va.split_end_signal(
+        "Could you provide an email address so I can complete the booking?"
+        "[[ASK_IF_DONE]]Could you let me know which you'd prefer?",
+        already_asked=False, user_text="Reymark Fallorina")
+
+    assert "booking?Could" not in reply, "the marker was the sentence break"
+    assert "booking? Could" in reply
+
+
+def test_a_trailing_marker_leaves_no_stray_space():
+    """The ordinary case must not regress into 'hours are 9am to 5pm .'"""
+    reply, _, _ = va.split_end_signal(
+        "Our hours are 9am to 5pm.[[ASK_IF_DONE]]",
+        already_asked=False, user_text="what are your hours?")
+    assert reply == "Our hours are 9am to 5pm."
+
+
+def test_markdown_survives_marker_removal():
+    """Replies are markdown on chat and the widget. Leading indentation is what
+    makes a nested list nested, so whitespace must never be collapsed."""
+    reply, _, _ = va.split_end_signal(
+        "Our plans:\n\n- Starter\n  - includes 10 hours\n- Pro\n[[ASK_IF_DONE]]",
+        already_asked=False, user_text="what plans do you have?")
+
+    assert "  - includes 10 hours" in reply, "nested list indentation was lost"
+    assert "Our plans:\n\n- Starter" in reply, "the blank line was lost"
+
+
+def test_a_spaced_mid_reply_marker_does_not_leave_a_gap():
+    """The case that separates the fix from the naive one.
+
+    Substituting " " unconditionally looks correct — .strip() hides it on a
+    trailing marker, which is where markers normally are. Put one mid reply
+    with its own spacing and that version leaves "booking?   Could": a visible
+    gap in a Messenger bubble, where runs of spaces are not collapsed the way
+    a browser collapses them in HTML.
+    """
+    reply, _, _ = va.split_end_signal(
+        "Could you confirm the booking? [[ASK_IF_DONE]] Could you also send a number?",
+        already_asked=False, user_text="yes")
+
+    assert "  " not in reply, f"doubled space left behind: {reply!r}"
+    assert "booking? Could" in reply
