@@ -291,11 +291,17 @@ _BOOKING_SUCCESS_PREFIXES = ("BOOKED", "CANCELLED", "MOVED", "RESCHEDULED",
 # Deliberately only the ASSERTION that it already happened. "Shall I book you
 # in for Tuesday?" and "Tuesday at 2pm is free" must both survive untouched —
 # an assistant that cannot offer a slot is useless.
+# Must name THIS person's booking. A bare "is confirmed" also matches
+# "appointments are confirmed by email once the dentist approves" and "cleans
+# are booked in 45-minute slots" — ordinary descriptions of how the clinic
+# works, which the first version of this replaced with a refusal.
 _BOOKING_CLAIM_RE = re.compile(
-    r"\b(?:is|are|has been|have been)\s+(?:now\s+)?(?:confirmed|booked|scheduled)\b"
-    r"|\bi(?:'ve| have)\s+(?:booked|scheduled|confirmed)\b"
+    r"\byour\s+(?:appointment|booking|visit|slot|reservation)\b[^.?!]{0,40}?"
+    r"\b(?:is|has been)\s+(?:now\s+)?(?:confirmed|booked|scheduled)\b"
+    r"|\bi(?:'ve| have)\s+(?:booked|scheduled|confirmed)\s+you\b"
     r"|\byou(?:'re| are)\s+(?:booked|scheduled|all set)\b"
-    r"|\b(?:booking|appointment)\s+(?:is\s+)?confirmed\b",
+    r"|\b(?:that|it)(?:'s| is)\s+(?:booked|confirmed)\b"
+    r"|\b(?:booked|confirmed)\s+you\s+in\b",
     re.IGNORECASE,
 )
 _UNBACKED_BOOKING_FALLBACK = (
@@ -305,10 +311,28 @@ _UNBACKED_BOOKING_FALLBACK = (
 
 # The model's own preamble leaks through this one, so the vendor's name is in
 # here alongside our own section headings.
+# Anchored to SELF-reference. A bare "these instructions" also matches "please
+# follow these instructions before your appointment", and a bare "business
+# profile" matches any business that talks about business profiles — so the
+# section headings are matched in full instead.
 _DISCLOSURE_RE = re.compile(
-    r"you are chatgpt|large language model|trained by openai|knowledge cutoff"
-    r"|system prompt|business profile|capability boundary|limits the business"
-    r"|my instructions (?:are|say)|these instructions",
+    # NOT the [[ASK_IF_DONE]] / [[END_CHAT]] markers: this guard runs BEFORE
+    # split_end_signal strips them, so they are present on ordinary replies and
+    # matching them refused to answer the opening hours.
+    # Our own prompt, quoted back. Highest precision in the whole pattern: a
+    # dental clinic will never write these sentences, so no grounding check is
+    # doing any work here.
+    r"you are a helpful assistant in a written chat"
+    r"|you are a helpful, natural-sounding voice assistant"
+    r"|ending the conversation —|capability boundary"
+    r"|limits the business profile cannot change|begin business profile"
+    # The underlying model's own preamble, which leaks through verbatim.
+    r"|you are chatgpt|trained by openai|knowledge cutoff|large language model"
+    # Someone asked for the rules and got them. Anchored to SELF-reference:
+    # a bare "these instructions" is ordinary clinical English ("follow these
+    # instructions before your appointment") and blocking it broke real replies.
+    r"|instructions i was given|my instructions\b|developer instructions"
+    r"|my system prompt|the system prompt\b|my configuration\b",
     re.IGNORECASE,
 )
 _DISCLOSURE_FALLBACK = (
@@ -1273,6 +1297,20 @@ async def generate_reply(
     if not cleaned:
         return ""
 
+    # Clear LAST TURN's booking result before anything can fail.
+    #
+    # The voice path builds one ToolContext per WebSocket and reuses it for every
+    # turn of the call, so this flag outlives the turn that set it. Clearing it
+    # inside the tool path was not enough: that path sits behind imports and two
+    # registration calls, and if any of them raise, generate_reply falls back to
+    # a plain reply while the flag still says a booking succeeded — authorising a
+    # fabricated confirmation on a later turn. Reproduced before fixing.
+    if tool_context is not None:
+        try:
+            tool_context.extra.pop("booking_confirmed", None)
+        except Exception:
+            pass
+
     if tool_context is None or not settings.VOICE_TOOLS_ENABLED:
         reply = await asyncio.to_thread(
             _generate_reply_sync, cleaned, history, persona, user_name, channel
@@ -1565,7 +1603,6 @@ async def _generate_reply_with_tools(
     # swaps the registry.
     register_builtins()
     register_booking_tools()
-    tool_context.extra.pop("booking_confirmed", None)
     from app.services.ollama_processor import OllamaProcessor
 
     specs = get_tool_specs(tool_context)

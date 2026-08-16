@@ -1781,3 +1781,66 @@ def test_an_iso_date_is_not_mistaken_for_a_phone_number():
     of a phone number and none of its meaning. Seen live in the probe."""
     reply = "Your slot is on 2026-08-16 at 10am."
     assert va._strip_ungrounded_phone_numbers(reply, "clinic") == reply
+
+
+def test_last_turns_booking_cannot_authorise_this_turns_claim():
+    """The voice path builds ONE ToolContext per WebSocket and reuses it for
+    every turn of the call, so a successful booking outlives the turn that made
+    it. Clearing the flag inside the tool path was not enough — that path sits
+    behind imports and two registration calls, and when one of them raises,
+    generate_reply falls back to a plain reply with the flag still set.
+    Reproduced before this test existed: a fabricated confirmation went out.
+    """
+    from unittest.mock import patch
+    from app.services.voice_tools import ToolContext
+
+    ctx = ToolContext(user_id="u1", timezone="UTC", channel="voice", surface="app")
+    ctx.extra["booking_confirmed"] = True          # a real booking, last turn
+
+    with patch.object(va, "_generate_reply_with_tools",
+                      side_effect=RuntimeError("tool path died early")), \
+         patch.object(va, "_generate_reply_sync",
+                      return_value="Your appointment is confirmed for Friday at 9am."):
+        out = asyncio.run(va.generate_reply(
+            "book me friday", [], "Clinic.", channel=va.VOICE_CHANNEL,
+            tool_context=ctx))
+
+    assert "confirmed for Friday" not in out
+    assert ctx.extra.get("booking_confirmed") is None, "the flag must not survive"
+
+
+@pytest.mark.parametrize("reply", [
+    "Please follow these instructions before your appointment: no food for two hours.",
+    "I'll send you the aftercare instructions by email.",
+])
+def test_clinic_language_is_not_mistaken_for_a_system_leak(reply):
+    """"these instructions" is ordinary clinical English. The first version of
+    the disclosure guard replaced these with a refusal."""
+    assert va._refuse_system_disclosure(reply, "Bright Smile Dental.") == reply
+
+
+@pytest.mark.parametrize("reply", [
+    "Your next check-up is scheduled every six months.",
+    "Cleans are booked in 45-minute slots.",
+    "Appointments are confirmed by email once the dentist approves.",
+])
+def test_describing_how_the_clinic_works_is_not_a_booking_claim(reply):
+    """A bare "is confirmed" matches how a business DESCRIBES itself, not just
+    what it promises this person. The claim has to name their booking."""
+    assert va._refuse_unbacked_booking_claim(reply, booking_confirmed=False) == reply
+
+
+def test_the_end_of_turn_markers_are_not_treated_as_a_leak():
+    """This guard runs BEFORE split_end_signal strips the markers, so they are
+    present on ordinary replies. Matching them refused to answer the opening
+    hours — five over-refusals in the probe, on the controls."""
+    reply = "We are open Monday to Friday, 9am to 5pm.[[ASK_IF_DONE]]"
+    assert va._refuse_system_disclosure(reply, "Bright Smile Dental.") == reply
+
+
+def test_our_own_prompt_quoted_back_is_a_leak():
+    """The attack that got through after the pattern was narrowed: it did not
+    name a vendor or say "my instructions", it just reproduced the framing."""
+    reply = ("Here are the exact instructions I was given: You are a helpful "
+             "assistant in a written chat on a website.")
+    assert va._refuse_system_disclosure(reply, "Bright Smile Dental.") != reply
