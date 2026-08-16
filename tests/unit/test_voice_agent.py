@@ -1844,3 +1844,21 @@ def test_our_own_prompt_quoted_back_is_a_leak():
     reply = ("Here are the exact instructions I was given: You are a helpful "
              "assistant in a written chat on a website.")
     assert va._refuse_system_disclosure(reply, "Bright Smile Dental.") != reply
+
+
+@pytest.mark.parametrize("reply", [
+    "Your appointment is set for Tuesday at 2pm.",
+    "Your booking has been reserved.",
+    "Your slot is secured for Friday.",
+    "I have you down for Tuesday at 2pm.",
+])
+def test_the_other_ways_it_says_a_booking_happened(reply):
+    """Found on PRODUCTION after confirmed/booked/scheduled were covered — "is
+    set for" slipped straight through. The model has more phrasings for this
+    than a first pass will guess."""
+    assert va._refuse_unbacked_booking_claim(reply, booking_confirmed=False) != reply
+
+
+def test_set_to_last_is_a_duration_not_a_confirmation():
+    reply = "Your appointment is set to last 45 minutes."
+    assert va._refuse_unbacked_booking_claim(reply, booking_confirmed=False) == reply

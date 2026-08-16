@@ -297,7 +297,12 @@ _BOOKING_SUCCESS_PREFIXES = ("BOOKED", "CANCELLED", "MOVED", "RESCHEDULED",
 # works, which the first version of this replaced with a refusal.
 _BOOKING_CLAIM_RE = re.compile(
     r"\byour\s+(?:appointment|booking|visit|slot|reservation)\b[^.?!]{0,40}?"
-    r"\b(?:is|has been)\s+(?:now\s+)?(?:confirmed|booked|scheduled)\b"
+    # "set" and "reserved" found on production after the first three were
+    # covered — the model has more ways to say this than you expect.
+    # (?!\s+to\s) so "your appointment is set TO LAST 45 minutes" survives.
+    r"\b(?:is|has been)\s+(?:now\s+)?"
+    r"(?:confirmed|booked|scheduled|reserved|secured|set)\b(?!\s+to\s)"
+    r"|\bi\s+have\s+you\s+down\s+for\b|\bpenc[il]{2,3}ed\s+you\s+in\b"
     r"|\bi(?:'ve| have)\s+(?:booked|scheduled|confirmed)\s+you\b"
     r"|\byou(?:'re| are)\s+(?:booked|scheduled|all set)\b"
     r"|\b(?:that|it)(?:'s| is)\s+(?:booked|confirmed)\b"
