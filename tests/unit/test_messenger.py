@@ -1031,3 +1031,48 @@ def test_a_200_with_no_usable_name_writes_nothing(monkeypatch):
         ms, updated = _name_fixture(monkeypatch, payload=payload)
         assert ms.refresh_page_name("u1", "8411") == "", payload
         assert updated == {}, f"{payload} should not have been stored"
+
+
+# ── a conversation that goes quiet, then comes back ──────────────────────────
+# The flag version of this was wrong: hset merges, so once "stored" was set the
+# sweep skipped the thread for good. A visitor who went quiet for fifteen
+# minutes and came back inside the day had the entire second half of the
+# conversation dropped, while Help promised every conversation was kept.
+
+def test_the_second_half_of_a_resumed_conversation_is_also_stored(monkeypatch):
+    import app.services.messenger_service as ms
+    saved = []
+
+    full = [{"role": "user", "text": "hello"},
+            {"role": "assistant", "text": "Hi there."},
+            {"role": "user", "text": "one more thing"},
+            {"role": "assistant", "text": "Of course."}]
+
+    monkeypatch.setattr(ms, "_load_history", lambda p, s: full)
+    monkeypatch.setattr(ms, "page_access_token", lambda u, p: "tok")
+    monkeypatch.setattr(ms, "_visitor_name", lambda psid, token: "Visitor")
+    monkeypatch.setattr(ms.va, "save_voice_ai_transcript",
+                        lambda **kw: saved.append(kw["turns"]) or "id")
+
+    page = {"page_id": "P1", "user_id": "u1", "page_name": "Clinic",
+            "store_conversations": True}
+
+    ms.store_conversation(page, "PSID", from_index=2)     # only the new turns
+
+    assert len(saved) == 1
+    texts = [t["text"] for t in saved[0]]
+    assert texts == ["one more thing", "Of course."], \
+        "the continuation must be stored without repeating what was already saved"
+
+
+def test_nothing_new_means_nothing_stored(monkeypatch):
+    import app.services.messenger_service as ms
+    monkeypatch.setattr(ms, "_load_history", lambda p, s: [{"role": "user", "text": "hi"}])
+    monkeypatch.setattr(ms, "page_access_token", lambda u, p: "tok")
+    monkeypatch.setattr(ms, "_visitor_name", lambda psid, token: "Visitor")
+    monkeypatch.setattr(ms.va, "save_voice_ai_transcript",
+                        lambda **kw: pytest.fail("should not have stored anything"))
+
+    assert ms.store_conversation(
+        {"page_id": "P1", "user_id": "u1", "page_name": "Clinic",
+         "store_conversations": True}, "PSID", from_index=1) is False

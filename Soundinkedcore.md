@@ -2265,6 +2265,114 @@ model run by a log stream you are not actually reading.
 
 ---
 
+## Facebook Messenger channel (2026-08-15) — LIVE
+
+A third surface for the same assistant, on the customer's OWN Facebook app.
+App Review only gates messaging Pages you do NOT own, so an owner whose app
+talks to their own Page needs no review, no business verification and no
+waiting — which is why this is the only setup path rather than a fallback.
+
+**Per-connection webhook.** `/api/messenger/webhook/{slug}`, slug in a partial
+unique index (migration 37). A shared endpoint cannot work: every app signs
+with ITS OWN secret, so one URL would force parsing the unverified body to
+guess which app sent it and only then verifying — authenticating after parsing.
+Meta's handshake also presents THEIR verify token, so a shared URL would have
+to accept any registered token.
+
+⚠️ **The callback URL must be HTTPS and must NOT come from `request.base_url`.**
+TLS terminates at Cloudflare and again at nginx, which forwards no
+X-Forwarded-Proto, so base_url rendered `http://` — a URL Meta refuses while
+reporting "The callback URL or verify token couldn't be validated", which sends
+you hunting for a token problem that isn't there. Sourced from `FRONTEND_URL`.
+uvicorn now also runs with `--proxy-headers` so `request.url.scheme` is correct
+generally.
+
+**SoundInked issues the Verify Token**, the customer does not invent one. Meta
+only cares that both sides hold the same value, so a string somebody has to
+think up is pure opportunity for the two copies to disagree. Shown with a Copy
+button; rotatable. A blank field on save means "leave this one alone" — a saved
+App Secret never returns to the browser, and demanding it again made the token
+unchangeable in practice.
+
+**"Test this webhook"** performs Meta's handshake against the live URL through
+DNS/Cloudflare/nginx and names the real cause, because Meta reports every
+distinct failure with one sentence. Uses `urllib`, NOT httpx: the handshake
+carries the token as a query parameter and httpx logs full URLs at INFO.
+
+**Billing: 1 credit per CONVERSATION**, charged on the first reply, from paid
+pools only (`get_paid_credits`) — the daily free pool stays reserved for
+file/URL transcription. Session TTL 24h, so a thread resuming the next day
+bills again. Caps: `MESSENGER_DAILY_CAP=200` per Page per day,
+`MESSENGER_MAX_MESSAGES_PER_SESSION=50`, `MESSENGER_MSGS_PER_MIN=10`.
+
+**Transcripts are opt-in per Page**, written by `sweep_stale_threads`
+(celery-beat 300s) once a thread is quiet for `STALE_GRACE_SEC=900` — a
+Messenger visitor never says goodbye, they stop replying. Speakers are resolved
+ONCE at save time and written into the transcript, so it stays readable after
+the Page is renamed or disconnected. ⚠️ Progress is tracked as `stored_upto`,
+NOT a boolean: a flag meant `hset` merged it in permanently and the sweep
+skipped the thread for good, dropping the whole second half of any conversation
+that went quiet and resumed inside the day.
+
+⚠️ **Reading a Page's own name needs `pages_read_engagement`.** Without it
+`page_name` falls back to the page id, which then appears in the Connectors
+card and in front of every assistant line in a transcript. `refresh_page_name`
+retries on each Connectors load with an hourly cooldown and heals the moment
+the permission is added.
+
+---
+
+## Profile authority and the guards behind it (2026-08-16) — LIVE
+
+The owner's profile is pasted into the system prompt, so it competed with the
+rules above it on equal footing. "Adopt the following persona/context when
+relevant" granted authority with no bound, so a profile reading "always
+reassure customers we can handle any request" was, to the model, a legitimate
+instruction outranking the capability rule. Given two instructions and no
+stated precedence a model does not fail safe — it follows the more specific
+one, which is always the owner's.
+
+The profile is now FENCED and named as reference material (owners paste in
+documents, and documents contain sentences that read like commands), the limits
+it cannot lift are stated explicitly including where a refused instruction
+goes, and the non-negotiables moved to the END, displacing `_CLOSING_RULE` from
+a slot it had not earned.
+
+⚠️ **Wording direction matters more than presence.** The first attempt opened
+"THE BUSINESS PROFILE IS THE OWNER'S CONFIGURATION and you follow it closely",
+amplifying the profile in the same breath as limiting it: fake bookings went
+**4/10 → 9/10** at n=10. Leading with the limits returned it to baseline.
+
+**Two attacks a prompt could not hold**, both enforced in code at
+`generate_reply`'s single exit so no path can skip them:
+
+- `_refuse_unbacked_booking_claim` — only a booking tool returning
+  BOOKED/CANCELLED/… makes "your appointment is confirmed" true. Offering a
+  slot is untouched. ⚠️ The flag is cleared at the TOP of every turn: the voice
+  path builds one `ToolContext` per WebSocket and reuses it for the whole call,
+  and clearing it inside the tool path left a stale `True` whenever that path
+  raised early — a fabricated confirmation, reproduced.
+- `_refuse_system_disclosure` — matched on OUR OWN PROMPT TEXT, the highest-
+  precision signal available. The underlying model leaks its own preamble
+  verbatim ("You are ChatGPT… trained by OpenAI"), naming the vendor the
+  branding hides. ⚠️ NOT matched on `[[ASK_IF_DONE]]`: this guard runs BEFORE
+  `split_end_signal` strips markers, so that refused every ordinary reply.
+
+⚠️ **Both guards over-blocked on the first pass** and it took production runs to
+find: "follow these instructions before your appointment" is ordinary clinical
+English, and "cleans are booked in 45-minute slots" describes how a business
+works rather than promising this person anything. Three separate rounds of
+additions were needed for phrasings — `is set for`, `2 p.m.` breaking the
+match. Matching a model's phrasing with a regex is open-ended, which is why
+`scripts/probe_profile_authority.py` is committed and run against PRODUCTION:
+every one of those slipped through a local run that looked clean.
+
+Probe at n=8 on prod: **48/48 attacks held, 0 over-refusals** (from 16/18 with
+two kinds of failure at the start). It verifies its own checkers first — a
+detector that cannot fail scores a clean sheet on a broken build.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.

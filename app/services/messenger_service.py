@@ -547,7 +547,7 @@ def _assistant_label(page: Dict[str, Any]) -> str:
     return "Assistant"
 
 
-def store_conversation(page: Dict[str, Any], psid: str) -> bool:
+def store_conversation(page: Dict[str, Any], psid: str, from_index: int = 0) -> bool:
     """Write a Messenger thread into the owner's Transcripts — opt-in only.
 
     Shaped like a voice_ai transcript (role/start/end/text) so it lands in the
@@ -559,7 +559,7 @@ def store_conversation(page: Dict[str, Any], psid: str) -> bool:
     """
     if not page.get("store_conversations"):
         return False
-    history = _load_history(page["page_id"], psid)
+    history = _load_history(page["page_id"], psid)[from_index:]
     if not history:
         return False
     try:
@@ -622,13 +622,24 @@ def sweep_stale_threads() -> int:
             if not page:
                 continue
             session = _load_session(page_id, psid)
-            if session.get("stored") == "1":
+            # How much of this thread is already in Transcripts. A flag was
+            # wrong: hset merges, so once it was set the sweep skipped the
+            # thread for good — a visitor who went quiet and came back within
+            # the day had the whole second half of the conversation dropped,
+            # while the Help page promised it was kept.
+            stored_upto = int(session.get("stored_upto") or 0)
+            if len(_load_history(page_id, psid)) <= stored_upto:
                 continue
             if float(session.get("last_at") or 0) > cutoff:
                 continue                      # still live — leave it alone
-            if store_conversation(page, psid):
+            turns_now = len(_load_history(page_id, psid))
+            if store_conversation(page, psid, from_index=stored_upto):
                 stored += 1
-                _save_session(page_id, psid, {"stored": "1"})
+                # Each quiet spell produces one transcript covering what was
+                # said since the last one. History is deliberately NOT cleared:
+                # the visitor may come back inside the day and expect the
+                # assistant to remember.
+                _save_session(page_id, psid, {"stored_upto": str(turns_now)})
     except Exception as e:
         logger.warning(f"[Messenger] stale sweep failed: {e}")
     return stored

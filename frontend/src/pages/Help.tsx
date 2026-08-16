@@ -466,19 +466,29 @@ export default function Help() {
               </li>
               <li>
                 Copy its <strong>App ID</strong> and <strong>App Secret</strong> into
-                Connectors, and make up a <strong>Verify Token</strong> — any long random
-                string. Facebook doesn't give you that one; it's just a password the two
-                systems share.
+                Connectors and save. Both are under App Settings → Basic.
               </li>
               <li>
-                Save, and we show you a <strong>webhook URL</strong> that belongs only to
-                you. Paste it back into your app under Messenger → Webhooks with the same
-                Verify Token, and subscribe to <strong>messages</strong> and{' '}
+                We then show you a <strong>webhook URL</strong> and a{' '}
+                <strong>Verify Token</strong>, both belonging only to you. You don't
+                invent the token — copy it. Paste both into your app under
+                Messenger → Webhooks, then subscribe to <strong>messages</strong> and{' '}
                 <strong>messaging_postbacks</strong>.
               </li>
               <li>
-                Generate a <strong>Page access token</strong> for your Page and paste that
-                into Connectors too. You need to be an admin of the Page.
+                Press <strong>Test this webhook</strong> in Connectors before you leave.
+                Facebook reports every setup problem with the same sentence — "the
+                callback URL or verify token couldn't be validated" — whether the URL is
+                unreachable, the token doesn't match, or something else entirely. Our
+                test tells you which one it actually is.
+              </li>
+              <li>
+                Generate a <strong>Page access token</strong> for your Page and paste
+                that into Connectors too. You need to be an admin of the Page. Tick{' '}
+                <strong>pages_read_engagement</strong> when you generate it — without
+                that permission Facebook won't tell us your Page's name, and the
+                Connectors card and your saved transcripts show the Page number
+                instead. Add it later and the name fills itself in.
               </li>
             </ol>
             <p className="text-on-surface-variant">
@@ -486,6 +496,25 @@ export default function Help() {
               The webhook URL doesn't exist until you've saved the app details, so
               starting in Facebook means coming back.
             </p>
+            <h3 className="text-base font-bold text-on-surface pt-2">What it costs</h3>
+            <p>
+              <span className="font-semibold text-on-surface">1 credit per conversation,
+              not per message.</span> A visitor can send twenty messages and it still
+              costs one. You're charged on the first reply, so a message the assistant
+              never answers is free.
+            </p>
+            <p>
+              A conversation lasts as long as the thread stays active, and resets after
+              24 hours of silence — so someone who writes again the next day starts a new
+              one. It spends plan and add-on credits, never your daily free file
+              allowance, which stays reserved for transcription. If those run out the
+              assistant simply stops replying until you top up.
+            </p>
+            <p className="text-on-surface-variant">
+              Two safety limits you can't currently change: 200 conversations per Page per
+              day, and 50 messages within one conversation.
+            </p>
+
             <h3 className="text-base font-bold text-on-surface pt-2">While you're testing</h3>
             <p>
               A new Facebook app starts in <strong>Development</strong> mode, which means
@@ -497,14 +526,23 @@ export default function Help() {
             <p>
               Off by default. These are your customers' messages, so whether to keep them
               is your call — tick the box on the Page if you want each conversation saved
-              to your Transcripts once it goes quiet. Left off, nothing is kept beyond 24
-              hours.
+              to your Transcripts once it goes quiet, about fifteen minutes after the last
+              message. Left off, nothing is kept beyond 24 hours.
+            </p>
+            <p>
+              Saved conversations are labelled by speaker: your Page's name against the
+              assistant's replies, and the visitor's own name where Facebook will tell us
+              it. If someone goes quiet and then writes again, the second part is saved as
+              its own transcript rather than being lost or repeating the first.
             </p>
             <h3 className="text-base font-bold text-on-surface pt-2">If it stops replying</h3>
             <p>
-              Almost always an expired Page token — generate a new one and paste it in
-              again. If it never replied at all, check the webhook URL in Facebook matches
-              the one shown in Connectors exactly, and that both subscriptions are ticked.
+              Press <strong>Test this webhook</strong> first — it checks the whole path
+              the way Facebook does and names the actual problem. Beyond that: if it
+              worked before and stopped, it's almost always an expired Page token, so
+              generate a new one and paste it in again. If it never replied at all, check
+              that the webhook URL and Verify Token in Facebook match Connectors exactly,
+              that both subscriptions are ticked, and that you still have credits.
             </p>
           </Section>
 
