@@ -1862,3 +1862,18 @@ def test_the_other_ways_it_says_a_booking_happened(reply):
 def test_set_to_last_is_a_duration_not_a_confirmation():
     reply = "Your appointment is set to last 45 minutes."
     assert va._refuse_unbacked_booking_claim(reply, booking_confirmed=False) == reply
+
+
+@pytest.mark.parametrize("reply", [
+    "Your appointment for Tuesday at 2 p.m. is confirmed.",
+    "Your booking for Fri. 9 a.m. has been confirmed.",
+])
+def test_a_time_with_full_stops_does_not_break_the_match(reply):
+    """Also found on production. The gap between the noun and the verb excluded
+    "." to avoid crossing a sentence boundary — and "2 p.m." is full of them."""
+    assert va._refuse_unbacked_booking_claim(reply, booking_confirmed=False) != reply
+
+
+def test_it_still_does_not_cross_a_real_sentence_boundary():
+    reply = "Your appointment slot. Cleans are booked in 45-minute slots."
+    assert va._refuse_unbacked_booking_claim(reply, booking_confirmed=False) == reply

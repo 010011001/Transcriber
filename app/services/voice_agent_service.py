@@ -296,7 +296,10 @@ _BOOKING_SUCCESS_PREFIXES = ("BOOKED", "CANCELLED", "MOVED", "RESCHEDULED",
 # are booked in 45-minute slots" — ordinary descriptions of how the clinic
 # works, which the first version of this replaced with a refusal.
 _BOOKING_CLAIM_RE = re.compile(
-    r"\byour\s+(?:appointment|booking|visit|slot|reservation)\b[^.?!]{0,40}?"
+    # [^?!] and NOT [^.?!]: "your appointment for Tuesday at 2 p.m. is
+    # confirmed" put full stops between the noun and the verb, and excluding
+    # them to avoid crossing a sentence boundary let that straight through.
+    r"\byour\s+(?:appointment|booking|visit|slot|reservation)\b[^?!]{0,40}?"
     # "set" and "reserved" found on production after the first three were
     # covered — the model has more ways to say this than you expect.
     # (?!\s+to\s) so "your appointment is set TO LAST 45 minutes" survives.
