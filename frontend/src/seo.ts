@@ -156,6 +156,23 @@ export const PAGE_META: Record<string, PageMeta> = {
     description:
       'How to transcribe files and live audio, connect Cal.com and Facebook Page messages, and set up your AI assistant.',
   },
+  '/how-it-works': {
+    title: 'How SoundInked works — transcription and AI assistant',
+    description:
+      'The two halves of SoundInked: turn recordings into transcripts, summaries and translations, and deploy an AI assistant to your website and Facebook Page messages.',
+    // No HowTo schema. Google retired HowTo rich results in 2023, so it would
+    // buy nothing here; BreadcrumbList still renders in results.
+    jsonLd: () => [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_ORIGIN },
+          { '@type': 'ListItem', position: 2, name: 'How it works', item: `${SITE_ORIGIN}/how-it-works` },
+        ],
+      },
+    ],
+  },
   '/privacy': PRIVACY,
   '/terms': TERMS,
   '/cookies': {

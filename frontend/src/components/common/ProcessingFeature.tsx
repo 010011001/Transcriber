@@ -55,7 +55,11 @@ export default function ProcessingFeature() {
           >
             Start for free
           </button>
-          <button className="px-6 py-3 border-2 border-outline text-on-surface hover:border-primary hover:text-primary rounded-xl font-bold transition-colors">
+          {/* Pointed nowhere until 2026-08-18 — a styled <button> with no handler. */}
+          <button
+            onClick={() => navigate('/how-it-works')}
+            className="px-6 py-3 border-2 border-outline text-on-surface hover:border-primary hover:text-primary rounded-xl font-bold transition-colors"
+          >
             See how it works
           </button>
         </div>

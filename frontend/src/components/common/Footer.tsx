@@ -24,6 +24,7 @@ export default function Footer() {
             <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Product</h3>
             <Link to="/" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Transcribe</Link>
             <Link to="/" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">SoundInked AI</Link>
+            <Link to="/how-it-works" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">How it works</Link>
             <Link to="/pricing" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Pricing</Link>
             <Link to="/help" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Help &amp; guides</Link>
             <Link to="/" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Changelog</Link>
