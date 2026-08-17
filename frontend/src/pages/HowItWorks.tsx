@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Upload, Link2, Radio, Sparkles, Languages, Globe, MessagesSquare, Mic, CalendarCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { PLANS, FREE_TIER, RATES } from '../lib/plans';
@@ -51,7 +51,23 @@ const CREDIT_ROWS: { label: string; cost: string; note: string }[] = [
 
 export default function HowItWorks() {
   const { user } = useAuth();
-  useEffect(() => { window.scrollTo(0, 0); }, []);
+  const { hash } = useLocation();
+
+  // React Router does not act on the fragment itself, and the scroll-to-top
+  // below would beat the browser to it anyway. Footer links point at
+  // #recordings and #assistant, so without this they land at the top of the
+  // page and read as broken links rather than deep links.
+  useEffect(() => {
+    if (!hash) { window.scrollTo(0, 0); return; }
+    const el = document.getElementById(hash.slice(1));
+    if (!el) { window.scrollTo(0, 0); return; }
+    // Layout puts a fixed 4rem navbar over the top of the document.
+    const NAVBAR_OFFSET = 80;
+    window.scrollTo({
+      top: el.getBoundingClientRect().top + window.scrollY - NAVBAR_OFFSET,
+      behavior: 'smooth',
+    });
+  }, [hash]);
 
   const cta = user ? '/transcripts' : '/signup';
   const ctaLabel = user ? 'Go to your transcripts' : 'Start for free';
@@ -83,7 +99,7 @@ export default function HowItWorks() {
         </div>
 
         {/* ---------------- PART ONE ---------------- */}
-        <section className="mb-16">
+        <section id="recordings" className="mb-16 scroll-mt-24">
           <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-2">Part one</p>
           <h2 className="text-3xl font-extrabold text-on-surface mb-3">Recordings in, understanding out</h2>
           <p className="text-on-surface-variant leading-relaxed mb-8">
@@ -135,7 +151,7 @@ export default function HowItWorks() {
         </section>
 
         {/* ---------------- PART TWO ---------------- */}
-        <section className="mb-16">
+        <section id="assistant" className="mb-16 scroll-mt-24">
           <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-2">Part two</p>
           <h2 className="text-3xl font-extrabold text-on-surface mb-3">An assistant that answers for you</h2>
           <p className="text-on-surface-variant leading-relaxed mb-8">

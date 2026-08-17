@@ -156,6 +156,11 @@ export const PAGE_META: Record<string, PageMeta> = {
     description:
       'How to transcribe files and live audio, connect Cal.com and Facebook Page messages, and set up your AI assistant.',
   },
+  '/contact': {
+    title: 'Contact — SoundInked',
+    description:
+      'How to reach SoundInked: support email, where to report a problem, and what to do about your data.',
+  },
   '/how-it-works': {
     title: 'How SoundInked works — transcription and AI assistant',
     description:

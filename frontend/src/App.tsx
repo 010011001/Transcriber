@@ -28,6 +28,7 @@ import Terms from './pages/Terms';
 import Cookies from './pages/Cookies';
 import Help from './pages/Help';
 import HowItWorks from './pages/HowItWorks';
+import Contact from './pages/Contact';
 import UseCase from './pages/UseCase';
 import RecordingConsent from './pages/RecordingConsent';
 import Assistant from './pages/Assistant';
@@ -146,6 +147,7 @@ const router = createBrowserRouter([
       // unlocks), and reachable from the footer + in-app links.
       { path: 'help', element: <Layout><Help /></Layout> },
       { path: 'how-it-works', element: <Layout><HowItWorks /></Layout> },
+      { path: 'contact', element: <Layout><Contact /></Layout> },
       // Audience landing pages. Plain Layout, not PublicRoute: these are the
       // pages strangers arrive on from search, and a signed-in user following a
       // link to one should read it rather than be bounced to /transcripts.

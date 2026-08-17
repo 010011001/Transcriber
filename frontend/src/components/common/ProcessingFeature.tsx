@@ -40,9 +40,13 @@ export default function ProcessingFeature() {
           SoundInked AI
         </div>
         
-        <h2 className="text-4xl sm:text-5xl font-extrabold text-on-surface tracking-tight mb-6 leading-tight font-display">
+        {/* h1, not h2: this renders only on Home (checked 2026-08-18), and the
+            homepage had NO h1 at all — the hero headline was marked up as a
+            subheading, leaving the site's most important page with no top-level
+            heading for search engines or screen readers to anchor on. */}
+        <h1 className="text-4xl sm:text-5xl font-extrabold text-on-surface tracking-tight mb-6 leading-tight font-display">
           Turn audio into <span className="text-primary">decisions.</span><br />Instantly.
-        </h2>
+        </h1>
         
         <p className="text-lg text-on-surface-variant leading-relaxed mb-8 max-w-lg">
           Don't just transcribe. Extract action items, summaries, and key takeaways in seconds. Built for teams who can't afford to miss a detail.
