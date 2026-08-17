@@ -5,7 +5,9 @@ import { USE_CASES } from '../../data/useCases';
 import { useAuth } from '../../contexts/AuthContext';
 import ReportProblemModal from '../ReportProblemModal';
 
-const LINK = 'text-sm text-[#a3a3a3] hover:text-white transition-colors text-left';
+// py-1.5 is not cosmetic: these were 20px tall, under the 24px WCAG 2.5.8
+// minimum target size. #a3a3a3 on #111111 is 7.4:1 and already passed.
+const LINK = 'text-sm text-[#a3a3a3] hover:text-white transition-colors text-left py-1.5';
 
 export default function Footer() {
   const { user } = useAuth();
@@ -19,7 +21,7 @@ export default function Footer() {
           <div className="mb-4 text-white">
             <Logo linkTo="/" />
           </div>
-          <p className="text-sm text-[#737373] leading-relaxed">
+          <p className="text-sm text-[#a3a3a3] leading-relaxed">
             Turn any audio or video into transcripts, summaries, and action items — in under 60 seconds.
           </p>
         </div>
@@ -34,7 +36,7 @@ export default function Footer() {
                 six links that silently went home. Changelog and Blog are removed
                 rather than repointed: neither exists, and a link to an empty
                 changelog reads as an abandoned product, which is worse than no link. */}
-            <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Product</h3>
+            <h3 className="text-[10px] font-bold text-[#8a8a8a] tracking-widest uppercase">Product</h3>
             <Link to="/how-it-works#recordings" className={LINK}>Transcribe</Link>
             <Link to="/how-it-works#assistant" className={LINK}>SoundInked AI</Link>
             <Link to="/how-it-works" className={LINK}>How it works</Link>
@@ -45,12 +47,12 @@ export default function Footer() {
           {/* Use cases. These pages only get crawled if something links to
               them — an orphan page is one Google finds late and ranks low. */}
           <div className="flex flex-col gap-4">
-            <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Use cases</h3>
+            <h3 className="text-[10px] font-bold text-[#8a8a8a] tracking-widest uppercase">Use cases</h3>
             {USE_CASES.map((uc) => (
               <Link
                 key={uc.slug}
                 to={`/for/${uc.slug}`}
-                className="text-sm text-[#a3a3a3] hover:text-white transition-colors"
+                className={LINK}
               >
                 {uc.navLabel}
               </Link>
@@ -59,7 +61,7 @@ export default function Footer() {
 
           {/* Company */}
           <div className="flex flex-col gap-4">
-            <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Company</h3>
+            <h3 className="text-[10px] font-bold text-[#8a8a8a] tracking-widest uppercase">Company</h3>
             <Link to="/contact" className={LINK}>Contact</Link>
             {/* Feedback reuses the Report a problem modal that already exists in
                 the Navbar — it attaches context the user would otherwise have to
@@ -76,21 +78,21 @@ export default function Footer() {
 
           {/* Legal */}
           <div className="flex flex-col gap-4">
-            <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Legal</h3>
+            <h3 className="text-[10px] font-bold text-[#8a8a8a] tracking-widest uppercase">Legal</h3>
             {/* /privacy and /terms, not /legal/*: those render the same
                 components but seo.ts folds their canonical onto these URLs.
                 Linking the non-canonical copy internally spends crawl budget
                 on a page we've already told Google to ignore. */}
-            <Link to="/privacy" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Privacy policy</Link>
-            <Link to="/terms" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Terms of service</Link>
-            <Link to="/legal/recording-consent" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Recording consent guide</Link>
-            <Link to="/cookies" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Cookie policy</Link>
+            <Link to="/privacy" className={LINK}>Privacy policy</Link>
+            <Link to="/terms" className={LINK}>Terms of service</Link>
+            <Link to="/legal/recording-consent" className={LINK}>Recording consent guide</Link>
+            <Link to="/cookies" className={LINK}>Cookie policy</Link>
           </div>
         </div>
       </div>
       
       <div className="max-w-[1000px] mx-auto border-t border-[#262626] pt-8 text-center">
-        <p className="text-xs text-[#525252]">
+        <p className="text-xs text-[#8a8a8a]">
           © 2026 SoundInked. All rights reserved.
         </p>
       </div>

@@ -60,3 +60,37 @@
     -moz-osx-font-smoothing: grayscale;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Keyboard focus. Added 2026-08-18 — the app relied on the browser default,
+   a 1px auto outline that is easy to lose against the light surfaces here.
+   :focus-visible rather than :focus so it appears for keyboard users without
+   ringing every mouse click.
+--------------------------------------------------------------------------- */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* The dark footer needs the ring on the other side of the contrast line. */
+footer :focus-visible {
+  outline-color: #a5b4fc;
+}
+
+/* ---------------------------------------------------------------------------
+   Motion. The homepage tab strip advances itself every 5s; anyone who has asked
+   the OS to reduce motion should not have content moving under them at all.
+   Home.tsx also reads this preference and disables the timer outright — this
+   rule is the belt to that braces, covering transitions elsewhere.
+--------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

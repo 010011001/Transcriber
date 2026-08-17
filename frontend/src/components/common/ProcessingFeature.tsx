@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Activity, UploadCloud, Server, Cpu, Check, Lock, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
+import { FREE_TIER } from '../../lib/plans';
 
 const processingStates = [
   { text: 'Uploading your file...', step: 'UPLOADING', progress: '15%' },
@@ -48,12 +49,17 @@ export default function ProcessingFeature() {
           Turn audio into <span className="text-primary">decisions.</span><br />Instantly.
         </h1>
         
-        <p className="text-lg text-on-surface-variant leading-relaxed mb-8 max-w-lg">
-          Don't just transcribe. Extract action items, summaries, and key takeaways in seconds. Built for teams who can't afford to miss a detail.
+        {/* Named the second half on 2026-08-18. The old copy sold transcription
+            only, so the assistant — the widget, the Facebook Page replies, the
+            booking — was invisible to anyone who never scrolled, which is most
+            people. Half the product was a secret. */}
+        <p className="text-lg text-on-surface-variant leading-relaxed mb-6 max-w-lg">
+          Turn any recording into summaries and action items in seconds — then put an AI assistant
+          on your website and Facebook Page that answers customers for you.
         </p>
 
         <div className="flex flex-wrap gap-4 items-center mb-4">
-          <button 
+          <button
             onClick={() => navigate(user ? '/' : '/signup')}
             className="px-6 py-3 bg-primary text-on-primary rounded-xl font-bold shadow-glow hover:brightness-105 transition-all"
           >
@@ -68,7 +74,15 @@ export default function ProcessingFeature() {
           </button>
         </div>
         
-        <p className="text-sm text-on-surface-variant mb-12">No credit card required. 5 free credits daily.</p>
+        {/* This said "5 free credits daily" — hardcoded, and wrong since the free
+            tier moved to 20. The homepage was understating
+            its own best offer by four times. Rendered from lib/plans.ts now, and
+            in minutes as well as credits: "20 credits" means nothing to someone
+            who has never used the product, "an hour of audio" does. */}
+        <p className="text-sm text-on-surface-variant mb-12">
+          No credit card required. {FREE_TIER.dailyCredits} free credits every day —
+          about {FREE_TIER.dailyFileMinutes} minutes of audio, renewed daily.
+        </p>
 
         {/* Powered-by strip — infrastructure/vendors, not customer endorsements */}
         <div className="w-full border-t border-outline/30 pt-8">

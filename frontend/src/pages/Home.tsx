@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, AlignLeft, Clock, Link2, X, Radio, Languages, Bot, MessagesSquare } from 'lucide-react';
+import { Check, AlignLeft, Clock, Link2, X, Radio, Languages, Bot, MessagesSquare, Pause, Play } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ProcessingFeature } from '../components';
 // Plan/credit facts render from lib/plans so this page can't drift from
@@ -280,17 +280,26 @@ export default function Home() {
     return 'opacity-100 translate-x-0 transition-all duration-300 ease-out';
   };
 
+  // WCAG 2.2.2 (Pause, Stop, Hide) is a Level A requirement: content that moves
+  // on its own for more than five seconds needs a way to stop it. This strip
+  // advanced every 5s with no control at all — clicking a tab happened to stop
+  // it, but nothing said so, and a slow reader just lost the panel mid-sentence.
+  // Anyone who has asked their OS to reduce motion gets no auto-advance at all.
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
   useEffect(() => {
-    if (!isAutoPlaying) return;
-    
+    if (!isAutoPlaying || prefersReducedMotion) return;
+
     const timer = setTimeout(() => {
       const currentIndex = tabs.indexOf(activeTab);
       const nextIndex = (currentIndex + 1) % tabs.length;
       changeTab(tabs[nextIndex]);
     }, 5000); // 5 seconds
-    
+
     return () => clearTimeout(timer);
-  }, [activeTab, isAutoPlaying]);
+  }, [activeTab, isAutoPlaying, prefersReducedMotion]);
 
   const handleTabClick = (tab: TabType) => {
     setIsAutoPlaying(false);
@@ -308,10 +317,23 @@ export default function Home() {
 
       {/* What You Get Section */}
       <section className="w-full max-w-4xl py-10 flex flex-col items-center">
-        <div className="w-full text-left mb-4">
+        <div className="w-full flex items-center justify-between gap-4 mb-4">
           <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">What you get</p>
+          {/* The visible half of the WCAG 2.2.2 fix. Hidden when the OS asks for
+              reduced motion, since nothing is moving to pause in that case. */}
+          {!prefersReducedMotion && (
+            <button
+              type="button"
+              onClick={() => setIsAutoPlaying((playing) => !playing)}
+              aria-pressed={!isAutoPlaying}
+              className="flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full border border-outline/40 text-xs font-semibold text-on-surface-variant hover:text-primary hover:border-primary transition-colors"
+            >
+              {isAutoPlaying ? <Pause className="w-3 h-3" aria-hidden="true" /> : <Play className="w-3 h-3" aria-hidden="true" />}
+              {isAutoPlaying ? 'Pause' : 'Play'}
+            </button>
+          )}
         </div>
-        
+
         {/* Tabs */}
         <div className="flex flex-wrap gap-2 w-full mb-6">
           {tabs.map((tab) => (

@@ -73,8 +73,26 @@ export default function Navbar() {
             </>
           ) : (
             <>
-              <Link 
-                to="/signin" 
+              {/* Until 2026-08-18 a signed-out visitor saw exactly one control
+                  here — "Login" — and no way to reach any page explaining the
+                  product. /how-it-works, /pricing and /help existed but were
+                  reachable only from the footer, which is the last thing a
+                  first-time visitor reads and the weakest signal to a crawler.
+                  Hidden below sm: the bar is tight on phones and the footer
+                  still carries all three. */}
+              <div className="hidden sm:flex items-center gap-5 mr-1">
+                <Link to="/how-it-works" className="text-sm font-semibold text-on-surface hover:text-primary transition-colors">
+                  How it works
+                </Link>
+                <Link to="/pricing" className="text-sm font-semibold text-on-surface hover:text-primary transition-colors">
+                  Pricing
+                </Link>
+                <Link to="/help" className="text-sm font-semibold text-on-surface hover:text-primary transition-colors">
+                  Help
+                </Link>
+              </div>
+              <Link
+                to="/signin"
                 className="flex items-center justify-center shrink-0 px-4 sm:px-5 py-2 text-sm font-semibold text-on-primary bg-primary border-none rounded-full shadow-ambient hover:brightness-105 transition-all"
               >
                 Login
