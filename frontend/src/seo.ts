@@ -14,11 +14,23 @@
  * shared subpage still previews with the site-wide title and card. Giving each
  * page its own preview needs prerendering or server-side rendering, not this.
  * Google does render JavaScript, which is why the search side works here.
+ *
+ * STRUCTURED DATA. Routes may also carry schema.org JSON-LD. It lives here
+ * rather than in index.html because the values come from lib/plans.ts — the
+ * single source of truth for prices — and a hardcoded price in the markup
+ * would drift the first time a plan changed, publishing a number we no longer
+ * charge. The site-wide Organization node is the exception and IS static in
+ * index.html: it contains no figures, so it cannot go stale.
  */
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { PLANS } from './lib/plans';
+import { USE_CASES } from './data/useCases';
 
 export const SITE_ORIGIN = 'https://soundinked.com';
+
+/** Matches the @id of the Organization node hardcoded in index.html. */
+const ORG_ID = `${SITE_ORIGIN}/#organization`;
 
 export interface PageMeta {
   title: string;
@@ -27,6 +39,11 @@ export interface PageMeta {
   canonical?: string;
   /** Real, crawlable, but shouldn't compete in results. */
   noindex?: boolean;
+  /**
+   * schema.org nodes for this route. A thunk, not a value, so prices are read
+   * from lib/plans.ts at render time instead of frozen at module load.
+   */
+  jsonLd?: () => object[];
 }
 
 const PRIVACY: PageMeta = {
@@ -40,12 +57,95 @@ const TERMS: PageMeta = {
   description: 'The terms covering use of SoundInked, billing, and acceptable use.',
 };
 
+/**
+ * The product itself, described for machines.
+ *
+ * `AggregateOffer` spans the free tier through the most expensive plan and is
+ * computed from PLANS, so it stays true when pricing moves. Deliberately NO
+ * `AggregateRating`: we have no reviews, and invented ratings are one of the
+ * few structured-data offences that draws a human-issued manual penalty.
+ */
+function softwareApplicationLd(): object[] {
+  const monthly = Object.values(PLANS).map((p) => p.priceMonthly);
+  return [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      '@id': `${SITE_ORIGIN}/#software`,
+      name: 'SoundInked',
+      url: SITE_ORIGIN,
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Web browser',
+      description: PAGE_META['/'].description,
+      featureList: [
+        'Transcribe audio and video files',
+        'Transcribe from a URL',
+        'Live real-time transcription in 100+ languages',
+        'AI summaries, action items and key concepts',
+        'Speaker identification',
+        'Translation with text-to-speech',
+        'Voice and chat AI assistant',
+        'REST API with webhooks',
+      ],
+      offers: {
+        '@type': 'AggregateOffer',
+        priceCurrency: 'USD',
+        // The free tier is a real, card-free entry point, so 0 is the honest floor.
+        lowPrice: '0',
+        highPrice: String(Math.max(...monthly)),
+        offerCount: String(monthly.length + 1),
+      },
+      publisher: { '@id': ORG_ID },
+    },
+  ];
+}
+
+/**
+ * /for/* pages. FAQPage is built from the same array the page renders, so the
+ * markup can never describe a question the visitor cannot see — which is the
+ * condition Google actually enforces.
+ */
+const USE_CASE_META: Record<string, PageMeta> = Object.fromEntries(
+  USE_CASES.map((uc) => {
+    const path = `/for/${uc.slug}`;
+    return [
+      path,
+      {
+        title: uc.metaTitle,
+        description: uc.metaDescription,
+        jsonLd: () => [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'FAQPage',
+            mainEntity: uc.faqs.map((f) => ({
+              '@type': 'Question',
+              name: f.q,
+              acceptedAnswer: { '@type': 'Answer', text: f.a },
+            })),
+          },
+          {
+            '@context': 'https://schema.org',
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_ORIGIN },
+              { '@type': 'ListItem', position: 2, name: uc.navLabel, item: `${SITE_ORIGIN}${path}` },
+            ],
+          },
+        ],
+      } satisfies PageMeta,
+    ];
+  }),
+);
+
 export const PAGE_META: Record<string, PageMeta> = {
   '/': {
     title: 'SoundInked — AI Transcription & Voice Tools',
     description:
       'SoundInked turns audio into accurate, searchable text — upload files or transcribe live, translate with natural text-to-speech, and work with AI voice tools.',
+    jsonLd: softwareApplicationLd,
   },
+
+  ...USE_CASE_META,
   '/pricing': {
     title: 'Pricing — SoundInked',
     description:
@@ -125,6 +225,27 @@ function setCanonical(href: string): void {
   tag.setAttribute('href', href);
 }
 
+/** Marks the script tags this module owns, so it only ever clears its own. */
+const JSON_LD_FLAG = 'data-seo-jsonld';
+
+/**
+ * Replaces the route's JSON-LD.
+ *
+ * Every managed node is removed first. Leaving the previous page's behind would
+ * claim, after one client-side navigation, that /privacy is a FAQPage — the
+ * same class of bug as a stale noindex, and just as invisible in the browser.
+ */
+function setJsonLd(nodes: object[]): void {
+  document.head.querySelectorAll(`script[${JSON_LD_FLAG}]`).forEach((el) => el.remove());
+  for (const node of nodes) {
+    const tag = document.createElement('script');
+    tag.setAttribute('type', 'application/ld+json');
+    tag.setAttribute(JSON_LD_FLAG, '');
+    tag.textContent = JSON.stringify(node);
+    document.head.appendChild(tag);
+  }
+}
+
 /**
  * Keeps the document head in step with the current route.
  *
@@ -142,6 +263,7 @@ export function usePageMeta(): void {
     document.title = meta.title;
     setMeta('description', meta.description);
     setCanonical(`${SITE_ORIGIN}${meta.canonical ?? path}`);
+    setJsonLd(meta.jsonLd?.() ?? []);
 
     // Removed rather than set to 'index' — an explicit index tag is noise, and
     // leaving a stale noindex behind after navigating away from /signin would

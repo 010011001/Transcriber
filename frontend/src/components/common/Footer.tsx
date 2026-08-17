@@ -1,6 +1,7 @@
 import 'react';
 import { Link } from 'react-router-dom';
 import { Logo } from './Logo';
+import { USE_CASES } from '../../data/useCases';
 
 export default function Footer() {
   return (
@@ -28,6 +29,21 @@ export default function Footer() {
             <Link to="/" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Changelog</Link>
           </div>
 
+          {/* Use cases. These pages only get crawled if something links to
+              them — an orphan page is one Google finds late and ranks low. */}
+          <div className="flex flex-col gap-4">
+            <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Use cases</h3>
+            {USE_CASES.map((uc) => (
+              <Link
+                key={uc.slug}
+                to={`/for/${uc.slug}`}
+                className="text-sm text-[#a3a3a3] hover:text-white transition-colors"
+              >
+                {uc.navLabel}
+              </Link>
+            ))}
+          </div>
+
           {/* Company */}
           <div className="flex flex-col gap-4">
             <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Company</h3>
@@ -39,8 +55,12 @@ export default function Footer() {
           {/* Legal */}
           <div className="flex flex-col gap-4">
             <h3 className="text-[10px] font-bold text-[#525252] tracking-widest uppercase">Legal</h3>
-            <Link to="/legal/privacy" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Privacy policy</Link>
-            <Link to="/legal/terms" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Terms of service</Link>
+            {/* /privacy and /terms, not /legal/*: those render the same
+                components but seo.ts folds their canonical onto these URLs.
+                Linking the non-canonical copy internally spends crawl budget
+                on a page we've already told Google to ignore. */}
+            <Link to="/privacy" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Privacy policy</Link>
+            <Link to="/terms" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Terms of service</Link>
             <Link to="/legal/recording-consent" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Recording consent guide</Link>
             <Link to="/cookies" className="text-sm text-[#a3a3a3] hover:text-white transition-colors">Cookie policy</Link>
           </div>
