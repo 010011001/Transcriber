@@ -39,9 +39,13 @@
          @id is referenced by that file's SoftwareApplication node, which is
          what ties the product to its publisher instead of leaving two
          unrelated entities.
-         sameAs is the entity link: it tells Google the LinkedIn Page and this
-         site are the same organisation. Update the URL if the Page slug ever
-         changes, or the claim silently points at nothing. -->
+         sameAs is deliberately absent for now. It is the entity link that tells
+         Google "this LinkedIn/Facebook Page and this site are one organisation",
+         and it is worth adding — but only once those Pages have posts on them.
+         Pointing it at an empty profile advertises an abandoned-looking presence
+         to both crawlers and anyone who follows it. Restore it as
+           "sameAs": ["https://www.linkedin.com/company/soundinked", "<facebook page url>"]
+         when the Pages have content (owner is still building them, 2026-08-18). -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -52,8 +56,7 @@
         "logo": "https://soundinked.com/icons/icon-512.png",
         "description": "AI transcription and voice platform. File and live transcription, translation with text-to-speech, and AI voice tools.",
         "foundingDate": "2026",
-        "founder": { "@type": "Person", "name": "Reymark Fallorina" },
-        "sameAs": ["https://www.linkedin.com/company/soundinked"]
+        "founder": { "@type": "Person", "name": "Reymark Fallorina" }
       }
     </script>
     <link rel="manifest" href="/manifest.json" />
