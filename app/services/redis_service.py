@@ -36,13 +36,23 @@ def redis_lock(
     """
     from app.services.exceptions import ServiceUnavailableError
 
+    import uuid
+
     client = None
     acquired = False
     outage = False
+    # Ownership token. The lock USED to be released with a bare delete(key),
+    # which deletes whoever holds it now — not necessarily us. If our critical
+    # section outran `ttl` the lock had already expired and been re-acquired by
+    # someone else, and our finally-block then unlocked THEM, putting two
+    # writers inside a section whose whole job is to admit one. Releasing only
+    # our own token makes an over-run lose the lock (safe) instead of stealing
+    # someone else's (a double-spend).
+    token = uuid.uuid4().hex
     try:
         client = get_redis_client()
         for _ in range(retries):
-            if client.set(key, "1", nx=True, ex=ttl):
+            if client.set(key, token, nx=True, ex=ttl):
                 acquired = True
                 break
             time.sleep(interval)
@@ -59,10 +69,35 @@ def redis_lock(
         yield acquired
     finally:
         if client is not None and acquired:
-            try:
-                client.delete(key)
-            except Exception:
-                pass
+            _release(client, key, token)
+
+
+def _release(client, key: str, token: str) -> None:
+    """Compare-and-delete: drop `key` only while it still holds OUR token.
+
+    WATCH/MULTI/EXEC rather than a Lua script on purpose — fakeredis has no Lua
+    without `lupa`, and a release path the test suite cannot execute is not a
+    release path worth trusting (same reasoning as assemblyai_key_pool).
+    """
+    try:
+        with client.pipeline() as pipe:
+            while True:
+                try:
+                    pipe.watch(key)
+                    current = pipe.get(key)
+                    if isinstance(current, bytes):
+                        current = current.decode("utf-8", "ignore")
+                    if current != token:
+                        pipe.unwatch()
+                        return  # expired, or already someone else's — leave it
+                    pipe.multi()
+                    pipe.delete(key)
+                    pipe.execute()
+                    return
+                except redis.WatchError:
+                    continue  # changed under us; re-read and re-decide
+    except Exception:
+        pass  # TTL will clear it
 
 # Singleton Redis client instance
 _redis_client: Optional[redis.Redis] = None

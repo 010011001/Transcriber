@@ -419,17 +419,36 @@ def get_available_credits(user_id: str) -> float:
 _RESERVATION_TTL_SECONDS = 2 * 60 * 60  # 2h — longer than the Celery task time limit
 
 
+# One ZSET per user: member = "{reservation_id}:{amount}", score = expiry epoch.
+#
+# This used to be one Redis STRING per reservation, summed with
+# scan_iter("credit_reservation:{user}:*"). SCAN walks the ENTIRE keyspace —
+# MATCH filters server-side, it does not index — and with no `count` it does so
+# 10 keys per round-trip. Measured: 5,001 round-trips against a 50k-key
+# keyspace, to read the one or two keys that belong to this user, on every
+# upload, while holding a lock with a 10s TTL. A ZSET makes the read O(this
+# user's reservations) and keeps the self-healing property that mattered: an
+# expired lease is purged by score, so a crashed worker releases its hold.
+def _reservations_key(user_id: str) -> str:
+    return f"credit_reservations:{user_id}"
+
+
 def _sum_active_reservations(redis_client, user_id: str) -> float:
-    """Sum the amounts of all currently-held reservations for a user."""
+    """Sum this user's live reservations, dropping any whose lease has expired."""
+    key = _reservations_key(user_id)
+    now = time.time()
     total = 0.0
-    for key in redis_client.scan_iter(f"credit_reservation:{user_id}:*"):
-        raw = redis_client.get(key)
-        if raw is None:
-            continue
-        try:
-            total += float(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
-        except (ValueError, TypeError):
-            pass
+    try:
+        redis_client.zremrangebyscore(key, "-inf", now)
+        for member in redis_client.zrange(key, 0, -1):
+            if isinstance(member, bytes):
+                member = member.decode("utf-8", "ignore")
+            try:
+                total += float(member.rsplit(":", 1)[1])
+            except (IndexError, ValueError):
+                pass
+    except Exception:
+        return 0.0  # advisory gate — never block a real job on a Redis hiccup
     return total
 
 
@@ -457,17 +476,21 @@ def reserve_credits(user_id: str, amount: float) -> Optional[str]:
             time.sleep(0.1)
 
         available = get_available_credits(user_id)
-        reserved = _sum_active_reservations(redis_client, user_id) if lock_acquired else 0.0
+        # Count existing holds even when the lock could not be taken. This used
+        # to fall back to `0.0` — i.e. "nobody else has anything reserved" —
+        # exactly when contention proved that they did. The gate then passed
+        # every racing job, each one ran a full transcription we paid Groq for,
+        # and only the deduction at the end failed. Reading the ZSET unlocked is
+        # slightly stale; pretending it is empty is simply wrong.
+        reserved = _sum_active_reservations(redis_client, user_id)
 
         if available - reserved < amount:
             return None
 
         reservation_id = uuid.uuid4().hex
-        redis_client.set(
-            f"credit_reservation:{user_id}:{reservation_id}",
-            str(amount),
-            ex=_RESERVATION_TTL_SECONDS,
-        )
+        key = _reservations_key(user_id)
+        redis_client.zadd(key, {f"{reservation_id}:{amount}": time.time() + _RESERVATION_TTL_SECONDS})
+        redis_client.expire(key, _RESERVATION_TTL_SECONDS)
         return reservation_id
     except Exception:
         # Any Redis error -> fail open so we don't block a legitimate job.
@@ -486,9 +509,16 @@ def release_credits(user_id: str, reservation_id: Optional[str]) -> None:
         return
     try:
         redis_client = get_redis_client()
-        redis_client.delete(f"credit_reservation:{user_id}:{reservation_id}")
+        key = _reservations_key(user_id)
+        # Members carry their amount, so drop by id prefix. A user holds a
+        # handful of reservations at most, so this stays trivial.
+        for member in redis_client.zrange(key, 0, -1):
+            raw = member.decode("utf-8", "ignore") if isinstance(member, bytes) else member
+            if raw.rsplit(":", 1)[0] == reservation_id:
+                redis_client.zrem(key, member)
+                break
     except Exception:
-        pass  # TTL will clean it up anyway
+        pass  # the lease score expires it anyway
 
 
 def estimate_transcription_credits(
