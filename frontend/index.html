@@ -33,6 +33,20 @@
          homepage it told Google that /pricing, /help and every legal page were
          duplicates of "/" — which keeps them out of results entirely, however
          good sitemap.xml is. -->
+    <!-- ANALYTICS. There is deliberately no analytics script in this file.
+         Cloudflare Web Analytics (RUM) is injected at the EDGE — dashboard:
+         Web Analytics -> Manage site -> Real User Measurements -> Enable.
+         Nothing to maintain here, and no token to rotate.
+
+         It is only injected for real browser navigations, so curl will never
+         show it however convincing the user-agent you send. Test in a browser,
+         or you will conclude it is broken — we did, twice, on 2026-08-18.
+
+         It DOES depend on two entries in nginx.conf's $csp:
+           script-src  https://static.cloudflareinsights.com  serves beacon.min.js
+           connect-src https://cloudflareinsights.com         receives the data
+         Remove either and the dashboard reads zero forever, which is
+         indistinguishable from having no visitors at all. -->
     <!-- Who publishes this site, stated for machines rather than inferred from
          the page. Static here because it holds no figures, so unlike the
          product/pricing schema in src/seo.ts it cannot fall out of date. The

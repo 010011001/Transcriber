@@ -114,7 +114,7 @@ export default function Privacy() {
                       ["Ollama", "AI card generation, translations, AI assistant and Voice/Chat AI Assistant replies", "Transcript text"],
                       ["Dodo Payments", "Payment processing and tax compliance (merchant of record)", "Email, payment info, billing country"],
                       ["Supabase", "Database hosting and authentication", "All account data"],
-                      ["Cloudflare", "Security, DNS, and temporary storage of large uploads (R2)", "IP address, web traffic, uploaded media"],
+                      ["Cloudflare", "Security, DNS, privacy-friendly traffic analytics, and temporary storage of large uploads (R2)", "IP address, web traffic, uploaded media"],
                       ["Amazon Web Services", "Server hosting (EC2)", "All data in transit and processing"],
                       ["Resend", "Transactional email (verification, password reset, billing notices)", "Email address, name"],
                     ].map(([service, purpose, data]) => (
@@ -144,6 +144,7 @@ export default function Privacy() {
               <h2 className="text-lg font-bold text-on-surface mb-3">6. Cookies and Local Storage</h2>
               <p>We use secure, httpOnly session cookies to keep you logged in. These cookies are essential (not used for tracking), are only sent to SoundInked, and cannot be read by scripts running in the page.</p>
               <p className="mt-2">Cloudflare, our security provider, may set cookies on your browser for security purposes.</p>
+              <p className="mt-2">We also measure aggregate traffic — page views, load times, country, and browser — using Cloudflare Web Analytics. It sets no cookies, does not fingerprint your device, and cannot identify you or follow you across other websites.</p>
               <p className="mt-2">You can clear cookies at any time through your browser settings. Clearing them will log you out of SoundInked. Cookies must be enabled to stay signed in.</p>
             </section>
 
