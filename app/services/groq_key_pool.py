@@ -15,6 +15,7 @@ from typing import Dict, List, Optional
 import httpx
 
 from app.config import settings
+from app.services import rate_budget
 
 logger = logging.getLogger(__name__)
 
@@ -127,12 +128,29 @@ class GroqKeyPool:
 
                     if ks.is_cooling:
                         continue
-                    if ks.requests_this_minute >= settings.GROQ_RPM_LIMIT:
-                        continue
-                    if ks.requests_today >= settings.GROQ_RPD_LIMIT:
+
+                    # Cooled by ANOTHER process? (None = Redis down, ignore.)
+                    if rate_budget.is_cooling(self._budget_base(ks.label)) is True:
                         continue
 
-                    # Good to use — bump per-process gauges (rate-limit logic)
+                    # Shared budget is the real gate. None => Redis unavailable,
+                    # so fall back to this process's in-memory counters, which
+                    # is the pre-2026-08-18 behaviour.
+                    claimed = rate_budget.claim(
+                        self._budget_base(ks.label),
+                        rate_budget.minute_and_day_windows(
+                            settings.GROQ_RPM_LIMIT, settings.GROQ_RPD_LIMIT
+                        ),
+                    )
+                    if claimed is False:
+                        continue
+                    if claimed is None:
+                        if ks.requests_this_minute >= settings.GROQ_RPM_LIMIT:
+                            continue
+                        if ks.requests_today >= settings.GROQ_RPD_LIMIT:
+                            continue
+
+                    # Good to use — bump per-process gauges (fallback + display)
                     ks.requests_this_minute += 1
                     ks.requests_today += 1
                     ks.requests_this_week += 1
@@ -183,6 +201,10 @@ class GroqKeyPool:
                 if ks.key == api_key:
                     ks.is_cooling = True
                     ks.cooldown_until = time.time() + cooldown_seconds
+                    # Publish the cooldown so the other 11 processes stop
+                    # dialling this key too, instead of each rediscovering
+                    # the 429 for itself.
+                    rate_budget.set_cooldown(self._budget_base(ks.label), cooldown_seconds)
                     logger.warning(
                         f"[GroqPool] {ks.label} hit 429 — cooling for {cooldown_seconds}s "
                         f"(until {datetime.fromtimestamp(ks.cooldown_until, tz=timezone.utc).isoformat()})"
@@ -337,6 +359,16 @@ class GroqKeyPool:
     #  read by get_pool_status(), so the panel reflects real global usage.   #
     #  Best-effort: any Redis error is swallowed and we fall back to memory. #
     # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def _budget_base(label: str) -> str:
+        """Redis namespace for this key's SHARED rate budget + cooldown.
+
+        Separate from `groq:usage:*` on purpose: those are cumulative
+        display counters for the admin panel and must never be decremented
+        by a rolled-back claim.
+        """
+        return f"groq:budget:{label}"
 
     @staticmethod
     def _usage_periods(now: datetime):

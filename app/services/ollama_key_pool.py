@@ -16,6 +16,8 @@ from typing import Dict, List, Optional
 
 import ollama
 
+from app.services import rate_budget
+
 logger = logging.getLogger(__name__)
 
 # Rate limits — loaded from env with safe defaults
@@ -138,12 +140,28 @@ class OllamaKeyPool:
 
                     if ks.is_cooling:
                         continue
-                    if ks.requests_this_minute >= MAX_RPM:
-                        continue
-                    if ks.requests_today >= MAX_RPD:
+
+                    # Cooled by ANOTHER process? (None = Redis down, ignore.)
+                    if rate_budget.is_cooling(self._budget_base(ks.label)) is True:
                         continue
 
-                    # Good to use — bump per-process gauges (rate-limit logic)
+                    # Shared budget is the real gate; the in-memory counters
+                    # below are only the Redis-outage fallback. See
+                    # app/services/rate_budget.py for why per-process counting
+                    # let 12 processes each spend the whole per-key budget.
+                    claimed = rate_budget.claim(
+                        self._budget_base(ks.label),
+                        rate_budget.minute_and_day_windows(MAX_RPM, MAX_RPD),
+                    )
+                    if claimed is False:
+                        continue
+                    if claimed is None:
+                        if ks.requests_this_minute >= MAX_RPM:
+                            continue
+                        if ks.requests_today >= MAX_RPD:
+                            continue
+
+                    # Good to use — bump per-process gauges (fallback + display)
                     ks.requests_this_minute += 1
                     ks.requests_today += 1
                     ks.requests_this_week += 1
@@ -213,6 +231,9 @@ class OllamaKeyPool:
                 ks = self._keys[key_index]
                 ks.is_cooling = True
                 ks.cooldown_until = time.time() + cooldown_seconds
+                # Share the cooldown so every other process stops dialling
+                # this key too.
+                rate_budget.set_cooldown(self._budget_base(ks.label), cooldown_seconds)
                 logger.warning(
                     f"[OllamaPool] {ks.label} hit 429 — cooling for {cooldown_seconds}s "
                     f"(until {datetime.fromtimestamp(ks.cooldown_until, tz=timezone.utc).isoformat()})"
@@ -364,6 +385,15 @@ class OllamaKeyPool:
     #  by every process and read by get_stats(), so the panel is global.     #
     #  Best-effort: any Redis error is swallowed and we fall back to memory. #
     # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def _budget_base(label: str) -> str:
+        """Redis namespace for this key's SHARED rate budget + cooldown.
+
+        Distinct from `ollama:usage:*`, which is cumulative display data for
+        the admin panel and must never be decremented by a rolled-back claim.
+        """
+        return f"ollama:budget:{label}"
 
     @staticmethod
     def _usage_periods(now: datetime):
