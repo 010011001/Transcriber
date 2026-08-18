@@ -185,10 +185,16 @@ def test_instrumented_site_does_not_change_behaviour(redis, monkeypatch):
     """payments._grant_addon_credits must still grant credits when the ledger
     write fails — the swallow is telemetry, not control flow."""
     from app.routes import payments as pay
+    from app.services import user_service as us
 
     granted = {}
-    monkeypatch.setattr(pay, "get_user_profile", lambda uid: {"addon_credits": 100.0})
-    monkeypatch.setattr(pay, "update_user_profile",
+    # Patch user_service, not payments: since 2026-08-18 the grant goes through
+    # user_service.add_credits so it runs under lock:user_credits (an unlocked
+    # grant silently destroyed credits a customer had just paid for — see
+    # tests/unit/test_credit_lock_concurrency.py). The read/write seam moved
+    # with it; what this test asserts is unchanged.
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"addon_credits": 100.0})
+    monkeypatch.setattr(us, "update_user_profile",
                         lambda uid, patch: granted.update(patch))
     monkeypatch.setattr("app.services.credit_ledger_service.record_transaction",
                         lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("ledger down")))

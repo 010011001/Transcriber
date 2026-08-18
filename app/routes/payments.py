@@ -733,10 +733,15 @@ async def _handle_successful_payment(payment, event_id: str = ""):
 
 
 def _grant_addon_credits(user_id: str, credits: float, tag: str) -> None:
-    """Add never-expiring credits to addon_credits + ledger entry."""
-    profile = get_user_profile(user_id)
-    current = float(profile.get("addon_credits", 0.0))
-    update_user_profile(user_id, {"addon_credits": current + float(credits)})
+    """Add never-expiring credits to addon_credits + ledger entry.
+
+    Goes through add_credits (which holds lock:user_credits) rather than doing
+    its own read-modify-write: unlocked, a purchase landing while the customer
+    was being charged for a transcription silently destroyed the credits they
+    had just bought.
+    """
+    from app.services.user_service import add_credits
+    add_credits(user_id, "addon_credits", float(credits))
     logger.info(f"Add-on credits granted: user={user_id} +{credits} ({tag})")
     try:
         from app.services.credit_ledger_service import record_transaction

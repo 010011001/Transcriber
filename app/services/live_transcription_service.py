@@ -211,26 +211,32 @@ def refund_ai_mode_surcharge(user_id: str, amount: float, pool: str) -> None:
     """Refund a previously charged AI-mode surcharge (empty/aborted session)."""
     if amount <= 0 or pool not in _POOL_COLUMN:
         return
-    from app.services.user_service import get_user_profile, update_user_profile
+    from app.services.user_service import add_credits
     try:
-        profile = get_user_profile(user_id)
-        field = _POOL_COLUMN[pool]
-        update_user_profile(user_id, {field: float(profile.get(field, 0)) + amount})
+        # add_credits holds lock:user_credits — an unlocked refund could
+        # overwrite a concurrent deduction (and vice versa).
+        add_credits(user_id, _POOL_COLUMN[pool], float(amount))
         logger.info(f"[LiveService] Refunded AI surcharge {amount} {pool} to user {user_id}")
     except Exception as e:
         logger.warning(f"[LiveService] AI surcharge refund failed: {e}")
 
 
-def refund_single_credit(user_id: str, credit_type: str) -> None:
-    """Refund 1 credit back to the pool it came from (e.g., session cancelled
-    within 10s)."""
-    from app.services.user_service import get_user_profile, update_user_profile
+def refund_single_credit(user_id: str, credit_type: str, count: int = 1) -> None:
+    """Refund `count` credits back to the pool they came from (e.g. a session
+    that produced no transcript).
 
-    profile = get_user_profile(user_id)
+    Serialized through add_credits (lock:user_credits). It also refunds the
+    whole amount in ONE locked read-modify-write: the caller used to loop
+    `for _ in range(credits_consumed)`, which was N unlocked round-trips and N
+    chances to collide with a concurrent charge.
+    """
+    from app.services.user_service import add_credits
+
+    if count <= 0:
+        return
     field = _POOL_COLUMN.get(credit_type, "addon_credits")
-    current = float(profile.get(field, 0))
-    update_user_profile(user_id, {field: current + 1})
-    logger.info(f"[LiveService] Refunded 1 {credit_type} credit to user {user_id}")
+    add_credits(user_id, field, float(count))
+    logger.info(f"[LiveService] Refunded {count} {credit_type} credit(s) to user {user_id}")
 
 
 # ── Session Management ─────────────────────────────────────────────────
@@ -908,11 +914,12 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
 
     Returns:
         Dict with task_id, duration_seconds, credits_used, transcript.
+
     """
     session = get_session(session_id)
     if not session:
         raise ProcessingError("Session not found")
-    
+
     user_id = session["user_id"]
     started_at = float(session["started_at"])
     duration_seconds = time.time() - started_at
@@ -936,9 +943,8 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
     
     if not segments:
         logger.info(f"[LiveService] Session {session_id} finalized but is EMPTY. Refunding {credits_consumed} {credit_type} credits.")
-        # Refund consumed credits
-        for _ in range(credits_consumed):
-            refund_single_credit(user_id, credit_type)
+        # Refund consumed credits (one locked write, not one per credit)
+        refund_single_credit(user_id, credit_type, count=credits_consumed)
         # Refund the AI-mode surcharge too, if one was charged.
         refund_ai_mode_surcharge(
             user_id,
@@ -1038,13 +1044,13 @@ def abort_session(session_id: str) -> None:
     session = get_session(session_id)
     if not session:
         return
-    
+
     user_id = session["user_id"]
     credit_type = session.get("credit_type", "free")
     credits_consumed = int(session.get("credits_consumed", 1))
-    
+
     redis_client = get_redis_client()
-    
+
     # Only refund if exactly 1 credit was consumed (just started)
     if credits_consumed == 1:
         refund_single_credit(user_id, credit_type)

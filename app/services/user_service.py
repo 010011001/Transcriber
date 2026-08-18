@@ -3,6 +3,7 @@ import logging
 import os
 import time
 import redis
+from contextlib import contextmanager
 # NOTE: timedelta must be imported HERE, not inside functions — a local
 # `from datetime import datetime` anywhere in a function shadows the module
 # `datetime` for the WHOLE function scope (caused the 2026-07-18 prod bug:
@@ -36,6 +37,60 @@ from app.services.tiers import (  # noqa: F401  (re-exports)
 
 # Legacy tier values that may still be stored pre-migration.
 _LEGACY_TIER_MAP = {"basic": "starter"}
+
+# The four columns that hold spendable balance. Every write to one of them —
+# spend, grant, refund, pool reset — must happen under credit_lock() below.
+CREDIT_COLUMNS = ("free_credits", "trial_credits", "sub_credits", "addon_credits")
+
+
+@contextmanager
+def credit_lock(user_id: str, busy_message: str = "Credit system busy. Please try again."):
+    """THE lock that serializes every write to a profile's credit columns.
+
+    Every credit mutation is a read-modify-write across two Supabase
+    round-trips (read the row, write the new balance). consume_credits has
+    always held this lock; the GRANT side never did, so a purchase landing
+    while a transcription was being charged overwrote the deduction — or,
+    in the other interleaving, destroyed the credits the customer had just
+    paid for. Neither leaves a trace: no exception, no log, just a wrong
+    number. See tests/unit/test_credit_lock_concurrency.py.
+
+    Same KEY as consume_credits, so the two serialize against each other.
+    Different FAILURE mode, deliberately:
+
+      consume_credits  fail_open=False   — never spend unlocked (double-spend).
+      grants/refunds   fail_open="outage" — fail closed on contention (a real
+        concurrent writer: wait for it), but proceed on a Redis outage. A
+        grant that refuses to run is a customer who paid and got nothing, and
+        _handle_successful_payment inserts the payment row BEFORE crediting,
+        so the hourly reconciler would consider that payment already handled
+        and never heal it. Losing the lock must not lose the credits.
+    """
+    from app.services.redis_service import redis_lock
+
+    with redis_lock(
+        f"lock:user_credits:{user_id}", ttl=30, retries=250, interval=0.1,
+        fail_open="outage", busy_message=busy_message,
+    ) as held:
+        yield held
+
+
+def add_credits(user_id: str, field: str, amount: float) -> Dict[str, Any]:
+    """Add `amount` to ONE credit column, serialized against every other
+    credit write. The single entry point for grants and refunds.
+
+    Returns the updated profile. `amount` may be negative (a correction), but
+    spending goes through consume_credits, which understands pool ordering.
+    """
+    if field not in CREDIT_COLUMNS:
+        raise ValidationError(f"Not a credit column: {field}")
+    if not amount:
+        return get_user_profile(user_id)
+
+    with credit_lock(user_id):
+        profile = get_user_profile(user_id)
+        current = float(profile.get(field, 0.0) or 0.0)
+        return update_user_profile(user_id, {field: current + float(amount)})
 
 
 def trial_credits_available(profile: dict) -> float:
@@ -686,7 +741,11 @@ def apply_subscription_activation(
         "trial_credits": 0.0,
         "trial_ends_at": None,
     }
-    updated = update_user_profile(user_id, update)
+    # Under credit_lock: this SETS sub_credits to the full pool, which would
+    # otherwise overwrite a deduction that consume_credits was making at the
+    # same moment (and lose that charge).
+    with credit_lock(user_id):
+        updated = update_user_profile(user_id, update)
     try:
         from app.services.credit_ledger_service import record_transaction
         record_transaction(user_id, sub_credits_for_tier(tier), "subscription_activation",
@@ -722,7 +781,11 @@ def apply_subscription_renewal(user_id: str, tier: str, renews_at: Optional[str]
         "sub_period": period if period in ("monthly", "annual") else "monthly",
         "sub_credits_refreshed_at": datetime.now(timezone.utc).isoformat(),
     }
-    updated = update_user_profile(user_id, update)
+    # Under credit_lock: this SETS sub_credits to the full pool, which would
+    # otherwise overwrite a deduction that consume_credits was making at the
+    # same moment (and lose that charge).
+    with credit_lock(user_id):
+        updated = update_user_profile(user_id, update)
     try:
         from app.services.credit_ledger_service import record_transaction
         record_transaction(user_id, sub_credits_for_tier(tier), "subscription_renewal",
