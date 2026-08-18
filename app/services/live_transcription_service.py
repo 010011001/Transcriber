@@ -30,6 +30,23 @@ SESSION_PREFIX = "live:session:"
 SEGMENTS_PREFIX = "live:segments:"
 ACTIVE_COUNT_KEY = "live:active_count"
 
+# At-most-once guard shared by finalize_session and abort_session — the two
+# ways a session's credits get refunded. Outlives the session's own keys so a
+# late second caller still sees "already handled".
+_FINALIZE_GUARD_TTL = 3600  # 1h
+
+
+class AlreadyFinalizedError(ProcessingError):
+    """This session is already being finalized (or was). Nothing left to do.
+
+    Subclasses ProcessingError so existing `except Exception` call sites keep
+    behaving; callers that care can distinguish it.
+    """
+
+    def __init__(self, session_id: str):
+        super().__init__(f"Session {session_id} is already finalized")
+        self.session_id = session_id
+
 # Rolling TTL for active sessions — refreshed on every audio heartbeat chunk.
 # As long as audio flows the key stays alive; if no audio arrives for this
 # many seconds (app crash, tab closed, network drop) the key expires cleanly.
@@ -900,6 +917,8 @@ def sweep_stale_live_sessions() -> int:
                 finalized += 1
                 logger.info(f"[LiveSweep] Finalized stale session {session_id} "
                             f"(idle {now - last_seen:.0f}s): {result.get('segment_count', 0)} segments.")
+            except AlreadyFinalizedError:
+                continue  # another sweep/handler owns it — expected, not a failure
             except Exception as e:
                 logger.warning(f"[LiveSweep] Failed to finalize stale session {session_id}: {e}")
     except Exception as e:
@@ -915,10 +934,25 @@ def finalize_session(session_id: str) -> Dict[str, Any]:
     Returns:
         Dict with task_id, duration_seconds, credits_used, transcript.
 
+    At-most-once. Two callers can legitimately reach this for the same session:
+    the WS handler on an explicit stop, and sweep_stale_live_sessions — which
+    accepts status 'stopping', the very state this function sets while it runs.
+    Two sweeps also overlap whenever one pass takes longer than its 60s beat.
+    Finalizing twice refunds an empty session's credits twice (minting credits)
+    and decrements the active-session count twice. The SETNX below is the guard;
+    it is NOT released on success, because 'already finalized' is permanent for
+    the lifetime of the session's Redis keys.
     """
     session = get_session(session_id)
     if not session:
         raise ProcessingError("Session not found")
+
+    redis_guard = get_redis_client()
+    guard_key = f"live:finalizing:{session_id}"
+    if not redis_guard.set(guard_key, "1", nx=True, ex=_FINALIZE_GUARD_TTL):
+        logger.info(f"[LiveService] finalize_session({session_id}) already in progress "
+                    f"or done — skipping duplicate.")
+        raise AlreadyFinalizedError(session_id)
 
     user_id = session["user_id"]
     started_at = float(session["started_at"])
@@ -1045,11 +1079,18 @@ def abort_session(session_id: str) -> None:
     if not session:
         return
 
+    redis_client = get_redis_client()
+    # Same at-most-once guard finalize_session uses: both refund, so whichever
+    # gets here first owns the refund. Without this, the stop-orphaned route's
+    # "finalize raised, so force-clear" fallback could abort-refund a session
+    # that a concurrent finalize was already refunding.
+    if not redis_client.set(f"live:finalizing:{session_id}", "1", nx=True, ex=_FINALIZE_GUARD_TTL):
+        logger.info(f"[LiveService] abort_session({session_id}) skipped — already finalized/aborted.")
+        return
+
     user_id = session["user_id"]
     credit_type = session.get("credit_type", "free")
     credits_consumed = int(session.get("credits_consumed", 1))
-
-    redis_client = get_redis_client()
 
     # Only refund if exactly 1 credit was consumed (just started)
     if credits_consumed == 1:
