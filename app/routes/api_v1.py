@@ -90,6 +90,19 @@ async def api_transcribe_url(
     if not parsed.scheme or not parsed.netloc:
         raise HTTPException(status_code=400, detail="Invalid URL format")
 
+    # SSRF guard — MUST run before yt_dlp.extract_info below, which fetches the
+    # URL from inside the container (and unlike the download stage is NOT routed
+    # through YTDLP_PROXY). Without this the route let any caller make the server
+    # issue arbitrary GETs to internal addresses — the cloud metadata endpoint,
+    # sibling containers, localhost. The browser route has always had this guard
+    # (routes/transcribe.py::_validate_url_format); this one was missed, and API
+    # access is granted to any active free trial, so it was reachable by signup.
+    from app.services.url_security import validate_public_url, UnsafeURLError
+    try:
+        validate_public_url(body.url)
+    except UnsafeURLError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
     # Always queue through the transcription service, which handles the global
     # cache internally (a previously-transcribed URL is replayed as a normal
     # background task via simulate_processing_delay). The caller always receives
