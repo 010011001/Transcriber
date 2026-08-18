@@ -119,6 +119,22 @@ def reconcile_payments(hours: int = 48) -> Dict[str, Any]:
     }
 
 
+def _renewal_is_stale(ours, theirs) -> bool:
+    """Is our stored sub_renews_at behind the period Dodo is now billing?
+
+    True only when both dates parse AND ours is meaningfully earlier, so an
+    unreadable or missing date never triggers a spurious re-activation. The
+    one-hour slack absorbs clock skew and the gap between Dodo writing the new
+    period and our webhook landing.
+    """
+    from app.services.tiers import parse_iso_dt
+
+    a, b = parse_iso_dt(ours), parse_iso_dt(theirs)
+    if a is None or b is None:
+        return False
+    return (b - a) > timedelta(hours=1)
+
+
 def reconcile_subscriptions() -> Dict[str, Any]:
     """Repair accounts Dodo bills as active but we still treat as free.
 
@@ -151,7 +167,18 @@ def reconcile_subscriptions() -> Dict[str, Any]:
             logger.error(f"[reconcile] profile read failed for {user_id}: {e}")
             continue
 
-        if profile.get("subscription_tier") == tier and profile.get("sub_status") == "active":
+        # Tier + status agreeing is NOT enough. A lost `subscription.renewed`
+        # leaves both correct while sub_renews_at still points at the period
+        # that just ended and sub_credits was never reset — so the customer is
+        # billed, gets no fresh credits, and then the lazy expiry in
+        # normalize_profile_row downgrades them to free once
+        # SUB_EXPIRY_GRACE_DAYS passes and emails them that their plan ended.
+        # Comparing the renewal date catches that while it is still invisible.
+        if (
+            profile.get("subscription_tier") == tier
+            and profile.get("sub_status") == "active"
+            and not _renewal_is_stale(profile.get("sub_renews_at"), fields["next_billing_date"])
+        ):
             continue  # agrees with Dodo — nothing to do
 
         try:
