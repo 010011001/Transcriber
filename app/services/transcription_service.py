@@ -84,6 +84,43 @@ def check_concurrent_limit(user_id: str, tier: str) -> None:
         )
 
 
+# Query parameters that identify a SHARE, not a video. Left in the cache key they
+# defeat deduplication entirely — ?si= is regenerated every time YouTube's share
+# button is pressed, so two people sending the same video never match, and
+# neither do two pastes by the same person.
+_TRACKING_PARAMS = frozenset({
+    "si", "feature", "pp", "utm_source", "utm_medium", "utm_campaign",
+    "utm_term", "utm_content", "gclid", "fbclid", "ref", "ref_src",
+})
+
+
+def _normalise_url_for_key(url: str) -> str:
+    """Reduce a URL to something stable enough to use as a cache key.
+
+    Drops share/tracking parameters, lowercases the host (but NOT the path or
+    query values — YouTube IDs are case-sensitive, and lowercasing them was
+    already wrong), and sorts what remains so parameter order cannot fork the
+    key. Deliberately conservative: a parameter not on the list is kept, because
+    dropping a meaningful one would serve the wrong transcript.
+    """
+    from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+    try:
+        parts = urlsplit(url.strip())
+        kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                if k.lower() not in _TRACKING_PARAMS]
+        kept.sort()
+        return urlunsplit((
+            parts.scheme.lower(),
+            parts.netloc.lower(),
+            parts.path.rstrip("/"),
+            urlencode(kept),
+            "",  # fragment never identifies the media
+        ))
+    except Exception:
+        return url.strip()
+
+
 def extract_video_id(url: str) -> str:
     """Use yt-dlp to extract precisely the core video ID before interacting with the cache.
 
@@ -92,9 +129,17 @@ def extract_video_id(url: str) -> str:
     """
     from app.services.redis_service import get_redis_client
 
-    # Deterministic cache key based on normalized URL
-    url_key = hashlib.sha256(url.strip().lower().encode()).hexdigest()
-    redis_cache_key = f"video_id_map:{url_key}"
+    # Deterministic cache key based on normalized URL.
+    #
+    # NOTE THE :v2: NAMESPACE. Until 2026-08-19 this lookup ran yt-dlp without
+    # the proxy, so YouTube answered "Sign in to confirm you're not a bot" from
+    # the datacenter IP, extraction always failed, and the SHA256 fallback below
+    # was cached here for 30 days. Fixing the extraction alone would have kept
+    # serving those poisoned entries until they aged out (15 of 16 live keys held
+    # a hash rather than a video ID). Bumping the namespace retires them at once
+    # without touching production data; the old keys expire on their own.
+    url_key = hashlib.sha256(_normalise_url_for_key(url).encode()).hexdigest()
+    redis_cache_key = f"video_id_map:v2:{url_key}"
 
     # Check Redis cache first — if we've already resolved this URL, reuse it
     try:
@@ -111,9 +156,21 @@ def extract_video_id(url: str) -> str:
 
     # Try yt-dlp extraction
     try:
+        # Proxy + cookies are NOT optional here, they are what makes this work.
+        # Every yt-dlp call in downloader.py routes through the residential proxy
+        # because YouTube refuses datacenter IPs; this one was missed, so it
+        # failed on every YouTube URL and silently fell through to the hash
+        # below. That is why url_cache had never served a single hit.
+        from app.services.downloader import Downloader
         result = subprocess.run(
-            ["yt-dlp", "--print", "id", "--quiet", "--no-warnings", url],
-            capture_output=True, text=True, check=True
+            [
+                "yt-dlp",
+                *Downloader._proxy_args(),
+                *Downloader._cookies_args(),
+                *Downloader._player_client_args(),
+                "--print", "id", "--quiet", "--no-warnings", url,
+            ],
+            capture_output=True, text=True, check=True, timeout=60
         )
         extracted_id = result.stdout.strip()
         if extracted_id:
@@ -128,9 +185,11 @@ def extract_video_id(url: str) -> str:
     except Exception as e:
         logger.warning(f"Failed to extract video ID with yt-dlp for {url}: {e}")
 
-    # Fallback to SHA256 hash of the normalized URL
-    normalized_url = url.strip().lower()
-    url_hash = hashlib.sha256(normalized_url.encode()).hexdigest()
+    # Fallback to SHA256 hash of the NORMALISED URL. Hashing the raw string made
+    # the fallback useless for deduplication: YouTube appends a per-share ?si=
+    # tag, so the same video shared twice produced two different hashes and could
+    # never match. See _normalise_url_for_key.
+    url_hash = hashlib.sha256(_normalise_url_for_key(url).encode()).hexdigest()
     logger.info(f"SHA256 fallback used for {url}: {url_hash}")
     # Cache the fallback too — consistency is key
     try:
