@@ -63,6 +63,44 @@ class Downloader:
         return []
 
     @staticmethod
+    def _player_client_args() -> list:
+        """Return ['--extractor-args', 'youtube:player_client=...'].
+
+        WHY THIS IS PINNED. Left to pick for itself, yt-dlp lands on a client
+        whose media URLs require a GVS PO Token, and googlevideo answers the
+        media fetch with HTTP 403 without one — through the residential proxy,
+        with unexpired cookies, and with the JS challenge solved. Every one of
+        the usual suspects looks healthy while every YouTube download fails.
+
+        WHY web_embedded SPECIFICALLY, and not just "a client that works".
+        Avoiding the 403 is only half the job. Most clients expose NO audio-only
+        formats at all, so `worstaudio/bestaudio/best` falls through to `best`
+        and drags down combined video — measured at 20-52 MB for a short clip
+        against 2.5 MB for the audio track. Everything here crosses the owner's
+        home connection, and a long podcast as combined video would run into the
+        500 MB cap. Measured on 2026-08-19, one video, audio-only formats
+        offered: web 0, web_safari 0, android 0, ios 0, mweb 0, tv_embedded 4
+        (which then 403s), web_embedded 72. Only web_embedded gives both.
+
+        Verified on four videos: all selected an audio-only format (vcodec none)
+        at 120 KB - 7.8 MB. web_safari trails as a fallback for videos with
+        embedding disabled, where web_embedded cannot work; it costs nothing on
+        the normal path because the audio-only track always wins `worstaudio`.
+
+        Do NOT add `mweb`, `tv_embedded` or `default`. yt-dlp merges formats
+        across every client listed and will select format 139 from a PO-Token
+        one, 403ing exactly as before. A longer list is not a safer list — it
+        was measurably worse, twice.
+
+        YouTube retires clients regularly, so YTDLP_PLAYER_CLIENTS retunes this
+        on the box without a redeploy; empty restores yt-dlp's own selection.
+        """
+        clients = os.getenv("YTDLP_PLAYER_CLIENTS", "web_embedded,web_safari").strip()
+        if clients:
+            return ["--extractor-args", f"youtube:player_client={clients}"]
+        return []
+
+    @staticmethod
     def _pick_manual_caption_lang(subtitles: dict) -> Optional[str]:
         """Return the best MANUAL caption language code available, or None.
 
@@ -126,6 +164,7 @@ class Downloader:
                 "--remote-components", "ejs:github",
                 *self._cookies_args(),
                 *self._proxy_args(),
+                *self._player_client_args(),  # pin the YouTube client; the default 403s
                 "-J",              # dump single-video JSON, no download
                 "--no-warnings",
                 "--no-playlist",
@@ -161,6 +200,7 @@ class Downloader:
             "--remote-components", "ejs:github",
             *self._cookies_args(),
             *self._proxy_args(),
+            *self._player_client_args(),  # pin the YouTube client; the default 403s
             "--write-subs",          # MANUAL subs only (NOT --write-auto-subs)
             "--sub-langs", lang,
             "--sub-format", "json3/vtt",
@@ -336,6 +376,7 @@ class Downloader:
             "--remote-components", "ejs:github",
             *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
             *self._proxy_args(),  # route via residential proxy to avoid 403 on media
+            *self._player_client_args(),  # pin the YouTube client; the default 403s
             "--format", "worstaudio/bestaudio/best",
             "--max-filesize", "500M",  # cap download size to prevent disk-fill DoS
             "--output", temp_output,
@@ -418,6 +459,7 @@ class Downloader:
             "--remote-components", "ejs:github",
             *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
             *self._proxy_args(),  # route via residential proxy to avoid 403 on media
+            *self._player_client_args(),  # pin the YouTube client; the default 403s
             "--get-title",
             "--output", temp_output,
             "--no-playlist",
