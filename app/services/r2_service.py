@@ -17,10 +17,34 @@ def _get_r2_client():
         region_name="auto",
     )
 
-def generate_presigned_upload_url(task_id: str, filename: str, content_type: str, expires_in: int = 3600):
+def generate_presigned_upload_url(
+    task_id: str,
+    filename: str,
+    content_type: str,
+    content_length: int,
+    expires_in: int = 3600,
+):
+    """Sign an upload URL that R2 itself will hold to a fixed byte count.
+
+    content_length is REQUIRED and is part of the signature. Before 2026-08-20
+    only content-type and host were signed, which made the server's size limit a
+    promise rather than a rule: a caller could declare 1 MB, pass validation, and
+    then PUT any volume they liked to the URL for the next hour. Nothing verified
+    the real size afterwards, and R2 is a cost-capped free tier.
+
+    Measured against real R2 with a URL signed for 100 bytes:
+      honest 100-byte body, header 100      -> 200, stored 100
+      5 MB body with an honest 5 MB header  -> 403, nothing stored
+      5 MB body lying that it is 100        -> 200, but only 100 bytes stored
+    So the signed length is a ceiling that cannot be exceeded either way — R2
+    refuses the request or reads no further than the signature allows.
+
+    The browser sets Content-Length itself from the File and cannot forge it
+    (it is a forbidden header), so an honest client always matches.
+    """
     client = _get_r2_client()
     object_key = f"uploads/{task_id}_{filename}"
-    
+
     try:
         url = client.generate_presigned_url(
             ClientMethod="put_object",
@@ -28,6 +52,7 @@ def generate_presigned_upload_url(task_id: str, filename: str, content_type: str
                 "Bucket": settings.R2_BUCKET_NAME,
                 "Key": object_key,
                 "ContentType": content_type,
+                "ContentLength": int(content_length),
             },
             ExpiresIn=expires_in,
         )
@@ -54,3 +79,27 @@ def delete_from_r2(object_key: str):
     except ClientError as e:
         logger.error(f"Error deleting from R2: {e}")
         raise
+
+
+def get_object_size(object_key: str) -> int:
+    """Actual stored size in bytes, or -1 if the object is not there.
+
+    Defence in depth behind the signed content-length: this is what finalize
+    checks before a worker and the user's credits are spent on the file.
+    """
+    client = _get_r2_client()
+    try:
+        return int(client.head_object(Bucket=settings.R2_BUCKET_NAME, Key=object_key)["ContentLength"])
+    except ClientError:
+        return -1
+
+
+def delete_object(object_key: str) -> bool:
+    """Remove an object. Used to bin an upload that failed validation."""
+    client = _get_r2_client()
+    try:
+        client.delete_object(Bucket=settings.R2_BUCKET_NAME, Key=object_key)
+        return True
+    except ClientError as e:
+        logger.error(f"Failed to delete R2 object {object_key}: {e}")
+        return False

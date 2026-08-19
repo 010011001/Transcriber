@@ -472,8 +472,13 @@ def init_r2_upload(
     create_task_in_redis(task_id, safe_source_name, user_id)
 
     try:
+        # content_length is signed into the URL, so R2 enforces the cap itself
+        # rather than trusting the number the browser sent us.
         presigned_url, object_key = generate_presigned_upload_url(
-            task_id, request_data.filename, request_data.content_type
+            task_id,
+            request_data.filename,
+            request_data.content_type,
+            request_data.content_length,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail="Failed to generate upload URL")
@@ -508,6 +513,33 @@ def finalize_r2_upload(
         raise HTTPException(status_code=404, detail="Task not found")
     if task_data.get("user_id") != user_id:
         raise HTTPException(status_code=403, detail="Not your task")
+
+    # Verify what LANDED, not what was promised. The signed content-length already
+    # caps the upload at R2, so this should never trip — which is the point: it is
+    # the check that still holds if that signing is ever loosened or a URL is
+    # minted some other way. Reject before a worker and the user's credits are
+    # spent, and bin the object so a rejected upload cannot squat on the quota.
+    from app.services.r2_service import get_object_size, delete_object
+
+    max_upload_bytes = settings.R2_MAX_UPLOAD_MB * 1024 * 1024
+    actual_size = get_object_size(request_data.object_key)
+    if actual_size < 0:
+        raise HTTPException(status_code=400, detail={
+            "error": "upload_missing",
+            "message": "The upload could not be found. Please try uploading again.",
+        })
+    if actual_size > max_upload_bytes:
+        logger.error(
+            f"R2 upload exceeded cap AFTER upload: task={request_data.task_id} "
+            f"user={user_id} actual={actual_size} max={max_upload_bytes} — "
+            f"the signed content-length should have prevented this"
+        )
+        delete_object(request_data.object_key)
+        raise HTTPException(status_code=413, detail={
+            "error": "file_too_large",
+            "message": f"File exceeds the {settings.R2_MAX_UPLOAD_MB} MB limit. "
+                       "Please compress or trim your file before uploading.",
+        })
 
     download_and_process_r2_file.apply_async(
         args=[request_data.task_id, request_data.object_key, task_data.get("source_name", ""), client_ip, user_id],

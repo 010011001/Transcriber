@@ -5,8 +5,12 @@ export interface R2UploadOptions {
 }
 
 export async function r2Upload(file: File, options?: R2UploadOptions): Promise<{ task_id: string }> {
-  // 0. Client-side file size check
-  const MAX_FILE_BYTES = 1500 * 1024 * 1024;
+  // 0. Client-side file size check. Courtesy only — it saves a wasted round
+  // trip on an obviously oversized file. The real enforcement is server-side:
+  // the limit is checked before signing, the byte count is baked into the
+  // presigned URL so R2 will not store more, and finalize re-checks what
+  // actually landed. Keep this in step with R2_MAX_UPLOAD_MB.
+  const MAX_FILE_BYTES = 1024 * 1024 * 1024; // 1 GB
   if (file.size > MAX_FILE_BYTES) {
     throw new Error('FILE_TOO_LARGE');
   }

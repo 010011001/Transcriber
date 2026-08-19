@@ -94,7 +94,7 @@ class Settings:
     R2_SECRET_ACCESS_KEY: str = os.getenv("R2_SECRET_ACCESS_KEY", "")
     R2_BUCKET_NAME: str = os.getenv("R2_BUCKET_NAME", "soundinked-uploads")
     R2_ENDPOINT_URL: str = os.getenv("R2_ENDPOINT_URL", f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com" if R2_ACCOUNT_ID else "")
-    R2_MAX_UPLOAD_MB: int = int(os.getenv("R2_MAX_UPLOAD_MB", "700"))
+    R2_MAX_UPLOAD_MB: int = int(os.getenv("R2_MAX_UPLOAD_MB", "1024"))  # 1 GB
 
     # Upload configuration
     UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))
