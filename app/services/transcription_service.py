@@ -136,10 +136,11 @@ def extract_video_id(url: str) -> str:
     # the datacenter IP, extraction always failed, and the SHA256 fallback below
     # was cached here for 30 days. Fixing the extraction alone would have kept
     # serving those poisoned entries until they aged out (15 of 16 live keys held
-    # a hash rather than a video ID). Bumping the namespace retires them at once
+    # a hash rather than a video ID). v3 retires a second poisoning, from the
+    # player-client pin briefly being applied to this call. Bumping retires them
     # without touching production data; the old keys expire on their own.
     url_key = hashlib.sha256(_normalise_url_for_key(url).encode()).hexdigest()
-    redis_cache_key = f"video_id_map:v2:{url_key}"
+    redis_cache_key = f"video_id_map:v3:{url_key}"
 
     # Check Redis cache first — if we've already resolved this URL, reuse it
     try:
@@ -159,18 +160,25 @@ def extract_video_id(url: str) -> str:
         # Proxy + cookies are NOT optional here, they are what makes this work.
         # Every yt-dlp call in downloader.py routes through the residential proxy
         # because YouTube refuses datacenter IPs; this one was missed, so it
-        # failed on every YouTube URL and silently fell through to the hash
-        # below. That is why url_cache had never served a single hit.
+        # failed on every YouTube URL and fell through to the hash below.
+        #
+        # NO PLAYER-CLIENT PIN. It belongs on the media download, where the
+        # default client's URLs need a PO Token and 403; here it breaks the call
+        # outright. `--print id` still runs format selection, and the pinned
+        # clients expose no matching format, so yt-dlp exits 1 with "Requested
+        # format is not available" — measured on 2026-08-20 against four videos,
+        # all four failed with the pin and all four returned their ID without it.
+        # Adding the pin here (same day) is what put fresh sha256 keys back into
+        # url_cache after the proxy fix had started producing real video IDs.
         from app.services.downloader import Downloader
         result = subprocess.run(
             [
                 "yt-dlp",
                 *Downloader._proxy_args(),
                 *Downloader._cookies_args(),
-                *Downloader._player_client_args(),
                 "--print", "id", "--quiet", "--no-warnings", url,
             ],
-            capture_output=True, text=True, check=True, timeout=60
+            capture_output=True, text=True, check=True, timeout=120
         )
         extracted_id = result.stdout.strip()
         if extracted_id:
@@ -191,10 +199,16 @@ def extract_video_id(url: str) -> str:
     # never match. See _normalise_url_for_key.
     url_hash = hashlib.sha256(_normalise_url_for_key(url).encode()).hexdigest()
     logger.info(f"SHA256 fallback used for {url}: {url_hash}")
-    # Cache the fallback too — consistency is key
+    # Cache the FALLBACK briefly, not for 30 days like a real ID.
+    #
+    # Extraction fails transiently — a slow proxy, a YouTube hiccup, a bad flag.
+    # Caching that failure for a month meant one bad moment permanently keyed a
+    # video by a hash that can never match another paste of it, and the only cure
+    # was waiting out the TTL. Ten minutes is long enough to stop a retry storm
+    # re-running yt-dlp, short enough that the next attempt can get it right.
     try:
         if redis_client:
-            redis_client.setex(redis_cache_key, 2592000, url_hash)
+            redis_client.setex(redis_cache_key, 600, url_hash)
     except Exception:
         pass
     return url_hash

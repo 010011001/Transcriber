@@ -14,6 +14,7 @@ compounded to guarantee that.
 These tests cover (2) directly and pin the shape of (1).
 """
 import inspect
+import pathlib
 
 from app.services.transcription_service import _normalise_url_for_key, extract_video_id
 
@@ -64,6 +65,34 @@ def test_unknown_params_are_kept():
     a = _normalise_url_for_key("https://example.com/a?page=2")
     b = _normalise_url_for_key("https://example.com/a")
     assert a != b
+
+
+def test_extraction_does_NOT_pin_the_player_client():
+    """The pin belongs on the media download, not on metadata extraction.
+
+    `--print id` still runs format selection, and the pinned clients expose no
+    matching format, so yt-dlp exits 1 with "Requested format is not available".
+    Measured 2026-08-20 on four videos: all four failed with the pin, all four
+    returned their ID without it. Adding the pin here is what put fresh sha256
+    keys back into url_cache after the proxy fix had started producing real IDs.
+    """
+    src = inspect.getsource(extract_video_id)
+    assert "_player_client_args" not in src, (
+        "the player-client pin breaks `--print id`; it belongs only on the "
+        "media-download calls in downloader.py"
+    )
+
+
+def test_extraction_failure_is_not_cached_for_a_month():
+    """A transient failure must not key a video by a hash for 30 days."""
+    import re
+    src = pathlib.Path("app/services/transcription_service.py").read_text()
+    m = re.search(r"setex\(redis_cache_key, (\d+), url_hash\)", src)
+    assert m, "fallback caching not found"
+    assert int(m.group(1)) <= 3600, (
+        f"fallback cached for {m.group(1)}s — one bad extraction would poison "
+        "the cache key far beyond the failure itself"
+    )
 
 
 def test_extraction_routes_through_proxy_and_cookies():
