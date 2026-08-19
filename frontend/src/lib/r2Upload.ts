@@ -1,4 +1,5 @@
 import { api } from './api';
+import { UPLOAD } from './plans';
 
 export interface R2UploadOptions {
   onProgress?: (percent: number) => void;
@@ -10,7 +11,7 @@ export async function r2Upload(file: File, options?: R2UploadOptions): Promise<{
   // the limit is checked before signing, the byte count is baked into the
   // presigned URL so R2 will not store more, and finalize re-checks what
   // actually landed. Keep this in step with R2_MAX_UPLOAD_MB.
-  const MAX_FILE_BYTES = 1024 * 1024 * 1024; // 1 GB
+  const MAX_FILE_BYTES = UPLOAD.maxBytes;
   if (file.size > MAX_FILE_BYTES) {
     throw new Error('FILE_TOO_LARGE');
   }

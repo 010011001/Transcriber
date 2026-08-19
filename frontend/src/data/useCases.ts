@@ -16,6 +16,7 @@
  *     transcript; it is not acoustic diarization. A wrong claim here is a
  *     refund request later.
  */
+import { UPLOAD } from '../lib/plans';
 
 export interface UseCaseFaq {
   q: string;
@@ -104,7 +105,7 @@ export const USE_CASES: UseCase[] = [
     faqs: [
       {
         q: 'How long can a podcast episode be?',
-        a: 'Files up to 500 MB, which comfortably covers a two to three hour episode at normal podcast bitrates. Long episodes are processed in the background, so you can close the tab and come back to it.',
+        a: `Files up to ${UPLOAD.label}, which comfortably covers a long-form episode at normal podcast bitrates. Long episodes are processed in the background, so you can close the tab and come back to it.`,
       },
       {
         q: 'Can it tell my guest and me apart?',
@@ -190,7 +191,7 @@ export const USE_CASES: UseCase[] = [
       },
       {
         q: 'What about a recording we already have?',
-        a: 'Upload it directly. Video files work as well as audio, up to 500 MB, so a screen recording of the call is fine.',
+        a: `Upload it directly. Video files work as well as audio, up to ${UPLOAD.label}, so a screen recording of the call is fine.`,
       },
       {
         q: 'Do the action items name who owns each one?',

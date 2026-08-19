@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Upload, Link2, Radio, Sparkles, Languages, Globe, MessagesSquare, Mic, CalendarCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { PLANS, FREE_TIER, RATES } from '../lib/plans';
+import { PLANS, FREE_TIER, RATES, UPLOAD } from '../lib/plans';
 import { USE_CASES } from '../data/useCases';
 
 /**
@@ -25,7 +25,7 @@ const CREDIT_ROWS: { label: string; cost: string; note: string }[] = [
   {
     label: 'Transcribe a file or a link',
     cost: `1 credit = ${RATES.fileMinutesPerCredit} minutes`,
-    note: 'Files up to 500 MB. Audio or video.',
+    note: `Files up to ${UPLOAD.label}. Audio or video.`,
   },
   {
     label: 'Live transcription',
@@ -109,7 +109,7 @@ export default function HowItWorks() {
 
           <div className="grid gap-4 sm:grid-cols-3 mb-10">
             {[
-              { icon: Upload, title: 'Upload a file', body: 'Drag in audio or video, up to 500 MB.', best: 'A recording you already have' },
+              { icon: Upload, title: 'Upload a file', body: `Drag in audio or video, up to ${UPLOAD.label}.`, best: 'A recording you already have' },
               { icon: Link2, title: 'Paste a link', body: 'Drop in a URL and it fetches the audio.', best: 'Something already online' },
               { icon: Radio, title: 'Record live', body: 'Text appears as people speak.', best: 'Meetings, lectures, interviews' },
             ].map(({ icon: Icon, title, body, best }) => (

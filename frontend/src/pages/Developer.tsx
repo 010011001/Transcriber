@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
 import { RATES, LIMITS, PLANS, planGate } from '../lib/plans';
+import { UPLOAD } from '../lib/plans';
 
 export default function Developer() {
   const { user, loading } = useAuth();
@@ -289,7 +290,7 @@ def verify(secret, payload_bytes, signature_header):
                 </button>
                 {expandFile && (
                   <div className="bg-surface p-3 space-y-2">
-                    <p className="text-[11px] text-on-surface-variant">Upload an audio or video file for transcription. Max 500MB.</p>
+                    <p className="text-[11px] text-on-surface-variant">Upload an audio or video file for transcription. Max {UPLOAD.label}.</p>
                     <pre className="text-[11px] bg-surface-container rounded p-2 overflow-x-auto text-on-surface leading-relaxed">{`curl -X POST https://soundinked.com/api/v1/transcribe/file \\
   -H "X-API-Key: sk_live_YOUR_KEY" \\
   -F "file=@/path/to/audio.mp3" \\

@@ -10,6 +10,7 @@ import { peekPendingUpload, clearPendingUpload } from '../lib/pendingUpload';
 import { api } from '../lib/api';
 import { r2Upload } from '../lib/r2Upload';
 import { useNotificationContext } from '../contexts/NotificationContext';
+import { UPLOAD } from '../lib/plans';
 
 export default function Processing() {
   const { id } = useParams<{ id: string }>();
@@ -81,7 +82,7 @@ export default function Processing() {
         if (err.message === 'FILE_TOO_LARGE') {
           const toastData = { 
               type: 'error', 
-              message: 'This file is too large to upload (max 1.5 GB). Try compressing the video or trimming it to a shorter duration before uploading.' 
+              message: `This file is too large to upload (max ${UPLOAD.label}). Try compressing the video or trimming it to a shorter duration before uploading.` 
           };
           showToast(toastData);
           setUploadError(toastData.message);

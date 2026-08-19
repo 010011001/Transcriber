@@ -52,6 +52,31 @@ export const PLANS: Record<PaidTier, PlanInfo> = {
   },
 };
 
+/**
+ * Maximum upload size.
+ *
+ * MUST match R2_MAX_UPLOAD_MB in the backend environment — the backend is the
+ * real enforcement (the byte count is signed into the presigned R2 URL, so R2
+ * itself refuses anything larger). This constant exists so the browser's
+ * courtesy check and every sentence quoting a limit come from one place.
+ *
+ * Before 2026-08-20 there were four disagreeing numbers: 1500 in the
+ * environment, 700 in the code default, 1500 hardcoded in r2Upload.ts, and
+ * "500 MB" printed across the marketing pages, the API docs and an error
+ * message that said 1.5 GB. tests/unit/test_upload_limit_consistency.py fails
+ * if this drifts from the backend again.
+ */
+const MAX_UPLOAD_MB = 1024;
+
+export const UPLOAD = {
+  maxMb: MAX_UPLOAD_MB,
+  maxBytes: MAX_UPLOAD_MB * 1024 * 1024,
+  /** "1 GB" / "700 MB" — whatever reads naturally for the current value. */
+  label: MAX_UPLOAD_MB >= 1024 && MAX_UPLOAD_MB % 1024 === 0
+    ? `${MAX_UPLOAD_MB / 1024} GB`
+    : `${MAX_UPLOAD_MB} MB`,
+} as const;
+
 export const FREE_TIER = {
   dailyCredits: 20,      // file/URL only, resets daily at noon UTC
   dailyFileMinutes: 60,  // 20 credits × 3 min — still one hour a day
