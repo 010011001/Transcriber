@@ -20,15 +20,22 @@
          platforms cache a preview per URL for days, so a new image needs a new
          URL or nobody sees it. Bump it whenever the picture changes.
          The card omits the domain on purpose: every platform already prints it
-         beneath the image. Regenerate with scripts/make_og_image.py. -->
-    <meta property="og:image" content="https://soundinked.com/og-image.png?v=2" />
+         beneath the image.
+         THE CURRENT CARD IS A DESIGNED ASSET, not a generated one. Its source
+         is scripts/og-personas.html — re-screenshot that at 1200x630 to change
+         it. Do NOT run scripts/make_og_image.py unless you mean to replace the
+         design entirely; it writes to this same path.
+         ITS BOTTOM 113px IS EMPTY ON PURPOSE. X paints a title pill across the
+         lower-left of every card from about 87% of the height (y=548), and it
+         covers whatever is under it. Content closes at y=517, measured. -->
+    <meta property="og:image" content="https://soundinked.com/og-image.png?v=4" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="SoundInked — audio in, searchable text out" />
+    <meta property="og:image:alt" content="Whatever you record, SoundInked turns it into output — what a podcaster, a sales team and a researcher each get back" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="SoundInked — AI Transcription &amp; Voice Tools" />
     <meta name="twitter:description" content="Turn audio into accurate, searchable text. Paste a link or upload a file, transcribe live, and let AI summarise it." />
-    <meta name="twitter:image" content="https://soundinked.com/og-image.png?v=2" />
+    <meta name="twitter:image" content="https://soundinked.com/og-image.png?v=4" />
     <!-- Canonical is set per route by src/seo.ts, not here. Hardcoded to the
          homepage it told Google that /pricing, /help and every legal page were
          duplicates of "/" — which keeps them out of results entirely, however

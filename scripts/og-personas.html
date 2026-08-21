@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SoundInked — OG Image (Personas)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg-grad: #131a3a;
+    --surface: #161d40;
+    --surface-2: #1d265a;
+    --border: rgba(255,255,255,0.08);
+    --text: #ffffff;
+    --muted: #9aa3c7;
+    --primary: #4f46e5;
+    --primary-soft: #818cf8;
+    --green: #10b981;
+    --green-soft: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    font-family: 'Inter', sans-serif;
+    background:
+      radial-gradient(800px 500px at 15% 5%, rgba(79,70,229,0.32), transparent 60%),
+      radial-gradient(700px 500px at 95% 95%, rgba(16,185,129,0.22), transparent 60%),
+      linear-gradient(135deg, var(--bg) 0%, var(--bg-grad) 100%);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  .card { width: 1200px; height: 630px; padding: 22px 64px 110px; display: flex; flex-direction: column; position: relative; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 12px; font-family: 'Outfit', sans-serif; font-weight: 700; font-size: 22px; letter-spacing: -0.01em; }
+  .brand-mark { width: 36px; height: 36px; border-radius: 9px; background: linear-gradient(135deg, var(--primary) 0%, var(--primary-soft) 100%); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(79,70,229,0.45); }
+  .brand-mark svg { width: 20px; height: 20px; }
+  .tag { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: rgba(129,140,248,0.10); border: 1px solid rgba(129,140,248,0.30); color: var(--primary-soft); font-size: 13px; font-weight: 600; }
+
+  h1 { font-family: 'Outfit', sans-serif; font-size: 44px; line-height: 1.08; font-weight: 700; letter-spacing: -0.02em; color: var(--text); margin: 10px 0 4px; max-width: 900px; }
+  h1 .accent { background: linear-gradient(135deg, var(--primary-soft) 0%, var(--green-soft) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { font-size: 16px; line-height: 1.5; color: var(--muted); max-width: 760px; margin-bottom: 14px; }
+
+  /* Persona grid */
+  .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; flex: 1; align-items: stretch; }
+  .persona { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px 16px; display: flex; flex-direction: column; box-shadow: 0 12px 30px -10px rgba(0,0,0,0.4); position: relative; overflow: hidden; }
+  .persona::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, var(--primary) 0%, var(--green) 100%); }
+  .persona .icon { width: 36px; height: 36px; border-radius: 10px; background: rgba(129,140,248,0.15); color: var(--primary-soft); display: flex; align-items: center; justify-content: center; font-size: 22px; margin-bottom: 10px; }
+  .persona .role { font-family: 'Outfit', sans-serif; font-size: 20px; font-weight: 700; color: var(--text); margin-bottom: 4px; }
+  .persona .hook { font-size: 12.5px; color: var(--muted); margin-bottom: 10px; line-height: 1.4; }
+  .persona .outputs { display: flex; flex-direction: column; gap: 4px; margin-top: auto; }
+  .persona .out { display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; color: var(--text); }
+  .persona .out .check { color: var(--green-soft); font-weight: 700; }
+
+  .footer { margin-top: 14px; display: flex; align-items: center; gap: 18px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-size: 12.5px; font-weight: 500; color: var(--text); white-space: nowrap; }
+  .pill svg { width: 12px; height: 12px; color: var(--green-soft); }
+  .url { font-size: 14px; font-weight: 600; color: var(--primary-soft); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" fill="white"/>
+            <path d="M8 12a4 4 0 0 0 8 0h2a6 6 0 0 1-5 5.91V21h-2v-3.09A6 6 0 0 1 6 12h2Z" fill="white"/>
+          </svg>
+        </div>
+        SoundInked
+      </div>
+      <div class="tag">One tool · Three workflows</div>
+    </div>
+
+    <h1>Whatever you record, <span class="accent">SoundInked turns it into output.</span></h1>
+    <p class="sub">Same upload, different outputs depending on what your audio is actually about. The AI picks the right deliverable for you.</p>
+
+    <div class="grid">
+      <div class="persona">
+        <div class="icon">🎙</div>
+        <div class="role">Podcaster</div>
+        <div class="hook">Stop spending 3 hours editing what took 1 hour to record.</div>
+        <div class="outputs">
+          <div class="out"><span class="check">✓</span>Show notes</div>
+          <div class="out"><span class="check">✓</span>Episode summary</div>
+          <div class="out"><span class="check">✓</span>Social clips</div>
+        </div>
+      </div>
+
+      <div class="persona">
+        <div class="icon">💼</div>
+        <div class="role">Sales team</div>
+        <div class="hook">CRM-ready notes from every call. 2 minutes, not 30.</div>
+        <div class="outputs">
+          <div class="out"><span class="check">✓</span>CRM summary</div>
+          <div class="out"><span class="check">✓</span>Follow-up email</div>
+          <div class="out"><span class="check">✓</span>Next steps</div>
+        </div>
+      </div>
+
+      <div class="persona">
+        <div class="icon">📚</div>
+        <div class="role">Researcher</div>
+        <div class="hook">Code 100s of interviews without drowning in transcripts.</div>
+        <div class="outputs">
+          <div class="out"><span class="check">✓</span>Coded themes</div>
+          <div class="out"><span class="check">✓</span>Searchable archive</div>
+          <div class="out"><span class="check">✓</span>Quote extraction</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Free to start</div>
+      <div class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>60-sec turnaround</div>
+      <div class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>30+ AI outputs</div>
+      <div class="url">soundinked.com</div>
+    </div>
+  </div>
+</body>
+</html>

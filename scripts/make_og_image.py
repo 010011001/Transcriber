@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Render the social link-preview card at frontend/public/og-image.png.
 
+⚠️  NOT THE CURRENT CARD. Since 2026-08-21 that path holds a designed asset
+    whose source is scripts/og-personas.html. Running this script OVERWRITES
+    it with the generated waveform card. Only run it if you intend that, and
+    bump ?v= in frontend/index.html afterwards either way.
+
 Run this after changing the headline, the palette, or the mark:
 
     python3 scripts/make_og_image.py
