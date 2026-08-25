@@ -42,8 +42,47 @@ STRANDED_MESSAGE = (
 )
 
 
+# How patient to be, as a function of how big the upload claimed to be.
+#
+# A flat timeout is wrong in both directions. "Sale Force.mp4" (2026-08-24) sat
+# on a spinner for the full 2h before anyone was told it had died — and at the
+# other end, 2h is not actually enough for a 1 GB file on a genuinely bad line
+# (1 GB at 64 KB/s is ~4.5h), so the "deliberately conservative" flat value was
+# quietly the aggressive one for the largest uploads it allows.
+#
+# ASSUMED_FLOOR_BPS is a pessimistic connection, not a typical one: the point
+# is to be slower than almost every real uploader, so the estimate errs toward
+# waiting. Doubling it again on top is the safety margin.
+#
+# Being early is now recoverable anyway: /r2/finalize does not look at task
+# status, so an upload that lands after being written off still processes
+# normally (verified 2026-08-25). That is what makes a 15-minute floor safe
+# where it would not have been otherwise.
+STRANDED_MIN_SEC = 15 * 60          # floor — a small file has no excuse
+STRANDED_MAX_SEC = 6 * 3600         # ceiling — covers 1 GB at 64 KB/s
+ASSUMED_FLOOR_BPS = 64 * 1024       # 64 KB/s ≈ 0.5 Mbit, a bad mobile line
+SAFETY_FACTOR = 2
+
+
 def _decode(value) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else (value or "")
+
+
+def timeout_for_upload(upload_bytes, default_timeout: int) -> int:
+    """Seconds to wait before writing off an upload of this declared size.
+
+    Falls back to `default_timeout` whenever the size is missing or unusable —
+    tasks created before this field existed, or a browser that sent nonsense.
+    """
+    try:
+        size = int(upload_bytes)
+    except (TypeError, ValueError):
+        return default_timeout
+    if size <= 0:
+        return default_timeout
+
+    estimate = (size / ASSUMED_FLOOR_BPS) * SAFETY_FACTOR
+    return int(max(STRANDED_MIN_SEC, min(STRANDED_MAX_SEC, estimate)))
 
 
 def sweep_stranded_uploads() -> List[str]:
@@ -74,7 +113,8 @@ def sweep_stranded_uploads() -> List[str]:
                     continue
 
                 created = float(fields.get("created_at") or 0)
-                if not created or (now - created) < timeout:
+                task_timeout = timeout_for_upload(fields.get("upload_bytes"), timeout)
+                if not created or (now - created) < task_timeout:
                     continue
 
                 task_id = key.split(":", 1)[-1]
@@ -86,8 +126,12 @@ def sweep_stranded_uploads() -> List[str]:
                 sync_inflight(client, task_id, "failed")
                 swept.append(task_id)
                 logger.warning(
-                    "[UploadSweeper] wrote off stranded upload %s (%.1fh old, %s)",
+                    "[UploadSweeper] wrote off stranded upload %s (%.1fh old, "
+                    "declared %s, waited %.0fmin, %s)",
                     task_id, (now - created) / 3600,
+                    f"{int(fields['upload_bytes']) / 1024 / 1024:.0f}MB"
+                    if fields.get("upload_bytes", "").isdigit() else "size unknown",
+                    task_timeout / 60,
                     fields.get("source_name", "")[:60],
                 )
             except Exception as e:  # noqa: BLE001 — one bad row must not stop the sweep

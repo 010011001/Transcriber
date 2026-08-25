@@ -471,6 +471,19 @@ def init_r2_upload(
     safe_source_name = _sanitize_source_name(request_data.source_name)
     create_task_in_redis(task_id, safe_source_name, user_id)
 
+    # Record the declared size so upload_sweeper can size its patience to the
+    # file instead of giving every upload the same flat 2h. A 6 MB voice memo
+    # and a 900 MB screen recording are not the same wait. Advisory only — it
+    # is the browser's number, and nothing is spent or served on the strength
+    # of it (R2 enforces the real cap via the signed content-length).
+    try:
+        from app.services.redis_service import get_redis_client
+        get_redis_client().hset(
+            f"task:{task_id}", "upload_bytes", str(int(request_data.content_length))
+        )
+    except Exception as e:  # noqa: BLE001 — never fail an upload over telemetry
+        logger.warning(f"could not record upload_bytes for {task_id}: {e}")
+
     try:
         # content_length is signed into the URL, so R2 enforces the cap itself
         # rather than trusting the number the browser sent us.
