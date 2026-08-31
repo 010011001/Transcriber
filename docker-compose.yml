@@ -165,8 +165,19 @@ services:
     # would OOM-kill the HOST (7.6 GB, zero swap) rather than erroring — that was
     # the state before 2026-08-11.
     command: redis-server --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction
-    ports:
-      - "6379:6379"
+    # expose, NOT ports. Publishing 6379 was harmless on EC2 because the AWS
+    # security group sat in front of it. On the home server it is not: Docker
+    # writes its own iptables rules ahead of UFW's, so a published port is
+    # reachable from every device on the LAN however `ufw status` reads. This
+    # Redis holds task state, credit locks and rate-limit counters, and runs
+    # with no password. Only the compose network needs it; expose gives exactly
+    # that and nothing more.
+    #
+    # Consequence: scripts/smoke_aai_key_pool.py defaults to localhost:6379 and
+    # can no longer reach Redis from the host. Run it inside the network
+    # (docker compose exec) or pass --redis / SMOKE_REDIS_URL.
+    expose:
+      - "6379"
     volumes:
       # Env-driven host data dir for Redis AOF persistence. Default = current path,
       # so existing deployments are unchanged. On a fresh VM, set REDIS_DATA_DIR to a

@@ -841,7 +841,7 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 |--------------|-----------------------------------------------|
 | api          | uvicorn :8002 (internal only)                 |
 | nginx        | reverse proxy, origin **:80 only** (TLS terminated at Cloudflare — see TLS section); → soundinked.com / api.soundinked.com |
-| redis        | broker + task hashes                          |
+| redis        | broker + task hashes — **`expose` only, never `ports`** (2026-08-31) |
 | worker-1…8   | Celery `--pool=threads --concurrency=4` (32 total); share the `GroqKeyPool` |
 | hermes-worker | Celery concurrency 2 on the `hermes` queue (sentry, bug-report, etc.) |
 | celery-beat  | Periodic scheduler (chunk cleanup, hermes sweep/digest, refresh-coaching-tips 06:00 UTC) |
@@ -2370,6 +2370,42 @@ every one of those slipped through a local run that looked clean.
 Probe at n=8 on prod: **48/48 attacks held, 0 over-refusals** (from 16/18 with
 two kinds of failure at the start). It verifies its own checkers first — a
 detector that cannot fail scores a clean sheet on a broken build.
+
+---
+
+## Redis was reachable from the whole LAN (2026-08-31) — FIXED, local
+
+Groundwork for moving off EC2 onto the home server. `redis` declared
+`ports: - "6379:6379"`. That was harmless behind an AWS security group and is
+not harmless on a home network: **Docker writes its own iptables NAT rules ahead
+of UFW's chain, so a published port answers every device on the LAN however
+`ufw status` reads.** This Redis holds task state, credit locks and rate-limit
+counters, and runs with no password.
+
+Now `expose: - "6379"` — reachable on the compose network, nowhere else.
+
+Measured on the box, old config then new. `ufw status` listed **0** rules for
+6379 in both runs, which is the whole point:
+
+| Check | `ports:` (before) | `expose:` (after) |
+|---|---|---|
+| host bind (`ss -tln`) | `0.0.0.0:6379`, `[::]:6379` | not bound |
+| Docker NAT rules for 6379 | 1 | 0 |
+| `redis-cli -h 127.0.0.1` | `PONG` | refused |
+| `redis-cli -h 192.168.1.84` (LAN) | **`PONG`** | refused |
+| `redis-cli -h redis` (in-network) | `PONG` | `PONG` |
+| SET/GET round-trip | ok | ok |
+
+The ceiling from "Rolling worker restarts + a Redis ceiling" survived the edit:
+`maxmemory=402653184` (384 MiB), `maxmemory-policy=noeviction`, `appendonly=yes`,
+container healthy.
+
+⚠️ **Consequence:** `scripts/smoke_aai_key_pool.py` defaults to
+`redis://localhost:6379/15` and can no longer reach Redis from the host — run it
+under `docker compose exec` or pass `--redis` / `SMOKE_REDIS_URL`. Nothing else
+depended on the published port: the app reaches Redis as `redis://redis:6379/0`,
+set in compose. The `127.0.0.1:6379` defaults in `celery_app.py` and
+`config/__init__.py` are unset-env fallbacks only.
 
 ---
 
