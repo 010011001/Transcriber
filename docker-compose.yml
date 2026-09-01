@@ -256,62 +256,6 @@ services:
     command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
               "--loglevel=info", "--hostname=worker-4", "--pool=threads", "--concurrency=4"]
 
-  worker-5:
-    <<: *worker-base
-    container_name: transcriber_worker_5
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
-      - GROQ_API_KEY=${GROQ_API_KEY_5}
-      - WORKER_NAME=worker-5
-    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-5", "--pool=threads", "--concurrency=4"]
-
-  worker-6:
-    <<: *worker-base
-    container_name: transcriber_worker_6
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
-      - GROQ_API_KEY=${GROQ_API_KEY_6}
-      - WORKER_NAME=worker-6
-    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-6", "--pool=threads", "--concurrency=4"]
-
-  worker-7:
-    <<: *worker-base
-    container_name: transcriber_worker_7
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
-      - GROQ_API_KEY=${GROQ_API_KEY_7}
-      - WORKER_NAME=worker-7
-    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-7", "--pool=threads", "--concurrency=4"]
-
-  worker-8:
-    <<: *worker-base
-    container_name: transcriber_worker_8
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-500}
-      - GROQ_API_KEY=${GROQ_API_KEY_8}
-      - WORKER_NAME=worker-8
-    command: ["python", "-m", "celery", "-A", "app.celery_app", "worker",
-              "--loglevel=info", "--hostname=worker-8", "--pool=threads", "--concurrency=4"]
-
   # ---------------------------------------------------------------------------
   # Hermes Worker — consumes ONLY the `hermes` queue (bug-report analysis).
   # The 8 transcription workers have no -Q, so they only consume the default
