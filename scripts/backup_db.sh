@@ -23,7 +23,7 @@
 # Install (once):
 #   chmod +x scripts/backup_db.sh
 #   crontab -e
-#   15 3 * * * /opt/soundinked/app/scripts/backup_db.sh >> /var/log/soundinked_backup.log 2>&1
+#   15 3 * * * /mnt/external/Projects/Transcriber/scripts/backup_db.sh >> /var/log/soundinked_backup.log 2>&1
 #
 # Restore:
 #   openssl enc -d -aes-256-cbc -pbkdf2 -in <file>.sql.gz.enc -pass pass:"$BACKUP_PASSPHRASE" \
@@ -31,8 +31,11 @@
 # =============================================================================
 set -uo pipefail
 
-APP_DIR="/opt/soundinked/app"
-BACKUP_DIR="/opt/soundinked/backups"
+# APP_DIR is derived from this script's own location rather than hardcoded.
+# It was "/opt/soundinked/app" until the 2026-09-02 move off EC2; a hardcoded
+# path silently followed the app to a machine where it did not exist.
+APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+BACKUP_DIR="${BACKUP_DIR:-${APP_DIR}/backups}"
 PG_IMAGE="postgres:17-alpine"
 LOCAL_KEEP_SLOTS=7
 R2_PREFIX="backups"

@@ -14,11 +14,14 @@
 # writes slots named SMOKE-A / SMOKE-B — never a real weekday slot. Both are
 # removed from disk and R2 at the end.
 #
-# Run:  ./scripts/smoke_backup.sh          (from /opt/soundinked/app on the box)
+# Run:  ./scripts/smoke_backup.sh          (from the repo root on the app host)
 # Exit: 0 = all passed, 1 = something failed
 # =============================================================================
-APP_DIR="/opt/soundinked/app"
-BACKUP_DIR="/opt/soundinked/backups"
+# APP_DIR is derived from this script's own location rather than hardcoded.
+# It was "/opt/soundinked/app" until the 2026-09-02 move off EC2; a hardcoded
+# path silently followed the app to a machine where it did not exist.
+APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+BACKUP_DIR="${BACKUP_DIR:-${APP_DIR}/backups}"
 SLOT_A="SMOKE-A"
 SLOT_B="SMOKE-B"
 

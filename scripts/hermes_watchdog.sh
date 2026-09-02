@@ -24,11 +24,14 @@
 #
 # Install (once):
 #   crontab -e
-#   */15 * * * * /opt/soundinked/app/scripts/hermes_watchdog.sh >> /var/log/hermes_watchdog.log 2>&1
+#   */15 * * * * /mnt/external/Projects/Transcriber/scripts/hermes_watchdog.sh >> /var/log/hermes_watchdog.log 2>&1
 # =============================================================================
 set -uo pipefail
 
-APP_DIR="/opt/soundinked/app"
+# APP_DIR is derived from this script's own location rather than hardcoded.
+# It was "/opt/soundinked/app" until the 2026-09-02 move off EC2; a hardcoded
+# path silently followed the app to a machine where it did not exist.
+APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 STATE_FILE="/tmp/hermes_watchdog.state"
 # While still broken, re-alert at most this often. Silence would let a dead
 # Hermes fade from memory; alerting every 15 min would get the channel muted.

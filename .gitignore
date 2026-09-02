@@ -153,3 +153,7 @@ scripts/guide_website_assistant/build/
 
 # Screenshots from the end-to-end voice run
 tests/e2e/artifacts/
+
+# Encrypted database dumps written by scripts/backup_db.sh.
+# ~41 MB, rotated weekly. Encrypted, but never commit them.
+backups/

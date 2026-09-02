@@ -31,7 +31,7 @@ If a file, route, pattern, or behavior documented here does not exist or has dri
 SoundInked is a distributed transcription platform with context-aware document synthesis:
 
 - **FastAPI** backend (`app/`) — modular routes, services, middleware
-- **Celery + Redis** — **8 workers × `--pool=threads --concurrency=4` = 32 concurrent transcriptions max** (plus a separate `hermes-worker` concurrency 2 on the `hermes` queue, and `celery-beat`)
+- **Celery + Redis** — **4 workers × `--pool=threads --concurrency=4` = 16 concurrent transcriptions max** (8/32 until 2026-09-02) (plus a separate `hermes-worker` concurrency 2 on the `hermes` queue, and `celery-beat`)
 - **Groq Whisper** (`whisper-large-v3`) — batch (file/URL) transcription engine
 - **AssemblyAI v3 real-time** — LIVE transcription engine (`/ws/live`), via an AssemblyAI **key pool** (`assemblyai_key_pool.py`). NOT Groq, NOT Celery.
 - **Ollama cloud** — multiple models: `OLLAMA_MODEL` (`gpt-oss:120b-cloud`) for heavy tasks (summaries/synthesis cards/translation/content-type); `OLLAMA_INTERVIEW_MODEL` (`gemma4:31b`) for the live coach + light translation; and the **Hermes pool** (`minimax-m3:cloud`) for Hermes + the coaching-tips refresh job
@@ -668,7 +668,7 @@ Transcriber/
 
 From `docker-compose.yml` / `app/celery_app.py`:
 
-- **8 workers** × `--pool=threads --concurrency=4` = **32 active transcriptions max** (changed from concurrency=1 on 2026-06-17)
+- **4 workers** × `--pool=threads --concurrency=4` = **16 active transcriptions max** (concurrency=1→4 on 2026-06-17; 8 workers→4 on 2026-09-02 at the home-server move — raise it again when users arrive)
 - **MAX_CONCURRENT_TASKS** = 32, **QUEUE_BUFFER_SIZE** = 50 → **MAX_QUEUE_SIZE** = 82
 - **STALE_TASK_TIMEOUT** = 15 minutes
 - Groq keys: `GROQ_API_KEY_1`…`GROQ_API_KEY_10` in `.env` (10 keys); `GroqKeyPool` rotates the whole pool across all worker threads (not strictly one-key-per-worker)
@@ -842,11 +842,11 @@ Prompts: `app/config/prompts.py`. Card routing: `synthesis_service.py` + `ollama
 | api          | uvicorn :8002 (internal only)                 |
 | nginx        | reverse proxy, origin **:80 only** (TLS terminated at Cloudflare — see TLS section); → soundinked.com / api.soundinked.com |
 | redis        | broker + task hashes — **`expose` only, never `ports`** (2026-08-31) |
-| worker-1…8   | Celery `--pool=threads --concurrency=4` (32 total); share the `GroqKeyPool` |
+| worker-1…4   | Celery `--pool=threads --concurrency=4` (16 total; was 8 workers/32 until 2026-09-02); share the `GroqKeyPool` |
 | hermes-worker | Celery concurrency 2 on the `hermes` queue (sentry, bug-report, etc.) |
 | celery-beat  | Periodic scheduler (chunk cleanup, hermes sweep/digest, refresh-coaching-tips 06:00 UTC) |
 
-Data paths (typical): Redis `/mnt/external/docker-data/redis`; uploads `./uploads`; Supabase external volumes per README.
+Data paths (home server, 2026-09-02): repo root `/mnt/external/Projects/Transcriber`; uploads `./uploads` (also holds `cookies.txt`); Redis AOF `./redis-data`; encrypted DB dumps `./backups` (gitignored). Set via `UPLOADS_HOST_DIR`/`REDIS_DATA_DIR`.
 
 ---
 
@@ -876,7 +876,15 @@ All env var access patterns are in `app/config/__init__.py` (the `Settings` clas
 
 ---
 
-## AWS EC2 Deployment (LIVE since 2026-06-23)
+## AWS EC2 Deployment (2026-06-23 → 2026-09-02) — **RETIRED**
+
+> ⚠️ **The instance was terminated 2026-09-02.** `15.134.108.140` no longer exists and
+> `/opt/soundinked/` is gone. Everything below is kept because it explains *why* the
+> system is shaped as it is — the CI/CD design, the nginx recreate rule, and the
+> YouTube-on-a-cloud-IP problem all still matter. For how production runs today see
+> **"Production is the home server again"** below. Note especially that the CI/CD
+> policy described here has been false since 2026-08-06 (Actions minutes) and the
+> deploy is now local and manual.
 
 Production migrated off the PlayGrounds home server to **AWS EC2 (Sydney, ap-southeast-2)** — same region as the Supabase DB. Live at soundinked.com.
 
@@ -905,6 +913,68 @@ Production migrated off the PlayGrounds home server to **AWS EC2 (Sydney, ap-sou
 - `deploy.sh` has self-healing guards (forces an image build if `transcriber-api:latest` is missing, frontend build if `static/index.html` is missing) so a first-run / empty-diff deploy can't skip a needed rebuild. Health check runs `docker compose exec api curl …` (8002 is `expose`-only, not host-published).
 - ✅ **Verified end-to-end 2026-06-24:** pushed a real commit touching only `app/`, confirmed via GitHub Actions + EC2 container `StartedAt` timestamps that `api`/all 8 workers/`hermes-worker`/`celery-beat` auto-restarted within the same deploy run, with zero manual steps. `nginx`/`redis` (no source bind-mount) correctly stayed untouched.
 - **Deploy ≠ outage (Hermes Sentry suppression):** the rolling restart briefly shows "0/8 workers" and can flicker the public endpoint. `deploy.sh` sets `sentry:deploy_in_progress` (Redis, `EX 300`) and **lets it expire** — it does NOT delete it when `/health` first passes, because the workers' 30s healthcheck `start_period` is still pending then. Both `worker_liveness` and `external_health_probe` confirm-on-retry (5s) then consult the shared `_deploy_in_progress()` gate (`hermes/sentry/checks.py`): during a deploy they downgrade `critical`→`medium` (digest, no Telegram page). So a deploy never pages you; a *real* worker/endpoint outage (flag absent) still does. Fixed in `a4f30ad` after deploy-window false pages on 2026-06-24.
+
+---
+
+## Production is the home server again (2026-09-02) — LIVE
+
+EC2 terminated. soundinked.com is served from **PlayGrounds**, the Ubuntu box that
+is also the dev machine. This reverses the 2026-06-23 move.
+
+- **Host:** PlayGrounds (8 cores, 15 GB). App at `/mnt/external/Projects/Transcriber`
+  — the repo IS production, there is no separate deploy checkout. Data at
+  `.../uploads` and `.../redis-data`; backups at `.../backups` (gitignored).
+- **Ingress: Cloudflare Tunnel, no public IP and no open ports.** `cloudflared`
+  (already running for `singerist.com` on `:4000`) routes `soundinked.com`,
+  `www.` and `api.` → `http://localhost:80`. The three DNS records are CNAMEs to
+  `<tunnel-id>.cfargotunnel.com`, Proxied. **The proxy (orange cloud) is
+  mandatory** — grey publishes the home IP and `cfargotunnel.com` does not
+  resolve outside Cloudflare.
+- 🔒 **This closes the open-origin hole** in [[how-traffic-reaches-the-app]]:
+  there is no origin IP to reach past Cloudflare any more. Verified after
+  termination — `http://15.134.108.140/` now times out.
+- **Workers: 4, not 8** (2 active users in 7 days). Declared limits 9,344 MB →
+  6,272 MB. Reversible in one edit.
+- **Deploy is local:** `./scripts/deploy.sh` from the repo root. No SSH hop.
+  ⚠️ **deploy.sh still runs `git reset --hard origin/main`** — correct when GitHub
+  was the source of truth, dangerous now: any local commit that has not been
+  pushed is destroyed, silently reverting config and deploying the old one.
+  **Push before deploying.**
+- 🎬 **`YTDLP_PROXY` is retired and must stay empty.** It pointed at
+  `http://172.17.0.1:8890` — the EC2 end of a reverse SSH tunnel back to this very
+  machine, which existed only because YouTube 403s datacenter IPs. The app now
+  *runs on* the residential line (egress `2.51.52.106`), so the hop is not merely
+  unnecessary, it is unreachable, and left set it breaks every URL job. The whole
+  "YouTube on a cloud IP" problem in the retired section above is simply gone.
+- 🍪 **`cookies.txt` lives at `uploads/cookies.txt`** (`YTDLP_COOKIES_FILE`). It
+  existed ONLY on EC2 and was nearly lost. It is not optional-feeling: the same
+  probe returns **9 audio formats without it, 12 with**.
+- ⏰ **Cron uses `CRON_TZ=UTC`.** The box is Asia/Dubai (+04) but EC2 ran UTC, and
+  `backup_db.sh` names its slot from `date -u +%a`. A bare `15 3 * * *` here would
+  fire 4h early and write the *previous* day's slot.
+- **Ops scripts are now location-independent.** `backup_db.sh`,
+  `hermes_watchdog.sh` and `smoke_backup.sh` derive `APP_DIR` from their own path
+  instead of the hardcoded `/opt/soundinked/app`. ⚠️ `hermes_watchdog.sh` did
+  `cd "$APP_DIR" || exit 0` — on the wrong path it would have reported success
+  while doing nothing, the exact silent-failure mode that once hid 574 dead runs.
+- ⚠️ **Docker's data root is `/var/lib/docker` on `/`**, which has ~33 GB free —
+  NOT the 695 GB `/mnt/external`. Watch it, or move `data-root`.
+- ⚠️ **Home uptime, power and ISP are now the SLA.** No UPS, no failover, by
+  choice. `cloudflared` self-heals in ~3 min after a reboot.
+
+**Verified at cutover** (not assumed — each was measured): a tagged request traced
+into this box's nginx log; 0 real requests to EC2 vs 23 here in the same window;
+all three hostnames 200/301 with TLSv1.3; CSP intact including the load-bearing
+`blob:` and `r2.cloudflarestorage.com`; `/ws/live` returns 403 not 500; auth 401s
+on real routes; Supabase, R2, R2 presign, Groq, AssemblyAI, Redis, 5 Celery
+workers, Telegram and all 11 Ollama keys reachable; **and a real backup written,
+uploaded to R2, then downloaded, decrypted with the rescued `BACKUP_PASSPHRASE`,
+gunzipped and confirmed as 66-table pg_dump output with the completion marker.**
+
+⚠️ **`BACKUP_PASSPHRASE` was rescued from the EC2 `.env` hours before termination
+and is now the single point of failure for every historical backup.** It lives in
+this box's `.env` and in `~/Downloads/EC2/prod.env.20260902`. Both are on the same
+machine. An off-box copy is still owed.
 
 ---
 

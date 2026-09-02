@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # SoundInked — EC2 deploy script (idempotent).
-# Run on the EC2 host from the repo root (/opt/soundinked/app), either by hand
+# Run on the app host from the repo root (/mnt/external/Projects/Transcriber), either by hand
 # or by the GitHub Actions deploy workflow over SSH.
 #
 # Safe by design:
