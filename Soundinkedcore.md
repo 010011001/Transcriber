@@ -34,7 +34,7 @@ SoundInked is a distributed transcription platform with context-aware document s
 - **Celery + Redis** — **4 workers × `--pool=threads --concurrency=4` = 16 concurrent transcriptions max** (8/32 until 2026-09-02) (plus a separate `hermes-worker` concurrency 2 on the `hermes` queue, and `celery-beat`)
 - **Groq Whisper** (`whisper-large-v3`) — batch (file/URL) transcription engine
 - **AssemblyAI v3 real-time** — LIVE transcription engine (`/ws/live`), via an AssemblyAI **key pool** (`assemblyai_key_pool.py`). NOT Groq, NOT Celery.
-- **Ollama cloud** — multiple models: `OLLAMA_MODEL` (`gpt-oss:120b-cloud`) for heavy tasks (summaries/synthesis cards/translation/content-type); `OLLAMA_INTERVIEW_MODEL` (`gemma4:31b`) for the live coach + light translation; and the **Hermes pool** (`minimax-m3:cloud`) for Hermes + the coaching-tips refresh job
+- **Ollama cloud** — multiple models: `OLLAMA_MODEL` (`gpt-oss:120b-cloud`) for heavy tasks (summaries/synthesis cards/translation/content-type); `OLLAMA_INTERVIEW_MODEL` (`gemma4:31b`) for the live coach + light translation; and the **Hermes pool** (`nemotron-3-super`) for Hermes + the coaching-tips refresh job
 - **FFmpeg + yt-dlp** — media ingestion and canonical ID extraction
 - **Supabase** — Auth, Postgres, Storage (service role server-side; ES256 JWKS for JWT)
 - **React 19 + Vite + TypeScript** frontend (`frontend/`)
@@ -47,7 +47,7 @@ SoundInked is a distributed transcription platform with context-aware document s
 |---|---|---|---|
 | `OLLAMA_MODEL` | `gpt-oss:120b-cloud` | Heavy: summaries, synthesis cards, translation, content-type detect | `OllamaKeyPool` (`OLLAMA_KEY_*`) |
 | `OLLAMA_INTERVIEW_MODEL` | `gemma4:31b` | Live coach answers **AND the live translator's light path** (fast, low-latency) | `OllamaKeyPool` |
-| Hermes model (`hermes/config.yaml`) | `minimax-m3:cloud` | Hermes sentry/bug-report AND the daily coaching-tips refresh | `HermesKeyPool` (`HERMES_OLLAMA_KEY_*`) |
+| Hermes model (`hermes/config.yaml`) | `nemotron-3-super` | Hermes sentry/bug-report AND the daily coaching-tips refresh | `HermesKeyPool` (`HERMES_OLLAMA_KEY_*`) |
 
 `OLLAMA_MODEL` is the heavy default — but it is NOT the only model. The coach and the background coaching-tips job deliberately use lighter/separate models so they never contend with user-facing summary work.
 
@@ -88,7 +88,7 @@ The live assistant in `app/services/coach_service.py` generates the words the us
 **Two separate "brains":** (1) the user's PROFILE = the FACTS (what is true; private; from `assistant_knowledge`); (2) coaching TIPS = the STYLE (how to phrase; shared; from `url_cache`). `_build_prompt` puts facts in the user msg and tips in the system msg, labelled "style guidance only, NOT facts to state." Facts and style never cross.
 
 **Coaching-Tips Layer (`app/services/coaching_tips_service.py`) — REWRITTEN 2026-06-21, source is now `url_cache`, NOT YouTube:**
-Daily Celery-beat job (`refresh-coaching-tips`, 06:00 UTC) reads NEW rows from the global `url_cache` table since a Redis watermark (`coaching:tips:last_created_at`), classifies each into interview/sales/discovery (or skip), distills ≤10 technique tips, and MERGES (dedupe, cap) into `coaching:tips:{category}` (Redis, NO TTL — replaced each run; a no-new-rows run keeps prior tips). Then sends a Hermes Telegram report (added-N OR nothing-new). **Runs on the HERMES Ollama pool** (`HermesKeyPool` + `minimax-m3:cloud`), NOT the user-facing `OLLAMA_MODEL` summary pool, so background learning never competes with live summaries. (User feeds it by transcribing relevant coaching videos → they land in `url_cache`.) `coaching_sources.json` + the old YouTube `_transcribe_url`/`refresh_category` were DELETED. `get_tips()` is fail-`[]` (backward-compatible live path).
+Daily Celery-beat job (`refresh-coaching-tips`, 06:00 UTC) reads NEW rows from the global `url_cache` table since a Redis watermark (`coaching:tips:last_created_at`), classifies each into interview/sales/discovery (or skip), distills ≤10 technique tips, and MERGES (dedupe, cap) into `coaching:tips:{category}` (Redis, NO TTL — replaced each run; a no-new-rows run keeps prior tips). Then sends a Hermes Telegram report (added-N OR nothing-new). **Runs on the HERMES Ollama pool** (`HermesKeyPool` + `nemotron-3-super`), NOT the user-facing `OLLAMA_MODEL` summary pool, so background learning never competes with live summaries. (User feeds it by transcribing relevant coaching videos → they land in `url_cache`.) `coaching_sources.json` + the old YouTube `_transcribe_url`/`refresh_category` were DELETED. `get_tips()` is fail-`[]` (backward-compatible live path).
 
 **Anti-fabrication guard (`coach_service.py`, all modes; HARD guarantee):** prompts forbid inventing facts; interview temp lowered to 0.1. In `maybe_send_coach_suggestion` step 5b (only when KB present): `_fabricated_numbers` + `_fabricated_entities` detect any number/proper-noun NOT in the user's profile → retry once stricter → else `_strip_fabricated_numbers` SWAPS the figure for a qualitative word ("by 80%"→"significantly", "200 users"→"many users"). Residual fabricated names are logged (can't strip safely). Net: no ungrounded number/name reaches the user. Latency: ~1.5–1.8s clean, ~3s when the retry fires.
 
@@ -860,14 +860,14 @@ Data paths (home server, 2026-09-02): repo root `/mnt/external/Projects/Transcri
 | `GROQ_API_KEY_1`…`GROQ_API_KEY_10`   | Batch Groq Whisper key pool (10 keys)  |
 | `OLLAMA_INTERVIEW_MODEL`              | Coach **+ light-translation** model (default `gemma4:31b`). Must be NON-reasoning — see LLM Models |
 | `ASSEMBLYAI_KEY_1`…`ASSEMBLYAI_KEY_5`, `ASSEMBLYAI_API_KEY` | Live transcription key pool (legacy single key = fallback) |
-| `HERMES_OLLAMA_KEY_*`                 | Hermes + coaching-tips Ollama pool (`minimax-m3:cloud`) |
+| `HERMES_OLLAMA_KEY_*`                 | Hermes + coaching-tips Ollama pool (`nemotron-3-super`) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Database                         |
 | `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY` (the `whsec_` signing secret — NOT the endpoint URL), `DODO_ENVIRONMENT` (`test_mode`/`live_mode`), `DODO_PRODUCT_{BASIC,PRO,STARTER,STANDARD,PLUS,BULK}` (per-env product ids), `FRONTEND_URL` | Payments |
 | `ADMIN_EMAIL`, `ADMIN_JWT_SECRET`     | Admin + webhook HMAC signing           |
 | `MAX_LIVE_SESSIONS`, `LIVE_MAX_DURATION_SEC` | Live caps. Code default 5, but **`.env` sets 10** (effective); tier-priority admission pro/basic/free. ⚠️ `.env` changes need `docker compose up -d` (not just `restart`) to load |
 | `UPLOADS_HOST_DIR`, `REDIS_DATA_DIR` | Host bind-mount paths for `docker-compose.yml` (uploads + Redis AOF). Default to the original home-server paths; set on a fresh VM (EC2 uses `/opt/soundinked/...`). Added for VM portability 2026-06-22 |
 | `YTDLP_COOKIES_FILE` | Optional path to a Netscape cookies.txt (logged-in YouTube). Bypasses bot-detection on cloud IPs. On EC2 = `/app/uploads/cookies.txt`. ⚠️ cookies EXPIRE (re-export periodically) |
-| `YTDLP_PROXY` | Optional `http://[user:pass@]host:port` residential proxy for the **download+Whisper** branch (NOT used for captions). The reliable fix for YouTube 403-ing media fragments on datacenter IPs (AWS). **Prod uses a home-PC reverse-SSH tunnel** → set to `http://127.0.0.1:<PORT>` on EC2 (see `docs/URL_PROXY_SETUP.md`). Swapping to a paid residential proxy is a pure value change here — no code change. Unset = no proxy |
+| `YTDLP_PROXY` | ⚰️ **RETIRED 2026-09-02 — must stay EMPTY.** Existed because YouTube 403s media fragments from datacenter IPs (AWS), so downloads were routed through a home-PC reverse-SSH tunnel while prod ran on EC2. Production now RUNS on that residential line, so the hop is not merely unnecessary — the old value (`http://172.17.0.1:8890`) is unreachable and breaks every URL job. Empty = no proxy, which is correct. `docs/URL_PROXY_SETUP.md` describes the retired setup |
 | `URL_TRANSCRIPTION_ENABLED` | Feature flag (default true). `false` → `/transcribe/url` (web) + `/api/v1/transcribe/url` return 503 "temporarily unavailable, upload a file instead" before any work/credit. File uploads unaffected. **Re-enabled with the captions-first flow (below).** |
 
 **YouTube URL flow (captions-first, 2026-07-02):** `ProcessURLTranscriptionTask` now branches — `downloader.fetch_manual_captions()` first: if the video has **MANUAL (human) captions**, the transcript comes from them directly (no proxy, no media download, no Whisper; still billed by video duration, still cached). **Auto-generated (ASR) captions are ignored** → those + no-caption videos fall through to `download_audio_from_url` (routed via `YTDLP_PROXY`) → Whisper. If the proxy/tunnel is down the download raises → user sees a clean "system issue, try again later" (`DownloaderError`), captions branch unaffected. Caption parsers (json3 + vtt) produce the same `[{start,end,text}]` segment JSON as `stitch_transcripts`, so summary/synthesis/cache are unchanged. Guard tests: `test_caption_parsing.py`.
@@ -1376,7 +1376,7 @@ telegram                   OK   Soundinked_bot
 resend                     OK   auth ok
 ollama:studio+voice_agent  OK   gpt-oss:120b-cloud
 ollama:interview           OK   gemma4:31b
-ollama:hermes              OK   minimax-m3:cloud
+ollama:hermes              OK   nemotron-3-super
 ```
 
 Then the real test — simulating the exact 2026-07-15 failure:
@@ -2479,6 +2479,67 @@ set in compose. The `127.0.0.1:6379` defaults in `celery_app.py` and
 
 ---
 
+## Hermes went quiet when Ollama paywalled its model (2026-09-06) — FIXED, LIVE
+
+`minimax-m3:cloud` — Hermes's brain since 2026-06-18 — now returns **HTTP 402,
+"this model requires a subscription or extra usage"**. Not a retirement (that is
+410, as `qwen3-coder-next` gave on 2026-07-15). Ollama moved it behind the paid
+tier, and the free account lost it silently.
+
+**The dependency canary caught this correctly** — `ollama:hermes FAIL
+minimax-m3:cloud: this model requires a subscription` was sitting in `canary:last`.
+The design works: an LLM feature that quietly stops producing output is exactly
+what it exists to surface.
+
+**Now `nemotron-3-super`**, measured on the Hermes pool 2026-09-06: 3/3 valid
+strict JSON, **4.5s median / 14.3s worst** against the 60s timeout with
+`max_steps: 2`. On a deliberately subtle triage case (symptoms pointing at the
+transcription engine, real cause a stale nginx container) it reached the correct
+root cause — as did every other free model tested, so quality was NOT the
+deciding factor.
+
+🔥 **Why not the obvious pick.** `gpt-oss:120b-cloud` is faster (1.1s) and larger,
+but it is already `OLLAMA_MODEL` (summaries, voice agent); `gemma4:31b` is already
+`OLLAMA_INTERVIEW_MODEL` (coach, light translation). Putting Hermes on either means
+**one Ollama pricing change takes out both a feature and the alarm that would tell
+you the feature broke.** `nemotron-3-super` is used nowhere else. That is the whole
+reason for the choice — if the alarm dies with what it watches, nothing reports
+either.
+
+**The free tier as of 2026-09-06** — 13 of the 19 models the account lists are now
+402:
+
+| Still free (200) | median |
+|---|---|
+| `gemma4:31b` | 0.7s |
+| `gpt-oss:120b-cloud` | 1.1s |
+| `nemotron-3-nano:30b` | 1.5s |
+| `nemotron-3-super` | 4.5s |
+| `gpt-oss:20b-cloud` | 4.9s |
+| `nemotron-3-ultra` | 30.8s ⚠️ too slow for a 60s timeout |
+
+**Paid (402):** minimax-m3, minimax-m2.7, qwen3.5, deepseek-v4-pro/flash,
+kimi-k2.6/k2.7-code/k3, glm-5.1/5.2/5.3/5.3-flash, mistral-large-3.
+**Retired (410):** qwen3-coder-next.
+
+⚠️ **Second bug, same incident: three containers were running stale env.** `.env`
+emptied `YTDLP_PROXY` on 2026-09-02, but only `worker-1…4` were recreated —
+**Docker bakes `env_file` values in at container creation, and editing `.env`
+afterwards does nothing to a running container.** So `api`, `hermes-worker` and
+`celery-beat` kept `http://172.17.0.1:8890`, and Hermes dutifully paged
+`residential_proxy_down` for four days about a tunnel that died with EC2.
+`hermes-worker` and `celery-beat` were recreated; `api` was deliberately left for
+the next ordinary deploy rather than blip the live site for a variable it never
+uses. **After ANY `.env` change, recreate every container that reads that key —
+not just the ones you are testing.**
+
+⚠️ Minor, unfixed: `_probe_ollama_models` probes the Hermes model with the
+**general** `ollama_key_pool`, not `HermesKeyPool`. Harmless today (both pools have
+identical entitlements — verified) but it would give the wrong answer the moment
+they diverge.
+
+---
+
 ## Database Access Model (RLS) — audited & hardened 2026-06-19
 
 **STATUS: LIVE & VERIFIED.** migration_06 is applied to the production DB (verified: all tables RLS-on, `profiles` UPDATE=`false/false`, transcripts/outputs have WITH CHECK). DB-only change — no app rebuild/restart needed. Committed `b0eafd1`.
@@ -2502,57 +2563,69 @@ set in compose. The `127.0.0.1:6379` defaults in `celery_app.py` and
 
 ## Operations — Verification Commands
 
-After any fix, verify with the appropriate layer:
+After any fix, verify with the appropriate layer. **These were corrected
+2026-09-06** — every command in the previous version was wrong in at least one of
+five ways: `:8002` and `:6379` are `expose`-only (not host-published), the
+`Authorization: Bearer` seam was removed by F-001, and `/transcribe/url` takes
+`video_url`, not `url`.
 
 ```bash
-# API layer (internal — confirm routes loaded)
+# ── API layer (8002 is expose-only — you MUST go through the container) ──
 docker compose logs api --tail=50
-curl -s http://localhost:8002/docs
+docker compose exec -T api curl -s localhost:8002/health
+docker compose exec -T api curl -s localhost:8002/openapi.json | head -c 300
 
-# Worker layer
+# ── Worker layer ──
 docker compose logs worker-1 --tail=30
+docker compose exec -T api python -c "
+from app.celery_app import celery_app
+print(sorted((celery_app.control.inspect(timeout=8).ping() or {})))"   # expect 5: 4 workers + hermes
 
-# Redis — task state
-redis-cli HGETALL task:{task_id}
-redis-cli EXISTS url_processing:{canonical_id}
+# ── Redis (6379 is expose-only since 2026-08-31 — same rule) ──
+docker compose exec -T redis redis-cli HGETALL task:{task_id}
+docker compose exec -T redis redis-cli EXISTS url_processing:{canonical_id}
+docker compose exec -T redis redis-cli EXISTS lock:user_credits:{user_id}
+docker compose exec -T redis redis-cli GET canary:last            # last dependency-canary result
 
-# Credit lock check
-redis-cli EXISTS lock:user_credits:{user_id}
+# ── Supabase — service role, never the anon key ──
+# Query via psql or the Supabase dashboard with service-role credentials.
 
-# Supabase — use service role, not anon key
-# Query via psql or Supabase dashboard with service role credentials
-
-# Queue health (internal)
-curl -s http://localhost:8002/api/queue/status
-
-# Production verification
+# ── Production, through the tunnel ──
 # Two server blocks in nginx.conf:
-#   soundinked.com      → serves SPA, proxies ONLY /api/* to FastAPI
-#   api.soundinked.com  → proxies everything to FastAPI (real API host)
-# So API smoke tests must hit api.soundinked.com (soundinked.com/<route> = SPA fallback)
+#   soundinked.com      → serves the SPA, proxies ONLY /api/* to FastAPI
+#   api.soundinked.com  → proxies everything to FastAPI (the real API host)
+# API smoke tests must hit api.soundinked.com; soundinked.com/<route> is the SPA fallback.
 curl -s https://api.soundinked.com/health
-curl -sI https://api.soundinked.com/health | grep -i x-frame   # confirm security headers
 curl -s https://soundinked.com/api/queue/status
 
-# Rate limit check (expect 429 after 10):
+# Origin reachability — MUST fail. There is no public origin behind the tunnel.
+curl -s --max-time 8 -H 'Host: api.soundinked.com' http://15.134.108.140/ || echo "correct: no route"
+
+# Serving from THIS box, not somewhere stale — tag a request and find it locally:
+UA="check-$(date +%s)"; curl -s -A "$UA" https://soundinked.com/ >/dev/null
+docker compose logs nginx --since 2m | grep -c "$UA"    # expect >= 1
+
+# ── Auth (F-001: httpOnly cookies, NOT Authorization: Bearer) ──
+# si_access  path=/       set by api.soundinked.com
+# si_refresh path=/auth   refresh token only ever travels to /auth/*
+curl -s -b "si_access=$TOKEN" https://api.soundinked.com/auth/me
+
+# ── Transcription submit (field is video_url, NOT url — `url` returns 422) ──
+curl -s -X POST https://api.soundinked.com/transcribe/url \
+  -b "si_access=$TOKEN" -H "Content-Type: application/json" \
+  -d '{"video_url": "https://www.youtube.com/watch?v=EXAMPLE"}'
+
+curl -s -b "si_access=$TOKEN" https://api.soundinked.com/status/TASK_ID
+
+# ── Rate limit check (expect 429 after the burst) ──
 for i in $(seq 1 12); do curl -s -o /dev/null -w "%{http_code}\n" -X POST \
   https://api.soundinked.com/auth/login -H 'Content-Type: application/json' \
   -H 'X-Forwarded-For: 203.0.113.1' -d '{"email":"x@x.com","password":"bad"}'; done
-
-# Auth-protected endpoint test (replace TOKEN)
-curl -s -H "Authorization: Bearer TOKEN" https://soundinked.com/profile/me
-
-# Transcription submit via production (replace TOKEN + path)
-curl -s -X POST https://soundinked.com/transcribe/url \
-  -H "Authorization: Bearer TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://www.youtube.com/watch?v=EXAMPLE"}'
-
-# Poll task status (replace TOKEN + TASK_ID)
-curl -s -H "Authorization: Bearer TOKEN" https://soundinked.com/status/TASK_ID
 ```
 
-> **Note:** `localhost:8002` is the raw uvicorn port — use for internal health checks only. All user-facing and integration testing goes through `https://soundinked.com` (nginx).
+> **Note:** `api.soundinked.com/health` returning **403 to curl is not an outage** —
+> Cloudflare challenges non-browser clients. Check it from inside the container, or
+> in a browser.
 
 ---
 
@@ -2691,7 +2764,8 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - Generic explanations or tutorials
 - Vague suggestions ("maybe consider…")
 - Overengineering — one extra abstraction layer = a red flag
-- Assuming `OLLAMA_MODEL` is the ONLY model — there are 3 (heavy `gpt-oss`, coach + light-translation `gemma4:31b`, Hermes/coaching-tips `minimax-m3:cloud`). See "LLM Models"
+- Assuming `OLLAMA_MODEL` is the ONLY model — there are 3 (heavy `gpt-oss:120b-cloud`, coach + light-translation `gemma4:31b`, Hermes/coaching-tips `nemotron-3-super`). See "LLM Models"
+- Assuming a model that stopped working was retired — since 2026-09-06 the likelier cause is that Ollama moved it **behind the paid tier** (HTTP 402, not 410). 13 of the 19 models the account lists are now 402; only `gpt-oss:120b/20b`, `gemma4:31b` and `nemotron-3-nano/super/ultra` still answer on the free tier
 - Assuming `OLLAMA_INTERVIEW_MODEL` only affects the coach — it also drives the translator's light path (2 of its 3 call sites are in `translator_service.py`)
 - Assuming an LLM feature that produces nothing is a prompt/logic bug — check whether the **model still exists** first (retirements are silent here)
 - Documenting or modifying `static/` as the primary frontend

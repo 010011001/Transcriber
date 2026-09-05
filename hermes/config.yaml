@@ -1,6 +1,13 @@
 # Hermes's own settings. Behavioral + learnable params live here (version-controlled,
 # future-RL-rewritable). Secrets (HERMES_OLLAMA_KEY_*, Telegram token) live in env.
-model: "minimax-m3:cloud"   # verified working on Ollama Cloud (2026-06-18)
+model: "nemotron-3-super"   # verified on Ollama Cloud 2026-09-06 (3/3 valid JSON,
+                           # 4.5s median / 14.3s worst vs the 60s timeout below).
+                           # Was minimax-m3:cloud until 2026-09-06, when Ollama moved
+                           # it behind the paid tier — HTTP 402, and Hermes went quiet.
+                           # Deliberately NOT gpt-oss:120b (OLLAMA_MODEL) or gemma4:31b
+                           # (OLLAMA_INTERVIEW_MODEL): those serve user-facing paths, and
+                           # Hermes must not share their fate. If the alarm dies with the
+                           # feature it is watching, nothing tells you either one broke.
 rpm_limit: 60
 rpd_limit: 1000
 cooldown_sec: 60
