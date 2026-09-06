@@ -2479,6 +2479,49 @@ set in compose. The `127.0.0.1:6379` defaults in `celery_app.py` and
 
 ---
 
+## Subscription expiry: one uniform day, enforced by a sweep (2026-09-06) — LIVE
+
+**Policy (operator, supersedes 2026-07-20):** any paid tier more than
+`SUB_EXPIRY_GRACE_DAYS` past `sub_renews_at` drops to free — **one day, whatever
+the `sub_status`**. The old split (3 days for `active`, 0 for cancelled/past_due/
+grandfathered) is gone; the two tests that encoded it were rewritten, not deleted.
+
+🔥 **The constant was only half the problem.** `normalize_profile_row` is LAZY —
+it corrects a row only when something READS it. Access is gated through that same
+read, so a lapsed user never actually gets free service. But a row nobody reads
+stays paid: on 2026-09-06 that was **15 accounts, one 35 days past renewal**,
+silently overstating the paid base in every count and admin view. Changing 3 to 1
+would have moved none of them, because nothing was evaluating the rule at all.
+
+**`expire_lapsed_subscriptions(notify=True)`** (`app/services/user_service.py`,
+celery task + beat at **04:00 UTC**) is the actual fix. It deliberately does NOT
+re-implement the rule — it selects paid-tier rows and hands each to
+`normalize_profile_row`, which owns the date arithmetic, the downgrade payload and
+the lapse notice. **One definition of "expired", shared by the read path and the
+sweep**, so they cannot drift apart.
+
+04:00 is chosen: after the 03:15 backup, so a downgrade is captured by the NEXT
+dump rather than landing mid-write, and before the 06:00 tips job.
+
+`notify=False` suppresses only the user-facing notice — used for the one-off
+backfill, where telling someone their plan ended a month ago is noise, not news.
+The downgrade always happens.
+
+**Backfill run 2026-09-06:** `{'checked': 18, 'expired': 17}`, silent. Paid
+accounts went 18 → 1. A second run returned `expired: 0` (idempotent).
+
+⚠️ **An account with a NULL `sub_renews_at` can never expire** — there is nothing
+to measure the grace against. One such row survived the backfill (`pro`/`none`,
+no renewal date). If a comp pass is meant to end, it needs a date.
+
+⚠️ **Bind-mounted code does not hot-reload.** `app/` is a volume, but a
+long-running uvicorn/Celery process imported the module at startup. After changing
+expiry logic, **restart the api** or it keeps applying the old rule on reads —
+`docker compose exec api python -c …` spawns a FRESH process and will happily
+report the new value while the serving process uses the old one.
+
+---
+
 ## Hermes went quiet when Ollama paywalled its model (2026-09-06) — FIXED, LIVE
 
 `minimax-m3:cloud` — Hermes's brain since 2026-06-18 — now returns **HTTP 402,
