@@ -383,7 +383,7 @@ class Settings:
     TEXT_TRANSLATION_CREDIT_COST: float = float(os.getenv("TEXT_TRANSLATION_CREDIT_COST", "1"))
     # Grace days past sub_renews_at before a lazy downgrade to free (covers
     # Dodo's payment-retry window and webhook delivery delays).
-    SUB_EXPIRY_GRACE_DAYS: int = int(os.getenv("SUB_EXPIRY_GRACE_DAYS", "3"))
+    SUB_EXPIRY_GRACE_DAYS: int = int(os.getenv("SUB_EXPIRY_GRACE_DAYS", "1"))
 
     # Hermes Sentry health-probe targets.
     #   SENTRY_ORIGIN_HEALTH_URL — the EC2 service itself, reached from INSIDE the

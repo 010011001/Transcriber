@@ -154,6 +154,16 @@ celery_app.conf.beat_schedule = {
         "task": "app.worker.tasks.reconcile_dodo_payments",
         "schedule": 3600.0,
     },
+    # Daily 04:00 UTC: expire subscriptions whose renewal date is more than the
+    # grace period past due. 04:00 sits after the 03:15 database backup and before
+    # the 06:00 tips job, so a downgrade is always captured by the NEXT backup
+    # rather than landing mid-dump. Daily (not hourly) because the rule itself is
+    # measured in days — running it more often would only shift the downgrade by
+    # hours while multiplying reads of the whole profiles table.
+    "expire-lapsed-subscriptions": {
+        "task": "app.worker.tasks.expire_lapsed_subscriptions",
+        "schedule": crontab(hour=4, minute=0),
+    },
     # Daily 06:00 UTC: refresh coaching technique tips from curated public URLs.
     "refresh-coaching-tips": {
         "task": "app.worker.tasks.refresh_coaching_tips",

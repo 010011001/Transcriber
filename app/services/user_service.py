@@ -180,7 +180,8 @@ def emit_subscription_ended_notice(user_id: str, email, name, plan_label: str, r
             logger.warning(f"[billing] subscription-ended email enqueue failed for {user_id}: {e}")
 
 
-def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) -> Dict[str, Any]:
+def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None,
+                          notify: bool = True) -> Dict[str, Any]:
     """Bring a freshly-read profiles row up to date ON READ (no cron):
       1. map legacy tier values (basic → starter)
       2. lazily expire a lapsed paid subscription (past sub_renews_at + grace)
@@ -212,13 +213,13 @@ def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) ->
         from app.config import settings
         renews_at = _parse_iso_dt(profile.get("sub_renews_at"))
         prior_status = profile.get("sub_status")
-        # NO GRACE for a KNOWN-ending plan (operator decision 2026-07-20):
-        # cancelled auto-renew, a declined/past-due payment, an already-expired
-        # sub, or a complimentary grandfathered pass all revert to free the
-        # moment the current period ends. The configurable buffer now applies
-        # ONLY to 'active' subs — purely to absorb a briefly-late renewal webhook
-        # so a paying customer is never flapped to free mid-cycle.
-        grace_days = settings.SUB_EXPIRY_GRACE_DAYS if prior_status == "active" else 0
+        # ONE day for EVERY lapse, whatever the status (operator decision
+        # 2026-09-06, superseding the 2026-07-20 "no grace for a known-ending
+        # plan" split). Enough for a late renewal webhook or a card retry to
+        # land; not enough to be free service. The uniform rule is also the one
+        # the nightly sweep enforces, so read-time and sweep-time agree by
+        # construction rather than by two copies of a conditional staying in step.
+        grace_days = settings.SUB_EXPIRY_GRACE_DAYS
         if renews_at and datetime.now(timezone.utc) > renews_at + timedelta(days=grace_days):
             downgrade = {
                 "subscription_tier": "free",
@@ -241,9 +242,10 @@ def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) ->
             reason = ("grandfathered" if prior_status == "grandfathered"
                       else "cancelled" if prior_status == "cancelled"
                       else "payment_failed")
-            emit_subscription_ended_notice(
-                user_id, profile.get("email"), profile.get("full_name"),
-                f"{stored_tier.capitalize()} plan", reason)
+            if notify:
+                emit_subscription_ended_notice(
+                    user_id, profile.get("email"), profile.get("full_name"),
+                    f"{stored_tier.capitalize()} plan", reason)
 
     # 3. Lazy trial expiry: zero welcome-pass credits once trial_ends_at passes,
     #    so the stored/displayed balance agrees with trial_credits_available (0).
@@ -256,6 +258,62 @@ def normalize_profile_row(profile: Dict[str, Any], user_id: str, client=None) ->
     #    credits in months 2-12.
     refresh_annual_monthly_pool(profile, user_id, client)
     return profile
+
+
+def expire_lapsed_subscriptions(notify: bool = True, client=None) -> Dict[str, int]:
+    """Downgrade every paid tier whose renewal date is more than the grace period
+    past due — WITHOUT waiting for the user to show up.
+
+    Why this exists. normalize_profile_row is lazy: it corrects a row only when
+    something reads it. Access is gated through that same read, so a lapsed user
+    never gets free service — but the STORED row stays paid until they return. On
+    2026-09-06 that left 15 accounts stale, one of them 35 days past renewal, and
+    every count or admin view built on `profiles` overstated the paid base.
+
+    Deliberately does NOT re-implement the expiry rule. It selects paid-tier rows
+    and hands each to normalize_profile_row, which owns the date arithmetic, the
+    downgrade payload and the lapse notice. One definition of "expired", used by
+    both the read path and this sweep, so the two cannot drift apart.
+
+    notify=False suppresses only the user-facing notice. Used for the one-off
+    backfill, where telling someone their plan ended a month ago is noise rather
+    than news. The downgrade itself always happens.
+    """
+    client = client or get_supabase_client()
+    checked = expired = 0
+    try:
+        rows = (client.from_("profiles")
+                .select("id, email, full_name, subscription_tier, sub_status, "
+                        "sub_renews_at, sub_credits, trial_credits, trial_ends_at, "
+                        "sub_period, sub_credits_refreshed_at")
+                .in_("subscription_tier", list(PAID_TIERS))
+                .execute()).data or []
+    except Exception as e:
+        from app.services.silent_errors import swallow
+        swallow(e, "user_service.expire_lapsed_subscriptions.query")
+        return {"checked": 0, "expired": 0}
+
+    for row in rows:
+        checked += 1
+        user_id = row.get("id")
+        if not user_id:
+            continue
+        before = row.get("subscription_tier")
+        try:
+            after = normalize_profile_row(dict(row), user_id, client, notify=notify)
+        except Exception as e:
+            # One malformed row must never abort the nightly run for everyone else.
+            from app.services.silent_errors import swallow
+            swallow(e, "user_service.expire_lapsed_subscriptions.row", user_id=user_id)
+            continue
+        if before in PAID_TIERS and after.get("subscription_tier") == "free":
+            expired += 1
+            logger.info(f"[expire-sweep] {user_id}: {before} -> free "
+                        f"(renewed {row.get('sub_renews_at')}, notify={notify})")
+
+    if expired:
+        logger.info(f"[expire-sweep] checked {checked} paid rows, expired {expired}")
+    return {"checked": checked, "expired": expired}
 
 
 def refresh_annual_monthly_pool(profile: Dict[str, Any], user_id: str, client=None) -> None:

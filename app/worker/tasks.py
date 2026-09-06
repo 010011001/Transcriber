@@ -1267,6 +1267,21 @@ def reconcile_dodo_payments():
     return run_reconciliation()
 
 
+@celery_app.task(name="app.worker.tasks.expire_lapsed_subscriptions")
+def expire_lapsed_subscriptions():
+    """Nightly: drop every paid tier that is more than the grace period past its
+    renewal date, whether or not the user has been back.
+
+    The read-time expiry in normalize_profile_row already gates ACCESS correctly,
+    so nobody gets free service either way. What it cannot do is fix a row nobody
+    reads: on 2026-09-06 that left 15 accounts stale, one 35 days past renewal,
+    quietly overstating the paid base in every count and admin view. This closes
+    that gap on a schedule.
+    """
+    from app.services.user_service import expire_lapsed_subscriptions as run
+    return run()
+
+
 @celery_app.task(name="app.worker.tasks.refresh_coaching_tips")
 def refresh_coaching_tips():
     """Daily: distill curated coaching URLs into technique tips (Redis cache)."""

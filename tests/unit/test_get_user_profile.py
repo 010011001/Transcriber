@@ -126,14 +126,28 @@ def test_grandfathered_lapse_notifies_with_grandfathered_reason(monkeypatch):
     assert notices[0][0][4] == "grandfathered"
 
 
-def test_cancelled_sub_reverts_at_period_end_without_grace(monkeypatch):
-    """2026-07-20: NO grace for a known-ending plan — a cancelled sub goes free
-    the moment its period ends (previously it kept the tier for 3 more days)."""
+def test_cancelled_sub_keeps_the_one_day_grace(monkeypatch):
+    """2026-09-06 supersedes the 2026-07-20 "no grace for a known-ending plan"
+    rule: the operator asked for ONE uniform day, whatever the status. An hour
+    past the period end is still inside it."""
     notices = _capture_notices(monkeypatch)
     just_ended = _iso(datetime.now(timezone.utc) - timedelta(hours=1))
-    _wire(monkeypatch, {
+    store = _wire(monkeypatch, {
         "id": "u1", "subscription_tier": "starter", "sub_status": "cancelled",
         "sub_renews_at": just_ended, "sub_credits": 600.0,
+    })
+    got = us.get_user_profile("u1")
+    assert got["subscription_tier"] == "starter"
+    assert store["updates"] == []
+    assert notices == []
+
+
+def test_cancelled_sub_downgrades_once_the_day_is_up(monkeypatch):
+    notices = _capture_notices(monkeypatch)
+    past = _iso(datetime.now(timezone.utc) - timedelta(hours=25))
+    _wire(monkeypatch, {
+        "id": "u1", "subscription_tier": "starter", "sub_status": "cancelled",
+        "sub_renews_at": past, "sub_credits": 600.0,
     })
     got = us.get_user_profile("u1")
     assert got["subscription_tier"] == "free"
@@ -141,22 +155,51 @@ def test_cancelled_sub_reverts_at_period_end_without_grace(monkeypatch):
     assert notices and notices[0][0][4] == "cancelled"
 
 
-def test_past_due_sub_reverts_at_period_end_without_grace(monkeypatch):
-    """A declined renewal (past_due) likewise reverts at period end."""
+def test_past_due_sub_keeps_the_one_day_grace(monkeypatch):
+    """A declined card gets the same single day as everything else — enough for
+    a retry to land, not enough to be free service."""
     notices = _capture_notices(monkeypatch)
-    just_ended = _iso(datetime.now(timezone.utc) - timedelta(hours=1))
-    _wire(monkeypatch, {
+    just_ended = _iso(datetime.now(timezone.utc) - timedelta(hours=12))
+    store = _wire(monkeypatch, {
         "id": "u1", "subscription_tier": "creator", "sub_status": "past_due",
         "sub_renews_at": just_ended, "sub_credits": 1300.0,
+    })
+    got = us.get_user_profile("u1")
+    assert got["subscription_tier"] == "creator"
+    assert store["updates"] == []
+    assert notices == []
+
+
+def test_past_due_sub_downgrades_once_the_day_is_up(monkeypatch):
+    notices = _capture_notices(monkeypatch)
+    past = _iso(datetime.now(timezone.utc) - timedelta(hours=25))
+    _wire(monkeypatch, {
+        "id": "u1", "subscription_tier": "creator", "sub_status": "past_due",
+        "sub_renews_at": past, "sub_credits": 1300.0,
     })
     got = us.get_user_profile("u1")
     assert got["subscription_tier"] == "free"
     assert notices and notices[0][0][4] == "payment_failed"
 
 
+def test_grandfathered_sub_keeps_the_one_day_grace(monkeypatch):
+    """A comp pass is not special any more either — one day, same as the rest."""
+    notices = _capture_notices(monkeypatch)
+    just_ended = _iso(datetime.now(timezone.utc) - timedelta(hours=12))
+    store = _wire(monkeypatch, {
+        "id": "u1", "subscription_tier": "pro", "sub_status": "grandfathered",
+        "sub_renews_at": just_ended, "sub_credits": 2000.0,
+    })
+    got = us.get_user_profile("u1")
+    assert got["subscription_tier"] == "pro"
+    assert store["updates"] == []
+    assert notices == []
+
+
 def test_active_sub_keeps_the_webhook_lag_buffer(monkeypatch):
     """An ACTIVE sub whose renewal webhook is briefly late must NOT be flapped to
-    free — the configurable buffer now applies to 'active' only."""
+    free. Since 2026-09-06 the buffer is one day and applies to EVERY status, not
+    just 'active' — see the cancelled/past_due/grandfathered cases above."""
     notices = _capture_notices(monkeypatch)
     just_ended = _iso(datetime.now(timezone.utc) - timedelta(hours=1))
     store = _wire(monkeypatch, {
