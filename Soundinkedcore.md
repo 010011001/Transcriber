@@ -1639,9 +1639,9 @@ CUSTOMER (spoken): "...book a dental check up on Friday the twenty first of
                     August at three. My name is Reymark Fallorina."
 ROBIN            : "May I have your email address or phone number?"
 >>> box appears
-CUSTOMER (typed) : REDACTED_PRIVATE_CREDENTIAL / 09171234567
+CUSTOMER (typed) : private-test-5@example.com / 09171234567
 
-Cal.com:  email  REDACTED_PRIVATE_CREDENTIAL   exact
+Cal.com:  email  private-test-5@example.com   exact
           name   "Raymark Falerina"               mis-heard
 ```
 

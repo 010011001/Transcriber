@@ -22,6 +22,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  secrets:
+    name: Public source secret checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check tracked files and scan for secrets
+        run: bash scripts/run_secret_scan.sh
+      - name: Reject leaked credentials reintroduced through Git history
+        run: bash scripts/run_secret_scan.sh --history
+
   backend:
     name: Backend (pytest)
     runs-on: ubuntu-latest

@@ -3,9 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAdmin } from '../../contexts/AdminContext';
 
-// Only this email can access admin routes
-const ADMIN_EMAIL = 'REDACTED_PRIVATE_CREDENTIAL';
-
 const AdminLogin: React.FC = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -14,13 +11,13 @@ const AdminLogin: React.FC = () => {
   const [allowed, setAllowed] = useState(false);
   const navigate = useNavigate();
   const { user, loading: userLoading } = useAuth();
-  const { adminLogin, isAdminAuthenticated } = useAdmin();
+  const { adminLogin, isAdminAuthenticated, isAdminEligible, adminLoading } = useAdmin();
 
   useEffect(() => {
-    if (userLoading) return;
+    if (userLoading || adminLoading) return;
 
-    // Not logged in or wrong email → go home silently
-    if (!user || user.email !== ADMIN_EMAIL) {
+    // Not logged in or not eligible → go home silently
+    if (!user || !isAdminEligible) {
       navigate('/', { replace: true });
       return;
     }
@@ -31,9 +28,9 @@ const AdminLogin: React.FC = () => {
       return;
     }
 
-    // Correct email, show the login form
+    // Eligible account, show the login form
     setAllowed(true);
-  }, [user, userLoading, isAdminAuthenticated, navigate]);
+  }, [user, userLoading, adminLoading, isAdminAuthenticated, isAdminEligible, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,7 +53,7 @@ const AdminLogin: React.FC = () => {
   };
 
   // Don't render anything while checking or if not allowed
-  if (userLoading || !allowed) {
+  if (userLoading || adminLoading || !allowed) {
     return (
       <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">
         Loading...

@@ -1,3 +1,10 @@
+
+# Test credentials live only in the ignored .env.test file.
+from os import environ as _test_environ
+from pathlib import Path as _TestPath
+from dotenv import load_dotenv as _load_test_env
+_load_test_env(_TestPath(__file__).resolve().parents[1] / ".env.test")
+
 from playwright.sync_api import sync_playwright
 import time
 import os
@@ -29,8 +36,8 @@ def run_tests():
         page.on("request", log_request)
         page.on("response", log_response)
         
-        pro_email = "REDACTED_PRIVATE_CREDENTIAL"
-        pro_pass = 'REDACTED_PRIVATE_CREDENTIAL'
+        pro_email = _test_environ['SOUNDINK_TEST_PRIMARY_EMAIL']
+        pro_pass = _test_environ['SOUNDINK_TEST_PRIMARY_PASSWORD']
         
         try:
             print("Logging in...")

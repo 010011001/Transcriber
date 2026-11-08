@@ -1,4 +1,11 @@
 """F-001 live smoke (Phase 3 final state) against a real server (real Supabase/Redis)."""
+
+# Test credentials live only in the ignored .env.test file.
+from os import environ as _test_environ
+from pathlib import Path as _TestPath
+from dotenv import load_dotenv as _load_test_env
+_load_test_env(_TestPath(__file__).resolve().parents[1] / ".env.test")
+
 import asyncio
 import json
 
@@ -8,7 +15,7 @@ import websockets
 import os
 BASE = os.environ.get("BASE_URL", "http://localhost:8002")
 WS_BASE = BASE.replace("http://", "ws://").replace("https://", "wss://")
-EMAIL, PASS = "idor_test_owner@example.com", 'REDACTED_PRIVATE_CREDENTIAL'
+EMAIL, PASS = "idor_test_owner@example.com", _test_environ['SOUNDINK_TEST_OWNER_PASSWORD']
 
 results = []
 

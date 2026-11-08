@@ -1,10 +1,11 @@
+const { credential } = require('../private-credentials.cjs');
 const { chromium } = require('@playwright/test');
 
 const BASE_URL = 'https://soundinked.com';
-const USER1_EMAIL = 'REDACTED_PRIVATE_CREDENTIAL';
-const USER1_PASS = 'REDACTED_PRIVATE_CREDENTIAL';
-const USER2_EMAIL = 'REDACTED_PRIVATE_CREDENTIAL';
-const USER2_PASS = 'REDACTED_PRIVATE_CREDENTIAL';
+const USER1_EMAIL = credential('SOUNDINK_TEST_PRIMARY_EMAIL');
+const USER1_PASS = credential('SOUNDINK_TEST_PRIMARY_PASSWORD');
+const USER2_EMAIL = credential('SOUNDINK_TEST_SECONDARY_EMAIL');
+const USER2_PASS = credential('SOUNDINK_TEST_SECONDARY_PASSWORD');
 const YOUTUBE_URL = 'https://www.youtube.com/watch?v=M-NTwkM3VwM';
 
 async function login(page, email, password) {

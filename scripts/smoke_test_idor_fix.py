@@ -32,6 +32,13 @@ Also exercises the regression cases:
 If scenario 3 cannot be hit because the worker finishes too fast for the
 watcher to race in, that is reported honestly as a real finding (not faked).
 """
+
+# Test credentials live only in the ignored .env.test file.
+from os import environ as _test_environ
+from pathlib import Path as _TestPath
+from dotenv import load_dotenv as _load_test_env
+_load_test_env(_TestPath(__file__).resolve().parents[1] / ".env.test")
+
 import json
 import os
 import subprocess
@@ -44,11 +51,11 @@ import requests
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8002")
 
 OWNER_EMAIL = "idor_test_owner@example.com"
-OWNER_PASS  = 'REDACTED_PRIVATE_CREDENTIAL'
+OWNER_PASS  = _test_environ['SOUNDINK_TEST_OWNER_PASSWORD']
 WATCHER_EMAIL = "idor_test_watcher@example.com"
-WATCHER_PASS  = 'REDACTED_PRIVATE_CREDENTIAL'
+WATCHER_PASS  = _test_environ['SOUNDINK_TEST_WATCHER_PASSWORD']
 STRANGER_EMAIL = "idor_test_stranger@example.com"
-STRANGER_PASS  = 'REDACTED_PRIVATE_CREDENTIAL'
+STRANGER_PASS  = _test_environ['SOUNDINK_TEST_STRANGER_PASSWORD']
 
 # A real, public, short YouTube video that yt-dlp can resolve. The test only
 # needs the worker to keep the task in "processing" long enough for the

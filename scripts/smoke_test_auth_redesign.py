@@ -13,7 +13,15 @@ Usage: BASE_URL=http://localhost:8002 python scripts/smoke_test_auth_redesign.py
 Note: creates one unconfirmed throwaway auth user (authredesign_smoke_*@example.com)
 and one admin-created confirmed user; the confirmed one is deleted at the end.
 """
+
+# Test credentials live only in the ignored .env.test file.
+from os import environ as _test_environ
+from pathlib import Path as _TestPath
+from dotenv import load_dotenv as _load_test_env
+_load_test_env(_TestPath(__file__).resolve().parents[1] / ".env.test")
+
 import os
+import secrets
 import sys
 import time
 import json
@@ -22,7 +30,7 @@ import requests
 
 BASE = os.environ.get("BASE_URL", "http://localhost:8002")
 EMAIL = os.environ.get("TEST_USER_EMAIL", "idor_test_owner@example.com")
-PASS = os.environ.get("TEST_USER_PASSWORD", 'REDACTED_PRIVATE_CREDENTIAL')
+PASS = os.environ.get("TEST_USER_PASSWORD") or _test_environ['SOUNDINK_TEST_OWNER_PASSWORD']
 
 results = []
 
@@ -156,7 +164,7 @@ try:
     from app.services.supabase_client import get_supabase_client
     svc = get_supabase_client()
     grant_email = f"authredesign_grant_{int(time.time())}@example.com"
-    grant_pass = 'REDACTED_PRIVATE_CREDENTIAL'
+    grant_pass = secrets.token_urlsafe(24)
     created = svc.auth.admin.create_user({
         "email": grant_email, "password": grant_pass, "email_confirm": True,
     })

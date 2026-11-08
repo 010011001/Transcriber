@@ -16,7 +16,7 @@ from app.services import voice_agent_service as va
     ("my email is Raymark gmail.com", "Raymark@gmail.com"),
     ("my email is raymark at gmail dot com", "raymark@gmail.com"),
     ("my email is raymark at gmail.com", "raymark@gmail.com"),
-    ("reymark.fallorina at gmail dot com", "REDACTED_PRIVATE_CREDENTIAL"),
+    ("jane.doe at example dot com", "jane.doe@example.com"),
     ("john.smith at outlook dot co dot uk", "john.smith@outlook.co.uk"),
 ])
 def test_a_dictated_address_is_rebuilt(spoken, expected):

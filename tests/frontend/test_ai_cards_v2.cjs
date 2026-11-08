@@ -1,3 +1,4 @@
+const { credential } = require('../private-credentials.cjs');
 const { chromium } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
@@ -226,12 +227,12 @@ async function runTest() {
     // USER 1
     // ═══════════════════════════════════════════════════
     console.log('\n' + '═'.repeat(60));
-    console.log('USER 1: REDACTED_PRIVATE_CREDENTIAL');
+    console.log('USER 1: private-test-account@example.com');
     console.log('═'.repeat(60));
 
     const ctx1 = await browser.newContext();
     const page1 = await ctx1.newPage();
-    await login(page1, 'REDACTED_PRIVATE_CREDENTIAL', 'REDACTED_PRIVATE_CREDENTIAL');
+    await login(page1, credential('SOUNDINK_TEST_PRIMARY_EMAIL'), credential('SOUNDINK_TEST_PRIMARY_PASSWORD'));
     await transcribeUrl(page1, youtubeUrl);
     await testUserCards(page1, 'user1', true);
     await ctx1.close();
@@ -241,12 +242,12 @@ async function runTest() {
     // USER 2
     // ═══════════════════════════════════════════════════
     console.log('\n' + '═'.repeat(60));
-    console.log('USER 2: REDACTED_PRIVATE_CREDENTIAL');
+    console.log('USER 2: private-test-account@example.com');
     console.log('═'.repeat(60));
 
     const ctx2 = await browser.newContext();
     const page2 = await ctx2.newPage();
-    await login(page2, 'REDACTED_PRIVATE_CREDENTIAL', 'REDACTED_PRIVATE_CREDENTIAL');
+    await login(page2, credential('SOUNDINK_TEST_SECONDARY_EMAIL'), credential('SOUNDINK_TEST_SECONDARY_PASSWORD'));
     await transcribeUrl(page2, youtubeUrl);
     await testUserCards(page2, 'user2', false);
     await ctx2.close();

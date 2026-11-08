@@ -1,3 +1,4 @@
+import { credential } from './privateCredentials';
 /**
  * PR 3 — first-time welcome. Acceptance criteria as tests.
  *
@@ -17,7 +18,7 @@
 import { test, expect, Page } from '@playwright/test';
 
 const EMAIL = process.env.F001_EMAIL || 'idor_test_owner@example.com';
-const PASSWORD = process.env.F001_PASSWORD || 'REDACTED_PRIVATE_CREDENTIAL';
+const PASSWORD = process.env.F001_PASSWORD || credential('SOUNDINK_TEST_OWNER_PASSWORD');
 const API_BASE = process.env.F001_API_BASE || '';
 
 const FIRST_RUN_KEY = 'soundink_first_run_seen';

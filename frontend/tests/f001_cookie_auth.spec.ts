@@ -1,3 +1,4 @@
+import { credential } from './privateCredentials';
 /**
  * F-001 Phase 2 proof tests — these ARE the acceptance criteria.
  *
@@ -16,7 +17,7 @@
 import { test, expect, Page } from '@playwright/test';
 
 const EMAIL = process.env.F001_EMAIL || 'idor_test_owner@example.com';
-const PASSWORD = process.env.F001_PASSWORD || 'REDACTED_PRIVATE_CREDENTIAL';
+const PASSWORD = process.env.F001_PASSWORD || credential('SOUNDINK_TEST_OWNER_PASSWORD');
 // Where the API lives relative to the page. '' = same origin (local stack);
 // in prod the SPA is baked with VITE_API_URL=https://api.soundinked.com.
 const API_BASE = process.env.F001_API_BASE || '';

@@ -3,9 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAdmin } from '../../contexts/AdminContext';
 
-// Only this email can access admin routes
-const ADMIN_EMAIL = 'REDACTED_PRIVATE_CREDENTIAL';
-
 interface AdminRouteProps {
   children: React.ReactNode;
 }
@@ -13,7 +10,7 @@ interface AdminRouteProps {
 const AdminRoute: React.FC<AdminRouteProps> = ({ children }) => {
   const navigate = useNavigate();
   const { user, loading: userLoading } = useAuth();
-  const { adminLoading, isAdminAuthenticated } = useAdmin();
+  const { adminLoading, isAdminAuthenticated, isAdminEligible } = useAdmin();
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
@@ -26,13 +23,13 @@ const AdminRoute: React.FC<AdminRouteProps> = ({ children }) => {
       return;
     }
 
-    // Rule 2: Logged in but wrong email → go home silently
-    if (user.email !== ADMIN_EMAIL) {
+    // Rule 2: Account is not eligible → go home silently
+    if (!isAdminEligible) {
       navigate('/', { replace: true });
       return;
     }
 
-    // Rule 3: Right email but no admin token → admin login page
+    // Rule 3: Eligible account but no admin session → admin login page
     if (!isAdminAuthenticated) {
       navigate('/admin/login', { replace: true });
       return;
@@ -40,7 +37,7 @@ const AdminRoute: React.FC<AdminRouteProps> = ({ children }) => {
 
     // Rule 4: All checks pass
     setChecked(true);
-  }, [user, userLoading, adminLoading, isAdminAuthenticated, navigate]);
+  }, [user, userLoading, adminLoading, isAdminAuthenticated, isAdminEligible, navigate]);
 
   // Show nothing while checking (prevents flash of content)
   if (userLoading || adminLoading || !checked) {

@@ -1,3 +1,4 @@
+const { credential } = require('../private-credentials.cjs');
 const { chromium } = require('@playwright/test');
 
 async function login(page, email, password) {
@@ -90,7 +91,7 @@ async function runTest() {
     const context1 = await browser.newContext();
     const page1 = await context1.newPage();
     console.log('--- STARTING USER 1 TEST ---');
-    await login(page1, 'REDACTED_PRIVATE_CREDENTIAL', 'REDACTED_PRIVATE_CREDENTIAL');
+    await login(page1, credential('SOUNDINK_TEST_PRIMARY_EMAIL'), credential('SOUNDINK_TEST_PRIMARY_PASSWORD'));
     await transcribeAndCheckCards(page1, 'https://www.youtube.com/watch?v=M-NTwkM3VwM', true);
     await context1.close();
     console.log('Logged out User 1');
@@ -99,7 +100,7 @@ async function runTest() {
     const context2 = await browser.newContext();
     const page2 = await context2.newPage();
     console.log('--- STARTING USER 2 TEST ---');
-    await login(page2, 'REDACTED_PRIVATE_CREDENTIAL', 'REDACTED_PRIVATE_CREDENTIAL');
+    await login(page2, credential('SOUNDINK_TEST_SECONDARY_EMAIL'), credential('SOUNDINK_TEST_SECONDARY_PASSWORD'));
     await transcribeAndCheckCards(page2, 'https://www.youtube.com/watch?v=M-NTwkM3VwM', false);
     await context2.close();
     

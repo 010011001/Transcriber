@@ -237,6 +237,11 @@ interface AdminVerifyResponse {
   allowed: boolean;
 }
 
+export async function getAdminEligibility(): Promise<{ allowed: boolean }> {
+  const response = await adminAxios.get<{ allowed: boolean }>('/admin/auth/eligibility');
+  return response.data;
+}
+
 export async function verifyAdminToken(): Promise<AdminVerifyResponse> {
   const response = await adminAxios.get<AdminVerifyResponse>('/admin/auth/verify');
   return response.data;
@@ -257,6 +262,7 @@ export const adminApi = {
   getCacheStats,
   getSystemHealth,
   verifyAdminToken,
+  getAdminEligibility,
   // finance
   getPnL,
   getTrends,

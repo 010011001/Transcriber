@@ -137,6 +137,41 @@ def test_login_returns_no_token_in_body(admin_auth_client):
     assert "eyJ" not in r.text
 
 
+def test_eligibility_only_reports_callers_own_access(admin_auth_client):
+    response = admin_auth_client.get('/admin/auth/eligibility')
+    assert response.status_code == 200
+    assert response.json() == {'allowed': True}
+    assert 'admin@example.com' not in response.text
+    assert _cookie_headers(response, ADMIN_SESSION_COOKIE) is None
+
+
+def test_eligibility_denies_another_account_even_if_target_email_is_supplied(monkeypatch):
+    monkeypatch.setattr(settings, 'ADMIN_EMAIL', 'operator@example.com')
+    app = FastAPI()
+    app.include_router(admin_routes.router)
+    app.dependency_overrides[require_auth] = lambda: {
+        'sub': 'other-account', 'email': 'member@example.com',
+        'user_metadata': {'email': 'operator@example.com', 'is_admin': True},
+    }
+    response = TestClient(app).get('/admin/auth/eligibility?email=operator@example.com')
+    assert response.json() == {'allowed': False}
+
+
+def test_eligibility_requires_user_authentication():
+    app = FastAPI()
+    app.include_router(admin_routes.router)
+    response = TestClient(app).get('/admin/auth/eligibility')
+    assert response.status_code == 401
+
+
+def test_eligibility_is_closed_when_operator_is_unconfigured(monkeypatch):
+    monkeypatch.setattr(settings, 'ADMIN_EMAIL', '')
+    app = FastAPI()
+    app.include_router(admin_routes.router)
+    app.dependency_overrides[require_auth] = lambda: {'sub': 'member'}
+    assert TestClient(app).get('/admin/auth/eligibility').json() == {'allowed': False}
+
+
 def test_login_wrong_password_sets_no_cookie(admin_auth_client):
     r = admin_auth_client.post(
         "/admin/auth/login", json={"username": "root", "password": "wrong"}

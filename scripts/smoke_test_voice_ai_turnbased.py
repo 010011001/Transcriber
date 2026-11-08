@@ -24,6 +24,13 @@ Exit 0 on PASS, 1 on FAIL. Prints the full event log on failure.
 Setup: promotes the test account to Pro with paid credits via the Supabase
 service role (same pattern as smoke_test_idor_fix.py).
 """
+
+# Test credentials live only in the ignored .env.test file.
+from os import environ as _test_environ
+from pathlib import Path as _TestPath
+from dotenv import load_dotenv as _load_test_env
+_load_test_env(_TestPath(__file__).resolve().parents[1] / ".env.test")
+
 import asyncio
 import base64
 import json
@@ -40,7 +47,7 @@ BASE_URL = os.environ.get("BASE_URL", "http://localhost:8002")
 WS_URL = BASE_URL.replace("http://", "ws://").replace("https://", "wss://") + "/ws/voice-agent"
 
 TEST_EMAIL = "idor_test_owner@example.com"
-TEST_PASS = 'REDACTED_PRIVATE_CREDENTIAL'
+TEST_PASS = _test_environ['SOUNDINK_TEST_OWNER_PASSWORD']
 
 SAMPLE_RATE = 16000
 CHUNK_MS = 100

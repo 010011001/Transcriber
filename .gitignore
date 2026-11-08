@@ -66,6 +66,14 @@ instance/
 .env
 .env.local
 .env.*.local
+# Keep deployment/test environments private at every directory depth.
+.env.*
+!.env.example
+!.env.test.example
+!.env.production.example
+# This existing file contains only the public API address; the secret guard
+# rejects any additional values so production deploys retain their API target.
+!frontend/.env.production
 # Timestamped .env backups taken around go-live/migrations (e.g.
 # .env.bak.golive.20260724_053914). These are FULL secret files and were not
 # matched by any pattern above — one `git add -A` from being published.
@@ -157,3 +165,31 @@ tests/e2e/artifacts/
 # Encrypted database dumps written by scripts/backup_db.sh.
 # ~41 MB, rotated weekly. Encrypted, but never commit them.
 backups/
+
+# Credentials and generated test evidence can contain tokens and personal data.
+accounts.json
+tests/*accounts*.json
+**/e2e_accounts/
+**/e2e_reports/
+**/test-results/
+**/playwright-report/
+tests/screenshots/
+tests/artifacts/
+tests/qa_results.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+cookies.txt
+*.cookies.txt
+*credentials*.json
+service-account*.json
+.npmrc
+.pypirc
+*.har
+*.sqlite*
+*.db
+*.sql.gz
+*.dump

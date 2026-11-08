@@ -35,7 +35,7 @@ mkdirSync(ART, { recursive: true });
 
 // The address the owner asked for. Typed, never spoken - that is the whole
 // point. The phone is typed for the same reason.
-const ME = { email: 'REDACTED_PRIVATE_CREDENTIAL', phone: '09171234567' };
+const ME = { email: 'private-test-5@example.com', phone: '09171234567' };
 
 const results = [];
 const check = (name, ok, detail = '') => {

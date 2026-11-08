@@ -2,12 +2,16 @@ import { createContext, useContext, useState, useEffect, useRef, ReactNode } fro
 import axios from 'axios';
 import { AdminUser, AdminContextType } from '../types';
 import { adminApi } from '../lib/adminApi';
+import { useAuth } from './AuthContext';
 
 const AdminContext = createContext<AdminContextType | null>(null);
 
 export const AdminProvider = ({ children }: { children: ReactNode }) => {
+  const { user, loading: userLoading } = useAuth();
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [adminLoading, setAdminLoading] = useState(true);
+  const [isAdminEligible, setAdminEligible] = useState(false);
+  const authCheckRef = useRef(0);
   const lastActivityRef = useRef<number>(Date.now());
   const lastActivityUpdateRef = useRef<number>(Date.now());
 
@@ -17,26 +21,44 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   // truth — exactly how AuthContext uses /auth/me for the user session. A 401
   // (no/expired cookie) or allowed=false means "not an admin here".
   const checkAdminAuth = async () => {
+    const check = ++authCheckRef.current;
     try {
-      const data = await adminApi.verifyAdminToken();
+      const eligibility = await adminApi.getAdminEligibility();
+      const data = eligibility.allowed
+        ? await adminApi.verifyAdminToken().catch(() => null)
+        : null;
+      if (check !== authCheckRef.current) return;
+      setAdminEligible(eligibility.allowed);
 
-      if (data.valid && data.allowed) {
+      if (data?.valid && data.allowed) {
         setAdminUser({ email: data.email });
       } else {
         setAdminUser(null);
       }
     } catch (error) {
+      if (check !== authCheckRef.current) return;
       // 401 = no valid admin cookie. Not an error worth surfacing.
+      setAdminEligible(false);
       setAdminUser(null);
     } finally {
-      setAdminLoading(false);
+      if (check === authCheckRef.current) setAdminLoading(false);
     }
   };
 
   // Initialize admin auth check
   useEffect(() => {
-    checkAdminAuth();
-  }, []);
+    authCheckRef.current += 1;
+    setAdminEligible(false);
+    setAdminUser(null);
+    if (userLoading) return;
+    if (!user) {
+      setAdminLoading(false);
+      return;
+    }
+    setAdminLoading(true);
+    void checkAdminAuth();
+    return () => { authCheckRef.current += 1; };
+  }, [user?.id, userLoading]);
 
   // Activity tracking for client-side idle auto-logout.
   //
@@ -129,6 +151,7 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const adminLogout = () => {
+    authCheckRef.current += 1;
     setAdminUser(null);
 
     // F-1: the session is the httpOnly cookie — only the server can clear it.
@@ -151,7 +174,8 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       adminLoading,
       adminLogin,
       adminLogout,
-      isAdminAuthenticated
+      isAdminAuthenticated,
+      isAdminEligible,
     }}>
       {children}
     </AdminContext.Provider>

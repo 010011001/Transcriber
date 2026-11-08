@@ -36,6 +36,10 @@ class AdminAuthResponse(BaseModel):
     # flag, not a token).
     authenticated: bool
 
+
+class AdminEligibilityResponse(BaseModel):
+    allowed: bool
+
 class AdminVerifyResponse(BaseModel):
     valid: bool
     allowed: bool
@@ -108,6 +112,21 @@ def get_client_ip(request: Request) -> str:
     return "unknown"
 
 # Admin auth endpoints
+@router.get("/auth/eligibility", response_model=AdminEligibilityResponse)
+async def admin_eligibility(user_payload: dict = Depends(require_auth)):
+    """Tell a signed-in caller only whether their own account may log in.
+
+    Keep the operator's identity in server configuration. This is a UI hint;
+    admin_login still independently enforces the account and both credentials.
+    """
+    email = user_payload.get("email") or ""
+    return AdminEligibilityResponse(
+        allowed=bool(settings.ADMIN_EMAIL) and hmac.compare_digest(
+            email.encode("utf-8"), settings.ADMIN_EMAIL.encode("utf-8"),
+        ),
+    )
+
+
 @router.post("/auth/login", response_model=AdminAuthResponse)
 async def admin_login(
     request: Request,
@@ -189,17 +208,9 @@ async def admin_logout(response: Response, admin_payload: dict = Depends(require
 async def admin_verify(admin_payload: dict = Depends(require_admin_auth)):
     """Verify admin JWT token and check if user is allowed admin access."""
     from app.config import settings
-    import logging
-    logger = logging.getLogger(__name__)
 
     email = admin_payload.get("email", "")
     allowed = email == settings.ADMIN_EMAIL
-
-    # Debug logging
-    logger.info(f"Admin verify - Token email: '{email}'")
-    logger.info(f"Admin verify - Config ADMIN_EMAIL: '{settings.ADMIN_EMAIL}'")
-    logger.info(f"Admin verify - Emails match: {email == settings.ADMIN_EMAIL}")
-    logger.info(f"Admin verify - Allowed result: {allowed}")
 
     return AdminVerifyResponse(
         valid=True,

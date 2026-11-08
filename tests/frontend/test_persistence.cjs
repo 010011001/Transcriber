@@ -1,3 +1,4 @@
+const { credential } = require('../private-credentials.cjs');
 const { chromium } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
@@ -52,7 +53,7 @@ async function runTest() {
       }
     });
 
-    await login(page1, 'REDACTED_PRIVATE_CREDENTIAL', 'REDACTED_PRIVATE_CREDENTIAL');
+    await login(page1, credential('SOUNDINK_TEST_PRIMARY_EMAIL'), credential('SOUNDINK_TEST_PRIMARY_PASSWORD'));
 
     // Navigate to transcripts, transcribe
     await page1.goto(`${BASE_URL}/transcripts`);
@@ -123,7 +124,7 @@ async function runTest() {
       }
     });
 
-    await login(page2, 'REDACTED_PRIVATE_CREDENTIAL', 'REDACTED_PRIVATE_CREDENTIAL');
+    await login(page2, credential('SOUNDINK_TEST_PRIMARY_EMAIL'), credential('SOUNDINK_TEST_PRIMARY_PASSWORD'));
 
     // Go directly to the same transcript
     console.log(`📄 Navigating to: ${transcriptUrl}`);

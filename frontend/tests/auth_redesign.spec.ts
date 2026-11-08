@@ -1,3 +1,4 @@
+import { credential } from './privateCredentials';
 /**
  * Auth redesign E2E (master plan Phase 5).
  *
@@ -13,9 +14,9 @@
 import { test, expect, Page } from '@playwright/test';
 
 const OWNER_EMAIL = 'idor_test_owner@example.com';
-const OWNER_PASS = 'REDACTED_PRIVATE_CREDENTIAL';
+const OWNER_PASS = credential('SOUNDINK_TEST_OWNER_PASSWORD');
 const INCOMPLETE_EMAIL = 'authredesign_incomplete@example.com';
-const INCOMPLETE_PASS = 'REDACTED_PRIVATE_CREDENTIAL';
+const INCOMPLETE_PASS = credential('SOUNDINK_TEST_INCOMPLETE_PASSWORD');
 const GOOGLE_ONLY_EMAIL = 'authredesign_googleonly@example.com';
 
 async function signinViaUi(page: Page, email: string, password: string) {

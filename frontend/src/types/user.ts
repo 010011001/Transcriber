@@ -75,4 +75,5 @@ export interface AdminContextType {
   adminLogin: (username: string, password: string) => Promise<any>;
   adminLogout: () => void;
   isAdminAuthenticated: boolean;
+  isAdminEligible: boolean;
 }

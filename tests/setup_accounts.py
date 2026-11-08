@@ -1,3 +1,10 @@
+
+# Test credentials live only in the ignored .env.test file.
+from os import environ as _test_environ
+from pathlib import Path as _TestPath
+from dotenv import load_dotenv as _load_test_env
+_load_test_env(_TestPath(__file__).resolve().parents[1] / ".env.test")
+
 import httpx
 import time
 import json
@@ -7,10 +14,10 @@ import subprocess
 BASE_URL = "https://api.soundinked.com"
 
 ACCOUNTS = [
-    {"tier": "Free", "email": "REDACTED_PRIVATE_CREDENTIAL", "password": 'REDACTED_PRIVATE_CREDENTIAL', "token": None, "id": None, "start_credits": 0, "end_credits": 0},
-    {"tier": "Free Trial", "email": "REDACTED_PRIVATE_CREDENTIAL", "password": 'REDACTED_PRIVATE_CREDENTIAL', "token": None, "id": None, "start_credits": 0, "end_credits": 0},
-    {"tier": "Basic", "email": "REDACTED_PRIVATE_CREDENTIAL", "password": 'REDACTED_PRIVATE_CREDENTIAL', "token": None, "id": None, "start_credits": 0, "end_credits": 0},
-    {"tier": "Pro", "email": "REDACTED_PRIVATE_CREDENTIAL", "password": 'REDACTED_PRIVATE_CREDENTIAL', "token": None, "id": None, "start_credits": 0, "end_credits": 0},
+    {"tier": "Free", "email": _test_environ['SOUNDINK_TEST_FREE_EMAIL'], "password": _test_environ['SOUNDINK_TEST_FREE_PASSWORD'], "token": None, "id": None, "start_credits": 0, "end_credits": 0},
+    {"tier": "Free Trial", "email": _test_environ['SOUNDINK_TEST_BASIC_EMAIL'], "password": _test_environ['SOUNDINK_TEST_BASIC_PASSWORD'], "token": None, "id": None, "start_credits": 0, "end_credits": 0},
+    {"tier": "Basic", "email": _test_environ['SOUNDINK_TEST_TRIAL_EMAIL'], "password": _test_environ['SOUNDINK_TEST_TRIAL_PASSWORD'], "token": None, "id": None, "start_credits": 0, "end_credits": 0},
+    {"tier": "Pro", "email": _test_environ['SOUNDINK_TEST_PRIMARY_EMAIL'], "password": _test_environ['SOUNDINK_TEST_PRIMARY_PASSWORD'], "token": None, "id": None, "start_credits": 0, "end_credits": 0},
 ]
 
 client = httpx.Client(timeout=30.0)
