@@ -721,11 +721,9 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                             f"(~{int(media_duration_seconds)}s), skipping download/Whisper")
             else:
                 # ── Download + Whisper path (no manual captions) ──
-                # Download audio and get video title (routed via YTDLP_PROXY if set).
-                # The residential proxy (home-PC reverse tunnel) is what lets media
-                # download from the cloud IP without a 403. If that proxy/tunnel is
-                # down, yt-dlp can't fetch the media → NetworkError. Surface a clean
-                # "system issue, try again later" rather than a raw yt-dlp error.
+                # Public YouTube downloads use anonymous default clients with
+                # web_embedded excluded. The proxy is optional; HTTP 403 can
+                # also mean a client/token incompatibility, not a dead tunnel.
                 try:
                     # Reuse the title the caption probe already fetched (avoids a
                     # redundant yt-dlp extraction just to name the file).
@@ -733,7 +731,7 @@ class ProcessURLTranscriptionTask(TranscriptionTask):
                         video_url, task_id=task_id, title=downloader.last_probed_title
                     )
                 except NetworkError as e:
-                    logger.error(f"Task {task_id}: URL download failed (proxy/tunnel down?): {e}")
+                    logger.error(f"Task {task_id}: URL download failed: {e}")
                     raise DownloaderError(
                         "We couldn't fetch this video right now (system issue). "
                         "Please try again later, or upload the file directly."

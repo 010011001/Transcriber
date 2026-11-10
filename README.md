@@ -14,6 +14,9 @@ A cloud-powered transcription and AI content generation platform. Upload audio/v
 - **Subscription Tiers** — Free, Free Trial, Basic, and Pro plans with credit-based usage and Stripe-powered billing.
 - **Admin Dashboard** — Internal admin panel for user management, credit monitoring, and system health.
 
+YouTube ingestion settings, troubleshooting and rollout checks are documented in
+[YouTube downloads](docs/YOUTUBE_DOWNLOADS.md).
+
 ---
 
 ## Tech Stack

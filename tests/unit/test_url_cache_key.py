@@ -95,15 +95,28 @@ def test_extraction_failure_is_not_cached_for_a_month():
     )
 
 
-def test_extraction_routes_through_proxy_and_cookies():
-    """Without these, extraction fails on every YouTube URL and the cache dies.
+def test_extraction_uses_public_youtube_policy(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import app.services.transcription_service as service
 
-    Asserting on the source keeps this honest: the call must build its argv from
-    the Downloader helpers rather than reimplementing (and re-forgetting) them.
-    """
-    src = inspect.getsource(extract_video_id)
-    assert "_proxy_args()" in src, "ID extraction must use the residential proxy"
-    assert "_cookies_args()" in src, "ID extraction must send cookies"
+    cookies = tmp_path / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    monkeypatch.setenv("YTDLP_COOKIES_FILE", str(cookies))
+    monkeypatch.setenv("YTDLP_PROXY", "http://proxy.example:8080")
+    monkeypatch.delenv("YTDLP_YOUTUBE_COOKIES_ENABLED", raising=False)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(stdout="abc123XYZ_-\n")
+
+    monkeypatch.setattr(service.subprocess, "run", run)
+    assert extract_video_id("https://www.youtube.com/watch?v=abc123XYZ_-") == "abc123XYZ_-"
+    cmd = calls[0]
+    assert cmd[cmd.index("--proxy") + 1] == "http://proxy.example:8080"
+    assert "--cookies" not in cmd
+    assert "--extractor-args" not in cmd
+    assert "--no-playlist" in cmd
 
 
 def test_fallback_hashes_the_normalised_url():

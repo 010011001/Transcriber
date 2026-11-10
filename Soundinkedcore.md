@@ -866,11 +866,13 @@ Data paths (home server, 2026-09-02): repo root `/mnt/external/Projects/Transcri
 | `ADMIN_EMAIL`, `ADMIN_JWT_SECRET`     | Admin + webhook HMAC signing           |
 | `MAX_LIVE_SESSIONS`, `LIVE_MAX_DURATION_SEC` | Live caps. Code default 5, but **`.env` sets 10** (effective); tier-priority admission pro/basic/free. ⚠️ `.env` changes need `docker compose up -d` (not just `restart`) to load |
 | `UPLOADS_HOST_DIR`, `REDIS_DATA_DIR` | Host bind-mount paths for `docker-compose.yml` (uploads + Redis AOF). Default to the original home-server paths; set on a fresh VM (EC2 uses `/opt/soundinked/...`). Added for VM portability 2026-06-22 |
-| `YTDLP_COOKIES_FILE` | Optional path to a Netscape cookies.txt (logged-in YouTube). Bypasses bot-detection on cloud IPs. On EC2 = `/app/uploads/cookies.txt`. ⚠️ cookies EXPIRE (re-export periodically) |
+| `YTDLP_COOKIES_FILE` | Optional Netscape cookies file. Public YouTube requests ignore it by default; other sites retain cookies. See `docs/YOUTUBE_DOWNLOADS.md`. |
+| `YTDLP_YOUTUBE_COOKIES_ENABLED` | Default false. Explicitly enable account cookies for YouTube only when needed; authenticated formats may require PO tokens. |
+| `YTDLP_PLAYER_CLIENTS` | Default `default,-web_embedded` (2026-11-10). Empty restores unmodified yt-dlp defaults. |
 | `YTDLP_PROXY` | ⚰️ **RETIRED 2026-09-02 — must stay EMPTY.** Existed because YouTube 403s media fragments from datacenter IPs (AWS), so downloads were routed through a home-PC reverse-SSH tunnel while prod ran on EC2. Production now RUNS on that residential line, so the hop is not merely unnecessary — the old value (`http://172.17.0.1:8890`) is unreachable and breaks every URL job. Empty = no proxy, which is correct. `docs/URL_PROXY_SETUP.md` describes the retired setup |
 | `URL_TRANSCRIPTION_ENABLED` | Feature flag (default true). `false` → `/transcribe/url` (web) + `/api/v1/transcribe/url` return 503 "temporarily unavailable, upload a file instead" before any work/credit. File uploads unaffected. **Re-enabled with the captions-first flow (below).** |
 
-**YouTube URL flow (captions-first, 2026-07-02):** `ProcessURLTranscriptionTask` now branches — `downloader.fetch_manual_captions()` first: if the video has **MANUAL (human) captions**, the transcript comes from them directly (no proxy, no media download, no Whisper; still billed by video duration, still cached). **Auto-generated (ASR) captions are ignored** → those + no-caption videos fall through to `download_audio_from_url` (routed via `YTDLP_PROXY`) → Whisper. If the proxy/tunnel is down the download raises → user sees a clean "system issue, try again later" (`DownloaderError`), captions branch unaffected. Caption parsers (json3 + vtt) produce the same `[{start,end,text}]` segment JSON as `stitch_transcripts`, so summary/synthesis/cache are unchanged. Guard tests: `test_caption_parsing.py`.
+**YouTube URL flow (updated 2026-11-10):** `ProcessURLTranscriptionTask` first probes for usable manual English captions; automatic captions are ignored. Otherwise `download_audio_from_url` fetches anonymous audio using yt-dlp 2026.10.26 with `default,-web_embedded`, then converts to 16 kHz mono WAV for Whisper. Both paths honor optional proxy configuration (empty on the home server); YouTube cookies require explicit opt-in. Missing fragments abort after retries rather than producing incomplete transcripts. See `docs/YOUTUBE_DOWNLOADS.md` for the incident, tests and rollout. Guard tests: `test_caption_parsing.py`, `test_ytdlp_player_client.py`, `test_youtube_download_policy.py`, `test_url_cache_key.py`.
 
 All env var access patterns are in `app/config/__init__.py` (the `Settings` class, imported as `from app.config import settings`) — check there before using any env value directly. There is NO `app/config/settings.py` file.
 
@@ -947,8 +949,9 @@ is also the dev machine. This reverses the 2026-06-23 move.
   unnecessary, it is unreachable, and left set it breaks every URL job. The whole
   "YouTube on a cloud IP" problem in the retired section above is simply gone.
 - 🍪 **`cookies.txt` lives at `uploads/cookies.txt`** (`YTDLP_COOKIES_FILE`). It
-  existed ONLY on EC2 and was nearly lost. It is not optional-feeling: the same
-  probe returns **9 audio formats without it, 12 with**.
+  existed ONLY on EC2 and was nearly lost. **Updated 2026-11-10:** keep the file,
+  but public YouTube requests now ignore it by default; logged-in client formats
+  can require PO tokens and fail with 403. See `docs/YOUTUBE_DOWNLOADS.md`.
 - ⏰ **Cron uses `CRON_TZ=UTC`.** The box is Asia/Dubai (+04) but EC2 ran UTC, and
   `backup_db.sh` names its slot from `date -u +%a`. A bare `15 3 * * *` here would
   fire 4h early and write the *previous* day's slot.
@@ -2580,6 +2583,33 @@ not just the ones you are testing.**
 **general** `ollama_key_pool`, not `HermesKeyPool`. Harmless today (both pools have
 identical entitlements — verified) but it would give the wrong answer the moment
 they diverge.
+
+---
+
+## YouTube audio 403 and stale API proxy (2026-11-10)
+
+The incident URL `Mc5forNfXDQ` exhausted four download attempts. Workers ran
+`yt-dlp 2026.07.04` with `web_embedded,web_safari` and account cookies. Full media
+requests returned 403 even when 10 KB test requests succeeded. The API still
+had the retired proxy baked into its environment, contrary to the September
+note that it never used that setting: canonical video-ID extraction uses it.
+
+The fix aligns both build pins at **2026.10.26**, selects
+`default,-web_embedded`, defaults public YouTube requests to anonymous access,
+and retries HLS fragments while aborting on permanently unavailable fragments.
+Other sites keep configured cookies. Metadata and captions share the same
+YouTube cookie opt-in policy. See [YouTube operations](docs/YOUTUBE_DOWNLOADS.md)
+for exact settings, rollout and verification; recreation reloads stale `.env`.
+
+An isolated full download in the production worker produced **14,612,390 bytes**
+of audio-only AAC. Full FFmpeg decoding reached **39:30.33**, matching the video;
+checking only the HLS container duration would have incorrectly suggested a
+shorter file. No billed transcription was submitted for this check.
+
+**Separate LLM issue:** the CV's text extraction succeeded, but Ollama returned
+HTTP 402 on all three model calls. GPT-6 Luna is an OpenAI API candidate, not an
+Ollama model; no OpenAI API key is configured here. This YouTube change does not
+migrate LLM providers or restore Ollama entitlements.
 
 ---
 

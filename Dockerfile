@@ -8,9 +8,9 @@ WORKDIR /app
 
 # CHANGE 3: Pin yt-dlp to a specific version via ARG so builds are reproducible.
 # "latest" can silently break all transcription if a bad release ships.
-# Bumped 2026-06-23: YouTube changes fast; a modern yt-dlp is required to cope
-# with bot-detection + the new mandatory JS-runtime extraction.
-ARG YTDLP_VERSION=2026.06.09
+# Keep aligned with requirements.txt, whose pip install replaces this executable.
+# Verified 2026-11-10 against full YouTube audio downloads, not just --test.
+ARG YTDLP_VERSION=2026.10.26
 
 # Install system dependencies:
 #   - ffmpeg: audio extraction

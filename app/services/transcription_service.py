@@ -157,25 +157,17 @@ def extract_video_id(url: str) -> str:
 
     # Try yt-dlp extraction
     try:
-        # Proxy + cookies are NOT optional here, they are what makes this work.
-        # Every yt-dlp call in downloader.py routes through the residential proxy
-        # because YouTube refuses datacenter IPs; this one was missed, so it
-        # failed on every YouTube URL and fell through to the hash below.
-        #
-        # NO PLAYER-CLIENT PIN. It belongs on the media download, where the
-        # default client's URLs need a PO Token and 403; here it breaks the call
-        # outright. `--print id` still runs format selection, and the pinned
-        # clients expose no matching format, so yt-dlp exits 1 with "Requested
-        # format is not available" — measured on 2026-08-20 against four videos,
-        # all four failed with the pin and all four returned their ID without it.
-        # Adding the pin here (same day) is what put fresh sha256 keys back into
-        # url_cache after the proxy fix had started producing real video IDs.
+        # Share download authentication/proxy policy. Public YouTube requests
+        # stay anonymous unless explicitly enabled. Do not pin media clients
+        # here: --print id should not depend on a playable format being found.
         from app.services.downloader import Downloader
         result = subprocess.run(
             [
                 "yt-dlp",
+                "--ignore-config",
                 *Downloader._proxy_args(),
-                *Downloader._cookies_args(),
+                *Downloader._cookies_args(url),
+                "--skip-download", "--no-playlist",
                 "--print", "id", "--quiet", "--no-warnings", url,
             ],
             capture_output=True, text=True, check=True, timeout=120

@@ -5,6 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 from typing import List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from app.services.exceptions import NetworkError
 
@@ -33,15 +34,23 @@ class Downloader:
         self.last_probed_duration: Optional[float] = None
 
     @staticmethod
-    def _cookies_args() -> list:
-        """Return ['--cookies', path] if a valid cookies file is configured.
+    def _cookies_args(url: Optional[str] = None) -> list:
+        """Use configured cookies, with explicit opt-in for YouTube.
 
-        YouTube blocks datacenter IPs (e.g. AWS) with bot-detection. Supplying
-        cookies exported from a logged-in browser makes yt-dlp authenticate as a
-        real user and bypasses most of those challenges. Set YTDLP_COOKIES_FILE
-        to the path of a Netscape-format cookies.txt. If unset or missing, we
-        return [] so behavior is unchanged (no cookies = current behavior).
+        Public YouTube requests work anonymously. Logged-in cookies change the
+        available clients/formats and can introduce PO-token-only media URLs.
+        Keep the file available for other sites and optional authenticated use.
         """
+        host = (urlsplit(url).hostname or "").lower() if url else ""
+        is_youtube = any(
+            host == domain or host.endswith("." + domain)
+            for domain in ("youtube.com", "youtu.be", "youtube-nocookie.com")
+        )
+        youtube_cookies_enabled = os.getenv(
+            "YTDLP_YOUTUBE_COOKIES_ENABLED", "false"
+        ).strip().lower() in ("true", "1", "yes", "on")
+        if is_youtube and not youtube_cookies_enabled:
+            return []
         cookies_path = os.getenv("YTDLP_COOKIES_FILE", "").strip()
         if cookies_path and os.path.isfile(cookies_path):
             return ["--cookies", cookies_path]
@@ -64,38 +73,13 @@ class Downloader:
 
     @staticmethod
     def _player_client_args() -> list:
-        """Return ['--extractor-args', 'youtube:player_client=...'].
+        """Let maintained defaults select clients, excluding web_embedded.
 
-        WHY THIS IS PINNED. Left to pick for itself, yt-dlp lands on a client
-        whose media URLs require a GVS PO Token, and googlevideo answers the
-        media fetch with HTTP 403 without one — through the residential proxy,
-        with unexpired cookies, and with the JS challenge solved. Every one of
-        the usual suspects looks healthy while every YouTube download fails.
-
-        WHY web_embedded SPECIFICALLY, and not just "a client that works".
-        Avoiding the 403 is only half the job. Most clients expose NO audio-only
-        formats at all, so `worstaudio/bestaudio/best` falls through to `best`
-        and drags down combined video — measured at 20-52 MB for a short clip
-        against 2.5 MB for the audio track. Everything here crosses the owner's
-        home connection, and a long podcast as combined video would run into the
-        500 MB cap. Measured on 2026-08-19, one video, audio-only formats
-        offered: web 0, web_safari 0, android 0, ios 0, mweb 0, tv_embedded 4
-        (which then 403s), web_embedded 72. Only web_embedded gives both.
-
-        Verified on four videos: all selected an audio-only format (vcodec none)
-        at 120 KB - 7.8 MB. web_safari trails as a fallback for videos with
-        embedding disabled, where web_embedded cannot work; it costs nothing on
-        the normal path because the audio-only track always wins `worstaudio`.
-
-        Do NOT add `mweb`, `tv_embedded` or `default`. yt-dlp merges formats
-        across every client listed and will select format 139 from a PO-Token
-        one, 403ing exactly as before. A longer list is not a safer list — it
-        was measurably worse, twice.
-
-        YouTube retires clients regularly, so YTDLP_PLAYER_CLIENTS retunes this
-        on the box without a redeploy; empty restores yt-dlp's own selection.
+        November 2026: the formerly working embedded client returns 403 on full
+        downloads even when a 10 KB --test succeeds. Anonymous default clients
+        expose working audio-only HLS. Empty env restores unmodified defaults.
         """
-        clients = os.getenv("YTDLP_PLAYER_CLIENTS", "web_embedded,web_safari").strip()
+        clients = os.getenv("YTDLP_PLAYER_CLIENTS", "default,-web_embedded").strip()
         if clients:
             return ["--extractor-args", f"youtube:player_client={clients}"]
         return []
@@ -160,11 +144,12 @@ class Downloader:
         try:
             probe_cmd = [
                 "yt-dlp",
+                "--ignore-config",
                 "--js-runtimes", "deno:/usr/local/bin/deno",
                 "--remote-components", "ejs:github",
-                *self._cookies_args(),
+                *self._cookies_args(url),
                 *self._proxy_args(),
-                *self._player_client_args(),  # pin the YouTube client; the default 403s
+                *self._player_client_args(),  # exclude the failing embedded YouTube client
                 "-J",              # dump single-video JSON, no download
                 "--no-warnings",
                 "--no-playlist",
@@ -196,11 +181,12 @@ class Downloader:
         sub_output = str(self.output_dir / f"temp_subs_{task_id}")
         fetch_cmd = [
             "yt-dlp",
+            "--ignore-config",
             "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
-            *self._cookies_args(),
+            *self._cookies_args(url),
             *self._proxy_args(),
-            *self._player_client_args(),  # pin the YouTube client; the default 403s
+            *self._player_client_args(),  # exclude the failing embedded YouTube client
             "--write-subs",          # MANUAL subs only (NOT --write-auto-subs)
             "--sub-langs", lang,
             "--sub-format", "json3/vtt",
@@ -367,18 +353,25 @@ class Downloader:
 
         # Prefer the SMALLEST audio-only stream — Whisper only needs 16kHz mono,
         # so a low-bitrate audio track transcribes identically to "bestaudio" but
-        # downloads several times faster (critical over the home residential
-        # proxy). Fallbacks widen the selection if a tiny track isn't available.
+        # downloads several times faster. Fallbacks widen the selection if a
+        # tiny track is not available.
         # _convert_to_wav downsamples to 16kHz mono regardless.
         cmd = [
             "yt-dlp",
+            "--ignore-config",
             "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
-            *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
-            *self._proxy_args(),  # route via residential proxy to avoid 403 on media
-            *self._player_client_args(),  # pin the YouTube client; the default 403s
+            *self._cookies_args(url),  # YouTube cookies require explicit opt-in
+            *self._proxy_args(),  # optional proxy for hosts that need it
+            *self._player_client_args(),  # exclude the failing embedded YouTube client
             "--format", "worstaudio/bestaudio/best",
             "--max-filesize", "500M",  # cap download size to prevent disk-fill DoS
+            "--socket-timeout", "20",
+            "--retries", "3",
+            "--fragment-retries", "5",
+            "--retry-sleep", "fragment:1",
+            "--concurrent-fragments", "2",
+            "--abort-on-unavailable-fragments",  # never transcribe silently truncated audio
             "--output", temp_output,
             "--no-playlist",
             "--no-color",
@@ -455,11 +448,12 @@ class Downloader:
         temp_output = str(self.output_dir / f"temp_title_{task_id}")
         cmd = [
             "yt-dlp",
+            "--ignore-config",
             "--js-runtimes", "deno:/usr/local/bin/deno",
             "--remote-components", "ejs:github",
-            *self._cookies_args(),  # bypass YouTube bot-detection on datacenter IPs
-            *self._proxy_args(),  # route via residential proxy to avoid 403 on media
-            *self._player_client_args(),  # pin the YouTube client; the default 403s
+            *self._cookies_args(url),  # YouTube cookies require explicit opt-in
+            *self._proxy_args(),  # optional proxy for hosts that need it
+            *self._player_client_args(),  # exclude the failing embedded YouTube client
             "--get-title",
             "--output", temp_output,
             "--no-playlist",
