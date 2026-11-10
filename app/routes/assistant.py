@@ -608,7 +608,8 @@ async def parse_cv(
         from app.services.exceptions import OllamaProcessorError
 
         processor = OllamaProcessor()
-        sections = processor.parse_cv_to_sections(cv_text)
+        from starlette.concurrency import run_in_threadpool
+        sections = await run_in_threadpool(processor.parse_cv_to_sections, cv_text)
     except Exception as e:
         logger.error(f"[assistant] CV Ollama extraction failed: {e}")
         raise HTTPException(

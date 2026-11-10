@@ -78,6 +78,18 @@ def _probe_ollama_models() -> List[Dict[str, Any]]:
     """
     from app.config import settings
 
+    from app.services.codex_client import CodexClient, using_codex
+    if using_codex():
+        # Check the real worker transport/auth/cooldown without spending plan
+        # allowance on one synthetic generation per former Ollama model.
+        try:
+            status = CodexClient().status()
+            if not status["healthy"]:
+                return [_fail("codex", "worker authentication, subscription or last inference failed")]
+            return [_ok("codex", status["model"])]
+        except Exception:
+            return [_fail("codex", "worker unavailable")]
+
     wanted = {
         "ollama:studio": settings.OLLAMA_MODEL,
         "ollama:interview": settings.OLLAMA_INTERVIEW_MODEL,

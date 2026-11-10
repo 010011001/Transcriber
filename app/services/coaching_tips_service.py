@@ -183,6 +183,14 @@ def _hermes_chat(system: str, user: str, temperature: float = 0.0, num_predict: 
     from hermes.config import load_config
     from hermes.key_pool import HermesKeyPool
 
+    from app.services.codex_client import CodexClient, using_codex
+    if using_codex():
+        response = CodexClient(max_wait=30.0, lane="batch").generate(
+            model="hermes", prompt=user, system=system,
+            options={"num_predict": num_predict},
+        )
+        return response["response"]
+
     cfg = load_config()
     keypool = HermesKeyPool(cfg)
     key = keypool.next_key()

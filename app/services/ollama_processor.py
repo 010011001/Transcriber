@@ -1,4 +1,4 @@
-"""Ollama processor service for LLM-based transcript processing."""
+"""Transcript prompts with switchable Codex/Ollama inference transport."""
 import logging
 import os
 import threading
@@ -71,7 +71,7 @@ def _ollama_lane(num_predict: int) -> threading.Semaphore:
 
 
 class OllamaProcessor:
-    """Service for processing transcripts using Ollama LLM."""
+    """Legacy public processor name; the active LLM provider is configurable."""
 
     MODEL = settings.OLLAMA_MODEL
     SYNTHESIS_MODEL = settings.OLLAMA_MODEL
@@ -93,6 +93,15 @@ class OllamaProcessor:
         text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
         return text.strip()
 
+    def _generate_codex(self, prompt, system, num_predict=4096, key_max_wait=None):
+        """Use the worker's bounded queue/deadline, without Ollama retries."""
+        response = self._pool.get_client(
+            max_wait=300.0 if key_max_wait is None else key_max_wait
+        ).generate(model=settings.CODEX_MODEL, prompt=prompt, system=system,
+                   options={"num_predict": num_predict})
+        return (self._strip_think_tags(response["response"]),
+                response.get("prompt_eval_count", 0), response.get("eval_count", 0))
+
     def _generate(self, prompt: str, system: Optional[str] = None) -> Tuple[str, int, int]:
         """Generate text using Ollama with thread-based timeout and retry logic.
 
@@ -106,6 +115,10 @@ class OllamaProcessor:
         Raises:
             OllamaProcessorError: If generation fails after all retries.
         """
+        from app.services.codex_client import using_codex
+        if using_codex():
+            return self._generate_codex(prompt, system)
+
         options = {
             "temperature": 0.7,
             "num_predict": 4096,
@@ -243,6 +256,10 @@ class OllamaProcessor:
         Raises:
             OllamaProcessorError: If generation fails after all retries.
         """
+        from app.services.codex_client import using_codex
+        if using_codex():
+            return self._generate_codex(prompt, system, num_predict, key_max_wait)
+
         options = {
             "temperature": temperature,
             "num_predict": num_predict,
@@ -365,6 +382,14 @@ class OllamaProcessor:
         the model emitted odd JSON is far worse than one that simply answers
         without calling the tool.
         """
+        from app.services.codex_client import using_codex
+        if using_codex():
+            response = self._pool.get_client(max_wait=12.0).chat(
+                model=settings.CODEX_MODEL, messages=messages, tools=tools,
+                options={"num_predict": num_predict},
+            )
+            return self._parse_chat_response(response)
+
         options = {"temperature": temperature, "num_predict": num_predict}
         attempt, last_error = 0, None
 

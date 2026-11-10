@@ -451,6 +451,9 @@ class OllamaKeyPool:
             return None
 
 
-def get_ollama_key_pool() -> OllamaKeyPool:
-    """Get the singleton OllamaKeyPool instance."""
+def get_ollama_key_pool():
+    """Legacy factory name retained for callers and rollback compatibility."""
+    from app.services.codex_client import CodexPool, using_codex
+    if using_codex():
+        return CodexPool()
     return OllamaKeyPool()

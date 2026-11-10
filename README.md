@@ -25,7 +25,7 @@ YouTube ingestion settings, troubleshooting and rollout checks are documented in
 - [FastAPI](https://fastapi.tiangolo.com/) — async Python API server
 - [Celery](https://docs.celeryq.dev/) + [Redis](https://redis.io/) — distributed task queue for transcription jobs
 - [Groq Whisper](https://groq.com/) — cloud speech-to-text API
-- [Ollama](https://ollama.com/) — LLM inference for AI card generation
+- Codex worker / [Ollama](https://ollama.com/) — configurable LLM inference; see [worker setup and rollback](docs/CODEX_WORKER.md)
 - [Supabase](https://supabase.com/) — PostgreSQL database + auth + row-level security
 - [Stripe](https://stripe.com/) — subscription billing and webhooks
 

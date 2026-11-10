@@ -639,6 +639,10 @@ def _call_ollama_sync(system: str, user: str, timeout_sec: int = 10) -> Optional
 
     t = threading.Thread(target=_generate, daemon=True)
     t.start()
+    from app.services.codex_client import using_codex
+    if using_codex():
+        # Startup alone exceeded the old ten-second deadline in measured tests.
+        timeout_sec = max(timeout_sec, settings.CODEX_LIVE_TIMEOUT_SECONDS + 10)
     t.join(timeout=timeout_sec)
 
     if t.is_alive():

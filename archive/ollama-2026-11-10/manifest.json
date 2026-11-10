@@ -1,0 +1,193 @@
+{
+  "baseline_commit": "d54c55d605b530a26f50daf3d16739fd4f0054b5",
+  "files": [
+    {
+      "path": ".env.example",
+      "sha256": "18681d1af1663ad21b41cc3b9bc124741dd79da2941e3b4a53947f6df3e9e393"
+    },
+    {
+      "path": "Dockerfile",
+      "sha256": "dc8fb1c2b58ea0bdd0ab8681a44d9654b5e7c97b223d4bf939398f06c0f364e1"
+    },
+    {
+      "path": "app/celery_app.py",
+      "sha256": "dfc49561e57b47f5711835809e075fcd8c652e25f5f653876b8bf4664c86311a"
+    },
+    {
+      "path": "app/config/__init__.py",
+      "sha256": "1986969466c941841d739eceb9a6959d1f34a2713359137205030e3a68a76f3f"
+    },
+    {
+      "path": "app/main.py",
+      "sha256": "ef12fe2e2cf8209de9c986c7badba6f9c59bb1dbb27b7b6311e926b449274a42"
+    },
+    {
+      "path": "app/models/transcription.py",
+      "sha256": "053d7ea49ace3399fc622894c0a17054b1c8337a9820e05c4b876be27944c144"
+    },
+    {
+      "path": "app/routes/admin.py",
+      "sha256": "b046e68b458c7fa1101aa49fb0fc531dc1256ac827382fc5f537e0e6b37efe21"
+    },
+    {
+      "path": "app/routes/assistant.py",
+      "sha256": "2a214a3e52e5621dfe19fd39137a7e2ef1fa10a87b1e70859f2e099cb1184915"
+    },
+    {
+      "path": "app/routes/generate.py",
+      "sha256": "71abbb2a4d72c8839ffe2f4562dbd2ba8c3775e61c4d8fcb6f9466f2806dd2d4"
+    },
+    {
+      "path": "app/routes/live.py",
+      "sha256": "ca72af44c0bdccf41245650c20c965e78310dffc92f2716bad38a5ea41a77ebf"
+    },
+    {
+      "path": "app/routes/status.py",
+      "sha256": "4f9fe6f76affc8a282f9ab703d374a26253b2cf53c0bec1e9a9ec8b56e21fd4d"
+    },
+    {
+      "path": "app/routes/transcribe.py",
+      "sha256": "7d8cfe7a69c164ab037ad41c130a2cf826029e9138434e396029f702bb18e099"
+    },
+    {
+      "path": "app/routes/tts_translator.py",
+      "sha256": "fd4844395a58c4d70c29ecaf057b412578f1bb4f735b002a456b68e901ee3112"
+    },
+    {
+      "path": "app/routes/tts_translator_ws.py",
+      "sha256": "3df4034f187cbf7ddcb8afb0f9d86bee8263429a522478eff93d319de75e00c0"
+    },
+    {
+      "path": "app/routes/voice_agent.py",
+      "sha256": "b3b46a1e39179f89a35a0508158681962482329a88a3c26fd14187dbd011a226"
+    },
+    {
+      "path": "app/routes/widget_voice.py",
+      "sha256": "2ff00026fc2e1cba6b883751b53cf8f386d4ad240c2f1ba6e4b967f65d6b5c5a"
+    },
+    {
+      "path": "app/services/admin_analytics_service.py",
+      "sha256": "50c402483d5779913942c95a162d94d63fb77761f7b567e802cc3ff300abf20f"
+    },
+    {
+      "path": "app/services/admin_cost_service.py",
+      "sha256": "c44793ae30fb5f0039b1787304b1366b09481dcf28806e6d4dd6327f51219289"
+    },
+    {
+      "path": "app/services/admin_finance_service.py",
+      "sha256": "aac5c0853428ba55d0b0538a6f1a785dff5154352141346b60cfc462c79a53b2"
+    },
+    {
+      "path": "app/services/assemblyai_key_pool.py",
+      "sha256": "17de60dd3e46ce47d607cfeeae1225cf5ec5011e6f05b54f1d0840b11bc04987"
+    },
+    {
+      "path": "app/services/coach_service.py",
+      "sha256": "90f8060d9d404f7454ea9f18cd053a51837ba305dd6259c7a7a2ffc5ba1ec3ad"
+    },
+    {
+      "path": "app/services/coaching_tips_service.py",
+      "sha256": "a4187fea4d04d0c1016f522137018fe8b898a3c50ed0235765eef515f8c6a898"
+    },
+    {
+      "path": "app/services/dependency_canary.py",
+      "sha256": "a25829cb5fe2376e2906d16557491b765b182da979ce950cbec5f10253822511"
+    },
+    {
+      "path": "app/services/exceptions.py",
+      "sha256": "5570560c7c4b7057399a8df5ddd0723e70502335536a08d1dda9426e68f11fe1"
+    },
+    {
+      "path": "app/services/generation_service.py",
+      "sha256": "96063ab8db9c33b2ed7233ff681fad944103960b1bdb039befbcfee83ccf0a76"
+    },
+    {
+      "path": "app/services/live_transcription_service.py",
+      "sha256": "42aaf7db8ff6ee18b75a390fcd61a665f35fbcc73644f233b8b3d7a9bba9304f"
+    },
+    {
+      "path": "app/services/messenger_service.py",
+      "sha256": "320790312dc7c9d908248c1d2de481c8199cf86bd195a668ff8f7e0f8392898b"
+    },
+    {
+      "path": "app/services/ollama_key_pool.py",
+      "sha256": "760f4321a56e84c53d73f2625c8f9b4b1386ce0a1fffb9c3660733c0084c5601"
+    },
+    {
+      "path": "app/services/ollama_processor.py",
+      "sha256": "f33c7e9119e026ae5c77f15dc761f61217017ba886442efc3ca04bb6f53b0105"
+    },
+    {
+      "path": "app/services/rate_budget.py",
+      "sha256": "7292d4b6a8b5145097e97875f24943e3c5055405fd3915cb283b6cb13e80a878"
+    },
+    {
+      "path": "app/services/redis_service.py",
+      "sha256": "214ebbcb477f8e181941cbc3b990cf634bf7de4b7651c72854739917cfe93551"
+    },
+    {
+      "path": "app/services/stats_service.py",
+      "sha256": "d965d2db82969e3f4f3044851310472ea6bd4ad78814014bbeb3deb13ee96c31"
+    },
+    {
+      "path": "app/services/synthesis_service.py",
+      "sha256": "6125c1aeacd1d7e1c46f2da3e4be4102666b5ea792ddccf4bf0055e3150f1d74"
+    },
+    {
+      "path": "app/services/transcript_stitcher.py",
+      "sha256": "fdd6ccf2f50a77f8abc886417097613f1223abeaaeb5a0513accc919b8b9ab86"
+    },
+    {
+      "path": "app/services/transcription_service.py",
+      "sha256": "7a99ce837cc2e4255ac4d98442e858cbb7e91a7542c4abb9b9c1eb8020b9fbca"
+    },
+    {
+      "path": "app/services/translator_service.py",
+      "sha256": "a4cff9099c6ec0d2c008da2c5cb39d8c7482dff94dbadb7d9c8526a997dfe2cd"
+    },
+    {
+      "path": "app/services/voice_agent_service.py",
+      "sha256": "90b8083b52cdd3087e8af4ab4d5f0276e0ca3b6afc6a279b03afa9655d7f1e7f"
+    },
+    {
+      "path": "app/services/voice_tools/base.py",
+      "sha256": "de0ef7ebb52694cef9c10819379e8d61a0301cb7d3ffc05ec8aedf6cd1a733a8"
+    },
+    {
+      "path": "app/services/widget_service.py",
+      "sha256": "7c55e7ceb459db1b71e24faf11cea5123c513fec129a38874a50ad38a1e166a0"
+    },
+    {
+      "path": "app/worker/tasks.py",
+      "sha256": "e7b6c041ab8947a000d44d8f5da1f783204759cfe39854174f55b678d47c05bd"
+    },
+    {
+      "path": "hermes/agent.py",
+      "sha256": "f138165bff25b143071bf94254d39445db5c4b7cecfcd8f1fbbf8a7d065aeee5"
+    },
+    {
+      "path": "hermes/config.py",
+      "sha256": "64fab56e938d03fca9081115fa04b35f1d6016101228b7b094cba9b5e787490b"
+    },
+    {
+      "path": "hermes/config.yaml",
+      "sha256": "4a0de564391f6ae54cc4d9bddeba0db706740d66867b69449c828cbe4e66aade"
+    },
+    {
+      "path": "hermes/key_pool.py",
+      "sha256": "4ad2471849eb27b5f3830eab3031c9566b52a21572bb362f99958db6e9c468cb"
+    },
+    {
+      "path": "hermes/sentry/checks.py",
+      "sha256": "346bf960ade99431148227f4fb928f457a710f0c6caf012a811b95c185382ebc"
+    },
+    {
+      "path": "hermes/sentry/heartbeat.py",
+      "sha256": "927ab0cb24bf656fc6002d1b56f70005afd9a312577eb0998ac4547c95d78341"
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "83a53069b978b267578826e9bb4d8d93cfdb24fd072ead71a656811baebbec43"
+    }
+  ]
+}

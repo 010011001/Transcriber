@@ -691,6 +691,19 @@ def _coaching_model_alive() -> Optional[Incident]:
 
     Deliberately cheap — a 5-token generation, not a real prompt.
     """
+    from app.services.codex_client import CodexClient, using_codex
+    if using_codex():
+        try:
+            if CodexClient().status()["healthy"]:
+                return None
+        except Exception:
+            pass
+        return Incident(
+            "coaching_model_alive", "resource", "critical",
+            "Codex worker unavailable",
+            "The active Codex worker cannot serve LLM jobs. Check its service, sign-in and plan allowance.",
+            {"provider": "codex"},
+        )
     try:
         from app.config import settings
         from app.services.ollama_key_pool import get_ollama_key_pool

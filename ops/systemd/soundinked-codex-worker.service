@@ -1,0 +1,20 @@
+[Unit]
+Description=SoundInked local Codex LLM worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/external/Projects/Transcriber
+Environment=CODEX_BIN=%h/.local/bin/codex
+Environment=CODEX_WORKER_SOCKET=/mnt/external/Projects/Transcriber/uploads/codex-worker.sock
+ExecStart=/mnt/external/Projects/Transcriber/venv/bin/python -m app.services.codex_worker
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

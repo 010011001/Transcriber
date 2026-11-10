@@ -2586,6 +2586,30 @@ they diverge.
 
 ---
 
+## Codex transport for former Ollama jobs (2026-11-10) — implementation, activation pending
+
+All former Ollama inference paths can use the host's signed-in Codex worker,
+selected with `LLM_PROVIDER=codex`. The default remains `ollama` until rollout
+scope/eligibility is confirmed. Nothing silently changes model providers when
+Codex is unavailable. The preserved Ollama source/config backup is
+`archive/ollama-2026-11-10/source.tar.gz`, with a SHA-256 manifest from baseline
+`d54c55d`. Keys and existing Ollama models are unchanged.
+
+The worker uses `gpt-6-luna`, reasoning `none`, a private Unix socket in the
+already-shared uploads directory, bounded independent live/batch lanes, strict
+message size/deadlines, and ephemeral CLI sessions without host/application
+tools. Application tool proposals return to the existing tool registry for
+execution with server-resolved context and existing confirmations. The direct
+coach, Hermes and coaching-tip paths are included. Canary/Sentry/admin checks
+inspect worker health rather than consuming allowance on former model IDs.
+
+See [Codex worker setup and rollback](docs/CODEX_WORKER.md) for the complete
+coverage matrix, service unit, eligibility, settings, recreation instructions,
+latency limits and return-to-Ollama procedure. CV inference now runs in a thread
+pool so the API event loop stays responsive during CLI startup.
+
+---
+
 ## YouTube audio 403 and stale API proxy (2026-11-10)
 
 The incident URL `Mc5forNfXDQ` exhausted four download attempts. Workers ran

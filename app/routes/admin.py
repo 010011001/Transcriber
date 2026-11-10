@@ -830,7 +830,14 @@ async def ollama_pool_status(admin_payload: dict = Depends(require_admin_auth)):
     """Get Ollama API key pool status — per-key RPM, RPD, cooling, ban state."""
     try:
         pool = OllamaKeyPool()
-        return {"ollama_pool": pool.get_stats()}
+        result = {"ollama_pool": pool.get_stats()}
+        from app.services.codex_client import CodexClient, using_codex
+        if using_codex():
+            result["active_provider"] = "codex"
+            result["codex_worker"] = CodexClient().status()
+        else:
+            result["active_provider"] = "ollama"
+        return result
     except Exception as e:
         logger.error(f"Failed to get Ollama pool status: {e}")
         raise HTTPException(
@@ -842,6 +849,9 @@ async def ollama_pool_status(admin_payload: dict = Depends(require_admin_auth)):
 async def ollama_pool_health_check(admin_payload: dict = Depends(require_admin_auth)):
     """Run a health check on all Ollama API keys to detect bans."""
     try:
+        from app.services.codex_client import CodexClient, using_codex
+        if using_codex():
+            return {"active_provider": "codex", "codex_worker": CodexClient().status(), "results": []}
         pool = OllamaKeyPool()
         results = pool.check_all_keys_health()
         return {"results": results}

@@ -55,6 +55,15 @@ class Settings:
     CELERY_BROKER_URL: str = os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0")
     CELERY_RESULT_BACKEND: str = os.getenv("CELERY_RESULT_BACKEND", "redis://127.0.0.1:6379/0")
 
+    # LLM transport. Codex runs on the host, outside the application containers.
+    # Keep Ollama available for rollback; activation is an explicit env change.
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "ollama")
+    CODEX_MODEL: str = os.getenv("CODEX_MODEL", "gpt-6-luna")
+    CODEX_BIN: str = os.getenv("CODEX_BIN", "codex")
+    CODEX_WORKER_SOCKET: str = os.getenv("CODEX_WORKER_SOCKET", "./uploads/codex-worker.sock")
+    CODEX_LIVE_TIMEOUT_SECONDS: float = float(os.getenv("CODEX_LIVE_TIMEOUT_SECONDS", "45"))
+    CODEX_BATCH_TIMEOUT_SECONDS: float = float(os.getenv("CODEX_BATCH_TIMEOUT_SECONDS", "240"))
+
     # Ollama cloud API (key pool managed by ollama_key_pool.py)
     # Ollama model (used for all processing: summarise, synthesis cards, chat, etc.)
     OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")

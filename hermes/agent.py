@@ -18,7 +18,13 @@ _DEGRADED = {
 
 
 def _default_chat_fn(model: str, messages: list, keypool: HermesKeyPool) -> dict:
-    """Call Ollama Cloud chat with one of Hermes's own keys. Returns {'content': str}."""
+    """Use the active transport; preserve Hermes's Ollama pool for rollback."""
+    from app.services.codex_client import CodexClient, using_codex
+    if using_codex():
+        response = CodexClient(max_wait=30.0, lane="batch").chat(
+            model=model, messages=messages, options={"num_predict": 4096},
+        )
+        return {"content": response["message"]["content"]}
     key = keypool.next_key()
     resp = httpx.post(
         f"{OLLAMA_CLOUD_HOST}/api/chat",
