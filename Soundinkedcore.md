@@ -2586,13 +2586,16 @@ they diverge.
 
 ---
 
-## Codex transport for former Ollama jobs (2026-11-10) — implementation, activation pending
+## Codex transport for former Ollama jobs (2026-11-10) — active in production
 
-All former Ollama inference paths can use the host's signed-in Codex worker,
+All former Ollama inference paths now use the host's signed-in Codex worker,
 selected with `LLM_PROVIDER=codex`. One central worker uses the operator's own
 ChatGPT sign-in for every job; no customer ChatGPT sign-in is involved. The host
-worker is enabled and active. Application routing remains `ollama` pending the
-NVMe storage issue recorded in `docs/CODEX_WORKER.md`. Nothing silently changes model providers when
+worker is enabled and active. After explicit operator authorization despite the
+NVMe read fault, all seven application services were recreated with Codex/Luna
+selected and passed health checks. Each container resolves `CodexPool` and can
+reach the authenticated worker. The storage fault remains unresolved; rollout
+details are recorded in `docs/CODEX_WORKER.md`. Nothing silently changes model providers when
 Codex is unavailable. The preserved Ollama source/config backup is
 `archive/ollama-2026-11-10/source.tar.gz`, with a SHA-256 manifest from baseline
 `d54c55d`. Keys and existing Ollama models are unchanged.

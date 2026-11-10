@@ -18,9 +18,11 @@ availability requirements if customer plan linking is added later. Those
 integration requirements were not established as an activation gate for this
 private CLI runner. Subscription limits and account/service terms still apply.
 
-The host service is installed, enabled and authenticated. Application routing
-remains `ollama` while the host storage problem below prevents a safe restart.
-No ChatGPT credentials are copied into containers.
+The host service is installed, enabled and authenticated. Production application
+routing is now `codex`: all seven application services were recreated on
+2026-11-10 after the operator explicitly authorized proceeding despite the
+storage fault below. Each service selects `gpt-6-luna`, uses `CodexPool`, and can
+reach the ready host worker. No ChatGPT credentials are copied into containers.
 
 ## Covered jobs
 
@@ -215,10 +217,9 @@ Final backend validation: **1,777 unit tests passed**, including 25 worker-speci
 checks. All six live synthetic integration checks passed. `git diff --check`,
 Python compilation (with a temporary bytecode cache), and systemd unit validation
 also passed. The host worker has since been installed and enabled under the
-operator account. Runtime `.env` and application containers remain unchanged
-while the storage issue below is investigated.
+operator account. Production activation and its verification are recorded below.
 
-## Host activation and storage blocker — 2026-11-10
+## Host activation, storage fault and authorized rollout — 2026-11-10
 
 The `soundinked-codex-worker` user service is enabled and active, with lingering
 already enabled for its Linux user. Its socket is owned by the operator with
@@ -230,12 +231,55 @@ Codex for the smoke; it did not change the running API's provider setting.
 The installed `/usr/bin/docker` could not be copied because of an input/output
 error and faulted when executed. Kernel diagnostics report repeated **critical
 medium read errors on `nvme0n1`**, the system drive. The Docker daemon and current
-application containers continue to respond as healthy. Container recreation and
-image rebuilds are held to avoid turning a storage fault into an application
-outage. Do not repair or reinstall packages, reboot, or run filesystem repair
-as part of this LLM rollout without addressing the storage incident separately.
+application containers continued to respond as healthy. Container recreation
+was initially held. A later production check at 22:52 Dubai time confirmed
+Studio summary/key-points and CV parsing were still reaching Ollama and failing
+with HTTP 402. CV text extraction had succeeded; the API returned HTTP 503 when
+inference failed. Merely installing the host worker had not changed routing.
 
-After storage is stable, follow the activation steps above to set
-`LLM_PROVIDER=codex` and recreate all seven application services. The account
-arrangement is settled: all jobs use the operator account; no customer ChatGPT
-sign-in is required.
+The operator then explicitly authorized recreation despite the storage fault.
+Before rollout, all five Celery workers reported zero active or reserved jobs.
+Private copies of the old runtime environment and seven container configurations
+were saved outside the checkout under a mode-0700 directory on `/mnt/external`.
+The runtime `.env` now selects Codex and Luna with the documented socket and
+deadlines. The admin password hash was verified against the previous container
+values; its `.env` quoting was normalized without changing the effective hash.
+
+The standalone Compose plugin was readable and worked, bypassing the faulty
+Docker CLI executable. The actual recreation command was:
+
+```bash
+/usr/libexec/docker/cli-plugins/docker-compose up -d \
+  --no-build --pull never --no-deps --force-recreate --wait --wait-timeout 180 \
+  api worker-1 worker-2 worker-3 worker-4 hermes-worker celery-beat
+```
+
+All seven services passed their health checks. Fresh Python processes in each
+container confirmed `LLM_PROVIDER=codex`, `CODEX_MODEL=gpt-6-luna`, `CodexPool`,
+and a ready, authenticated host worker. The API health endpoint through nginx
+also passed. No model-provider override was used for the post-rollout checks.
+Redis and nginx were not recreated, and no images were rebuilt or pulled.
+
+Post-rollout synthetic checks from inside the API container all passed using
+the deployed provider setting. They called existing application methods without
+writing customer records, charging application credits or executing external
+tools; they do not replace an authenticated browser upload test.
+
+| Application path | Seconds |
+|---|---:|
+| CV parser | 6.41 |
+| Summariser | 9.13 |
+| Application tool proposal | 5.48 |
+| Reply using a synthetic tool result | 3.93 |
+| Hermes | 4.05 |
+| Coaching tips | 3.43 |
+| AI Studio summary card | 6.93 |
+| AI Studio key-points card | 4.79 |
+
+The worker finished with 13 completed requests, zero failed requests and no
+pending jobs, including five successful requests before production activation.
+
+The NVMe read fault remains unresolved; successful recreation does not repair
+the drive. All LLM jobs now use the operator account; no customer ChatGPT sign-in
+is required. The preserved Ollama implementation remains available for explicit
+rollback, subject to its own provider entitlements.
