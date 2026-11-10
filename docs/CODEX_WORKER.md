@@ -6,16 +6,21 @@ The application supports `LLM_PROVIDER=codex` for every former Ollama inference
 path. Codex uses `gpt-6-luna` with reasoning disabled and the host's existing
 ChatGPT sign-in. Groq speech-to-text/TTS and AssemblyAI are unchanged.
 
-Activation is an explicit environment change. The code and example environment
-retain `ollama` until rollout scope is confirmed. A local synthetic test is not
-a production activation. No ChatGPT credentials are copied into containers.
+This is one operator-managed worker using the server owner's Codex login for
+all LLM jobs. Customers do not supply ChatGPT accounts and never receive the
+operator's credentials. It does not implement customer Sign in with ChatGPT or
+customer subscription linking.
 
-OpenAI documents subscription integrations for personal/local and open-source
-use; a paid or remotely hosted app requires access approval. Confirm eligibility
-before enabling this transport for hosted/customer workloads:
+[Codex non-interactive execution](https://learn.chatgpt.com/docs/non-interactive-mode)
+documents reuse of saved CLI authentication for automation. The separate
+[Sign in with ChatGPT integration](https://developers.openai.com/siwc) has its own
+availability requirements if customer plan linking is added later. Those
+integration requirements were not established as an activation gate for this
+private CLI runner. Subscription limits and account/service terms still apply.
 
-- [Sign in with ChatGPT availability](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt)
-- [Codex non-interactive execution](https://learn.chatgpt.com/docs/non-interactive-mode)
+The host service is installed, enabled and authenticated. Application routing
+remains `ollama` while the host storage problem below prevents a safe restart.
+No ChatGPT credentials are copied into containers.
 
 ## Covered jobs
 
@@ -115,7 +120,7 @@ CODEX_BIN="$HOME/.local/bin/codex" \
   venv/bin/python -m app.services.codex_worker
 ```
 
-## Activate in an authorized deployment
+## Activate application routing
 
 First confirm the host worker is ready. Then set these values in the untracked
 application `.env`:
@@ -209,5 +214,28 @@ The provided systemd user unit passes `systemd-analyze --user verify`.
 Final backend validation: **1,777 unit tests passed**, including 25 worker-specific
 checks. All six live synthetic integration checks passed. `git diff --check`,
 Python compilation (with a temporary bytecode cache), and systemd unit validation
-also passed. Runtime `.env` and production services remain unchanged pending the
-personal-versus-approved-hosted rollout clarification.
+also passed. The host worker has since been installed and enabled under the
+operator account. Runtime `.env` and application containers remain unchanged
+while the storage issue below is investigated.
+
+## Host activation and storage blocker — 2026-11-10
+
+The `soundinked-codex-worker` user service is enabled and active, with lingering
+already enabled for its Linux user. Its socket is owned by the operator with
+mode `0600`. The API container can reach that socket and use the central account.
+A fresh process in the existing API container successfully exercised the existing
+CV parser with a synthetic CV through Luna. This process explicitly selected
+Codex for the smoke; it did not change the running API's provider setting.
+
+The installed `/usr/bin/docker` could not be copied because of an input/output
+error and faulted when executed. Kernel diagnostics report repeated **critical
+medium read errors on `nvme0n1`**, the system drive. The Docker daemon and current
+application containers continue to respond as healthy. Container recreation and
+image rebuilds are held to avoid turning a storage fault into an application
+outage. Do not repair or reinstall packages, reboot, or run filesystem repair
+as part of this LLM rollout without addressing the storage incident separately.
+
+After storage is stable, follow the activation steps above to set
+`LLM_PROVIDER=codex` and recreate all seven application services. The account
+arrangement is settled: all jobs use the operator account; no customer ChatGPT
+sign-in is required.
