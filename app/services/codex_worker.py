@@ -102,7 +102,7 @@ class CodexRunner:
         except (OSError, subprocess.TimeoutExpired):
             return False
 
-    def run(self, job, names, timeout):
+    def prepare_request(self, job, names):
         if job["method"] == "chat":
             call = _object({"name": {"type": "string", "enum": sorted(names)},
                             "arguments": {"type": "string"}})
@@ -139,6 +139,10 @@ class CodexRunner:
             )
         prompt = instructions + "\nINPUT:\n" + json.dumps(
             {"messages": job["messages"], "tools": job.get("tools", [])}, ensure_ascii=False)
+        return schema, prompt
+
+    def run(self, job, names, timeout):
+        schema, prompt = self.prepare_request(job, names)
         with tempfile.TemporaryDirectory(prefix="soundinked-codex-") as directory:
             work = Path(directory)
             schema_path = work / "schema.json"
@@ -198,26 +202,30 @@ class CodexRunner:
             if not output_path.is_file() or output_path.stat().st_size > 1024 * 1024:
                 raise RuntimeError("invalid_output")
             output = json.loads(output_path.read_text())
-            calls = []
-            if job["method"] == "chat":
-                content = output.get("content")
-                raw_calls = output.get("tool_calls")
-                if not isinstance(raw_calls, list) or len(raw_calls) > 10:
-                    raise RuntimeError("invalid_output")
-                for raw in raw_calls:
-                    name = raw.get("name")
-                    arguments = json.loads(raw.get("arguments", ""))
-                    if name not in names or not isinstance(arguments, dict):
-                        raise RuntimeError("invalid_tool_call")
-                    calls.append({"name": name, "arguments": arguments})
-            else:
-                content = output.get("response")
-            if not isinstance(content, str) or (not content.strip() and not calls):
-                raise RuntimeError("empty_output")
-            return {"content": content, "tool_calls": calls,
-                    "input_tokens": int(usage.get("input_tokens", 0)),
-                    "output_tokens": int(usage.get("output_tokens", 0)),
-                    "model": settings.CODEX_MODEL}
+            return self.decode_result(output, usage, names)
+
+    @staticmethod
+    def decode_result(output, usage, names):
+        calls = []
+        if names:
+            content = output.get("content")
+            raw_calls = output.get("tool_calls")
+            if not isinstance(raw_calls, list) or len(raw_calls) > 10:
+                raise RuntimeError("invalid_output")
+            for raw in raw_calls:
+                name = raw.get("name")
+                arguments = json.loads(raw.get("arguments", ""))
+                if name not in names or not isinstance(arguments, dict):
+                    raise RuntimeError("invalid_tool_call")
+                calls.append({"name": name, "arguments": arguments})
+        else:
+            content = output.get("response")
+        if not isinstance(content, str) or (not content.strip() and not calls):
+            raise RuntimeError("empty_output")
+        return {"content": content, "tool_calls": calls,
+                "input_tokens": int(usage.get("input_tokens", 0)),
+                "output_tokens": int(usage.get("output_tokens", 0)),
+                "model": settings.CODEX_MODEL}
 
 
 class WorkerServer(socketserver.ThreadingUnixStreamServer):
@@ -225,7 +233,17 @@ class WorkerServer(socketserver.ThreadingUnixStreamServer):
     request_queue_size = 16
 
     def __init__(self, path, runner=None):
-        self.runner = runner or CodexRunner()
+        self.queue = None
+        pooled = runner is None and settings.CODEX_RUNNER == 'pool'
+        if runner is None:
+            if settings.CODEX_RUNNER not in ('pool', 'exec'):
+                raise ValueError('CODEX_RUNNER must be pool or exec')
+            if pooled:
+                from app.services.codex_pool import PooledCodexRunner
+                runner = PooledCodexRunner()
+            else:
+                runner = CodexRunner()
+        self.runner = runner
         self.authenticated = self.runner.authenticated()
         self.gates = {"live": threading.BoundedSemaphore(1), "batch": threading.BoundedSemaphore(1)}
         self.admission = threading.BoundedSemaphore(16)
@@ -238,24 +256,47 @@ class WorkerServer(socketserver.ThreadingUnixStreamServer):
         self.last_error = ""
         super().__init__(str(path), WorkerHandler)
         os.chmod(path, 0o600)
+        if pooled:
+            try:
+                from app.services.codex_queue import RedisJobQueue
+                self.queue = RedisJobQueue(self._execute_now, lambda: self.status()['ready'],
+                                          settings.CODEX_BATCH_MAX_WORKERS, settings.CODEX_LIVE_WORKERS)
+            except Exception:
+                self.server_close()
+                raise
 
     def status(self):
+        queue_status = self.queue.status() if self.queue else None
         with self.lock:
-            ready = self.authenticated and time.monotonic() >= self.cooldown_until
+            ready = (self.authenticated and time.monotonic() >= self.cooldown_until
+                     and (queue_status is None or queue_status['healthy']))
             return {"provider": "codex", "model": settings.CODEX_MODEL,
                     "authenticated": self.authenticated,
                     "ready": ready,
                     "healthy": ready and self.last_error in ("", "queue_full", "queue_timeout"),
-                    "pending": self.pending, "max_pending": 16,
+                    "pending": queue_status['pending'] if queue_status else self.pending,
+                    "max_pending": queue_status['maximum'] if queue_status else 16,
                     "active": dict(self.active), "completed": self.completed,
-                    "failed": self.failed, "last_error": self.last_error}
+                    "failed": self.failed, "last_error": self.last_error,
+                    "pools": self.runner.status() if hasattr(self.runner, 'status') else {},
+                    "queue": queue_status}
 
     def server_close(self):
+        if self.queue:
+            self.queue.close()
         if hasattr(self.runner, "close"):
             self.runner.close()
         super().server_close()
 
     def execute(self, job):
+        lane, _, _, _ = validate_job(job)
+        if self.queue:
+            if not self.status()['ready']:
+                raise RuntimeError('worker_not_ready')
+            return self.queue.submit_wait(job, lane)
+        return self._execute_now(job)
+
+    def _execute_now(self, job):
         lane, timeout, wait, names = validate_job(job)
         if not self.status()["ready"]:
             raise RuntimeError("worker_not_ready")
@@ -265,7 +306,7 @@ class WorkerServer(socketserver.ThreadingUnixStreamServer):
             self.pending += 1
         acquired = False
         try:
-            acquired = self.gates[lane].acquire(timeout=wait)
+            acquired = self.queue is not None or self.gates[lane].acquire(timeout=wait)
             if not acquired:
                 raise TimeoutError("queue_timeout")
             with self.lock:
@@ -292,13 +333,15 @@ class WorkerServer(socketserver.ThreadingUnixStreamServer):
             if acquired:
                 with self.lock:
                     self.active[lane] -= 1
-                self.gates[lane].release()
+                if self.queue is None:
+                    self.gates[lane].release()
             with self.lock:
                 self.pending -= 1
             self.admission.release()
 
 
 ERROR_CODES = {"invalid_method", "invalid_messages", "invalid_tools", "invalid_budget", "invalid_lane",
+               "queue_unavailable",
                "invalid_deadline", "worker_not_ready", "queue_full", "queue_timeout",
                "generation_timeout", "subscription_limit", "authentication_required",
                "generation_failed", "unexpected_tool_execution", "invalid_output",

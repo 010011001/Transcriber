@@ -6,6 +6,7 @@ accounting and application-owned tool execution do not change providers.
 import json
 import socket
 import time
+import uuid
 from pathlib import Path
 
 from app.config import settings
@@ -60,14 +61,29 @@ class CodexClient:
 
     def _request(self, payload, timeout):
         path = str(Path(settings.CODEX_WORKER_SOCKET).expanduser())
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(min(3.0, timeout))
-                sock.connect(path)
-                sock.sendall(encode_message(payload))
-                result = read_message(sock, timeout)
-        except (OSError, TimeoutError, ValueError) as exc:
-            raise CodexWorkerError("Codex worker unavailable or timed out") from exc
+        inference = payload.get('method') in ('generate', 'chat')
+        if inference:
+            payload = dict(payload, request_id=payload.get('request_id') or uuid.uuid4().hex)
+        deadline, reconnect_deadline = time.monotonic() + timeout, None
+        while True:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(min(3.0, max(.01, deadline - time.monotonic())))
+                    sock.connect(path)
+                    sock.sendall(encode_message(payload))
+                    result = read_message(sock, max(.01, deadline - time.monotonic()))
+                    if inference and isinstance(result, dict) and result.get('code') == 'queue_unavailable':
+                        raise CodexWorkerError('Codex queue reconnecting')
+                break
+            except (OSError, TimeoutError, CodexWorkerError) as exc:
+                # A restarted host can recover the same Redis job. Reconnect
+                # with its original id rather than submitting another generation.
+                reconnect_deadline = reconnect_deadline or min(deadline, time.monotonic() + 15)
+                if not inference or time.monotonic() >= reconnect_deadline:
+                    raise CodexWorkerError("Codex worker unavailable or timed out") from exc
+                time.sleep(.1)
+            except ValueError as exc:
+                raise CodexWorkerError("Invalid Codex worker response") from exc
         if not isinstance(result, dict) or not result.get("ok"):
             code = result.get("code", "failed") if isinstance(result, dict) else "invalid_response"
             raise CodexWorkerError(f"Codex worker request failed ({code})")

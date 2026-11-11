@@ -46,17 +46,22 @@ actual transport. There is no automatic provider fallback.
 ## Architecture
 
 The API and Celery processes connect to a private Unix socket in the existing
-shared `uploads` directory. A host worker owns the Codex CLI and sign-in. No new
-TCP port, Docker service definition, Redis queue, or credential mount is needed.
+shared `uploads` directory. A host coordinator owns the Codex CLI and sign-in.
+The reusable pool queues inference in the existing private Redis service. No new
+TCP port, Docker service definition, or container credential mount is needed.
 Socket permissions are `0600`. The host and existing containers use UID 1000.
 
-Each request runs an ephemeral Codex session in a fresh temporary working
-directory. Input and results are passed through stdin/private temporary files;
-there is no per-document conversation reuse or raw document logging. Child
-process environments exclude application secrets and API-key overrides. User
-Codex configuration and plugins are disabled. Shell, image, app, code-mode and
-multi-agent tools are disabled; web search is disabled. Unexpected model tool
-execution is rejected.
+`CODEX_RUNNER=pool` keeps private Codex app-server processes connected over stdio.
+Every job gets a new ephemeral thread and temporary working directory. Threads
+are unsubscribed after completion; customer conversation history is not reused.
+Each backend has a mode-0700 temporary Codex home with a symlink to the operator's
+host auth file. It imports no user config, plugins or skills. Additional backends
+can copy model-catalog metadata from a warm peer running the same CLI version;
+the desktop app's cache can belong to a different version and is not imported.
+No raw prompt logging is added. Child environments exclude application secrets
+and API-key overrides. Shell, image, app, code-mode and multi-agent tools are
+disabled; web search is disabled. Host tool execution/approval requests are
+rejected. The process group is destroyed after protocol violations or timeouts.
 
 Application tools are different: Luna returns an allowed tool name and JSON
 arguments. The app's existing tool registry, server-resolved user context,
@@ -64,9 +69,33 @@ confirmation rules and handlers execute it. Their output is sent in the next
 round. The CLI never receives credentials to operate Cal.com, email, or other
 application integrations.
 
-A bounded admission limit permits 16 pending requests. Live and batch requests
-have separate single-concurrency lanes, so a batch job cannot occupy the live
-slot. Classification uses the existing output budgets: <=1024 tokens is live.
+Studio/CV/background work keeps **two backends ready**, grows through **four to
+eight** as demand rises, and retires surplus idle backends after **120 seconds**.
+One separate warm backend is reserved for live assistants. The maximum is eight
+batch backends plus this live backend. Growth requires at least 2,048 MiB of host
+available memory and a one-minute load average below the logical CPU count.
+The service has `MemoryHigh=1536M`, `MemoryMax=2048M`, and `TasksMax=512`.
+
+Redis admission allows 100 jobs including in-flight jobs, with two slots reserved
+against batch saturation for live requests (at most 98 batch jobs). Waiting jobs
+use Redis rather than a prestarted CLI for every caller. Queue lists and pending
+records use `codex:jobs:v1:`; requests have stable random IDs. Duplicate IDs return
+the existing result, and updated clients reconnect for up to 15 seconds after a
+socket disconnect without submitting another job. On coordinator restart,
+unacknowledged processing claims are returned to their lane's waiting list.
+Inference recovery is at-least-once: a crash after remote generation but before
+result persistence can repeat that generation. Application tools are still only
+proposals, so inference recovery itself executes no external application action.
+
+Pending prompts and completed results have a 15-minute Redis TTL. Prompt records
+are removed when a result is saved. This transient queue contains CV text as well
+as other submitted prompts; the source CV file is still not saved by the parser.
+Redis durability depends on the existing broker's AOF configuration and storage.
+The host discovers `transcriber_redis`'s private bridge address through the local
+Docker daemon, or uses an explicit `CODEX_QUEUE_REDIS_URL`. No Redis port is
+published. Redis failure returns a controlled error, without an Ollama fallback.
+
+Classification uses the existing output budgets: <=1024 tokens is live.
 Hermes and coaching-tip jobs explicitly use the batch lane even with short output
 budgets, so background learning cannot occupy the live slot.
 The two lanes share the same subscription allowance. A subscription-limit error
@@ -80,11 +109,12 @@ entire CLI process group. Worker shutdown also kills active CLI groups. An
 exhausted queue returns a controlled failure. Codex inference bypasses the old
 Ollama three-attempt/thread retry loops.
 
-The coach's outer deadline is increased to allow CLI startup. CV parsing runs
+The coach's outer deadline allows backend startup/recovery. CV parsing runs
 in a thread pool so it cannot block an API event loop while waiting. These are
 functional live-feature routes, not a claim of real-time performance: the
-initial synthetic tests measured 4–18 seconds per CLI request. Tool rounds can
-require several requests. Re-measure latency and plan capacity before rollout.
+initial one-process-per-request tests measured 4–18 seconds per CLI request.
+Pooling mainly improves concurrent throughput and queue wait; model generation
+still takes time and tool rounds can require several requests.
 
 `num_predict` is included as an instruction and used for queue selection; the
 CLI route does not provide an exact hard output-token cap. Transport message
@@ -133,6 +163,15 @@ CODEX_MODEL=gpt-6-luna
 CODEX_WORKER_SOCKET=./uploads/codex-worker.sock
 CODEX_LIVE_TIMEOUT_SECONDS=45
 CODEX_BATCH_TIMEOUT_SECONDS=240
+CODEX_RUNNER=pool
+CODEX_BATCH_MIN_WORKERS=2
+CODEX_BATCH_MAX_WORKERS=8
+CODEX_LIVE_WORKERS=1
+CODEX_POOL_IDLE_SECONDS=120
+CODEX_POOL_MIN_AVAILABLE_MB=2048
+CODEX_QUEUE_MAX_JOBS=100
+# Optional when the host cannot discover its local Docker Redis container:
+CODEX_QUEUE_REDIS_URL=
 ```
 
 All services that load `.env` must be recreated, not merely restarted. Preserve
@@ -144,7 +183,8 @@ docker compose up -d --no-deps --force-recreate \
 ```
 
 The shared source code is bind-mounted. No application image rebuild is required
-for this transport, which uses only Python's standard library on the host/client.
+for this transport. The host uses the existing Redis dependency; the application
+socket client uses Python's standard library.
 Recreate during an appropriate maintenance window, allowing ongoing Celery jobs
 to finish. Verify all seven services are running and healthy; check worker status
 from inside the API container, then test a CV, a summary and a tool round trip:
@@ -153,6 +193,18 @@ from inside the API container, then test a CV, a summary and a tool round trip:
 docker compose exec -T api python -c \
   'from app.services.codex_client import CodexClient; print(CodexClient().status())'
 ```
+
+Pool settings are read by the host coordinator. After changing them, drain its
+pending work and restart `soundinked-codex-worker`. Status exposes each pool's
+workers, busy/starting/waiting counts, high-water mark, retirements and startup
+failure count, together with Redis health and queue depth. Caller source changes
+require application process reload/recreation so clients load the new code.
+
+To restore the former one-process-per-request transport while retaining Luna,
+drain the queue, set `CODEX_RUNNER=exec`, and restart only the host worker. This
+explicit transport rollback has the original one-live/one-batch concurrency and
+16-request admission limit; it does not call Ollama. Do not switch to exec while
+Redis jobs are pending: exec does not consume the durable pool queues.
 
 ## Restore Ollama
 
@@ -192,6 +244,23 @@ Reproduce the synthetic smoke with a running worker (consumes subscription usage
 ```bash
 venv/bin/python scripts/smoke_codex_worker.py
 ```
+
+Use `--require-active-provider` for production verification so the smoke fails
+if the app does not already select Codex. `scripts/smoke_codex_queue.py` verifies
+duplicate-ID handling, recovery of a processing claim, bounded queue admission
+and live reservation using synthetic Redis jobs without model calls. Its private
+test namespace is removed afterward. Concurrent application-method timing:
+
+```bash
+venv/bin/python scripts/benchmark_codex_worker.py --jobs 4
+venv/bin/python scripts/benchmark_codex_worker.py --jobs 8 --with-live
+```
+
+Benchmarks use an 8,390-character synthetic meeting, generate actual Studio
+summary cards without database writes or application-credit charges, and consume
+subscription allowance. `--with-live` also times an interview response during
+the batch. These are generation tests, not authenticated browser-flow or
+large-document quality/load guarantees.
 
 Measured integration results on 2026-11-10, including CLI startup:
 
@@ -283,3 +352,59 @@ The NVMe read fault remains unresolved; successful recreation does not repair
 the drive. All LLM jobs now use the operator account; no customer ChatGPT sign-in
 is required. The preserved Ollama implementation remains available for explicit
 rollback, subject to its own provider entitlements.
+
+## Reusable pool deployment and timing — 2026-11-11
+
+The operator authorized a reusable, autoscaling worker pool and smoke tests.
+Production now uses `CODEX_RUNNER=pool` with two warm Studio backends, an eight
+Studio-backend maximum, one separate live backend, a 120-second idle timeout,
+and the private Redis inference queue described above. The service resource
+limits are installed and applied. A host restart during the work loaded the
+updated client source in all seven application containers; they remained healthy
+with Codex/Luna selected. No further application container recreation was needed.
+The host coordinator was subsequently restarted after its work drained to load
+the final backend startup changes. Groq speech services were not changed.
+
+The first scale-out check exposed slow backend initialization. A warm peer's
+CLI-version-matched model catalog reduced a controlled startup check to 1.56s;
+seeding from the desktop app's different CLI version did not provide that benefit.
+Only model metadata is shared this way, never user configuration or conversations.
+
+The four-job baseline and pool benchmarks use the same 8,390-character synthetic
+meeting and existing Studio summary-card method. Baseline jobs were serialized;
+the pool runs independent jobs concurrently. The baseline was measured before
+the host restart, and remote latency/output length vary, so these are observed
+samples rather than a controlled performance guarantee.
+
+| Check | Result |
+|---|---:|
+| Previous runner, four simultaneous Studio cards | 24.87s total |
+| Pool starting with two warm Studio backends, four cards | 9.30s total |
+| Pool already scaled, four cards | 5.72s total |
+| Eight Studio cards while scaling from four to eight backends | 11.12s total |
+| Interview response during that eight-card batch | 3.28s |
+| CV parser | 4.30s |
+| Detailed summariser | 7.72s |
+| Application tool proposal / tool-result answer | 2.68s / 2.83s |
+| Hermes / coaching-tip classification | 3.59s / 2.38s |
+
+The four-card sample improved by about 2.7x from the minimum warm pool and 4.3x
+with capacity already warm. All six production synthetic integration checks
+passed with `--require-active-provider`. The eight-card run reached eight Studio
+backends plus the live backend with zero initialization or generation failures.
+The service cgroup's observed memory peak was approximately 321 MiB across these
+tests; its hard cap is 2 GiB. This is a small synthetic workload, not a memory
+budget or latency guarantee for arbitrary documents or 100 simultaneous jobs.
+
+Actual idle retirement was also observed: six surplus Studio backends closed
+automatically under the configured 120-second idle policy, returning to two
+Studio backends plus the reserved live backend. Final worker status reported
+23 completed jobs, zero failures, zero startup failures and no pending work.
+
+Final backend validation: **1,788 unit tests passed**, including process reuse,
+fresh ephemeral conversation isolation, tool restrictions, bounded growth,
+resource backpressure, live reservation, idle retirement, process replacement,
+and client reconnect IDs. The three real-Redis smoke scenarios passed: duplicate
+IDs execute once, an unacknowledged processing claim survives coordinator
+replacement, and admission reserves live capacity while enforcing its global
+bound. Compilation, systemd unit verification and `git diff --check` passed.

@@ -14,15 +14,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def main():
     from app.config import settings
-    from app.services.codex_client import CodexClient
+    from app.services.codex_client import CodexClient, using_codex
     from app.services.ollama_processor import OllamaProcessor
     from app.services.coaching_tips_service import _hermes_chat
     from hermes.agent import _default_chat_fn
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', help='Override the local worker socket for this smoke only')
+    parser.add_argument('--require-active-provider', action='store_true',
+                        help='Fail unless the application already selects Codex')
     args = parser.parse_args()
-    settings.LLM_PROVIDER = 'codex'
+    if args.require_active_provider:
+        if not using_codex():
+            raise RuntimeError('Active application provider is not Codex')
+    else:
+        settings.LLM_PROVIDER = 'codex'
     if args.socket:
         settings.CODEX_WORKER_SOCKET = args.socket
     status = CodexClient().status()

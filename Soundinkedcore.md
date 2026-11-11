@@ -2602,8 +2602,15 @@ Codex is unavailable. The preserved Ollama source/config backup is
 
 The worker uses `gpt-6-luna`, reasoning `none`, a private Unix socket in the
 already-shared uploads directory, bounded independent live/batch lanes, strict
-message size/deadlines, and ephemeral CLI sessions without host/application
-tools. Application tool proposals return to the existing tool registry for
+message size/deadlines, and ephemeral conversations without host/application
+tools. The 2026-11-11 reusable pool keeps two Studio backends warm, scales to
+four/eight as needed, and retires surplus backends after 120 idle seconds. One
+separate warm backend serves live requests. The existing private Redis broker
+holds up to 100 admitted jobs, with live admission reserved, stable request IDs
+and recovery of unacknowledged claims. Child groups are capped at 2 GiB by the
+service; scale-out also checks host memory/load. `CODEX_RUNNER=exec` provides
+an explicit return to the original CLI transport after draining the queue.
+Application tool proposals return to the existing tool registry for
 execution with server-resolved context and existing confirmations. The direct
 coach, Hermes and coaching-tip paths are included. Canary/Sentry/admin checks
 inspect worker health rather than consuming allowance on former model IDs.

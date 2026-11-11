@@ -15,6 +15,9 @@ TimeoutStopSec=15
 KillMode=control-group
 UMask=0077
 NoNewPrivileges=true
+MemoryHigh=1536M
+MemoryMax=2048M
+TasksMax=512
 
 [Install]
 WantedBy=default.target
