@@ -78,6 +78,25 @@ if [ ! -f static/index.html ]; then
   REBUILD_FRONTEND=true
 fi
 
+# A source-only recreate can leave a changed dependency pin unapplied. Check
+# actual downloader executables even when this deploy has an empty Git diff.
+expected_ytdlp_version="$(sed -n 's/^yt-dlp==//p' requirements.txt)"
+if [ -z "${expected_ytdlp_version}" ]; then
+  echo "!! requirements.txt must pin yt-dlp exactly"
+  exit 1
+fi
+mapfile -t downloader_services < <(docker compose config --services | while read -r svc; do
+  case "$svc" in api|worker-*|hermes-worker|celery-beat) echo "$svc" ;; esac
+done)
+for svc in "${downloader_services[@]}"; do
+  actual_ytdlp_version="$(docker compose exec -T "$svc" yt-dlp --ignore-config --version 2>/dev/null || true)"
+  if [ "${actual_ytdlp_version}" != "${expected_ytdlp_version}" ]; then
+    echo "==> ${svc}: downloader version differs from ${expected_ytdlp_version} — forcing image build"
+    REBUILD_IMAGE=true
+    break
+  fi
+done
+
 if [ "${REBUILD_FRONTEND}" = true ]; then
   echo "==> Rebuilding the frontend bundle"
   ( cd frontend && npm ci && npm run build )
@@ -147,7 +166,8 @@ if [ "${RESTART_SOURCE}" = true ] && [ "${REBUILD_IMAGE}" = false ]; then
   # code is already on disk (bind mount), so aborting leaves the remaining
   # workers running the OLD process — degraded, but still consuming the queue.
   # Carrying a broken change across all eight would be strictly worse.
-  for w in worker-1 worker-2 worker-3 worker-4 worker-5 worker-6 worker-7 worker-8 hermes-worker; do
+  for w in "${downloader_services[@]}"; do
+    case "$w" in worker-*|hermes-worker) ;; *) continue ;; esac
     echo "  -> ${w}"
     docker compose restart "$w"
     if ! wait_healthy "$w" 90; then
@@ -210,6 +230,14 @@ if [ "${ok}" != true ]; then
   docker compose logs --tail=50 api || true
   exit 1
 fi
+
+for svc in "${downloader_services[@]}"; do
+  actual_ytdlp_version="$(docker compose exec -T "$svc" yt-dlp --ignore-config --version)"
+  if [ "${actual_ytdlp_version}" != "${expected_ytdlp_version}" ]; then
+    echo "!! ${svc}: downloader version mismatch after deploy; expected ${expected_ytdlp_version}"
+    exit 1
+  fi
+done
 
 # NOTE: we intentionally do NOT delete sentry:deploy_in_progress here. It expires
 # on its own (EX 300 above) so the suppression window covers the workers still

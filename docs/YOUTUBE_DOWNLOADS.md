@@ -48,9 +48,11 @@ and ten-minute subprocess deadline still apply.
 
 ## Build and rollout
 
-Both `requirements.txt` and `Dockerfile` pin the same yt-dlp release. Pip installs
-after the Dockerfile's executable download and otherwise overrides that pin.
-Do not update only one of them.
+`requirements.txt`, `Dockerfile`, and the dependency canary's
+`EXPECTED_YTDLP_VERSION` pin the same yt-dlp release. Pip installs after the
+Dockerfile's executable download and otherwise overrides that pin. A regression
+test requires the three pins to agree. Image builds assert both the installed
+CLI and Python package versions after pip finishes.
 
 After committing, build and recreate the affected services from this checkout:
 
@@ -60,7 +62,8 @@ docker compose up -d --no-deps api worker-1 worker-2 worker-3 worker-4
 ```
 
 Recreation is required to refresh an API container's stale `.env`; `restart`
-does not reload environment values. Confirm the version and proxy in every
+does not reload environment values. Recreating an existing image does not update
+its installed dependencies. Confirm the version and proxy in every
 affected container, and verify health after recreation. Do not run
 `scripts/deploy.sh` with an unpushed local commit: it resets to `origin/main`.
 
@@ -76,9 +79,10 @@ temporary directory using the new settings: **14,612,390 bytes**, audio-only AAC
 the entire output with FFmpeg, or verify the converted WAV duration; the source
 HLS container's reported duration can underestimate the actual decoded duration.
 
-This validates ingestion and conversion without submitting a billed transcription
-or calling the LLM. Ollama's separate HTTP 402 failures remain a provider-access
-issue and are not fixed by a successful YouTube download.
+This validated ingestion and conversion without submitting a billed transcription
+or calling the LLM. The contemporary Ollama HTTP 402 incident was independent;
+LLM jobs have since moved to the operator's Codex/Luna worker, documented in
+[Codex operations](CODEX_WORKER.md).
 
 The changed `Downloader` implementation was also exercised in a fresh worker
 process with the pinned executable supplied only to that smoke test. Caption
@@ -90,3 +94,76 @@ the executable or reload the running API/Celery services.
 Validation on 2026-11-10: the full backend unit suite passed, as did the focused
 YouTube/caption/cache regression tests and `git diff --check`. Production rollout
 is a separate step: the isolated smoke did not rebuild or recreate services.
+
+## Repeat incident and deployment safeguards — 2026-11-14
+
+Video `aXBHMZThUJ4` failed four attempts at 17:43–17:44 Dubai time. There were no
+manual captions, and audio download returned HTTP 403 before STT or LLM work.
+The API and all four download workers still had yt-dlp `2026.07.04`. The source
+policy changes were loaded, with no proxy or YouTube cookies, but earlier
+container recreations reused the existing images and did not install the pin.
+
+A temporary, checksum-verified upstream `2026.10.26` executable was tested inside
+an existing production worker with the unchanged application downloader. The
+exact failed URL downloaded and converted successfully in 24.5s: **1,865.119625s**
+of 16 kHz mono PCM, **59,683,906 bytes**. Temporary files were removed; this
+diagnostic did not replace the production executable or submit a transcription.
+
+The scheduled dependency canary now checks the actual `yt-dlp --version`
+executable. A mismatch is permanent drift requiring an image rebuild; it surfaces
+through the existing Hermes canary check. A local timeout remains transient.
+This checks dependency installation, not continued availability of every video.
+
+`scripts/deploy.sh` also checks configured API/worker services against the
+requirements pin even on an empty Git diff, forces a rebuild on drift, and
+verifies versions after deployment. Source restarts discover configured worker
+services instead of attempting retired worker-5 through worker-8 services.
+Do not run that script against local unpushed work: it resets to `origin/main`.
+
+The repeatable full-ingestion smoke uses the production executable and application
+download/conversion methods, verifies the decoded WAV, and removes its temporary
+files. It does not write transcript records or use STT/LLM/application credits:
+
+```bash
+docker compose exec -T worker-1 python - \
+  'https://www.youtube.com/watch?v=aXBHMZThUJ4' --expected-duration 1865 \
+  < scripts/smoke_youtube_download.py
+```
+
+This is a complete download, not yt-dlp's short `--test` probe. A smoke failure
+must stop the rollout before the remaining workers are recreated.
+
+### Production rollout completed
+
+The API/worker images were rebuilt from this checkout using a source-only build
+context. The standalone Buildx and Compose plugins were invoked directly because
+the host's Docker CLI executable remains affected by its storage fault. The
+build asserted both yt-dlp versions. An isolated candidate passed package
+consistency, API import, Redis, downloader-version and Codex connectivity checks.
+
+Existing image IDs were retained under `transcriber-api:rollback-youtube-20261114`
+and `transcriber-worker:rollback-youtube-20261114`. Container/environment snapshots
+were saved outside Git under a private directory on `/mnt/external`. The validated
+image was promoted to the normal `latest` tags. Worker-1 was recreated first,
+and its installed production executable passed the full reported-video smoke
+in **16.83 seconds**, producing **1,865.119625 seconds** of decoded audio and a
+**59,683,906-byte** PCM WAV. No temporary binary or PATH override was used.
+
+Only after that passed were worker-2, worker-3, worker-4, hermes-worker,
+celery-beat and the API recreated sequentially. All seven services are healthy,
+and each confirms CLI/package version **2026.10.26**, private Redis access,
+anonymous YouTube policy, no proxy, and the ready `gpt-6-luna` worker. Redis and
+nginx were not recreated. `/health` through nginx passed. Six synthetic LLM
+application checks also passed on the rebuilt API without customer data or
+external application actions.
+
+Validation: **1,794 backend unit tests passed**, including six new dependency
+drift checks; 56 focused downloader/caption/canary tests passed. Shell syntax,
+Python compilation and `git diff --check` passed. The new drift probe reported
+the old production version as a permanent mismatch before rollout and healthy
+on every service afterward. All smoke-test audio and the isolated candidate
+container were removed. The original failed transcription remains in history;
+retrying the URL now uses the rebuilt workers.
+
+The system SSD's medium-read fault remains unresolved. Successful image rebuild
+and rollout do not repair that hardware problem.

@@ -393,3 +393,57 @@ def test_missing_credentials_are_reported_not_skipped(monkeypatch):
     monkeypatch.setattr(settings, "RESEND_API_KEY", "")
     assert DC._probe_telegram()["ok"] is False
     assert DC._probe_resend()["ok"] is False
+
+
+# Downloader dependency drift caused real YouTube failures despite healthy APIs.
+def test_ytdlp_current_version_is_healthy_without_downloading(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr('subprocess.run', lambda *args, **kwargs: SimpleNamespace(
+        stdout=DC.EXPECTED_YTDLP_VERSION + '\n', returncode=0))
+    assert DC._probe_ytdlp() == DC._ok('yt-dlp', DC.EXPECTED_YTDLP_VERSION)
+
+
+def test_old_ytdlp_version_triggers_permanent_incident(redis, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr('subprocess.run', lambda *args, **kwargs: SimpleNamespace(
+        stdout='2026.07.04\n', returncode=0))
+    row = DC._probe_ytdlp()
+    assert not row['ok'] and row['kind'] == 'permanent'
+    assert '2026.07.04' in row['error'] and DC.EXPECTED_YTDLP_VERSION in row['error']
+    _publish(redis, [row])
+    incident = _check()
+    assert incident is not None and incident.severity == 'critical'
+    assert 'yt-dlp' in incident.metric['permanent']
+
+
+def test_missing_ytdlp_is_permanent(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError('missing')
+    monkeypatch.setattr('subprocess.run', missing)
+    row = DC._probe_ytdlp()
+    assert not row['ok'] and row['kind'] == 'permanent'
+
+
+def test_ytdlp_timeout_is_transient(monkeypatch):
+    import subprocess
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired('yt-dlp', 10)
+    monkeypatch.setattr(subprocess, 'run', timeout)
+    row = DC._probe_ytdlp()
+    assert not row['ok'] and row['kind'] == 'transient'
+
+
+def test_ytdlp_nonzero_exit_does_not_report_healthy_or_expose_stderr(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr('subprocess.run', lambda *args, **kwargs: SimpleNamespace(
+        stdout='', stderr='private diagnostic', returncode=1))
+    row = DC._probe_ytdlp()
+    assert not row['ok'] and 'private diagnostic' not in row['error']
+
+
+def test_ytdlp_monitor_and_build_pins_agree():
+    import re
+    from pathlib import Path
+    docker_pin = re.search(r'^ARG YTDLP_VERSION=(.+)$', Path('Dockerfile').read_text(), re.M).group(1)
+    requirement_pin = re.search(r'^yt-dlp==(.+)$', Path('requirements.txt').read_text(), re.M).group(1)
+    assert docker_pin == requirement_pin == DC.EXPECTED_YTDLP_VERSION

@@ -2642,10 +2642,28 @@ of audio-only AAC. Full FFmpeg decoding reached **39:30.33**, matching the video
 checking only the HLS container duration would have incorrectly suggested a
 shorter file. No billed transcription was submitted for this check.
 
-**Separate LLM issue:** the CV's text extraction succeeded, but Ollama returned
-HTTP 402 on all three model calls. GPT-6 Luna is an OpenAI API candidate, not an
-Ollama model; no OpenAI API key is configured here. This YouTube change does not
-migrate LLM providers or restore Ollama entitlements.
+**Contemporary LLM incident:** the CV's text extraction succeeded, but Ollama
+returned HTTP 402 on all three model calls. Those jobs subsequently moved to
+the operator's signed-in Codex/Luna worker; see the Codex section above.
+
+### Production downloader deployment completed (2026-11-14)
+
+URL `aXBHMZThUJ4` exposed an incomplete deployment: the new source policy was
+running, but existing images still installed yt-dlp `2026.07.04`, causing four
+HTTP 403 attempts before STT/LLM processing. The API/worker images have now been
+rebuilt, and all seven application services were recreated sequentially and
+verified healthy with CLI/package version **2026.10.26**. The first updated
+worker's full download/conversion test passed in **16.83s**, yielding **1,865.12s**
+of 16 kHz mono PCM audio. No paid transcription was submitted for the smoke.
+
+Docker builds now assert the installed version, deployment forces rebuilds when
+actual versions differ from the requirements pin even on an empty Git diff,
+and the scheduled dependency canary flags version drift as permanent. Its pin
+must match Dockerfile and requirements; regression tests enforce that agreement.
+`scripts/smoke_youtube_download.py` provides a repeatable full-ingestion check.
+All **1,794 unit tests** and six live synthetic LLM application checks passed.
+Rollback tags/snapshots were preserved. The host SSD read fault remains a
+separate unresolved issue. See [YouTube operations](docs/YOUTUBE_DOWNLOADS.md).
 
 ---
 

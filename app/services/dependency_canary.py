@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 REDIS_STATE_KEY = "canary:last"
 STATE_TTL_SECONDS = 7 * 24 * 3600
 HTTP_TIMEOUT = 15.0
+# Keep aligned with Dockerfile and requirements.txt. Real downloads invoke this
+# executable, so container liveness alone cannot prove downloader readiness.
+EXPECTED_YTDLP_VERSION = "2026.10.26"
 
 # Substrings that mean "this will never work again without a change from us",
 # as opposed to "try again in a minute".
@@ -68,6 +71,26 @@ def _fail(name: str, err: str) -> Dict[str, Any]:
 
 
 # ── individual probes ──────────────────────────────────────────────────────
+
+def _probe_ytdlp() -> Dict[str, Any]:
+    import subprocess
+    try:
+        result = subprocess.run(["yt-dlp", "--ignore-config", "--version"],
+                                capture_output=True, text=True, timeout=10)
+        actual = result.stdout.strip()
+        if result.returncode != 0:
+            return _fail("yt-dlp", "version command failed")
+        if actual != EXPECTED_YTDLP_VERSION:
+            return {"name": "yt-dlp", "ok": False, "kind": "permanent",
+                    "error": f"version mismatch: expected {EXPECTED_YTDLP_VERSION}, running {actual[:50] or 'unknown'}; rebuild images"}
+        return _ok("yt-dlp", actual)
+    except FileNotFoundError:
+        return _fail("yt-dlp", "executable not found; rebuild images")
+    except subprocess.TimeoutExpired:
+        return _fail("yt-dlp", "version command timed out")
+    except OSError:
+        return _fail("yt-dlp", "version command unavailable")
+
 
 def _probe_ollama_models() -> List[Dict[str, Any]]:
     """Every Ollama model we name in config, plus Hermes's own.
@@ -331,6 +354,7 @@ def _probe_orpheus_keys() -> Dict[str, Any]:
 
 
 PROBES = [
+    ("yt-dlp", _probe_ytdlp),
     ("groq", _probe_groq_models),
     ("groq:orpheus", _probe_orpheus_keys),
     ("assemblyai", _probe_assemblyai),

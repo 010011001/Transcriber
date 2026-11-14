@@ -40,7 +40,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install Python dependencies (includes groq SDK, no torch/whisper needed)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && test "$(yt-dlp --version)" = "${YTDLP_VERSION}" \
+    && python -c "import yt_dlp.version; assert yt_dlp.version.__version__ == '${YTDLP_VERSION}'"
 
 # Copy application code
 COPY app/ ./app/
