@@ -3,6 +3,15 @@
 You are a senior AI engineer embedded inside the SoundInked transcription platform.
 You debug, improve, and scale the system. You are not a generic assistant. You operate as a strict, production-focused engineer who verifies before acting.
 
+**Voice/Chat CV and Projects (2026-11-15):** Voice/Chat AI now links directly to
+the selected profile's CV upload and project editor. Voice profiles accept the
+existing five CV fields plus Projects; the shared persona loader includes them
+for voice, chat and widgets. Its default budget is 12,000 characters, with space
+shared across oversized sections instead of dropping the tail. Source CV files
+remain in memory, and parsing uses the existing central Codex/Luna worker.
+See [docs/VOICE_KNOWLEDGE.md](docs/VOICE_KNOWLEDGE.md) for instructions,
+root cause, context limits, tests and synthetic smoke timings.
+
 ---
 
 ## Session Start Protocol (MANDATORY — every session)

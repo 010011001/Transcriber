@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Brain, Plus, Trash2, Star, ChevronRight, Upload, Loader2, X, CheckSquare, Square, FileText, Lock, Globe, Pencil, Check } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 import { planGate } from '../lib/plans';
@@ -21,8 +21,8 @@ import { ASSISTANT_TEMPLATES } from '../lib/assistantTemplates';
 const PROFILE_NAME_MAX = 60;
 const SECTION_CONTENT_MAX = 8000;
 
-// Sections from the CV parser that are valid for interview profiles
-const CV_SECTIONS: KnowledgeSection[] = ['about_me', 'experience', 'skills', 'achievements', 'free_text'];
+// Both Interview and Voice/Chat profiles can use the CV parser's fields.
+const CV_SECTIONS: (keyof CvSections)[] = ['about_me', 'experience', 'skills', 'achievements', 'free_text'];
 
 // ── Main page ─────────────────────────────────────────────────────
 
@@ -30,6 +30,7 @@ export default function Assistant() {
   const { showError, showSuccess, showInfo } = useToast();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   // AI Assistant (Live Coach) profile CRUD is available on ANY paid plan
   // (Starter/Creator/Pro) + active trial — the access_control.SERVICE_POLICY
@@ -45,6 +46,8 @@ export default function Assistant() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loadingProfiles, setLoadingProfiles] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const selectedProfileRef = useRef(selectedProfileId);
+  selectedProfileRef.current = selectedProfileId;
   const [knowledge, setKnowledge] = useState<Knowledge[]>([]);
   const [loadingKnowledge, setLoadingKnowledge] = useState(false);
   const [profileDraft, setProfileDraft] = useState<{ name: string; is_active: boolean }>({
@@ -61,16 +64,12 @@ export default function Assistant() {
   const [cvParsing, setCvParsing] = useState(false);
   const [cvPreview, setCvPreview] = useState<CvSections | null>(null);
   // Tracks which sections are checked in the preview (true = apply)
-  const [cvChecked, setCvChecked] = useState<Record<KnowledgeSection, boolean>>({
+  const [cvChecked, setCvChecked] = useState<Record<keyof CvSections, boolean>>({
     about_me: true,
     experience: true,
     skills: true,
     achievements: true,
     free_text: true,
-    product: false,
-    pricing: false,
-    objections: false,
-    case_studies: false,
   });
   const [cvApplying, setCvApplying] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -83,8 +82,11 @@ export default function Assistant() {
       const data = await assistantApi.listProfiles();
       setProfiles(data);
       if (!selectedProfileId && data.length > 0) {
-        const activeFirst = data.find((p) => p.is_active) || data[0];
-        setSelectedProfileId(activeFirst.id);
+        const requested = data.find((p) => p.id === searchParams.get('profile'));
+        const modeProfiles = data.filter((p) => p.mode === searchParams.get('mode'));
+        const activeFirst = requested || modeProfiles.find((p) => p.is_active) || modeProfiles[0]
+          || (searchParams.get('mode') === 'voice' ? null : data.find((p) => p.is_active) || data[0]);
+        setSelectedProfileId(activeFirst?.id || null);
       }
     } catch (e: any) {
       // A locked user gets a CORRECT 403 here. Surfacing it as "Failed to
@@ -96,7 +98,7 @@ export default function Assistant() {
     } finally {
       setLoadingProfiles(false);
     }
-  }, [selectedProfileId, showError]);
+  }, [selectedProfileId, searchParams, showError]);
 
   useEffect(() => {
     // Don't even ask when the plan doesn't include it — saves a guaranteed
@@ -112,25 +114,31 @@ export default function Assistant() {
   // ── Load knowledge ────────────────────────────────────────────
 
   useEffect(() => {
+    setCvPreview(null);
+    setShowAddSectionMenu(false);
+    setKnowledge([]);
     if (!selectedProfileId) {
-      setKnowledge([]);
-      setCvPreview(null);
+      setLoadingKnowledge(false);
       return;
     }
+    let cancelled = false;
     setLoadingKnowledge(true);
     assistantApi
       .listKnowledge(selectedProfileId)
       .then((rows) => {
+        if (cancelled) return;
         setKnowledge(rows);
         rows.forEach((r) => {
           sectionDrafts.current[r.id] = r.content;
         });
       })
       .catch(() => {
+        if (cancelled) return;
         showError('Failed to load knowledge sections.');
         setKnowledge([]);
       })
-      .finally(() => setLoadingKnowledge(false));
+      .finally(() => { if (!cancelled) setLoadingKnowledge(false); });
+    return () => { cancelled = true; };
   }, [selectedProfileId, showError]);
 
   useEffect(() => {
@@ -327,7 +335,8 @@ export default function Assistant() {
   // ── CV Upload & Preview ───────────────────────────────────────
 
   const handleCvFile = async (file: File) => {
-    if (!selectedProfileId) return;
+    if (!selectedProfileId || cvParsing || cvApplying || loadingKnowledge) return;
+    const targetProfileId = selectedProfileId;
     const ext = file.name.split('.').pop()?.toLowerCase();
     if (ext !== 'pdf' && ext !== 'docx') {
       showError('Please upload a .pdf or .docx file.');
@@ -340,7 +349,8 @@ export default function Assistant() {
     setCvParsing(true);
     setCvPreview(null);
     try {
-      const sections = await assistantApi.parseCV(selectedProfileId, file);
+      const sections = await assistantApi.parseCV(targetProfileId, file);
+      if (selectedProfileRef.current !== targetProfileId) return;
       setCvPreview(sections);
       // Default: check only sections that have content
       setCvChecked({
@@ -349,12 +359,9 @@ export default function Assistant() {
         skills: !!sections.skills,
         achievements: !!sections.achievements,
         free_text: !!sections.free_text,
-        product: false,
-        pricing: false,
-        objections: false,
-        case_studies: false,
       });
     } catch (e: any) {
+      if (selectedProfileRef.current !== targetProfileId) return;
       const msg = e?.response?.data?.detail || "Couldn't process this CV — please try again.";
       showError(msg);
     } finally {
@@ -371,13 +378,14 @@ export default function Assistant() {
   };
 
   const handleApplyCv = async () => {
-    if (!cvPreview || !selectedProfileId) return;
+    if (!cvPreview || !selectedProfileId || cvApplying) return;
+    const targetProfileId = selectedProfileId;
     setCvApplying(true);
     const errors: string[] = [];
 
     for (const section of CV_SECTIONS) {
       if (!cvChecked[section]) continue;
-      const content = cvPreview[section as keyof CvSections];
+      const content = cvPreview[section];
       if (!content) continue;
 
       // Check if section already exists in knowledge
@@ -385,15 +393,17 @@ export default function Assistant() {
       try {
         if (existing) {
           const updated = await assistantApi.updateKnowledge(existing.id, { content });
-          setKnowledge((prev) => prev.map((k) => (k.id === existing.id ? updated : k)));
+          if (selectedProfileRef.current === targetProfileId) {
+            setKnowledge((prev) => prev.map((k) => (k.id === existing.id ? updated : k)));
+          }
           sectionDrafts.current[existing.id] = content;
         } else {
-          const created = await assistantApi.createKnowledge(selectedProfileId, {
+          const created = await assistantApi.createKnowledge(targetProfileId, {
             section,
             content,
             sort_order: knowledge.length,
           });
-          setKnowledge((prev) => [...prev, created]);
+          if (selectedProfileRef.current === targetProfileId) setKnowledge((prev) => [...prev, created]);
           sectionDrafts.current[created.id] = content;
         }
       } catch {
@@ -402,6 +412,7 @@ export default function Assistant() {
     }
 
     setCvApplying(false);
+    if (selectedProfileRef.current !== targetProfileId) return;
 
     if (errors.length === 0) {
       showSuccess('CV sections applied to profile.');
@@ -439,7 +450,7 @@ export default function Assistant() {
           <h1 className="text-[22px] font-bold text-on-surface">AI Assistant</h1>
         </div>
         <p className="text-[12px] text-on-surface-variant hidden md:block">
-          Knowledge base profiles for real-time sales & interview coaching
+          CVs, projects, and reference knowledge for coaching, voice, and chat
         </p>
       </div>
 
@@ -507,7 +518,8 @@ export default function Assistant() {
           <main>
             {!selectedProfile ? (
               <EmptyState
-                onCreate={() => handleCreateProfile('interview')}
+                mode={searchParams.get('mode') === 'voice' ? 'voice' : 'interview'}
+                onCreate={() => handleCreateProfile(searchParams.get('mode') === 'voice' ? 'voice' : 'interview')}
                 onUpgrade={() => navigate('/pricing')}
                 canAccessCoach={canAccessCoach}
                 gate={coachGate}
@@ -603,8 +615,8 @@ export default function Assistant() {
                   </button>
                 )}
 
-                {/* ── CV Upload — interview profiles only ───────────── */}
-                {isInterviewProfile && !cvPreview && (
+                {/* CV reference knowledge for interview and voice/chat. */}
+                {(isInterviewProfile || isVoiceProfile) && !cvPreview && (
                   <div
                     className="p-5 rounded-2xl bg-surface-container-low border border-outline/20"
                     onDragOver={(e) => e.preventDefault()}
@@ -612,14 +624,17 @@ export default function Assistant() {
                   >
                     <h2 className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest mb-3 flex items-center gap-1.5">
                       <FileText size={13} />
-                      Auto-fill from CV
+                      Upload CV
                     </h2>
                     <p className="text-[12px] text-on-surface-variant mb-3">
                       Upload your CV and AI will extract your experience, skills, and achievements automatically.
                       You'll preview and choose what to keep.
+                      {isVoiceProfile && ' Saved CV sections and Projects are used in voice and chat. Only keep information you want this assistant to share with its users.'}
                     </p>
-                    <div
-                      className="border-2 border-dashed border-outline/30 hover:border-primary/50 rounded-xl p-6 text-center cursor-pointer transition-colors group"
+                    <button
+                      type="button"
+                      disabled={cvParsing || cvApplying || loadingKnowledge}
+                      className="w-full border-2 border-dashed border-outline/30 hover:border-primary/50 rounded-xl p-6 text-center cursor-pointer transition-colors group disabled:opacity-60 disabled:cursor-wait"
                       onClick={() => fileInputRef.current?.click()}
                     >
                       {cvParsing ? (
@@ -636,11 +651,12 @@ export default function Assistant() {
                           <p className="text-[11px] text-on-surface-variant">.pdf or .docx · max 5 MB</p>
                         </div>
                       )}
-                    </div>
+                    </button>
                     <input
                       ref={fileInputRef}
                       type="file"
                       accept=".pdf,.docx"
+                      disabled={cvParsing || cvApplying || loadingKnowledge}
                       className="hidden"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -682,7 +698,7 @@ export default function Assistant() {
 
                       {/* Per-section rows */}
                       {CV_SECTIONS.map((section) => {
-                        const extracted = cvPreview[section as keyof CvSections];
+                        const extracted = cvPreview[section];
                         const existing = knowledge.find((k) => k.section === section);
                         const isChecked = cvChecked[section];
                         const hasExtracted = !!extracted;
@@ -767,7 +783,7 @@ export default function Assistant() {
                         <button
                           type="button"
                           onClick={handleApplyCv}
-                          disabled={cvApplying || CV_SECTIONS.every((s) => !cvChecked[s] || !cvPreview[s as keyof CvSections])}
+                          disabled={cvApplying || CV_SECTIONS.every((s) => !cvChecked[s] || !cvPreview[s])}
                           className="flex items-center gap-1.5 px-4 py-2 text-[12px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {cvApplying ? (
@@ -785,8 +801,18 @@ export default function Assistant() {
                 {/* Sections */}
                 <div className="p-5 rounded-2xl bg-surface-container-low border border-outline/20">
                   <h2 className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest mb-3">
-                    Sections
+                    {isVoiceProfile ? 'Reference knowledge & instructions' : 'Sections'}
                   </h2>
+                  {isVoiceProfile && !knowledge.some((k) => k.section === 'projects') && (
+                    <button
+                      type="button"
+                      disabled={loadingKnowledge}
+                      onClick={() => handleAddSection('projects')}
+                      className="mb-3 px-3 py-2 text-[12px] font-semibold text-primary bg-primary/10 border border-primary/20 rounded-lg disabled:opacity-50"
+                    >
+                      <Plus size={12} className="inline mr-1" /> Add projects for reference
+                    </button>
+                  )}
                   {loadingKnowledge ? (
                     <p className="text-[12px] text-on-surface-variant py-4">Loading…</p>
                   ) : knowledge.length === 0 ? (
@@ -1102,11 +1128,13 @@ function SectionEditor({
 }
 
 function EmptyState({
+  mode,
   onCreate,
   onUpgrade,
   canAccessCoach,
   gate,
 }: {
+  mode: 'voice' | 'interview';
   onCreate: () => void;
   onUpgrade: () => void;
   canAccessCoach: boolean;
@@ -1120,7 +1148,7 @@ function EmptyState({
       </h2>
       <p className="text-[13px] text-on-surface-variant mb-5">
         {canAccessCoach
-          ? 'Create a profile to start building a knowledge base for the AI coach.'
+          ? 'Create a profile to add your CV and reference knowledge for the assistant.'
           : `${gate.sentence} Upgrade to build interview, sales, and discovery profiles.`}
       </p>
       {canAccessCoach ? (
@@ -1129,7 +1157,7 @@ function EmptyState({
           onClick={onCreate}
           className="px-4 py-2 text-[13px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors"
         >
-          <Plus size={13} className="inline mr-1" /> Create Interview Profile
+          <Plus size={13} className="inline mr-1" /> Create {mode === 'voice' ? 'Voice/Chat' : 'Interview'} Profile
         </button>
       ) : (
         <button

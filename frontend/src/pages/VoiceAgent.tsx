@@ -99,6 +99,18 @@ export default function VoiceAgent() {
         )}
       </header>
 
+      <button
+        type="button"
+        disabled={active}
+        onClick={() => navigate(`/assistant?mode=voice${selectedProfileId ? `&profile=${selectedProfileId}` : ''}`)}
+        className="mb-4 px-4 py-3 text-left text-[13px] font-semibold text-primary bg-primary/10 border border-primary/20 rounded-xl hover:bg-primary/20 disabled:opacity-50"
+      >
+        Upload CV &amp; add projects
+        <span className="block mt-1 text-[11px] font-normal text-on-surface-variant">
+          Manage the reference knowledge used by this voice and chat assistant.
+        </span>
+      </button>
+
       {/* Lane tabs. Switching is blocked mid-voice-session: leaving one open
           would keep billing and hold an AssemblyAI slot nobody is using. */}
       <div className="flex gap-1 p-1 mb-4 bg-surface-container rounded-xl w-full">
@@ -149,7 +161,7 @@ export default function VoiceAgent() {
               ))}
             </select>
             <button
-              onClick={() => navigate('/assistant')}
+              onClick={() => navigate('/assistant?mode=voice')}
               className="px-3 py-2 text-[12px] font-semibold bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 rounded-md shrink-0"
             >
               + New

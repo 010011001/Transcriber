@@ -39,8 +39,8 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 
 
 # 'voice' (Feature 3 — Voice Agent) is a configurable agent persona and has its
-# OWN sections (voice_role/instructions/knowledge/greeting/guardrails), NOT the
-# interview coach's. See db/migrations/16_voice_knowledge_sections.sql.
+# persona sections plus optional CV/project reference fields.
+# See db/migrations/16_voice_knowledge_sections.sql.
 VALID_MODES = ("interview", "sales", "discovery", "voice")
 VALID_SECTIONS = (
     "experience", "skills", "about_me", "achievements",
@@ -540,7 +540,7 @@ async def parse_cv(
     file: UploadFile = File(...),
     user: dict = Depends(_LIVE_COACH_GATE),
 ):
-    """Upload a CV/resume (PDF or DOCX) and extract sections using Ollama.
+    """Upload a CV/resume (PDF or DOCX) and extract profile reference sections.
 
     - Validates file extension (.pdf / .docx) and size (≤ 5 MB).
     - Extracts raw text in-memory — the file is NOT saved to disk.
@@ -602,16 +602,14 @@ async def parse_cv(
             ),
         )
 
-    # ── Call Ollama ────────────────────────────────────────────────
+    # Parse through the configured LLM provider (Codex/Luna in production).
     try:
         from app.services.ollama_processor import OllamaProcessor
-        from app.services.exceptions import OllamaProcessorError
-
         processor = OllamaProcessor()
         from starlette.concurrency import run_in_threadpool
         sections = await run_in_threadpool(processor.parse_cv_to_sections, cv_text)
     except Exception as e:
-        logger.error(f"[assistant] CV Ollama extraction failed: {e}")
+        logger.error(f"[assistant] CV AI extraction failed: {e}")
         raise HTTPException(
             status_code=503,
             detail="Couldn't process this CV — the AI model timed out or failed. Please try again.",

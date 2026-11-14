@@ -93,7 +93,9 @@ export const SECTION_HINTS: Partial<Record<KnowledgeSection, string>> = {
   voice_instructions:
     'How it should handle a conversation — what to collect, when to hand off. e.g. "Take the caller\u2019s name and number before booking. Offer the free consultation to anyone unsure." Times like "tomorrow at 2pm" are read in your timezone, taken from your Cal.com availability schedule when one is connected.',
   voice_knowledge:
-    'The facts it can rely on: hours, prices, services, location, who does what. It answers ONLY from what you write here, so anything missing is something it will decline to answer.',
+    'The facts it can rely on: hours, prices, services, location, who does what. It can also refer to your saved CV sections and Projects. Add the facts you want it to share with people who use this assistant.',
+  projects:
+    'Add projects as chat reference: project name, your role, what you built, technologies, results, and links. Paste the relevant details here; links alone are not fetched. These facts are available to people who use this assistant.',
   voice_greeting:
     'The first line of a conversation, used once at the start and never repeated. A greeting in your own language is fine; the conversation itself continues in English. e.g. "Hi, Bright Smile Dental \u2014 how can I help?"',
   voice_guardrails:
@@ -107,7 +109,8 @@ export const SECTIONS_BY_MODE: Record<ProfileMode, KnowledgeSection[]> = {
   sales: ['product', 'pricing', 'objections', 'case_studies', 'free_text'],
   discovery: ['experience', 'projects', 'achievements', 'case_studies', 'free_text'],
   // 'voice' (Voice/Chat AI Assistant persona) — purpose-built agent-persona sections.
-  voice: ['voice_role', 'voice_instructions', 'voice_knowledge', 'voice_greeting', 'voice_guardrails'],
+  voice: ['voice_role', 'voice_instructions', 'voice_knowledge', 'voice_greeting', 'voice_guardrails',
+    'about_me', 'experience', 'skills', 'achievements', 'projects', 'free_text'],
 };
 
 // Human-friendly label for each profile mode.

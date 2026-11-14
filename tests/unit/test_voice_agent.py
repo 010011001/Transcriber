@@ -137,13 +137,49 @@ def test_get_persona_fetches_and_labels_voice_sections(monkeypatch):
     assert out.index("Role / Persona:") < out.index("Instructions:")
 
 
-def test_voice_sections_are_purpose_built():
-    """VOICE_SECTIONS should be the agent-persona set, not interview fields."""
-    assert va.VOICE_SECTIONS == [
-        "voice_role", "voice_instructions", "voice_knowledge",
-        "voice_greeting", "voice_guardrails",
-    ]
-    assert "about_me" not in va.VOICE_SECTIONS
+def test_cv_and_projects_reach_both_voice_and_chat_prompts(monkeypatch):
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    fake.from_.return_value = fake
+    for method in ("select", "eq", "in_", "order"):
+        getattr(fake, method).return_value = fake
+    fake.execute.return_value = MagicMock(data=[
+        {"section": "experience", "content": "Built accessible web apps at Sample Co."},
+        {"section": "projects", "content": "Atlas: inventory dashboard using React."},
+        {"section": "about_me", "content": "I am a frontend developer."},
+    ])
+    import app.services.supabase_client as sc
+    monkeypatch.setattr(sc, "get_supabase_client", lambda: fake)
+    persona = _run(va.get_persona("owned-profile"))
+    sections = fake.in_.call_args.args[1]
+    assert {"about_me", "experience", "skills", "achievements", "projects", "free_text"} <= set(sections)
+    fake.eq.assert_called_once_with("profile_id", "owned-profile")
+    for channel in (va.VOICE_CHANNEL, va.CHAT_CHANNEL):
+        system, _ = va.build_prompt("Tell me about Atlas", [], persona, channel=channel)
+        assert "Projects:\nAtlas: inventory dashboard using React." in system
+        assert "Experience:\nBuilt accessible web apps at Sample Co." in system
+
+
+def test_large_cv_preserves_project_and_guardrail_context(monkeypatch):
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    fake.from_.return_value = fake
+    for method in ("select", "eq", "in_", "order"):
+        getattr(fake, method).return_value = fake
+    fake.execute.return_value = MagicMock(data=[
+        {"section": "voice_knowledge", "content": "Company facts. " * 1000},
+        {"section": "experience", "content": "Career details. " * 1000},
+        {"section": "projects", "content": "Atlas inventory dashboard."},
+        {"section": "voice_guardrails", "content": "Never share private contact information."},
+    ])
+    import app.services.supabase_client as sc
+    monkeypatch.setattr(sc, "get_supabase_client", lambda: fake)
+    for budget in (None, 1200):
+        out = _run(va.get_persona("owned-profile", max_chars=budget))
+        assert len(out) <= (budget or va.DEFAULT_PERSONA_MAX_CHARS)
+        assert "Atlas inventory dashboard." in out
+        assert "Never share private contact information." in out
+        assert "Experience:\nCareer details." in out
 
 
 def test_voice_sections_validate_in_knowledge_model():

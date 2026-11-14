@@ -20,12 +20,12 @@ from app.services.redis_service import get_redis_client
 logger = logging.getLogger(__name__)
 
 # 'voice' persona sections (Feature 3). A Voice AI profile is a configurable
-# agent persona (appointment assistant, customer service, etc.), so these
-# purpose-built sections shape the agent, not the interview coach's fields.
+# agent persona, with optional CV and project reference knowledge.
 # Order here is the order they appear in the persona blob.
 VOICE_SECTIONS = [
     "voice_role", "voice_instructions", "voice_knowledge",
     "voice_greeting", "voice_guardrails",
+    "about_me", "experience", "skills", "achievements", "projects", "free_text",
 ]
 
 # Friendly labels used when building the persona blob, so the LLM reads
@@ -36,6 +36,12 @@ _VOICE_SECTION_LABELS = {
     "voice_knowledge": "Knowledge & Context",
     "voice_greeting": "Greeting",
     "voice_guardrails": "Guardrails (never do this)",
+    "about_me": "About Me",
+    "experience": "Experience",
+    "skills": "Skills",
+    "achievements": "Achievements",
+    "projects": "Projects",
+    "free_text": "Additional Context",
 }
 
 # Keep the rolling conversation context small so replies stay fast + cheap.
@@ -973,11 +979,10 @@ def split_end_signal(
     return _strip_bolted_on_check_in(clean), False, False
 
 
-# Default persona budget for the in-app Voice AI. The widget overrides this:
-# half a page cannot hold a real business's opening hours, location, pricing
-# and policies, and a silently truncated knowledge base reads to the owner as
-# "the product doesn't work".
-DEFAULT_PERSONA_MAX_CHARS = 2500
+# Allow a CV plus project references, matching the widget's default budget.
+# Oversized profiles share this budget across sections so a long CV cannot
+# displace Projects or Guardrails entirely.
+DEFAULT_PERSONA_MAX_CHARS = 12000
 
 
 # ── Concurrency admission (Voice AI) ──────────────────────────────────────
@@ -1040,7 +1045,8 @@ async def get_persona(profile_id: Optional[str], max_chars: Optional[int] = None
     """Fetch the 'voice' profile's knowledge sections as a persona blob.
 
     max_chars caps the blob (default DEFAULT_PERSONA_MAX_CHARS). The widget
-    passes a much larger budget — see WIDGET_PERSONA_MAX_CHARS.
+    can override this via WIDGET_PERSONA_MAX_CHARS. Oversized sections are
+    shortened individually, keeping context from each nonempty section.
 
     Returns "" if no profile / on any failure — the agent still works, just
     without personalization.
@@ -1073,6 +1079,20 @@ async def get_persona(profile_id: Optional[str], max_chars: Optional[int] = None
                     continue
                 label = _VOICE_SECTION_LABELS.get(row.get("section"), row.get("section"))
                 chunks.append(f"{label}:\n{content}")
+            if len("\n\n".join(chunks)) > budget:
+                # Give short sections their full space first, then divide the
+                # remaining space among longer ones. Preserve canonical order.
+                remaining = max(0, budget - 2 * max(0, len(chunks) - 1))
+                trimmed = list(chunks)
+                by_length = sorted(range(len(chunks)), key=lambda i: len(chunks[i]))
+                for position, index in enumerate(by_length):
+                    allowance = min(len(chunks[index]), remaining // (len(chunks) - position))
+                    trimmed[index] = (
+                        chunks[index] if len(chunks[index]) <= allowance
+                        else chunks[index][:max(0, allowance - 1)] + ("…" if allowance else "")
+                    )
+                    remaining -= len(trimmed[index])
+                chunks = trimmed
             return "\n\n".join(chunks)[:budget]
         except Exception as e:
             logger.warning(f"[VoiceAgent] persona fetch failed silently: {e}")
