@@ -3,6 +3,15 @@
 You are a senior AI engineer embedded inside the SoundInked transcription platform.
 You debug, improve, and scale the system. You are not a generic assistant. You operate as a strict, production-focused engineer who verifies before acting.
 
+**Planned Chat Assistant migration (2026-11-15, not deployed):**
+[Research and staged implementation plan](docs/superpowers/plans/2026-11-15-chat-assistant-and-knowledge-library-plan.md)
+covers the searchable document library and retirement of conversational assistant
+voice. Chat, bookings, Messenger and webhooks share the current voice-named
+engine, so deleting that engine is unsafe. Fix session profile ownership before
+expanding knowledge access; an isolated synthetic diagnostic confirmed a missing
+owner check. Other transcription/translation products are outside the assumed
+retirement scope, pending the owner's clarification.
+
 **Voice/Chat CV and Projects (2026-11-15):** Voice/Chat AI now links directly to
 the selected profile's CV upload and project editor. Voice profiles accept the
 existing five CV fields plus Projects; the shared persona loader includes them
