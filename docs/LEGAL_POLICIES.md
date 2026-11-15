@@ -23,6 +23,8 @@ of text-only Chat Assistant and the reusable Knowledge Library.
   assistant links, chat history and relevant content sent to OpenAI. Raw file
   binaries for knowledge uploads are not retained. Transcription media has a
   separate temporary-file lifecycle; failed jobs can leave residual copies.
+  The policy permits temporary upload working storage instead of promising
+  RAM-only handling (multipart upload frameworks may spool to disk).
 - Unsupported immediate provider deletion, unconditional no-training claims,
   a fixed 30-day log lifetime and a universal seven-year payment-record legal
   requirement were removed. The Codex account is operator-managed and currently

@@ -26,7 +26,7 @@ test('privacy explains knowledge disclosure, deletion and actual provider proces
   await expect(page.getByText(/New library imports are disabled by default/)).toBeVisible();
   await expect(page.getByText(/deleting an assistant removes its links, not/)).toBeVisible();
   await expect(page.getByText(/operator currently uses a personal ChatGPT subscription/)).toBeVisible();
-  await expect(page.getByText(/original file binaries are processed in memory/)).toBeVisible();
+  await expect(page.getByText(/original file binaries are not retained as library files/)).toBeVisible();
   await expect(page.getByText(/immediately after results are saved|Your data is not stored on the operator/)).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'OpenAI data controls', exact: true })).toHaveAttribute('href', 'https://help.openai.com/en/articles/7730893');
 });

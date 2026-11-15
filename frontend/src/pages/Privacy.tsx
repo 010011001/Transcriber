@@ -96,7 +96,7 @@ export default function Privacy() {
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">4. How We Store Your Information</h2>
               <p>Account records, transcripts, assistant settings and Knowledge Library text are stored in Supabase. Application processing, temporary files, Redis queues and the AI worker run on operator-managed equipment. Large media uploads may pass through Cloudflare R2. We use HTTPS for browser connections and access controls for account data.</p>
-              <p className="mt-2">Transcription media is temporary working data, with cleanup during processing. Failed or interrupted jobs and unsuccessful cleanup can leave temporary copies that require later cleanup; deletion is not guaranteed to be immediate. Knowledge uploads are different: original file binaries are processed in memory, while their extracted text is retained in your account. Public-URL transcripts may be cached and reused across users. See section 8 for retention and deletion limits.</p>
+              <p className="mt-2">Transcription media is temporary working data, with cleanup during processing. Failed or interrupted jobs and unsuccessful cleanup can leave temporary copies that require later cleanup; deletion is not guaranteed to be immediate. Knowledge uploads are different: original file binaries are not retained as library files; their extracted text is retained in your account. Upload handling may use temporary working storage. Public-URL transcripts may be cached and reused across users. See section 8 for retention and deletion limits.</p>
             </section>
 
             <section>
