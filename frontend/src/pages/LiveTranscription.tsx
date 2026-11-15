@@ -736,9 +736,10 @@ export default function LiveTranscription() {
                   </p>
                 </div>
                 <p className="text-[12px] text-on-surface-variant leading-relaxed mt-2">
-                  Make sure anyone in this conversation knows it&rsquo;s being
-                  transcribed and analyzed by AI. Recording rules vary by
-                  location, so a short heads-up keeps everyone comfortable.{' '}
+                  Before starting, tell participants that their speech will be
+                  transcribed and processed by AI. Obtain the permissions required
+                  for everyone&rsquo;s location and your intended use. This checkbox
+                  records your acknowledgement, not their consent.{' '}
                   <a
                     href="/legal/recording-consent"
                     target="_blank"
@@ -756,8 +757,8 @@ export default function LiveTranscription() {
                     onChange={(e) => setConsentChecked(e.target.checked)}
                   />
                   <span className="text-[12px] text-on-surface leading-relaxed">
-                    Got it &mdash; I&rsquo;ll let participants know before
-                    we start.
+                    I have informed participants and obtained the permissions
+                    required to transcribe and process this conversation.
                   </span>
                 </label>
               </div>

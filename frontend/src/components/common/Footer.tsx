@@ -120,6 +120,10 @@ export default function Footer() {
         </div>
 
         <div className="border-t border-[#262626] pt-8 text-center">
+          <p className="text-xs text-[#a3a3a3] mb-3">
+            Policies updated November 15, 2026 for Chat Assistant and the Knowledge Library.{' '}
+            <Link to="/privacy" className="underline hover:text-white">Read the privacy update</Link>
+          </p>
           <p className="text-xs text-[#8a8a8a]">
             © 2026 SoundInked. All rights reserved.
           </p>

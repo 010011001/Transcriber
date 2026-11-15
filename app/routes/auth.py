@@ -1044,10 +1044,19 @@ async def export_my_data(payload: dict = Depends(require_auth)):
 
     client = get_supabase_client()
 
-    def _rows(table: str, column: str = "user_id", select: str = "*"):
+    def _rows(table: str, column: str = "user_id", select: str = "*", order=("id",)):
         try:
-            res = client.from_(table).select(select).eq(column, user_id).execute()
-            return res.data or []
+            # Supabase caps a single response. Exports must also include records
+            # beyond that cap, with deterministic ordering between pages.
+            rows = []
+            while True:
+                query = client.from_(table).select(select).eq(column, user_id)
+                for key in order:
+                    query = query.order(key)
+                page = query.range(len(rows), len(rows) + 499).execute().data or []
+                rows.extend(page)
+                if len(page) < 500:
+                    return rows
         except Exception as e:
             logger.warning(f"[auth] export: {table} failed for {user_id}: {e}")
             return {"error": f"Could not export {table}. Contact support@soundinked.com."}
@@ -1055,6 +1064,7 @@ async def export_my_data(payload: dict = Depends(require_auth)):
     # Assistant knowledge is keyed by profile, not user — collect via the profiles.
     assistant_profiles = _rows("assistant_profiles")
     knowledge = []
+    knowledge_failed = False
     if isinstance(assistant_profiles, list):
         for prof in assistant_profiles:
             try:
@@ -1062,6 +1072,9 @@ async def export_my_data(payload: dict = Depends(require_auth)):
                 knowledge.extend(res.data or [])
             except Exception as e:
                 logger.warning(f"[auth] export: knowledge for {prof.get('id')} failed: {e}")
+                knowledge_failed = True
+    else:
+        knowledge_failed = True
 
     profile = _rows("profiles", column="id")
 
@@ -1086,7 +1099,25 @@ async def export_my_data(payload: dict = Depends(require_auth)):
             ),
         ),
         "assistant_profiles": assistant_profiles,
-        "assistant_knowledge": knowledge,
+        "assistant_knowledge": knowledge if not knowledge_failed else {
+            "error": "Could not export all assistant knowledge. Contact support@soundinked.com.",
+            "exported_rows": knowledge,
+        },
+        # Full source text (including a staged replacement) is the user's data.
+        # Search chunks duplicate that text; checksums and worker tokens are
+        # internal machinery, so none are needed in the portable export.
+        "knowledge_documents": _rows(
+            "knowledge_documents",
+            select=(
+                "id,user_id,title,filename,tags,content,pending_content,revision,"
+                "status,error_code,created_at,updated_at"
+            ),
+        ),
+        "assistant_document_links": _rows(
+            "assistant_document_links",
+            select="document_id,profile_id,user_id,enabled",
+            order=("document_id", "profile_id"),
+        ),
         "credit_transactions": _rows("credit_transactions"),
         "payments": _rows("payments"),
         "notifications": _rows("notifications"),

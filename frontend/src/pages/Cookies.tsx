@@ -12,7 +12,7 @@ export default function Cookies() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Cookie Policy</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: May 3, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: November 15, 2026</p>
           </div>
 
           <div className="space-y-8 text-on-surface-variant leading-relaxed">
@@ -67,8 +67,8 @@ export default function Cookies() {
                   </thead>
                   <tbody className="divide-y divide-outline/10">
                     {[
-                      ["__cf_buid", "Bot detection and security", "1 year"],
-                      ["cf_clearance", "Security challenge verification", "1 year"],
+                      ["__cf_bm (where enabled)", "Bot detection and security", "Normally 30 minutes of inactivity"],
+                      ["cf_clearance (when a challenge is used)", "Security challenge verification", "Duration depends on Cloudflare security configuration; check your browser’s cookie expiry"],
                     ].map(([name, purpose, expires]) => (
                       <tr key={name}>
                         <td className="p-3 font-mono text-xs text-on-surface">{name}</td>
@@ -79,6 +79,12 @@ export default function Cookies() {
                   </tbody>
                 </table>
               </div>
+              <p className="text-sm">Cloudflare security cookies depend on the protections used for your request. See <a href="https://developers.cloudflare.com/fundamentals/reference/policies-compliances/cloudflare-cookies/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Cloudflare’s cookie documentation</a>. These security cookies are separate from Cloudflare Web Analytics, which does not use analytics cookies or device fingerprinting.</p>
+
+              <h3 className="font-semibold text-on-surface mt-6 mb-2">Browser storage and embedded chat</h3>
+              <p>SoundInked uses local storage to remember preferences, dismissed hints, first-run guidance and live-session interface settings. These entries can remain until you clear site data. Your SoundInked login tokens are carried in httpOnly cookies, not local storage.</p>
+              <p className="mt-2">The text-only website chat widget keeps a signed visitor session token in page memory, uses it to continue that chat and does not require a SoundInked login or microphone access. Clearing cookies or closing the page does not necessarily delete conversation records already saved on the server; see the <Link to="/privacy" className="text-primary hover:underline">Privacy Policy</Link>.</p>
+              <p className="mt-2">Connected services, including payment checkout or a website hosting our widget, may use their own cookies under their own policies. This policy describes SoundInked’s storage and does not replace that website’s notice.</p>
 
             </section>
 

@@ -17,6 +17,16 @@ are applied. Full suite 1,814 passed, focused tests cover final additions, publi
 browser and live Luna/database smoke checks passed. See the linked guide for
 observed latency, limits and rollback details.
 
+**Legal policy alignment (2026-11-15):**
+[Policy audit and operational limits](docs/LEGAL_POLICIES.md). Terms, Privacy,
+Cookies, Recording Consent and related help copy now cover text chat and library
+disclosure/deletion. Obsolete EC2 hosting and unsupported immediate deletion /
+unconditional provider no-training promises were removed. Data export includes
+owner-scoped library documents and links, including pending text, with pagination.
+Live acknowledgement is distinguished from participants' consent. Existing
+operator/Philippine governing-law wording is retained; address, processing regions
+and provider-account privacy controls still need operator confirmation.
+
 **Voice/Chat CV and Projects (2026-11-15):** Voice/Chat AI now links directly to
 the selected profile's CV upload and project editor. Voice profiles accept the
 existing five CV fields plus Projects; the shared persona loader includes them

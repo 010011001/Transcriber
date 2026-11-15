@@ -49,12 +49,12 @@ export interface PageMeta {
 const PRIVACY: PageMeta = {
   title: 'Privacy policy — SoundInked',
   description:
-    'What SoundInked stores, how long recordings and transcripts are kept, and how to delete them.',
+    'How SoundInked processes transcripts, text chats and knowledge documents, which providers receive them, and your export and deletion options.',
 };
 
 const TERMS: PageMeta = {
   title: 'Terms of service — SoundInked',
-  description: 'The terms covering use of SoundInked, billing, and acceptable use.',
+  description: 'Terms for transcription, Chat Assistant, knowledge uploads, published assistants, billing and acceptable use.',
 };
 
 /**
@@ -182,7 +182,7 @@ export const PAGE_META: Record<string, PageMeta> = {
   '/terms': TERMS,
   '/cookies': {
     title: 'Cookie policy — SoundInked',
-    description: 'The cookies SoundInked sets, what each one is for, and how to control them.',
+    description: 'SoundInked session cookies, security cookies, browser preferences and embedded chat session storage.',
   },
   '/legal/recording-consent': {
     title: 'Recording consent — SoundInked',

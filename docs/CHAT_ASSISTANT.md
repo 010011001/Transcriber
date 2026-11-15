@@ -4,6 +4,10 @@ Deployed 2026-11-15. Chat Assistant replaces conversational voice in the dashboa
 and website widget. File/YouTube transcription, Live Coach, Live Translator and
 TTS Translator remain available.
 
+Terms, Privacy, Cookie Policy and Recording Consent were aligned with the
+chat-only product and actual knowledge/data lifecycle on 2026-11-15. See
+[policy changes, sources, export coverage and remaining operator details](LEGAL_POLICIES.md).
+
 ## Using the assistant
 
 Open **Chat Assistant** and select an assistant:

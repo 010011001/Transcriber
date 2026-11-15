@@ -278,10 +278,12 @@ export default function HowItWorks() {
 
         {/* ---------------- DATA ---------------- */}
         <section className="mb-16">
-          <h2 className="text-3xl font-extrabold text-on-surface mb-3">Your recordings</h2>
+          <h2 className="text-3xl font-extrabold text-on-surface mb-3">Your content and privacy</h2>
           <p className="text-on-surface-variant leading-relaxed">
-            Transcripts and recordings belong to your account, and you can delete any of them at any
-            time. If you are recording other people, consent rules differ by country and that part is
+            Delete saved transcripts and chats from Transcripts, or knowledge documents from
+            Chat Assistant → Knowledge. Enabled knowledge can inform visitor replies; deleting a
+            source does not erase earlier saved replies. Temporary files and backups have separate
+            cleanup rules. If you are recording other people, consent rules differ by country and that part is
             on you — the{' '}
             <Link to="/legal/recording-consent" className="text-primary font-semibold hover:underline">recording consent guide</Link>{' '}
             covers what to check. The{' '}

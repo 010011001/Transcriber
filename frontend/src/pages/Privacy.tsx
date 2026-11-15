@@ -12,7 +12,8 @@ export default function Privacy() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Privacy Policy</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: August 11, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: November 15, 2026</p>
+            <p className="mt-3 text-sm text-on-surface-variant">This update covers the move from conversational Voice AI to text-only Chat Assistant, the Knowledge Library, and current processing and storage arrangements.</p>
           </div>
 
           <div className="prose prose-sm max-w-none space-y-8 text-on-surface-variant leading-relaxed">
@@ -34,6 +35,9 @@ export default function Privacy() {
                 <li>Phone number (optional)</li>
                 <li>Profile photo (optional)</li>
                 <li>Audio and video files you upload for transcription</li>
+                <li>Chat messages, saved conversations, assistant instructions, greetings and knowledge profile sections</li>
+                <li>CVs, project and workflow documents: filenames, titles, tags, extracted text, pending replacement text and assistant document selections</li>
+                <li>Recording-notice acknowledgements, connected-service settings and information you submit through an assistant, such as booking details</li>
               </ul>
               <p className="font-semibold text-on-surface mt-4 mb-2">Information collected automatically:</p>
               <ul className="list-disc pl-5 space-y-1">
@@ -71,12 +75,12 @@ export default function Privacy() {
                   </thead>
                   <tbody className="divide-y divide-outline/10">
                     {[
-                      ["Run your account, transcribe your audio, generate AI content, apply credits", "Performance of our contract with you — this is the service you signed up for"],
+                      ["Run your account, transcribe audio, index selected documents, answer chats, generate AI content and apply credits", "Performance of our contract with you — this is the service you signed up for"],
                       ["Take payment and keep payment records", "Performance of our contract, and legal obligation for the record-keeping"],
                       ["Send account emails such as receipts, verification and password resets", "Performance of our contract"],
                       ["Keep the service secure, detect fraud and abuse, and keep short-lived server logs", "Our legitimate interest in running a service that is not abused"],
                       ["Improve the service using aggregate, non-identifying usage patterns", "Our legitimate interest in making the product better"],
-                      ["Retain payment records for 7 years", "Legal obligation"],
+                      ["Keep records required by applicable tax, accounting or dispute rules", "Legal obligation where applicable"],
                     ].map(([activity, basis]) => (
                       <tr key={activity} className="hover:bg-surface-container/50">
                         <td className="p-3 font-medium text-on-surface">{activity}</td>
@@ -86,13 +90,13 @@ export default function Privacy() {
                   </tbody>
                 </table>
               </div>
-              <p className="mt-2">We do not sell your data, and we do not use your transcripts or recordings to train AI models. Where we rely on legitimate interest, you can object — see section 7.</p>
+              <p className="mt-2">We do not sell your data or train our own AI models on your content. External AI providers process content to deliver the requested features; their retention and model-improvement rules depend on their terms and the service account settings described in section 5. Where we rely on legitimate interest, you can object — see section 7.</p>
             </section>
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">4. How We Store Your Information</h2>
-              <p>Your data is stored on Supabase, a secure cloud database platform. We implement reasonable security measures including encrypted connections (HTTPS) and access controls.</p>
-              <p className="mt-2">Audio and video files you upload are deleted immediately after transcription is complete. Transcripts are stored until you delete them or delete your account. URL-level transcript cache (shared across users for the same public video) may be retained to improve service performance.</p>
+              <p>Account records, transcripts, assistant settings and Knowledge Library text are stored in Supabase. Application processing, temporary files, Redis queues and the AI worker run on operator-managed equipment. Large media uploads may pass through Cloudflare R2. We use HTTPS for browser connections and access controls for account data.</p>
+              <p className="mt-2">Transcription media is temporary working data, with cleanup during processing. Failed or interrupted jobs and unsuccessful cleanup can leave temporary copies that require later cleanup; deletion is not guaranteed to be immediate. Knowledge uploads are different: original file binaries are processed in memory, while their extracted text is retained in your account. Public-URL transcripts may be cached and reused across users. See section 8 for retention and deletion limits.</p>
             </section>
 
             <section>
@@ -111,12 +115,12 @@ export default function Privacy() {
                     {[
                       ["Groq", "Audio transcription and voice synthesis (text-to-speech)", "Audio files, text to be spoken"],
                       ["AssemblyAI", "Live transcription", "Live audio streams"],
-                      ["OpenAI (Codex)", "AI cards, translations, live coaching and Chat Assistant replies", "Prompts, relevant transcript text and selected knowledge excerpts"],
+                      ["OpenAI (Codex)", "AI cards, CV extraction, translations, live coaching and Chat Assistant replies", "Instructions, chat messages and history, relevant transcript or knowledge text, CV text and tool results as needed for the requested feature"],
                       ["Dodo Payments", "Payment processing and tax compliance (merchant of record)", "Email, payment info, billing country"],
                       ["Supabase", "Database hosting and authentication", "All account data"],
-                      ["Cloudflare", "Security, DNS, privacy-friendly traffic analytics, and temporary storage of large uploads (R2)", "IP address, web traffic, uploaded media"],
-                      ["Amazon Web Services", "Server hosting (EC2)", "All data in transit and processing"],
+                      ["Cloudflare", "Security, DNS, traffic analytics, temporary media storage and encrypted database backups (R2)", "IP address, web traffic, uploaded media and encrypted backup objects"],
                       ["Resend", "Transactional email (verification, password reset, billing notices)", "Email address, name"],
+                      ["Connected services you enable", "Website chat, Facebook Messenger, calendar bookings and configured webhooks or tools", "Messages, booking details, saved conversation events or other information needed by your configured integration"],
                     ].map(([service, purpose, data]) => (
                       <tr key={service} className="hover:bg-surface-container/50">
                         <td className="p-3 font-medium text-on-surface">{service}</td>
@@ -135,16 +139,18 @@ export default function Privacy() {
                 <a href="https://supabase.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Supabase</a>,{' '}
                 <a href="https://dodopayments.com/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Dodo Payments</a>,{' '}
                 <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Cloudflare</a>,{' '}
-                <a href="https://aws.amazon.com/privacy/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">AWS</a>,{' '}
                 <a href="https://resend.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Resend</a>.
               </p>
+              <p className="mt-3 text-sm">AI requests use a SoundInked-managed OpenAI account through Codex, currently using GPT-6 Luna. You do not connect your own ChatGPT account. The operator currently uses a personal ChatGPT subscription; API or enterprise no-training commitments do not automatically apply to it. OpenAI model-improvement use depends on that account’s data controls, which are not independently verified by this app. See <a href="https://help.openai.com/en/articles/7730893" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">OpenAI data controls</a>. We do not promise zero provider retention or that provider model-improvement use is disabled.</p>
+              <p className="mt-2 text-sm">Speech-provider retention also depends on the product and account configuration. See <a href="https://console.groq.com/docs/your-data" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Groq data handling</a> and <a href="https://www.assemblyai.com/docs/data-retention-and-model-training" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">AssemblyAI retention and model training</a>. Deleting data in SoundInked does not itself submit a deletion request to every provider.</p>
             </section>
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">6. Cookies and Local Storage</h2>
               <p>We use secure, httpOnly session cookies to keep you logged in. These cookies are essential (not used for tracking), are only sent to SoundInked, and cannot be read by scripts running in the page.</p>
               <p className="mt-2">Cloudflare, our security provider, may set cookies on your browser for security purposes.</p>
-              <p className="mt-2">We also measure aggregate traffic — page views, load times, country, and browser — using Cloudflare Web Analytics. It sets no cookies, does not fingerprint your device, and cannot identify you or follow you across other websites.</p>
+              <p className="mt-2">We use browser local storage for preferences, dismissed hints and onboarding state. Our embedded chat widget keeps its signed visitor session token in page memory and sends it with chat requests; it does not require a visitor SoundInked login.</p>
+              <p className="mt-2">Cloudflare Web Analytics measures aggregate traffic and performance without analytics cookies or device fingerprinting. See our <Link to="/cookies" className="text-primary hover:underline">Cookie Policy</Link> for essential cookies and browser storage.</p>
               <p className="mt-2">You can clear cookies at any time through your browser settings. Clearing them will log you out of SoundInked. Cookies must be enabled to stay signed in.</p>
             </section>
 
@@ -152,13 +158,14 @@ export default function Privacy() {
               <h2 className="text-lg font-bold text-on-surface mb-3">7. Your Rights</h2>
               <p className="mb-2">We grant these rights to every user, wherever you live, rather than only where a law requires them. If you are in the EEA or the UK, they broadly correspond to your rights under the GDPR. You have the right to:</p>
               <ul className="list-disc pl-5 space-y-1">
-                <li><strong className="text-on-surface">Access and portability</strong> — download a copy of your personal data at any time from Profile → Download my data. It arrives as a structured JSON file containing your profile, transcripts, AI assistant profiles, credit history and payment records.</li>
+                <li><strong className="text-on-surface">Access and portability</strong> — use Profile → Download my data for a JSON export of your profile, saved transcripts and chats, assistant profiles and knowledge sections, Knowledge Library documents and assistant links, credit history, payment records and recording-notice acknowledgements. Export failures are marked in the file; contact support if a section is incomplete. Original knowledge file binaries are not retained and are not included.</li>
                 <li><strong className="text-on-surface">Correction</strong> — update inaccurate information (via Profile settings)</li>
-                <li><strong className="text-on-surface">Deletion</strong> — delete your account and all associated data (via Profile → Danger Zone)</li>
+                <li><strong className="text-on-surface">Deletion</strong> — delete documents in Chat Assistant → Knowledge, saved conversations in Transcripts, or your account via Profile → Danger Zone. Section 8 explains temporary copies, backups and records that may need separate handling.</li>
                 <li><strong className="text-on-surface">Objection</strong> — object to certain processing of your data</li>
                 <li><strong className="text-on-surface">Restriction</strong> — ask us to pause processing your data while a question about it is being resolved, instead of deleting it outright</li>
               </ul>
               <p className="mt-2">For anything the self-serve tools don't cover, email us at <a href="mailto:support@soundinked.com" className="text-primary hover:underline">support@soundinked.com</a>. We will respond within 30 days.</p>
+              <p className="mt-2">Website or Messenger visitors can contact the business whose assistant they used, or contact us with the website or Page and approximate conversation time. We may need to verify your identity and locate the relevant records. Where processing relies on consent, you may withdraw it; withdrawal does not undo processing already lawfully carried out.</p>
               <p className="mt-2">If you are in the EEA or the UK and you think we have handled your data wrongly, you can also complain to your national data protection authority. You do not have to raise it with us first, though we would rather you did so we can fix it.</p>
             </section>
 
@@ -175,10 +182,16 @@ export default function Privacy() {
                   <tbody className="divide-y divide-outline/10">
                     {[
                       ["Account information", "Until account deletion"],
-                      ["Transcripts", "Until deleted by user or account deletion"],
-                      ["Audio/video uploads", "Deleted immediately after transcription"],
-                      ["Payment records", "7 years (legal requirement)"],
-                      ["Server logs", "30 days"],
+                      ["Saved transcripts and in-app chats", "Until deleted from the active database by you or through account deletion"],
+                      ["Knowledge Library documents, extracted text, search chunks and pending replacements", "Until the document or account is deleted; deleting an assistant removes its links, not the account’s library documents"],
+                      ["Transcription media and temporary files", "Used during processing and cleanup; failures or interrupted jobs may leave copies requiring later cleanup"],
+                      ["Website chat", "Temporary Redis session history; retained in the owner’s Transcripts only when conversation saving is enabled"],
+                      ["Inference queues and cached task results", "Inference payloads/results expire after 15 minutes; other session and task caches have separate expiries and may outlast deletion of a database row"],
+                      ["Public URL transcript cache", "May remain available for reuse independently of an individual account’s saved transcript"],
+                      ["Recording-notice acknowledgements", "Stored with your account until account deletion, subject to any required preservation"],
+                      ["Payment and operational records", "Held for account operation, billing, dispute handling and applicable legal obligations; contact support for a retention request"],
+                      ["Server logs", "Size-based rotation; no fixed 30-day deletion guarantee"],
+                      ["Encrypted database backups", "Seven rotating daily slots are configured locally and in R2; a failed backup leaves the previous slot intact, and manual recovery snapshots can remain longer"],
                     ].map(([data, retention]) => (
                       <tr key={data} className="hover:bg-surface-container/50">
                         <td className="p-3 font-medium text-on-surface">{data}</td>
@@ -188,6 +201,7 @@ export default function Privacy() {
                   </tbody>
                 </table>
               </div>
+              <p className="mt-3">Deletion removes active database records; it does not instantly erase temporary caches, earlier exported or downloaded copies, provider records, integration recipients or backups. Backup copies expire as rotation succeeds or are handled through support. Any restored backup must have deletion requests reapplied before ordinary use. Contact support for residual-copy deletion or preservation questions.</p>
             </section>
 
             <section>
@@ -198,9 +212,8 @@ export default function Privacy() {
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">10. International Users</h2>
               <p>SoundInked is an international service, and using it necessarily means your data crosses borders. We would rather set out exactly where it goes than ask you to accept a vague clause.</p>
-              <p className="mt-2"><strong className="text-on-surface">Where your data is processed:</strong> the service runs on Amazon Web Services in Sydney, Australia. Your account data, transcripts and uploaded media are handled there and by the providers listed in section 6, each operating in their own regions. Your data is not stored on the operator's own equipment.</p>
-              <p className="mt-2"><strong className="text-on-surface">One exception, for transparency:</strong> when you transcribe a public video from a URL, the download is routed through a residential internet connection before the audio is transcribed, because video platforms block downloads originating from data centres. This applies only to URL-based transcription, and only to the media being fetched — nothing is stored there, and it does not apply to files you upload yourself.</p>
-              <p className="mt-2">If you are in a region with specific rules about international data transfers — such as the EEA or the United Kingdom — please review the provider list in section 6 before using SoundInked, so you can decide whether those transfers are acceptable to you.</p>
+              <p className="mt-2"><strong className="text-on-surface">Where your data is processed:</strong> the application and AI worker run on the operator’s own managed equipment, including temporary media and queue storage. Supabase and the providers in section 5 process data in their service regions, which can differ from your country. Public video downloads also use this application infrastructure. The former AWS Sydney hosting and separate residential-download-proxy description no longer describe the deployment.</p>
+              <p className="mt-2">SoundInked does not offer a selectable data-residency region. Contact support for current processing locations and available transfer arrangements before submitting data subject to location restrictions. This notice does not itself establish a lawful international-transfer mechanism; applicable safeguards must be assessed for the actual processing.</p>
             </section>
 
             <section>
@@ -216,14 +229,17 @@ export default function Privacy() {
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">13. Live Transcription and Conversation Data</h2>
-              <p>When you use SoundInked's live transcription features, we process the audio from your microphone and, if selected, your system audio, to generate real-time transcriptions. We do not permanently store raw audio recordings on our servers. Transcription text is used to provide you with the transcription service and to generate AI assistant suggestions if enabled. We use transcription content to deliver the features you request. Provider processing and retention follow their terms and the service account configuration. Your audio is processed in real time by AssemblyAI, our transcription provider. Transcription data is deleted from AssemblyAI's servers immediately after results are saved to our own database. For file and URL-based transcriptions, content is processed by Groq, which does not permanently retain prompts or outputs and does not use customer data for training. AI assistant suggestions are generated by the configured OpenAI model through our Codex worker.</p>
-              <p className="mt-2"><strong className="text-on-surface">Translation and Chat Assistant.</strong> Live Translator and TTS Translator continue to process speech through their transcription and synthesis providers. Chat Assistant uses text, instructions and relevant excerpts from documents you enable for it; it does not request microphone audio. Responses are generated through our OpenAI Codex worker. Knowledge documents are stored as extracted text until you delete them. Enabled knowledge can inform replies to visitors using your published assistant. Website conversation retention follows your widget setting; your in-app conversations are saved to your account.</p>
+              <p>Live Transcription and Live Translator process microphone audio and, if selected, system audio to generate text. AssemblyAI provides streaming transcription; Groq handles file/URL transcription and supported segmented speech paths. Text may be sent to OpenAI for translation or coaching when requested. Raw live audio is streamed rather than saved as a permanent server recording by this feature; optional local recordings are stored on your device. Provider processing has its own retention rules as described in section 5.</p>
+              <p className="mt-2"><strong className="text-on-surface">Translation and Chat Assistant.</strong> Live Translator and TTS Translator continue to process speech through their transcription and synthesis providers. Conversational Voice AI has been retired. Chat Assistant and the website chat box are text-only and do not request microphone access. They use messages, instructions, selected profile sections and relevant enabled-document excerpts through our OpenAI worker. Historical Voice AI transcripts remain subject to the same transcript deletion controls. Website conversation saving follows the owner’s widget setting; in-app chats are saved to the owner’s account.</p>
               <p className="mt-2"><strong className="text-on-surface">URL transcription.</strong> When you submit a public video URL, we retrieve publicly available captions or the media itself from the hosting platform in order to produce your transcript. Transcripts of public URLs may be cached and reused across users who submit the same public URL, to improve speed and reduce cost. This cache contains only content that was publicly accessible at the URL you submitted — never your uploaded files or live sessions.</p>
             </section>
 
             <section>
               <h2 className="text-lg font-bold text-on-surface mb-3">14. AI Assistant and Knowledge Base Data</h2>
-              <p>When you use the AI assistant or Chat Assistant features, you may create Knowledge Base profiles containing professional information, agent persona instructions, or other content. This content is stored securely in your account, used to provide coaching and assistant answers. Material you enable for a published assistant can inform answers to its visitors; private source previews remain restricted to your account. You should not include sensitive personal information of third parties in your Knowledge Base. You can delete individual profiles or all Knowledge Base data at any time from your Profile settings.</p>
+              <p>Assistant profile sections and the Knowledge Library can contain CVs, projects, workflows and other information you provide. Library files are stored as extracted text and search chunks, with titles, filenames, tags and assistant links. Original file binaries are not retained. A replacement may temporarily keep both the active text and pending new text until indexing finishes.</p>
+              <p className="mt-2">New library imports are disabled by default. Enable a document only if its content may inform that assistant’s answers, including answers on your website, Messenger or configured API channels. Relevant excerpts are sent to the AI provider. Raw source previews require the owner’s account, but enabled content and source titles may be disclosed through replies. Do not enable confidential information or third-party personal data that you are not authorized to share.</p>
+              <p className="mt-2">Use Chat Assistant → Knowledge to disable or delete a document. Disabling a link stops future retrieval for that assistant. A document reused by another assistant stays available there. Deleting a library document removes its text, chunks and links from the active database across your assistants; it does not remove information already included in saved replies. Deleting an assistant removes its links and profile sections but leaves reusable library documents until you delete them or your account.</p>
+              <p className="mt-2">Importing a workflow does not execute it. If you enable calendar bookings, Messenger or external tools/webhooks, information needed for that action may be sent to the connected service under its own terms. The business publishing an assistant is responsible for its visitor notices, lawful use of customer data, enabled sources and connected-service configuration.</p>
             </section>
 
 

@@ -6,67 +6,66 @@ interface Jurisdiction {
   name: string;
   standard: string;
   explanation: string;
-  notes?: string;
-  states?: string[];
+  source: string;
+  sourceTitle: string;
 }
 
 const JURISDICTIONS: Jurisdiction[] = [
   {
     name: 'United States — Federal (Federal Wiretap Act)',
-    standard: 'One-party consent at federal level',
+    standard: 'Federal participant-consent exception; state rules can add restrictions',
     explanation:
-      'Federal law allows recording if at least one party (including you) consents. However, state law can be stricter and overrides federal law.',
-  },
-  {
-    name: 'United States — Two-Party/All-Party Consent States',
-    standard: 'All-party consent required',
-    explanation:
-      'In these states, all parties must consent to recording. Violations can result in criminal charges and civil liability.',
-    states: [
-      'California',
-      'Connecticut',
-      'Florida',
-      'Illinois',
-      'Maryland',
-      'Massachusetts',
-      'Michigan',
-      'Montana',
-      'Nevada',
-      'New Hampshire',
-      'Oregon',
-      'Pennsylvania',
-      'Washington',
-    ],
+      '18 U.S.C. § 2511(2)(d) provides an exception where the recorder is a party or one party has given prior consent, unless the interception is for a criminal or tortious purpose. State laws and the type of communication can impose additional requirements. Check every relevant location for interstate calls; a simple list of one-party or all-party states is not enough.',
+    source: 'https://uscode.house.gov/us/usc/t18/s2511/',
+    sourceTitle: '18 U.S.C. § 2511',
   },
   {
     name: 'European Union (GDPR)',
-    standard: 'Explicit consent required',
+    standard: 'A lawful basis, transparency and local recording rules',
     explanation:
-      'Recording conversations involving EU residents requires a lawful basis under GDPR, typically explicit informed consent. Participants must be told the purpose of the recording.',
+      'Where the GDPR applies, identify an appropriate lawful basis and provide the required privacy information. Consent is one possible basis, not the only one. Special-category data and national communication-recording laws may impose further conditions. Accepting SoundInked’s terms does not establish a lawful basis for processing other people’s data.',
+    source: 'https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/',
+    sourceTitle: 'GDPR, including Articles 6, 9 and 13',
   },
   {
     name: 'United Kingdom',
-    standard: 'GDPR-equivalent post-Brexit, plus RIPA',
+    standard: 'Assess the lawful basis and applicable recording rules',
     explanation:
-      'Recording without consent for personal use is generally permitted, but recording for business purposes requires notification and consent.',
+      'UK data-protection requirements depend on the purpose and context of processing. Identify a lawful basis and explain what is collected, why, who receives it and how long it is kept. Communication interception, workplace monitoring and sector rules can apply separately; do not assume that a business call is lawful merely because a notice was played.',
+    source: 'https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/lawful-basis/a-guide-to-lawful-basis/',
+    sourceTitle: 'ICO guide to lawful basis',
   },
   {
     name: 'Canada (PIPEDA)',
-    standard: 'One-party consent federally, some provinces stricter',
+    standard: 'Business recording has privacy obligations beyond criminal-law exceptions',
     explanation:
-      'You may record a conversation you are part of. Using the recording for commercial purposes requires consent from all parties.',
+      'For organizations subject to PIPEDA, the privacy regulator’s customer-call guidance requires an appropriate purpose, notice of recording and its purpose, and consent unless a legal exception applies. Offer a suitable alternative when someone objects. Provincial laws and the circumstances of the call may add requirements.',
+    source: 'https://www.priv.gc.ca/en/privacy-topics/surveillance/02_05_d_14/',
+    sourceTitle: 'OPC guidance on recording customer telephone calls',
   },
   {
     name: 'Australia',
-    standard: 'Varies by state — most require one-party consent',
+    standard: 'Federal, state and territory rules can apply',
     explanation:
-      'The Telecommunications (Interception and Access) Act 1979 applies federally. Check your state law for additional requirements.',
+      'Check the applicable telecommunications, surveillance-device and privacy rules for the locations and method involved. State and territory surveillance laws can apply even where the federal Privacy Act does not. This guide does not classify Australian states as allowing participant recording.',
+    source: 'https://www.oaic.gov.au/privacy/your-privacy-rights/surveillance-and-monitoring/security-cameras',
+    sourceTitle: 'OAIC guidance on surveillance and state or territory laws',
   },
   {
     name: 'United Arab Emirates',
-    standard: 'All-party consent strongly recommended',
+    standard: 'Specific criminal privacy restrictions apply',
     explanation:
-      'UAE law does not have a specific wiretapping statute but recording without consent can constitute a privacy violation under Federal Decree-Law No. 45 of 2021 on Personal Data Protection. Penalties can be severe.',
+      'Article 44 of Federal Decree-Law No. 34 of 2021 addresses technology used to invade privacy without consent or legal authorization, including recording or disclosing communications. Data-protection obligations may also apply. Get advice on the actual use before recording or sharing a conversation; a general recording notice is not a guarantee of permission.',
+    source: 'https://uaelegislation.gov.ae/en/legislations/1526/download',
+    sourceTitle: 'UAE cybercrimes legislation, Article 44',
+  },
+  {
+    name: 'Philippines',
+    standard: 'Private communications have specific anti-wiretapping protection',
+    explanation:
+      'Republic Act No. 4200 prohibits secretly intercepting or recording private communications without authorization from all parties, subject to its statutory exceptions. Restrictions also address disclosure of unlawfully obtained recordings or transcriptions. Being a participant is not a general permission to record secretly.',
+    source: 'https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/4442',
+    sourceTitle: 'Republic Act No. 4200, Supreme Court E-Library',
   },
 ];
 
@@ -88,6 +87,7 @@ export default function RecordingConsent() {
           <p className="text-base text-on-surface-variant">
             Understanding your responsibilities when recording conversations
           </p>
+          <p className="text-sm text-on-surface-variant mt-2">Last updated: November 15, 2026</p>
         </div>
 
         {/* Disclaimer — styled to match the jurisdiction cards below
@@ -101,12 +101,27 @@ export default function RecordingConsent() {
             your situation. This guidance applies to all SoundInked features
             that capture other people&rsquo;s speech — Live Transcription, Live
             Translator, TTS Translator, and file uploads of recorded
-            conversations. Translating someone&rsquo;s speech is still recording
-            and processing it: the same consent obligations apply.
+            conversations. Capturing speech for translation or transcription can
+            engage these rules even when no permanent audio file is saved.
           </p>
         </div>
 
         <div className="space-y-6 text-on-surface-variant leading-relaxed">
+          <section className="rounded-lg border border-outline/20 bg-surface-container p-5">
+            <h2 className="text-base font-bold text-on-surface mb-2">Text chat and uploaded knowledge</h2>
+            <p className="text-sm">Conversational Voice AI has been retired. Chat Assistant and the website chat box are text-only and do not request microphone access. Uploading a CV or project document is not a call recording, but you still need authority to process and share its contents. Enabled knowledge can appear in replies to visitors. Tell visitors they are interacting with AI, explain whether chats are saved and disclose connected-service processing in your own privacy notice.</p>
+          </section>
+          <section className="rounded-lg border border-primary/30 bg-primary/5 p-5">
+            <h2 className="text-base font-bold text-on-surface mb-2">Before capturing another person’s speech</h2>
+            <ol className="list-decimal pl-5 space-y-2 text-sm">
+              <li>Check the rules for everyone’s location, the communication and your intended use. Obtain any required permission before capture starts.</li>
+              <li>Explain what is captured, whether it is transcribed, translated or analyzed by AI, who receives the data and how it will be retained or shared.</li>
+              <li>Where consent is required, obtain and retain appropriate evidence of it. If someone declines, stop or offer a permitted alternative.</li>
+              <li>For an uploaded recording or public URL, confirm that both obtaining the source and your intended transcription or sharing are authorized. Public availability alone is not permission for every use.</li>
+            </ol>
+            <p className="text-sm mt-3">The Live Transcription checkbox records your acknowledgement, not each participant’s consent. The app attempts to save that acknowledgement, but a failed log does not block starting. Other entry points may not show a checkbox. Neither a notice nor a checkbox guarantees legal compliance.</p>
+          </section>
+          <p className="text-sm">The examples below are a starting point, not a complete country or state survey. Rules, exceptions and cross-border questions depend on the circumstances. Check current official sources for your intended use.</p>
           {JURISDICTIONS.map((j) => (
             <section
               key={j.name}
@@ -120,12 +135,7 @@ export default function RecordingConsent() {
                 {j.standard}
               </p>
               <p className="text-sm mt-2">{j.explanation}</p>
-              {j.states && j.states.length > 0 && (
-                <p className="text-sm mt-2">
-                  <span className="font-semibold text-on-surface">States: </span>
-                  {j.states.join(', ')}
-                </p>
-              )}
+              <p className="text-sm mt-2"><a href={j.source} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{j.sourceTitle}</a></p>
             </section>
           ))}
 
@@ -136,10 +146,10 @@ export default function RecordingConsent() {
             </h2>
             <p className="text-sm">
               <span className="font-semibold text-on-surface">Recommendation: </span>
-              Always inform all participants at the start of any recorded call
-              regardless of local law. A simple &ldquo;I&rsquo;ll be recording
-              this call for note-taking purposes&rdquo; is sufficient in most
-              cases and eliminates legal risk entirely.
+              Give clear notice before capture, minimize what you collect, obtain
+              the permissions your use requires and provide a way to decline.
+              Notice alone may not be enough. Consent to recording does not
+              automatically authorize publication, AI analysis or another use.
             </p>
           </section>
         </div>

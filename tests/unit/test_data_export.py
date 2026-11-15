@@ -25,6 +25,8 @@ class _Table:
         self.name, self.store = name, store
         self._cols = "*"
         self._eq = {}
+        self._order = []
+        self._range = None
 
     def select(self, cols="*"):
         self._cols = cols
@@ -34,9 +36,22 @@ class _Table:
         self._eq[col] = val
         return self
 
+    def order(self, col):
+        self._order.append(col)
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
+        return self
+
     def execute(self):
         rows = [r for r in self.store.get(self.name, [])
                 if all(r.get(k) == v for k, v in self._eq.items())]
+        for key in reversed(self._order):
+            rows.sort(key=lambda row: row[key])
+        if self._range:
+            start, end = self._range
+            rows = rows[start:end + 1]
         if self._cols != "*":
             keep = [c.strip() for c in self._cols.split(",")]
             rows = [{k: v for k, v in r.items() if k in keep} for r in rows]
@@ -65,6 +80,17 @@ def client(monkeypatch):
         ],
         "assistant_profiles": [{"id": "p1", "user_id": "me", "name": "Mine", "mode": "interview"}],
         "assistant_knowledge": [{"id": "k1", "profile_id": "p1", "section": "about_me", "content": "x"}],
+        "knowledge_documents": [
+            {"id": f"doc-{i:04}", "user_id": "me", "title": f"Project {i}",
+             "filename": f"project-{i}.txt", "tags": ["portfolio"],
+             "content": f"My workflow {i}", "pending_content": "Pending replacement",
+             "job_token": "INTERNAL_WORKER_TOKEN", "checksum": "INTERNAL_CHECKSUM"}
+            for i in range(501)
+        ] + [{"id": "private-other", "user_id": "other", "content": "OTHER_PRIVATE_CV"}],
+        "assistant_document_links": [
+            {"document_id": f"doc-{i:04}", "profile_id": "p1", "user_id": "me", "enabled": True}
+            for i in range(501)
+        ] + [{"document_id": "private-other", "profile_id": "other-profile", "user_id": "other", "enabled": True}],
         "credit_transactions": [{"id": "c1", "user_id": "me", "delta": -1}],
         "payments": [{"id": "pay1", "user_id": "me", "amount_usd": 9.99}],
         "notifications": [{"id": "n1", "user_id": "me", "title": "hi"}],
@@ -116,7 +142,34 @@ def test_export_omits_internal_machinery_from_transcripts(client):
 def test_export_includes_the_sections_the_policy_promises(client):
     body = client.get("/auth/me/export").json()
     for key in ("profile", "transcripts", "assistant_profiles", "assistant_knowledge",
-                "credit_transactions", "payments"):
+                "knowledge_documents", "assistant_document_links", "credit_transactions", "payments"):
         assert key in body, f"Privacy Policy promises {key} in the export"
     # knowledge is collected via the user's own profiles, not a user_id column
     assert [k["id"] for k in body["assistant_knowledge"]] == ["k1"]
+
+
+def test_export_includes_full_library_beyond_one_page_without_leaking_other_users(client):
+    response = client.get("/auth/me/export")
+    docs = response.json()["knowledge_documents"]
+    links = response.json()["assistant_document_links"]
+    assert len(docs) == len(links) == 501
+    assert docs[-1]["content"] == "My workflow 500"
+    assert docs[-1]["pending_content"] == "Pending replacement"
+    assert links[-1]["document_id"] == docs[-1]["id"]
+    assert all(link["user_id"] == "me" and link["enabled"] for link in links)
+    for private_value in ("OTHER_PRIVATE_CV", "other-profile", "INTERNAL_WORKER_TOKEN", "INTERNAL_CHECKSUM"):
+        assert private_value not in response.text
+
+
+def test_export_marks_failed_sections_instead_of_claiming_they_are_empty(client, monkeypatch):
+    original = _Table.execute
+
+    def fail_documents(self):
+        if self.name == "knowledge_documents":
+            raise RuntimeError("Database unavailable")
+        return original(self)
+
+    monkeypatch.setattr(_Table, "execute", fail_documents)
+    body = client.get("/auth/me/export").json()
+    assert body["knowledge_documents"]["error"]
+    assert body["profile"]["id"] == "me"

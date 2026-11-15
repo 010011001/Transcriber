@@ -404,7 +404,8 @@ export default function Help() {
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">Chat Assistant</h3>
-            <p>Create your assistant, upload project and workflow files in Knowledge, and enable the documents it may use. Ask questions in Playground or publish the chat box on your website from Integration.</p>
+            <p>Create your assistant, upload CV, project and workflow files in Knowledge, and enable the documents it may use. Ask questions in Playground or publish the chat box on your website from Integration. Chat Assistant is text-only; Live Transcript, Live Coach and the translators still handle speech.</p>
+            <p>Original knowledge file binaries are not retained; extracted text is saved in your account. Enable only information you may share in visitor replies. Disable a document to stop future retrieval for that assistant, or delete it from Knowledge to remove it across your assistants. Deleting an assistant leaves reusable library documents in your account, and deleting a source does not erase earlier saved replies. See the <Link to="/privacy" className="text-primary font-medium">Privacy Policy</Link> for storage and deletion details.</p>
             <p>TXT, Markdown, PDF and DOCX imports preserve complete text. Each reply searches the selected assistant's enabled documents. Chat costs 1 credit per conversation, charged on its first successful reply; an empty session is free. Saved conversations appear in Transcripts.</p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">API &amp; webhooks</h3>
@@ -757,6 +758,7 @@ export default function Help() {
               You're responsible for having the right to record and transcribe a conversation. Laws differ
               by country and some require everyone's consent — see the{' '}
               <Link to="/legal/recording-consent" className="text-primary font-medium">recording consent guide</Link>.
+              {' '}The live-session checkbox acknowledges your responsibilities; it does not collect consent from the other participants. Text chat does not record speech, but uploaded documents and visitor messages still require appropriate privacy notices and permission to use the data.
             </p>
           </Section>
 

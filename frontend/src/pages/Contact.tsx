@@ -93,7 +93,9 @@ export default function Contact() {
             <div>
               <h3 className="text-base font-bold text-on-surface mb-1">Your data</h3>
               <p className="text-on-surface-variant leading-relaxed">
-                You can delete any transcript or recording yourself at any time from your account.
+                Delete saved transcripts and chats from Transcripts, and uploaded knowledge
+                documents from Chat Assistant → Knowledge. Temporary processing files and backups
+                have separate cleanup rules.
                 The{' '}
                 <Link to="/privacy" className="text-primary font-semibold hover:underline">privacy policy</Link>{' '}
                 sets out what is stored and for how long. For anything it does not answer — a
