@@ -6,7 +6,6 @@ import {
 import { useToast } from '../contexts/ToastContext';
 import { SaaSCard } from './index';
 import { widgetApi } from '../lib/widget';
-import { RATES } from '../lib/plans';
 import { assistantApi } from '../lib/assistant';
 import type { WidgetConfig, WidgetDailyStat } from '../types/widget';
 import type { Profile } from '../types/assistant';
@@ -134,14 +133,14 @@ export default function WidgetManager() {
         <Header />
         <p className="text-[13px] text-on-surface-variant mt-2 leading-relaxed">
           Put your assistant on your own website so visitors can get answers
-          without signing in to SoundInked. You'll need a Voice profile first —
+          without signing in to SoundInked. You'll need a Chat Assistant profile first —
           that's the persona and knowledge it answers from.
         </p>
         <button
-          onClick={() => navigate('/assistant')}
+          onClick={() => navigate('/assistant?mode=voice')}
           className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-on-primary font-semibold text-[13px] hover:bg-primary/90 transition-colors"
         >
-          <Plus size={14} /> Create a Voice profile
+          <Plus size={14} /> Create a Chat Assistant profile
         </button>
       </SaaSCard>
     );
@@ -314,57 +313,7 @@ export default function WidgetManager() {
         </div>
       </div>
 
-      {/* How visitors may talk to it */}
-      <div>
-        <span className="text-[13px] font-semibold text-on-surface">How visitors talk to it</span>
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          {([
-            ['chat', 'Type only', 'A text box, no microphone.'],
-            ['voice', 'Talk only', 'Opens straight into a call.'],
-            ['both', 'Let them choose', 'Asks once, then sticks.'],
-          ] as const).map(([value, label, hint]) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => patch({ mode: value })}
-              className={`px-3 py-2.5 rounded-lg text-left border transition-colors ${
-                widget.mode === value
-                  ? 'bg-primary/10 border-primary/40 text-primary'
-                  : 'bg-surface-container-highest border-outline/20 text-on-surface-variant hover:border-primary/30'
-              }`}
-            >
-              <span className="block text-[12px] font-semibold">{label}</span>
-              <span className="block text-[10px] leading-snug mt-0.5 opacity-80">{hint}</span>
-            </button>
-          ))}
-        </div>
-        <p className="text-[11px] text-on-surface-variant leading-relaxed mt-2">
-          Speaking costs {RATES.voiceCreditsPerBlock} credits per{' '}
-          {RATES.voiceBlockMinutes} minutes — far more than the 1 credit a whole text
-          chat costs — so it gets its own daily limit below. If a visitor's microphone
-          is blocked or missing, they always get the text box back rather than being
-          left with no way to reach you.
-        </p>
-
-        {widget.mode !== 'chat' && (
-          <div className="mt-3 ml-14 flex items-center gap-2">
-            <input
-              type="number"
-              min={0}
-              max={100000}
-              defaultValue={widget.voice_daily_cap}
-              onBlur={(e) => {
-                const v = parseInt(e.target.value, 10);
-                if (v >= 0 && v !== widget.voice_daily_cap) patch({ voice_daily_cap: v });
-              }}
-              className="w-24 px-3 py-2 text-[13px] bg-surface-container-highest border border-outline/20 rounded-lg text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
-            <span className="text-[12px] text-on-surface-variant">
-              spoken conversations per day
-            </span>
-          </div>
-        )}
-      </div>
+      <p className="text-sm text-on-surface-variant">Website visitors use text chat. Each conversation costs 1 credit, charged on the first assistant reply.</p>
 
       {/* Storage */}
       <label className="flex items-start gap-3 cursor-pointer">

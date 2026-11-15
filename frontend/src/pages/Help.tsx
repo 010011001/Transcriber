@@ -38,13 +38,7 @@ const GUIDES = [
     poster: '/guides/tts-translator.jpg',
     desc: 'Speak in one language and hear it read back translated aloud.',
   },
-  {
-    title: 'Voice/Chat AI',
-    len: '0:37',
-    src: '/guides/voice-ai.mp4',
-    poster: '/guides/voice-ai.jpg',
-    desc: 'Have a real spoken conversation with an agent you configure.',
-  },
+
   {
     title: 'Website assistant',
     len: '0:49',
@@ -223,8 +217,7 @@ export default function Help() {
                 ['AI Assistant during a live session', <span className="text-green font-semibold">Included</span>],
                 ['Studio AI card', `Free within your daily allowance, then ${RATES.cardOverflow} credit each`],
                 ['TTS Translator capture', `${RATES.ttsCapture} credit per capture — playback included`],
-                ['Voice/Chat AI — voice', `${RATES.voiceCreditsPerBlock} credits per ${RATES.voiceBlockMinutes} minutes started`],
-                ['Voice/Chat AI — chat', '1 credit per conversation, charged on the first reply'],
+                ['Chat Assistant — chat', '1 credit per conversation, charged on the first reply'],
                 [
                   'Translating a transcript',
                   `${RATES.translateShort} credits under ${RATES.translateThresholdMinutes} min · ${RATES.translateLong} credits over`,
@@ -288,7 +281,7 @@ export default function Help() {
                   ...tiers.map((t) => String(t.cardsPerDay)),
                 ],
                 ['TTS Translator', no, no, yes, yes],
-                ['Voice/Chat AI', no, no, no, yes],
+                ['Chat Assistant', no, no, no, yes],
                 ['API & webhooks', no, no, yes, yes],
                 ['Jobs at once', String(FREE_TIER.concurrent), ...tiers.map((t) => String(t.concurrent))],
               ]}
@@ -298,7 +291,7 @@ export default function Help() {
             <p>
               New accounts get <span className="font-semibold text-on-surface">{TRIAL.days} days with
               everything unlocked</span> and {TRIAL.credits} trial credits — including Live Transcript,
-              the AI Assistant, TTS Translator and Voice/Chat AI, plus {TRIAL.cardsPerDay} Studio AI cards a
+              the AI Assistant, TTS Translator and Chat Assistant, plus {TRIAL.cardsPerDay} Studio AI cards a
               day. The only thing a trial can't do is buy add-on credit packs.
             </p>
             <p>
@@ -410,27 +403,9 @@ export default function Help() {
               language is English, and it's included in the {RATES.ttsCapture}-credit capture cost.
             </p>
 
-            <h3 className="text-base font-bold text-on-surface pt-2">Voice/Chat AI</h3>
-            <p>
-              A spoken back-and-forth with an AI you've given a personality to. Shape it first with a
-              Voice profile on the AI Assistant page — its role, instructions, knowledge, greeting and
-              limits. It takes turns, so let it finish speaking before you reply. Billing counts from
-              start to end in {RATES.voiceBlockMinutes}-minute blocks, so close the session when you're
-              finished. Each conversation is saved to your Transcripts.
-            </p>
-            <p>
-              The page has two tabs. <span className="font-semibold text-on-surface">Voice</span> is
-              the spoken conversation above. <span className="font-semibold text-on-surface">Chat</span>{' '}
-              is the same assistant typed instead of spoken — handy when you're somewhere you can't
-              talk, and the quickest way to check how it answers before putting it on a website. A
-              chat conversation costs 1 credit, charged on the first reply, and saves to your
-              Transcripts like everything else.
-            </p>
-            <p>
-              The same assistant can go on <span className="font-semibold text-on-surface">your own
-              website</span> as a chat widget your visitors use without signing in — see{' '}
-              <a href="#website" className="text-primary font-medium">Website assistant</a> below.
-            </p>
+            <h3 className="text-base font-bold text-on-surface pt-2">Chat Assistant</h3>
+            <p>Create your assistant, upload project and workflow files in Knowledge, and enable the documents it may use. Ask questions in Playground or publish the chat box on your website from Integration.</p>
+            <p>TXT, Markdown, PDF and DOCX imports preserve complete text. Each reply searches the selected assistant's enabled documents. Chat costs 1 credit per conversation, charged on its first successful reply; an empty session is free. Saved conversations appear in Transcripts.</p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">API &amp; webhooks</h3>
             <p>
@@ -439,7 +414,7 @@ export default function Help() {
               <Link to="/developer" className="text-primary font-medium">Integration</Link> page — it has
               live examples for every endpoint, the webhook payloads and a signature-verification snippet.
               Rate limits are {LIMITS.apiPerMinute.creator} requests a minute on {PLANS.creator.name} and{' '}
-              {LIMITS.apiPerMinute.pro} on {PLANS.pro.name}. Voice/Chat AI endpoints are {PLANS.pro.name} only.
+              {LIMITS.apiPerMinute.pro} on {PLANS.pro.name}. Chat Assistant endpoints are {PLANS.pro.name} only.
             </p>
           </Section>
 
@@ -548,8 +523,8 @@ export default function Help() {
 
           <Section id="website" title="Website assistant & bookings">
             <p>
-              Your Voice/Chat AI can sit on your own website as a chat box. Visitors type,
-              it answers from your Voice profile's knowledge, and they never need a
+              Your Chat Assistant can sit on your own website as a chat box. Visitors type,
+              it answers from your selected assistant's enabled knowledge, and they never need a
               SoundInked account. Set it up under{' '}
               <Link to="/developer" className="text-primary font-medium">Integration</Link> →
               Website assistant. It's {PLANS.pro.name}-only, and each conversation costs

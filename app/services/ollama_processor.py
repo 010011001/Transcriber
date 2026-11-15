@@ -93,10 +93,17 @@ class OllamaProcessor:
         text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
         return text.strip()
 
+    def _codex_client(self,max_wait):
+        """Apply request-scoped scheduling without changing Ollama rollback."""
+        client=self._pool.get_client(max_wait=getattr(self,'codex_queue_wait',max_wait))
+        if getattr(self,'codex_lane',None):
+            client.lane=self.codex_lane
+            client.execution_timeout=settings.CODEX_LIVE_TIMEOUT_SECONDS
+        return client
+
     def _generate_codex(self, prompt, system, num_predict=4096, key_max_wait=None):
         """Use the worker's bounded queue/deadline, without Ollama retries."""
-        response = self._pool.get_client(
-            max_wait=300.0 if key_max_wait is None else key_max_wait
+        response = self._codex_client(300.0 if key_max_wait is None else key_max_wait
         ).generate(model=settings.CODEX_MODEL, prompt=prompt, system=system,
                    options={"num_predict": num_predict})
         return (self._strip_think_tags(response["response"]),
@@ -384,7 +391,7 @@ class OllamaProcessor:
         """
         from app.services.codex_client import using_codex
         if using_codex():
-            response = self._pool.get_client(max_wait=12.0).chat(
+            response = self._codex_client(12.0).chat(
                 model=settings.CODEX_MODEL, messages=messages, tools=tools,
                 options={"num_predict": num_predict},
             )

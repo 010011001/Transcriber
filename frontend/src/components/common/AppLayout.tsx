@@ -36,9 +36,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const navItems: NavItem[] = [
     { name: 'Transcripts', path: '/transcripts', icon: <FileText size={18} /> },
     { name: 'Live Transcript', path: '/live', icon: <Radio size={18} /> },
-    { name: 'AI Assistant', path: '/assistant', icon: <Brain size={18} /> },
+    { name: 'Live Coach', path: '/assistant', icon: <Brain size={18} /> },
     { name: 'TTS Translator', path: '/tts-translator', icon: <Languages size={18} /> },
-    { name: 'Voice/Chat AI', path: '/voice-agent', icon: <AudioLines size={18} /> },
+    { name: 'Chat Assistant', path: '/chat-assistant', icon: <AudioLines size={18} /> },
     { name: 'Connectors', path: '/connectors', icon: <Plug size={18} /> },
     { name: 'Integration', path: '/developer', icon: <Code2 size={18} /> },
     { name: 'Profile', path: '/profile', icon: <User size={18} /> },
@@ -310,7 +310,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           onClick={() => setMoreOpen((v) => !v)}
           aria-label="More services"
           className={`flex flex-col items-center gap-1 p-2 ${
-            moreOpen || ['/assistant', '/tts-translator', '/voice-agent', '/developer', '/profile', '/help'].includes(location.pathname)
+            moreOpen || ['/assistant', '/tts-translator', '/chat-assistant', '/developer', '/profile', '/help'].includes(location.pathname)
               ? 'text-primary'
               : 'text-on-surface-variant'
           }`}

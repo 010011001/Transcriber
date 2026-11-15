@@ -304,3 +304,22 @@ def test_background_short_calls_use_batch_lane(worker):
     assert observed == [{'live': 0, 'batch': 1}]
     with pytest.raises(ValueError, match='invalid_lane'):
         validate_job(job(4096, lane='live'))
+
+
+def test_text_chat_uses_scalable_pool_without_relaxing_live_deadline(monkeypatch,worker):
+    from app.services import assistant_service as engine
+    monkeypatch.setattr(settings,'LLM_PROVIDER','codex')
+    observed=[]
+    original=worker.runner.run
+    def inspect(payload,names,timeout):
+        observed.append({'active':dict(worker.status()['active']),'timeout':payload['timeout'],'wait':payload['queue_wait']})
+        return original(payload,names,timeout)
+    worker.runner.run=inspect
+    assert engine._generate_reply_sync('Hello',[],'Friendly assistant.',channel='chat')=='answer'
+    assert observed[0]['active']=={'live':0,'batch':1}
+    assert observed[0]['timeout']==settings.CODEX_LIVE_TIMEOUT_SECONDS
+    assert observed[0]['wait']==30
+    from app.services.ollama_processor import OllamaProcessor
+    processor=OllamaProcessor();processor.codex_lane='batch';processor.codex_queue_wait=30.0
+    assert processor.chat_with_tools('legacy',[{'role':'user','content':'Hello'}])['content']=='answer'
+    assert observed[1]==observed[0]

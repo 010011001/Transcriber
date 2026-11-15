@@ -7,7 +7,7 @@
  * AppLayout all render from this file, so they can no longer drift apart.
  *
  * Rates (2026-07-31 rev 6 — the CENT CREDIT): 1 credit = $0.01 exactly on
- * every tier. 1 credit = 3 min of file/URL, 2 min of live; Voice/Chat AI Assistant 12 credits
+ * every tier. 1 credit = 3 min of file/URL, 2 min of live; Chat Assistant 12 credits
  * per 3-min block (GBP 0.03/min). Tiers are priced at round dollars so the
  * equivalence holds.
  */
@@ -155,6 +155,7 @@ export const SERVICE_MIN_TIER: Record<string, PaidTier> = {
   tts_translator: 'creator',
   api_access: 'creator',
   voice_agent: 'pro',
+  chat_assistant: 'pro',
 };
 
 const SERVICE_NAME: Record<string, string> = {
@@ -163,7 +164,8 @@ const SERVICE_NAME: Record<string, string> = {
   credit_bundles: 'Add-on credit packs',
   tts_translator: 'TTS Translator',
   api_access: 'API access',
-  voice_agent: 'Voice/Chat AI',
+  voice_agent: 'Chat Assistant',
+  chat_assistant: 'Chat Assistant',
 };
 
 /**

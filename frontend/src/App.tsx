@@ -20,7 +20,7 @@ import Profile from './pages/Profile';
 import Developer from './pages/Developer';
 import Connectors from './pages/Connectors';
 import TtsTranslator from './pages/TtsTranslator';
-import VoiceAgent from './pages/VoiceAgent';
+import ChatAssistant from './pages/ChatAssistant';
 import Pricing from './pages/Pricing';
 import PaymentSuccess from './pages/PaymentSuccess';
 import Privacy from './pages/Privacy';
@@ -196,7 +196,11 @@ const router = createBrowserRouter([
       },
       {
         path: 'voice-agent',
-        element: <ProtectedRoute><AppLayout><VoiceAgent /></AppLayout></ProtectedRoute>,
+        element: <Navigate to="/chat-assistant" replace />,
+      },
+      {
+        path: 'chat-assistant',
+        element: <ProtectedRoute><AppLayout><ChatAssistant /></AppLayout></ProtectedRoute>,
       },
       {
         path: 'profile',

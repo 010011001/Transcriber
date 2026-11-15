@@ -498,29 +498,12 @@
    * where it was.
    */
   function applyMode() {
-    // Reflect the resolved state onto the host element. The widget's own
-    // variables live in a closure, so without this there is no way — from a
-    // test, or from a support session on a customer's site — to tell "the
-    // owner chose type-only" from "voice was unavailable" from "the mode never
-    // arrived". Diagnosing that from the outside cost an afternoon.
+    state.mode = 'chat'; state.channel = 'chat';
+    pick.classList.remove('show'); showComposer(true);
+    micBtn.style.display = 'none'; input.style.display = ''; sendBtn.style.display = '';
     reflectState();
-    if (state.mode === 'both' && voicePossible()) {
-      pick.classList.add('show');
-      showComposer(false);
-      return;
-    }
-    // Voice-only, but this browser cannot do it: a blocked or missing
-    // microphone must not leave someone with no way to reach the business, so
-    // typing comes back and we say why rather than silently changing the deal.
-    if (state.mode === 'voice' && !voicePossible()) {
-      chooseChannel('chat');
-      setVoiceState('Voice is not supported on this device — chat with us here instead.');
-      return;
-    }
-    chooseChannel(state.mode === 'voice' ? 'voice' : 'chat');
   }
 
-  /** Lock the session to one channel. */
   function reflectState() {
     try {
       host.setAttribute('data-mode', state.mode);
@@ -529,24 +512,7 @@
     } catch { /* never let a debug aid break the widget */ }
   }
 
-  function chooseChannel(channel) {
-    state.channel = channel;
-    reflectState();
-    pick.classList.remove('show');
-    if (channel === 'voice') {
-      showComposer(true);
-      micBtn.classList.add('show');
-      input.style.display = 'none';
-      sendBtn.style.display = 'none';
-      startVoice();
-    } else {
-      showComposer(true);
-      input.style.display = '';
-      sendBtn.style.display = '';
-      micBtn.classList.remove('show');
-      setTimeout(function () { input.focus(); }, 50);
-    }
-  }
+  function chooseChannel() { applyMode(); input.focus(); }
 
   function start() {
     post('session', { public_key: PUBLIC_KEY }).then(function (data) {
@@ -585,6 +551,7 @@
     post('chat', { token: state.token, message: text }).then(function (data) {
       typing(false);
       addMsg(data.reply, 'a');
+      if (data.sources && data.sources.length) addMsg('Reference sources: ' + data.sources.map(function (s) { return s.title; }).join(', '), 'a');
       // The assistant decided the conversation is finished (visitor said
       // goodbye, or asked to close). Show the farewell, then close for real —
       // the server has already ended the session, so leaving the composer live
@@ -621,327 +588,13 @@
     });
   }
 
-  // ── Voice ───────────────────────────────────────────────────────────────
-  // Strictly an ADDITION to text chat, never a replacement. Voice needs a
-  // scarce AssemblyAI streaming session and paid TTS; text needs neither. So
-  // every voice failure — no permission, at capacity, owner out of credits —
-  // silently leaves the visitor with a working chat box rather than an error.
-
-  /** Run a teardown step that may legitimately fail (already closed, already
-   *  stopped). Logged at debug rather than swallowed: on a customer's site
-   *  that is the difference between a mystery and a one-line explanation. */
-  function safely(fn) {
-    try { fn(); } catch (err) { console.debug('[SoundInked] cleanup step skipped:', err); }
-  }
-
-  function setVoiceState(text, live) {
-    vstate.innerHTML = text ? text : '';
-    vstate.classList.toggle('show', !!text);
-    micBtn.classList.toggle('live', !!live);
-    msgs.scrollTop = msgs.scrollHeight;
-  }
-
-
-  /** Why the microphone would not start, in words that suggest the right fix.
-   *
-   * The browser distinguishes these and we used to flatten all of them to
-   * "Microphone blocked", which is wrong for most of them and actively
-   * misleading for the commonest: someone with NO microphone was sent hunting
-   * through permission settings for a permission that does not exist.
-   */
-  function micErrorMessage(err) {
-    var name = (err && err.name) || '';
-    if (name === 'NotFoundError' || name === 'DevicesNotFoundError' ||
-        name === 'OverconstrainedError') {
-      return 'No microphone detected — chat with us here instead.';
-    }
-    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' ||
-        name === 'SecurityError') {
-      return 'Microphone access was blocked — chat with us here instead, ' +
-             'or allow the microphone and reopen this chat.';
-    }
-    if (name === 'NotReadableError' || name === 'TrackStartError') {
-      // Almost always another app holding the device.
-      return 'Your microphone is in use by another app — chat with us here instead.';
-    }
-    return 'Voice is not available right now — chat with us here instead.';
-  }
-
-  async function startVoice() {
-    // Guard SYNCHRONOUSLY. Checking state.voiceOn alone is not enough: it is
-    // only set after getUserMedia and the socket, so a second click during the
-    // permission prompt sails past it and starts a whole second session —
-    // second microphone, second socket, second stream of replies. Reported as
-    // the voice overlapping itself, and it also burns one of the owner's
-    // streaming slots for nothing.
-    if (state.voiceOn || state.voiceStarting || !state.token) return;
-    state.voiceStarting = true;
-    try {
-      await beginVoice();
-    } finally {
-      state.voiceStarting = false;
-    }
-  }
-
-  async function beginVoice() {
-    setVoiceState('Starting…');
-
-    // Ask for the mic FIRST. Opening a socket we then can't feed would burn a
-    // streaming slot and the owner's capacity for nothing.
-    try {
-      state.micStream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
-      });
-    } catch (err) {
-      // On a voice-only widget the text box is hidden, so "type instead" would
-      // be pointing at nothing — bring it back before saying it. A microphone
-      // that will not start must never leave someone with no way to reach the
-      // business.
-      chooseChannel('chat');
-      setVoiceState(micErrorMessage(err));
-      micBtn.classList.remove('show');   // it will not work; stop offering it
-      console.warn('[SoundInked] mic unavailable:', err && err.name, err);
-      return;
-    }
-
-    var proto = API.indexOf('https') === 0 ? 'wss' : 'ws';
-    var wsUrl = proto + '://' + API.replace(/^https?:\/\//, '') +
-                '/ws/widget-voice?token=' + encodeURIComponent(state.token);
-
-    var ws;
-    try {
-      ws = new WebSocket(wsUrl);
-    } catch (err) {
-      console.warn('[SoundInked] could not open the voice socket:', err);
-      stopVoice('Voice is unavailable — keep typing.');
-      return;
-    }
-    state.ws = ws;
-    ws.binaryType = 'arraybuffer';
-
-    // safely() keeps a malformed frame from throwing inside the socket handler,
-    // where an unhandled error would kill the conversation silently.
-    ws.onmessage = function (event) {
-      if (typeof event.data !== 'string') return;   // binary frames aren't ours
-      safely(function () { handleVoiceMessage(JSON.parse(event.data)); });
-    };
-
-    function handleVoiceMessage(data) {
-      if (!data || !data.type) return;
-      if (data.type === 'ready') {
-        setVoiceState('<b>Listening…</b> speak now', true);
-      } else if (data.type === 'turn_state') {
-        var mine = data.state === 'user_turn';
-        state.agentSpeaking = !mine;
-        // The mic is muted server-side for the whole agent turn, so say so —
-        // otherwise people talk over it and wonder why nothing happened.
-        // Once voice has degraded there is no audio coming, so "Speaking…"
-        // would be a lie that has someone waiting for a sound that never
-        // arrives; it is a pause for thought, and it should say so.
-        setVoiceState(
-          mine ? '<b>Listening…</b> speak now'
-               : (state.voiceDegraded ? 'Typing a reply…' : 'Speaking…'),
-          true
-        );
-      } else if (data.type === 'partial_user') {
-        setVoiceState('<b>' + esc(data.text || '') + '</b>', true);
-      } else if (data.type === 'transcript_user') {
-        addMsg(data.text, 'u');
-        state.nudges = 0;
-      } else if (data.type === 'agent_reply' || data.type === 'agent_filler') {
-        addMsg(data.text, 'a');
-      } else if (data.type === 'agent_audio') {
-        playAudio(data.audio_b64);
-      } else if (data.type === 'session_ending') {
-        // The server is winding a silent session down. Say why, so the close
-        // reads as intended rather than as a dropped connection.
-        state.finishing = true;
-        setVoiceState('Voice ended — no one was speaking. Tap the mic to talk again.', false);
-      } else if (data.type === 'request_details') {
-        showDetailsForm(data.fields || ['email'], data.message || '');
-      } else if (data.type === 'voice_degraded') {
-        // Speech synthesis broke, but the conversation has NOT. The reply text
-        // is still arriving and the mic still works, so the session deliberately
-        // stays open — closing it would throw away a working chat and lose the
-        // history. Said once: repeating it every turn would be its own noise.
-        if (!state.voiceDegraded) {
-          state.voiceDegraded = true;
-          addMsg(data.message ||
-            "My voice isn't working right now, so I'll reply in text from here. " +
-            'You can keep speaking or type — I can still hear you.', 'a');
-        }
-        setVoiceState('<b>Listening…</b> speak now · replies in text', true);
-      } else if (data.type === 'voice_unavailable') {
-        stopVoice(data.reason === 'busy'
-          ? 'Voice is busy right now — keep typing.'
-          : 'Voice is unavailable — keep typing.');
-      } else if (data.type === 'error') {
-        addMsg(data.message || 'Something went wrong.', 'e');
-      }
-    }
-
-    ws.onerror = function () { if (!state.finishing) stopVoice('Voice stopped — keep typing.'); };
-    ws.onclose = function () {
-      if (!state.voiceOn) return;
-      // Preserve an explanation the server already gave (idle close).
-      var note = state.finishing ? '' : 'Voice ended.';
-      stopVoice(note);
-    };
-
-    ws.onopen = async function () {
-      try {
-        var Ctx = window.AudioContext || window.webkitAudioContext;
-        state.audioCtx = new Ctx();
-        var blobUrl = URL.createObjectURL(
-          new Blob([PCM_WORKLET], { type: 'application/javascript' })
-        );
-        await state.audioCtx.audioWorklet.addModule(blobUrl);
-        URL.revokeObjectURL(blobUrl);
-
-        var source = state.audioCtx.createMediaStreamSource(state.micStream);
-        var node = new AudioWorkletNode(state.audioCtx, 'pcm-processor', {
-          processorOptions: { inputRate: state.audioCtx.sampleRate }
-        });
-        node.port.onmessage = function (e) {
-          if (ws.readyState === 1 && !state.agentSpeaking) ws.send(e.data);
-        };
-        source.connect(node);
-        state.worklet = node;
-        state.voiceOn = true;
-        micBtn.setAttribute('aria-label', 'Stop talking');
-        clearIdle();     // the idle nudges are for a silent TEXT chat
-      } catch (err) {
-        console.warn('[SoundInked] audio setup failed:', err);
-        stopVoice('Voice could not start — keep typing.');
-      }
-    };
-  }
-
-  // A reply arrives as SEVERAL clips now — the first sentence, then the rest —
-  // so the caller hears something in under a second instead of waiting for the
-  // whole answer to be synthesized and transferred. They must play strictly in
-  // order: firing each one on arrival plays them on top of each other, which is
-  // worse than the silence it was meant to fix.
-  var audioQueue = [];
-  var audioPlaying = false;
-
-  function playAudio(b64) {
-    if (!b64) return;
-    audioQueue.push(b64);
-    if (!audioPlaying) playNextAudio();
-  }
-
-  function playNextAudio() {
-    var b64 = audioQueue.shift();
-    if (!b64) { audioPlaying = false; return; }
-    audioPlaying = true;
-    try {
-      var bin = atob(b64);
-      var bytes = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      var url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
-      var audio = new Audio(url);
-      // ONCE per clip, whichever of these fires. All three are wired so a bad
-      // clip cannot strand the rest of the sentence — but without the latch,
-      // two of them firing (a rejected play() that also raises onerror) runs
-      // the drain twice, two clips start together, and the caller hears the
-      // assistant talking over itself. Reported as "double voice".
-      var advanced = false;
-      var next = function () {
-        if (advanced) return;
-        advanced = true;
-        URL.revokeObjectURL(url);   // or a long call leaks every clip it played
-        playNextAudio();
-      };
-      audio.onended = next;
-      audio.onerror = next;
-      audio.play().catch(function () {
-        // Autoplay blocked; the text is shown anyway. Keep draining so a later
-        // clip is not left waiting on a click that will not come.
-        next();
-      });
-    } catch (e) {
-      console.warn('[SoundInked] playback failed:', e);
-      playNextAudio();
-    }
-  }
-
-  function clearAudioQueue() {
-    audioQueue.length = 0;
-    audioPlaying = false;
-  }
-
-  /** Graceful stop: stop LISTENING, but let the assistant answer what it
-   *  already heard.
-   *
-   *  AssemblyAI only finalises a turn after a pause, so tearing the socket down
-   *  the instant the mic is switched off threw away the last thing said — from
-   *  the visitor's side the assistant simply ignored them. The server drains
-   *  the pending turn (drain_final_turn) and we keep the socket open until the
-   *  reply lands, bounded so a stuck turn cannot hold the mic hostage. */
-  function finishVoice() {
-    if (!state.voiceOn) return;
-    state.finishing = true;
-
-    // Stop capturing immediately — the light must go out when they click it.
-    safely(function () { if (state.worklet) state.worklet.disconnect(); });
-    safely(function () { if (state.micStream) state.micStream.getTracks().forEach(function (t) { t.stop(); }); });
-    state.worklet = state.micStream = null;
-    micBtn.classList.remove('live');
-    setVoiceState('Finishing…', false);
-
-    safely(function () {
-      if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ type: 'stop' }));
-    });
-
-    // The server closes once the turn is delivered; this is the backstop.
-    state.finishTimer = setTimeout(function () { stopVoice(''); }, 20000);
-  }
-
-  function stopVoice(message) {
-    clearAudioQueue();
-    hideDetailsForm();
-    state.voiceStarting = false;
-    if (state.finishTimer) { clearTimeout(state.finishTimer); state.finishTimer = null; }
-    state.finishing = false;
-    state.voiceOn = false;
-    state.agentSpeaking = false;
-    // Cleared so a fresh session starts optimistic: TTS may well be working
-    // again by the time they tap the mic, and a stale flag would leave the new
-    // call permanently labelled "replies in text".
-    state.voiceDegraded = false;
-    micBtn.setAttribute('aria-label', 'Talk instead of typing');
-    safely(function () { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ type: 'stop' })); });
-    safely(function () { if (state.ws) state.ws.close(); });
-    safely(function () { if (state.worklet) state.worklet.disconnect(); });
-    safely(function () { if (state.micStream) state.micStream.getTracks().forEach(function (t) { t.stop(); }); });
-    safely(function () { if (state.audioCtx) state.audioCtx.close(); });
-    state.ws = state.worklet = state.micStream = state.audioCtx = null;
-    // A voice-only widget hides the text box while the call is up. When the
-    // call ends — hung up, dropped, out of capacity — leaving it hidden would
-    // strand the visitor with nothing to click and nothing to type, so give
-    // typing back rather than ending the conversation on their behalf.
-    if (state.channel === 'voice' && !state.closed) {
-      input.style.display = '';
-      sendBtn.style.display = '';
-    }
-    setVoiceState(message || '', false);
-    scheduleIdle();
-  }
+  // Old cached clients are supported server-side; this build is text-only.
+  function stopVoice() {}
+  function safely(fn) { try { fn(); } catch (_) {} }
 
   // ── Events ──────────────────────────────────────────────────────────────
-  micBtn.addEventListener('click', function () {
-    if (state.voiceOn) finishVoice();
-    else startVoice();
-  });
 
   launcher.addEventListener('click', open);
-  root.querySelector('.pick-voice').addEventListener('click', function () {
-    chooseChannel('voice');
-  });
-  root.querySelector('.pick-chat').addEventListener('click', function () {
-    chooseChannel('chat');
-  });
   detailsBox.querySelector('.d-send').addEventListener('click', submitDetails);
   detailsBox.querySelector('.d-skip').addEventListener('click', hideDetailsForm);
   detailsBox.addEventListener('keydown', function (e) {

@@ -115,7 +115,7 @@ export default function TranscriptView() {
   const isLiveTranscript = useMemo(() => {
     const sourceType = task?.source_type;
     const raw = task?.transcript || '';
-    if (sourceType === 'live' || sourceType === 'voice_ai'
+    if (sourceType === 'live' || (['voice_ai', 'assistant_chat'].includes(sourceType || ''))
         || sourceType === 'widget_chat' || sourceType === 'messenger') return true;
     if (sourceType === 'url' || sourceType === 'file') return false;
     if (!raw.trim()) return false;
@@ -633,7 +633,7 @@ export default function TranscriptView() {
             start: Number(s.start) || 0,
             end: Number(s.end) || Number(s.start) || 0,
             text: String(s.text).trim(),
-            // Voice/Chat AI Assistant conversations carry a role (user|assistant) per turn.
+            // Chat Assistant conversations carry a role (user|assistant) per turn.
             ...(s.role ? { role: s.role } : {}),
             ...(s.speaker ? { speaker: s.speaker } : {}),
           }));
@@ -757,7 +757,7 @@ export default function TranscriptView() {
           .map((seg) => {
             const cleaned = seg.text.trim();
             const display = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-            // Voice/Chat AI turns are labelled; live/url/file segments carry no
+            // Chat Assistant turns are labelled; live/url/file segments carry no
             // role and stay bare, so those transcripts render exactly as before.
             const who = seg.role ? `${speakerLabel(seg)}: ` : '';
             return `[${formatSegmentTimestamp(seg.start)}] ${who}${display}`;

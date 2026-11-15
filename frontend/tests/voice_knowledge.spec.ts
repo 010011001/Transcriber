@@ -67,7 +67,7 @@ test('Voice/Chat link opens the right profile; CV and Projects save and reload',
   await page.goto('/voice-agent');
   await expect(page.getByRole('combobox')).toHaveValue(voiceId);
   // The knowledge editor is discoverable from the Chat tab too.
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Chat Assistant', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Upload CV & add projects/ }).click();
   await expect(page.locator('input[value="Portfolio assistant"]')).toBeVisible();
   await upload(page);
@@ -109,6 +109,6 @@ test('a late CV response cannot be applied to a different profile', async ({ pag
 test('a first Voice/Chat profile can be created without falling into Interview', async ({ page }) => {
   await stubApp(page, undefined, true);
   await page.goto('/assistant?mode=voice');
-  await expect(page.getByRole('button', { name: 'Create Voice/Chat Profile', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create Chat Assistant Profile', exact: true })).toBeVisible();
   await expect(page.locator('input[value="Interview profile"]')).toHaveCount(0);
 });

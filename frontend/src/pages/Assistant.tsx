@@ -447,10 +447,10 @@ export default function Assistant() {
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-2">
           <Brain size={22} className="text-primary" />
-          <h1 className="text-[22px] font-bold text-on-surface">AI Assistant</h1>
+          <h1 className="text-[22px] font-bold text-on-surface">Assistant Profiles</h1>
         </div>
         <p className="text-[12px] text-on-surface-variant hidden md:block">
-          CVs, projects, and reference knowledge for coaching, voice, and chat
+          CVs, projects, and reference knowledge for coaching and chat
         </p>
       </div>
 
@@ -500,7 +500,7 @@ export default function Assistant() {
               exampleBlurb={ASSISTANT_TEMPLATES.discovery.blurb}
             />
             <ProfileGroup
-              title="VOICE AI"
+              title="CHAT ASSISTANT"
               profiles={voiceProfiles}
               selectedId={selectedProfileId}
               onSelect={(id) => { setSelectedProfileId(id); setCvPreview(null); }}
@@ -563,10 +563,10 @@ export default function Assistant() {
                     </div>
                     <div>
                       <span className="text-[13px] font-semibold text-on-surface">
-                        Set as active {selectedProfile.mode} profile
+                        Set as active {MODE_LABELS[selectedProfile.mode]} profile
                       </span>
                       <p className="text-[11px] text-on-surface-variant">
-                        Only one {selectedProfile.mode} profile can be active at a time.
+                        Only one {MODE_LABELS[selectedProfile.mode]} profile can be active at a time.
                       </p>
                     </div>
                   </label>
@@ -626,10 +626,11 @@ export default function Assistant() {
                       <FileText size={13} />
                       Upload CV
                     </h2>
+                    {isVoiceProfile && <button type="button" className="text-sm text-primary mb-3" onClick={() => navigate(`/chat-assistant?tab=knowledge&profile=${selectedProfileId}`)}>Add many project or workflow files in Knowledge Library</button>}
                     <p className="text-[12px] text-on-surface-variant mb-3">
                       Upload your CV and AI will extract your experience, skills, and achievements automatically.
                       You'll preview and choose what to keep.
-                      {isVoiceProfile && ' Saved CV sections and Projects are used in voice and chat. Only keep information you want this assistant to share with its users.'}
+                      {isVoiceProfile && ' Saved CV sections and Projects are used in chat. Only keep information you want this assistant to share with its users.'}
                     </p>
                     <button
                       type="button"
@@ -1157,7 +1158,7 @@ function EmptyState({
           onClick={onCreate}
           className="px-4 py-2 text-[13px] font-semibold bg-primary text-on-primary hover:brightness-105 rounded-lg transition-colors"
         >
-          <Plus size={13} className="inline mr-1" /> Create {mode === 'voice' ? 'Voice/Chat' : 'Interview'} Profile
+          <Plus size={13} className="inline mr-1" /> Create {mode === 'voice' ? 'Chat Assistant' : 'Interview'} Profile
         </button>
       ) : (
         <button

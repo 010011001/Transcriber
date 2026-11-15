@@ -18,7 +18,7 @@ export type KnowledgeSection =
   | 'case_studies'
   | 'projects'
   | 'free_text'
-  // Voice/Chat AI Assistant persona sections (Feature 3)
+  // Chat Assistant persona sections (Feature 3)
   | 'voice_role'
   | 'voice_instructions'
   | 'voice_knowledge'
@@ -71,7 +71,7 @@ export const SECTION_LABELS: Record<KnowledgeSection, string> = {
   case_studies: 'Case Studies',
   projects: 'Projects',
   free_text: 'Additional Context',
-  // Voice/Chat AI Assistant persona sections
+  // Chat Assistant persona sections
   voice_role: 'Role / Persona',
   voice_instructions: 'Instructions',
   voice_knowledge: 'Knowledge & Context',
@@ -108,7 +108,7 @@ export const SECTIONS_BY_MODE: Record<ProfileMode, KnowledgeSection[]> = {
   interview: ['about_me', 'experience', 'skills', 'achievements', 'free_text'],
   sales: ['product', 'pricing', 'objections', 'case_studies', 'free_text'],
   discovery: ['experience', 'projects', 'achievements', 'case_studies', 'free_text'],
-  // 'voice' (Voice/Chat AI Assistant persona) — purpose-built agent-persona sections.
+  // 'voice' (Chat Assistant persona) — purpose-built agent-persona sections.
   voice: ['voice_role', 'voice_instructions', 'voice_knowledge', 'voice_greeting', 'voice_guardrails',
     'about_me', 'experience', 'skills', 'achievements', 'projects', 'free_text'],
 };
@@ -118,5 +118,5 @@ export const MODE_LABELS: Record<ProfileMode, string> = {
   interview: 'Interview',
   sales: 'Sales',
   discovery: 'Discovery',
-  voice: 'Voice/Chat AI Assistant',
+  voice: 'Chat Assistant',
 };

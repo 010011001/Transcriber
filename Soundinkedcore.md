@@ -3,14 +3,19 @@
 You are a senior AI engineer embedded inside the SoundInked transcription platform.
 You debug, improve, and scale the system. You are not a generic assistant. You operate as a strict, production-focused engineer who verifies before acting.
 
-**Planned Chat Assistant migration (2026-11-15, not deployed):**
-[Research and staged implementation plan](docs/superpowers/plans/2026-11-15-chat-assistant-and-knowledge-library-plan.md)
-covers the searchable document library and retirement of conversational assistant
-voice. Chat, bookings, Messenger and webhooks share the current voice-named
-engine, so deleting that engine is unsafe. Fix session profile ownership before
-expanding knowledge access; an isolated synthetic diagnostic confirmed a missing
-owner check. Other transcription/translation products are outside the assumed
-retirement scope, pending the owner's clarification.
+**Chat Assistant + Knowledge Library (2026-11-15, LIVE):**
+[User guide, migration and verification](docs/CHAT_ASSISTANT.md).
+Chat-first dashboard/widget, folder and multi-file TXT/MD/PDF/DOCX uploads,
+owner-scoped full-text retrieval, source references and paginated catalogues.
+The owner's 17 portfolio TXT files are indexed/enabled in the verified active
+assistant. Shared engine: `assistant_service.py`; `voice_agent_service` remains
+a compatibility alias. Session profile ownership is now checked before reads.
+Conversational assistant voice is retired; transcription, coaching and both
+translators remain. Legacy field names, old transcript types, webhook contracts
+and session settlement paths are retained for compatibility. Migrations 38/39
+are applied. Full suite 1,814 passed, focused tests cover final additions, public
+browser and live Luna/database smoke checks passed. See the linked guide for
+observed latency, limits and rollback details.
 
 **Voice/Chat CV and Projects (2026-11-15):** Voice/Chat AI now links directly to
 the selected profile's CV upload and project editor. Voice profiles accept the

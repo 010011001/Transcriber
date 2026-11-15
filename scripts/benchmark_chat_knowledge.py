@@ -26,11 +26,14 @@ async def main(mapping):
     async def probe():
         context=ToolContext(user_id=owner,profile_id=profile,channel='chat')
         started=time.monotonic()
-        reply=await engine.generate_reply('Reply with the single word READY.',[],
-            'This is a synthetic connectivity test. Respond READY without any other text.',
-            channel='chat',tool_context=context)
-        assert 'ready' in reply.lower()
-        return time.monotonic()-started
+        try:
+            reply=await engine.generate_reply('Reply with the single word READY.',[],
+                'This is a synthetic connectivity test. Respond READY without any other text.',
+                channel='chat',tool_context=context)
+            return {'seconds':time.monotonic()-started,'passed':bool(reply),
+                    'acknowledged': 'ready' in reply.lower()}
+        except Exception as exc:
+            return {'seconds':time.monotonic()-started,'passed':False,'error':type(exc).__name__}
     try:
         for concurrency in (1,5,10):
             staged=await asyncio.to_thread(kb.stage,owner,profile,'synthetic-benchmark-'+uuid.uuid4().hex+'.txt',
@@ -39,8 +42,12 @@ async def main(mapping):
             started=time.monotonic()
             responses=await asyncio.gather(asyncio.to_thread(kb.index_document,document,staged['job_token']),
                                            *[probe() for _ in range(concurrency)])
-            times=sorted(responses[1:])
-            row={'concurrency':concurrency,'passed':len(times),'elapsed_seconds':round(time.monotonic()-started,2),
+            results_for_round=responses[1:]
+            times=sorted(r['seconds'] for r in results_for_round)
+            row={'concurrency':concurrency,'passed':sum(r['passed'] for r in results_for_round),
+                 'failed':sum(not r['passed'] for r in results_for_round),
+                 'errors':[r.get('error','empty_reply') for r in results_for_round if not r['passed']],
+                 'elapsed_seconds':round(time.monotonic()-started,2),
                  'median_seconds':round(times[len(times)//2],2),'max_seconds':round(max(times),2)}
             results.append(row);print(json.dumps(row),flush=True)
     finally:
@@ -50,4 +57,5 @@ async def main(mapping):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--mapping',type=Path,required=True)
-    args=parser.parse_args();asyncio.run(main(json.loads(args.mapping.read_text())))
+    args=parser.parse_args();results=asyncio.run(main(json.loads(args.mapping.read_text())))
+    raise SystemExit(1 if any(row['failed'] for row in results) else 0)

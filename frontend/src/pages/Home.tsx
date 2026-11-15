@@ -192,16 +192,16 @@ const mockData = {
       }
     ]
   },
-  'Voice/Chat AI': {
-    filename: 'voice-agent — "Aria" (your configurable persona)',
+  'Chat Assistant': {
+    filename: 'chat-assistant — "Aria" (your configurable persona)',
     transcript: [
       "You: Hi Aria, I have a discovery call with a logistics company in ten minutes. What should I lead with?",
       "You: They mentioned last time that their dispatch team is drowning in phone calls."
     ],
     results: [
       {
-        title: "Aria replies — out loud",
-        badge: "spoken",
+        title: "Aria replies",
+        badge: "chat",
         isChecklist: false,
         items: [
           { label: "Aria:", text: '"Open with the dispatch pain. Ask how many calls a day they handle and what one missed call costs them."' },
@@ -251,7 +251,7 @@ const mockData = {
 };
 
 type TabType = keyof typeof mockData;
-const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview', 'Live Transcript', 'Live Translator', 'Voice/Chat AI', 'API & Webhooks'];
+const tabs: TabType[] = ['Podcast', 'Team meeting', 'Lecture', 'Voice memo', 'Interview', 'Live Transcript', 'Live Translator', 'Chat Assistant', 'API & Webhooks'];
 
 export default function Home() {
   const { user } = useAuth();
@@ -365,7 +365,7 @@ export default function Home() {
               <div className="flex-1 p-6 border-b md:border-b-0 md:border-r border-outline/30">
                 <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-4">
                   {activeTab === 'Live Translator' ? 'Live speech — original language'
-                    : activeTab === 'Voice/Chat AI' ? 'You speak'
+                    : activeTab === 'Chat Assistant' ? 'You speak'
                     : activeTab === 'API & Webhooks' ? 'Your request'
                     : 'Raw Transcript'}
                 </p>
@@ -617,14 +617,14 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Voice/Chat AI Assistant */}
+            {/* Chat Assistant */}
             <div className="bg-white rounded-2xl px-8 py-8 flex flex-col gap-4 shadow-sm border border-black/5 transition-transform duration-300 hover:-translate-y-1 hover:shadow-md">
               <div className="w-10 h-10 rounded-full bg-[#ede9fe] text-[#7c3aed] flex items-center justify-center mb-1">
                 <Bot size={18} strokeWidth={2.5} />
               </div>
-              <h4 className="text-base font-bold text-[#111827]">Your own Voice/Chat AI agent</h4>
+              <h4 className="text-base font-bold text-[#111827]">Your own Chat Assistant agent</h4>
               <p className="text-[14px] text-[#4b5563] leading-relaxed">
-                Talk to an AI that talks back. Define its role, greeting, knowledge, and guardrails — then have a real spoken conversation, saved as a transcript.
+                Build a chat assistant with your documents, projects and workflows. Set its instructions, test its answers, and publish it on your website.
               </p>
               <div className="mt-auto pt-4">
                 <span className="inline-block text-[11px] font-semibold text-[#7c3aed] bg-[#f5f3ff] px-3 py-1 rounded-full">
@@ -759,7 +759,7 @@ export default function Home() {
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Voice/Chat AI — voice agent + website chat widget
+                <span className="text-[#5a55d1] text-xs">✓</span> Chat Assistant — knowledge-based website chat widget
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> 100 free Studio AI cards per day

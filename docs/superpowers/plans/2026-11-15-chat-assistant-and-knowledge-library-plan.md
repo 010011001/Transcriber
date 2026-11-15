@@ -1,6 +1,8 @@
 # Chat Assistant and searchable Knowledge Library
 
-Date: 2026-11-15. Status: researched implementation plan; production is unchanged.
+Date: 2026-11-15. Status: implemented and deployed; see
+[rollout and verification](../../CHAT_ASSISTANT.md). Findings below record the
+pre-migration audit baseline.
 
 ## Recommended product direction
 

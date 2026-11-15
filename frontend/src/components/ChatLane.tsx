@@ -2,10 +2,10 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { Send, Loader2, Square, RotateCcw } from 'lucide-react';
 import { api } from '../lib/api';
 
-interface Turn { role: 'user' | 'assistant'; text: string }
+interface Turn { role: 'user' | 'assistant'; text: string; sources?: {id:string;title:string}[] }
 
 /**
- * The Chat tab on Voice/Chat AI — the same assistant, typed instead of spoken.
+ * The Chat tab on Chat Assistant — the same assistant, typed instead of spoken.
  *
  * A real, billed conversation rather than a free trial run: it is the same work
  * as the Voice tab and produces the same transcript. Charged once, on the first
@@ -29,7 +29,7 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
     setStarting(true);
     setError('');
     try {
-      const { data } = await api.post('/api/voice-chat/sessions', { profile_id: profileId });
+      const { data } = await api.post('/api/chat/sessions', { profile_id: profileId });
       setSessionId(data.session_id);
       setRate(data.credits_per_conversation ?? 1);
       setTurns([{ role: 'assistant', text: data.greeting }]);
@@ -48,8 +48,8 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
     setTurns((prev) => [...prev, { role: 'user', text }]);
     setSending(true);
     try {
-      const { data } = await api.post(`/api/voice-chat/sessions/${sessionId}/turn`, { message: text });
-      setTurns((prev) => [...prev, { role: 'assistant', text: data.reply }]);
+      const { data } = await api.post(`/api/chat/sessions/${sessionId}/turn`, { message: text });
+      setTurns((prev) => [...prev, { role: 'assistant', text: data.reply, sources: data.sources }]);
     } catch (e: any) {
       setError(e?.response?.data?.detail?.message || 'Could not get a reply. Try again.');
     } finally {
@@ -65,7 +65,7 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
     setError('');
     // Best-effort: an unended chat is swept after the idle window, so a failure
     // here loses nothing but the immediate transcript.
-    try { await api.post(`/api/voice-chat/sessions/${id}/end`); } catch { /* swept later */ }
+    try { await api.post(`/api/chat/sessions/${id}/end`); } catch { /* swept later */ }
   }
 
   // ── Idle ────────────────────────────────────────────────────────────
@@ -73,7 +73,7 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 py-10">
         <p className="text-[13px] text-on-surface-variant max-w-sm">
-          Type to your assistant instead of speaking. Same persona, same knowledge,
+          Type to your assistant instead of speaking. Your instructions and searchable documents,
           and it can use the same actions you've connected.
         </p>
         <button
@@ -105,7 +105,7 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
                   : 'bg-surface-container text-on-surface rounded-bl-sm border border-outline/10'
               }`}
             >
-              {t.text}
+              {t.text}{!!t.sources?.length && <p className="mt-2 text-xs opacity-75">Reference sources: {t.sources.map(s=>s.title).join(', ')}</p>}
             </div>
           </div>
         ))}

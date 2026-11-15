@@ -115,6 +115,10 @@ class CodexClient:
         lane = self.lane or ("live" if budget <= 1024 else "batch")
         timeout = (settings.CODEX_LIVE_TIMEOUT_SECONDS if lane == "live"
                    else settings.CODEX_BATCH_TIMEOUT_SECONDS)
+        # Scheduling and execution deadlines are independent: text chat uses
+        # the scalable pool while retaining an interactive generation budget.
+        if getattr(self,'execution_timeout',None) is not None:
+            timeout = min(timeout,max(1,float(self.execution_timeout)))
         result = self._request({"method": "chat" if tools else "generate",
                                 "messages": messages, "tools": tools or [],
                                 "num_predict": budget, "queue_wait": self.max_wait,

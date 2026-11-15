@@ -196,7 +196,7 @@ export default function Pricing() {
 
         <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 text-center mb-10 max-w-2xl mx-auto w-full">
           <p className="text-sm font-semibold text-primary">
-            ✦ New accounts get a 7-day free trial: 50 credits with every feature unlocked — Studio AI, Live Transcription, translators, Voice/Chat AI, and API access
+            ✦ New accounts get a 7-day free trial: 50 credits with every feature unlocked — Studio AI, Live Transcription, translators, Chat Assistant, and API access
           </p>
         </div>
 
@@ -326,10 +326,10 @@ export default function Pricing() {
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Voice/Chat AI — voice agent + embeddable website chat (12 credits / 3 min voice · 1 credit per chat)
+                <span className="text-[#5a55d1] text-xs">✓</span> Chat Assistant — searchable knowledge + website chat (1 credit per conversation)
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Full API incl. Voice/Chat AI endpoints
+                <span className="text-[#5a55d1] text-xs">✓</span> Full API incl. Chat Assistant endpoints
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> 100 free Studio AI cards per day
@@ -429,7 +429,7 @@ export default function Pricing() {
               ["AI assistant (Interview, Sales, Discovery)", "FREE — included in every live session (Creator+; 5 previews/week on Starter)"],
               ["Live Translator", "regular live rate — no surcharge"],
               ["TTS Translator", "1 credit per capture — voice playback included"],
-              ["Voice/Chat AI (Pro only)", "voice: 12 credits per 3 minutes · chat: 1 credit per conversation"],
+              ["Chat Assistant (Pro only)", "1 credit per conversation, charged on the first reply"],
               ["Studio AI cards", "free daily allowance (20 / 50 / 100 by plan · 3/day on the free trial · none on Free), then 1 credit per card"],
               ["Transcript translation", "3 credits under 30 min · 6 credits above"],
             ].map(([feature, rate]) => (

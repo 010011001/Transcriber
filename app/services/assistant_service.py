@@ -1284,6 +1284,9 @@ def _generate_reply_sync(
         from app.services.ollama_processor import OllamaProcessor
         system, prompt = build_prompt(user_text, history, persona, user_name, channel)
         op = OllamaProcessor()
+        if channel == CHAT_CHANNEL:
+            op.codex_lane='batch'
+            op.codex_queue_wait=30.0
         text, _, _ = op._generate_with_model(
             settings.VOICE_AGENT_MODEL, prompt, system,
             num_predict=_NUM_PREDICT.get(channel, 200), temperature=0.6,
@@ -1667,6 +1670,9 @@ async def _generate_reply_with_tools(
 
     by_name = {s.name: s for s in specs}
     op = OllamaProcessor()
+    if channel == CHAT_CHANNEL:
+        op.codex_lane='batch'
+        op.codex_queue_wait=30.0
     max_rounds = max(1, settings.VOICE_MAX_TOOL_ROUNDS)
 
     for round_index in range(max_rounds + 1):

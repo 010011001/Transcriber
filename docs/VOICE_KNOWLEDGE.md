@@ -1,5 +1,8 @@
 # CV and project references for Voice/Chat AI
 
+Superseded by [Chat Assistant and Knowledge Library](CHAT_ASSISTANT.md). The CV
+preview/apply workflow remains supported; conversational voice is retired.
+
 Implemented and deployed 2026-11-15. The API was restarted with the mounted source
 and the production frontend was rebuilt and published. Health and active Luna
 readiness passed afterward. The previous frontend and backend source are saved

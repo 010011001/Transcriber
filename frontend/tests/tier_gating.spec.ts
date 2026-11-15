@@ -51,7 +51,7 @@ test.describe('per-tier UI gating', () => {
     await stubTier(page, 'starter');
     await page.goto('/voice-agent');
 
-    await expect(page.getByText('Voice AI is a Pro feature')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Chat Assistant is available on the Pro plan.' })).toBeVisible();
     // The live conversation UI must NOT render for a locked tier.
     await expect(page.getByText(/Press Start to begin/i)).toHaveCount(0);
 
@@ -62,14 +62,14 @@ test.describe('per-tier UI gating', () => {
   test('Creator is still locked out of Voice AI (Pro-only, not all paid tiers)', async ({ page }) => {
     await stubTier(page, 'creator');
     await page.goto('/voice-agent');
-    await expect(page.getByText('Voice AI is a Pro feature')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Chat Assistant is available on the Pro plan.' })).toBeVisible();
   });
 
   test('Pro gets the live Voice AI UI, no lock', async ({ page }) => {
     await stubTier(page, 'pro');
     await page.goto('/voice-agent');
-    await expect(page.getByText('Voice AI is a Pro feature')).toHaveCount(0);
-    await expect(page.getByText(/Press Start to begin/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Chat Assistant is available on the Pro plan.' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Create Chat Assistant', exact: true })).toBeVisible();
   });
 
   // ── TTS Translator: Creator/Pro (tts_translator) ───────────────────────
@@ -77,18 +77,18 @@ test.describe('per-tier UI gating', () => {
     await stubTier(page, 'starter');
     await page.goto('/tts-translator');
 
-    await expect(page.getByText(/TTS Translator is a Creator & Pro feature/i)).toBeVisible();
+    await expect(page.getByText(/TTS Translator is available on the Creator plan and Pro/i)).toBeVisible();
     // The Record control must NOT render for a locked tier.
     await expect(page.getByRole('button', { name: /^Record$/ })).toHaveCount(0);
 
-    await page.getByRole('button', { name: /Upgrade to unlock/i }).click();
+    await page.getByRole('button', { name: /Upgrade to Creator/i }).click();
     await expect(page).toHaveURL(/\/pricing$/);
   });
 
   test('Creator gets the live TTS Translator UI, no lock', async ({ page }) => {
     await stubTier(page, 'creator');
     await page.goto('/tts-translator');
-    await expect(page.getByText(/TTS Translator is a Creator & Pro feature/i)).toHaveCount(0);
+    await expect(page.getByText(/TTS Translator is available on the Creator plan and Pro/i)).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^Record$/ })).toBeVisible();
   });
 });

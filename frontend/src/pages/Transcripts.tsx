@@ -219,7 +219,7 @@ export default function Transcripts() {
     if (!name.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (statusFilter === 'all') return true;
     const isLive = task.source_type === 'live';
-    const isVoiceAi = task.source_type === 'voice_ai';
+    const isVoiceAi = (['voice_ai', 'assistant_chat'].includes(task.source_type || ''));
     // Website chats come from a STRANGER on the owner's site, not the owner —
     // a separate thing to review, so it gets its own filter rather than being
     // lumped in with their own spoken sessions.
@@ -393,7 +393,7 @@ export default function Transcripts() {
               { k: 'all', label: 'All' },
               { k: 'fileurl', label: 'File / URL' },
               { k: 'live', label: 'Live' },
-              { k: 'voice_ai', label: 'Voice/Chat AI' },
+              { k: 'voice_ai', label: 'Chat Assistant' },
               { k: 'widget_chat', label: 'Website chat' },
             ] as const).map((tab) => (
               <button
@@ -480,7 +480,7 @@ export default function Transcripts() {
                           isFailed ? 'bg-error/10 text-error'
                           : isProcessing ? 'bg-orange-500/10 text-orange-600'
                           : task.source_type === 'live' ? 'bg-rose-100 text-rose-600'
-                          : task.source_type === 'voice_ai' ? 'bg-violet-100 text-violet-600'
+                          : (['voice_ai', 'assistant_chat'].includes(task.source_type || '')) ? 'bg-violet-100 text-violet-600'
                           : task.source_type === 'widget_chat' ? 'bg-teal-100 text-teal-600'
                           : task.source_type === 'url' ? 'bg-sky-100 text-sky-600'
                           : 'bg-[#5a55d1]/10 text-[#5a55d1]'
@@ -488,7 +488,7 @@ export default function Transcripts() {
                           {isProcessing ? <Loader2 size={18} className="animate-spin" />
                             : isFailed ? <X size={18} strokeWidth={2.5} />
                             : task.source_type === 'live' ? <Radio size={18} strokeWidth={2.25} />
-                            : task.source_type === 'voice_ai' ? <Bot size={18} strokeWidth={2.25} />
+                            : (['voice_ai', 'assistant_chat'].includes(task.source_type || '')) ? <Bot size={18} strokeWidth={2.25} />
                             : task.source_type === 'widget_chat' ? <Globe size={18} strokeWidth={2.25} />
                             : task.source_type === 'url' ? <LinkIcon size={18} strokeWidth={2.25} />
                             : <FileAudio size={18} strokeWidth={2.25} />}
@@ -526,8 +526,8 @@ export default function Transcripts() {
                                 {task.source_type === 'live' && (
                                   <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-rose-100 text-rose-600">Live</span>
                                 )}
-                                {task.source_type === 'voice_ai' && (
-                                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Voice/Chat AI</span>
+                                {(['voice_ai', 'assistant_chat'].includes(task.source_type || '')) && (
+                                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-violet-100 text-violet-600">Chat Assistant</span>
                                 )}
                                 {task.source_type === 'widget_chat' && (
                                   <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-teal-100 text-teal-600">Website</span>
