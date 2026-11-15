@@ -142,7 +142,7 @@ def test_an_empty_submission_does_nothing():
 
 def test_the_widget_renders_and_sends_the_form():
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     assert "request_details" in js
     assert "contact_details" in js
     assert "d-email" in js and "d-phone" in js
@@ -152,7 +152,7 @@ def test_the_form_can_be_declined():
     """It is an offer. Someone who would rather say it out loud must be able
     to, and the call must carry on unchanged."""
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     assert "Say it instead" in js
 
 
@@ -161,13 +161,13 @@ def test_an_obviously_broken_email_is_caught_before_sending():
     against an address that can never receive anything — the original bug with
     extra steps."""
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     assert "does not look complete" in js
 
 
 def test_hanging_up_clears_the_form():
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     stop = js[js.index("function stopVoice"):]
     assert "hideDetailsForm" in stop[:400]
 
@@ -316,3 +316,10 @@ def test_an_ordinary_reply_shows_nothing():
     c = _controller(_WS(), ctx)
     _run(c._maybe_request_typed_contact("We're open until five on Saturdays."))
     assert c.websocket.sent == []
+
+
+def _archived_voice_widget():
+    # The production widget is text-only; preserve rollback-client regression coverage.
+    import tarfile
+    with tarfile.open('archive/assistant-voice-2026-11-15/source.tar.gz') as archive:
+        return archive.extractfile('frontend/public/widget.js').read().decode('utf-8')

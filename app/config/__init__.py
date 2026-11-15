@@ -11,6 +11,8 @@ class Settings:
 
     # "production" disables /docs, /redoc, /openapi.json. Anything else (e.g. "development") leaves them on.
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "production")
+    KNOWLEDGE_LIBRARY_ENABLED: bool = os.getenv('KNOWLEDGE_LIBRARY_ENABLED', 'true').lower() == 'true'
+    ASSISTANT_VOICE_ENABLED: bool = os.getenv('ASSISTANT_VOICE_ENABLED', 'false').lower() == 'true'
 
     # Browser origins allowed to make credentialed / state-changing requests.
     # Single source of truth for BOTH the CORS allow-list (app/main.py) and the

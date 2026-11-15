@@ -23,6 +23,7 @@ def _run(coro):
 @pytest.fixture
 def env(monkeypatch, fake_redis):
     state = {"credits": 100.0, "charged": [], "reply": "We're open 9 to 5.", "saved": []}
+    monkeypatch.setattr('app.services.assistant_ownership.require_owned_assistant',lambda uid,pid: {'id':pid})
 
     monkeypatch.setattr(chat, "_greeting_for", lambda pid: "Hi, Maria Dental here.", raising=False)
 

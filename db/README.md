@@ -1,5 +1,13 @@
 # Database — SoundInk (Supabase Postgres)
 
+**2026-11-15:** migrations **38** (private assistant document library, chunks,
+owner-scoped staging/retrieval, tags, quotas and RLS) and **39** (chat-only widget
+transition and `assistant_chat` transcript type) are applied. See
+[Chat Assistant operations](../docs/CHAT_ASSISTANT.md). The existing schema dump
+was not regenerated on this host because `pg_dump` is unavailable; apply these
+versioned migrations after restoring the older snapshot. Migration smoke tests
+run with synthetic rows inside a transaction that always rolls back.
+
 The database is **Supabase** (external managed Postgres). The app reaches it with the
 **service-role key** and filters by `user_id` in Python; **Row Level Security (RLS)** is
 the backstop for the public Supabase Data API. Nothing in the app executes these `.sql`

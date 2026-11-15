@@ -114,6 +114,7 @@ def _hermes_record_task_failure(sender=None, task_id=None, exception=None, einfo
 
 # Periodic task schedule (requires celery beat running alongside workers)
 celery_app.conf.beat_schedule = {
+    'recover-knowledge-imports': {'task':'app.worker.tasks.recover_knowledge_imports','schedule':60.0},
     # Hermes sentry: proactive health sweep (every 2 min) + low/medium digest (hourly).
     "hermes-sentry-sweep": {
         "task": "app.worker.tasks.hermes_sentry_sweep",

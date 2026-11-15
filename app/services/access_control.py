@@ -49,6 +49,7 @@ class Service(str, Enum):
     LIVE_COACH = "live_coach"                  # /api/assistant/* CRUD (profiles/knowledge)
     TTS_TRANSLATOR = "tts_translator"          # /api/tts-translator/* + its WS
     VOICE_AGENT = "voice_agent"                # Voice AI — API-only product, Pro tier
+    CHAT_ASSISTANT = "chat_assistant"
 
 
 # ── Core predicate ────────────────────────────────────────────────────────
@@ -209,6 +210,13 @@ def can_access(profile: dict, service: Service) -> bool:
     """Boolean check; same policy as the route dependency."""
     policy = SERVICE_POLICY[service]
     return _has_access(profile, policy["allowed_tiers"], policy["allow_trial"])
+
+
+SERVICE_POLICY[Service.CHAT_ASSISTANT] = {
+    **SERVICE_POLICY[Service.VOICE_AGENT],
+    'message': 'Chat Assistant is available on Pro or during your free trial.',
+    'error_code': 'chat_assistant_locked',
+}
 
 
 def user_access_summary(profile: dict) -> dict:

@@ -13,6 +13,7 @@ empty-session guard every other path applies.
 State lives in Redis, keyed to the SESSION, and the owner is read from that
 session rather than from anything the caller sends.
 """
+import asyncio
 import json
 import logging
 import time
@@ -110,6 +111,11 @@ def _greeting_for(profile_id: Optional[str]) -> str:
 
 async def start_session(user_id: str, profile_id: Optional[str]) -> Dict[str, Any]:
     """Open a chat. Nothing is charged until the assistant actually replies."""
+    from app.services.assistant_ownership import require_owned_assistant
+    try:
+        await asyncio.to_thread(require_owned_assistant, user_id, profile_id)
+    except ValueError:
+        raise ChatError('Assistant not found.', 404, 'profile_not_found') from None
     session_id = str(uuid.uuid4())
     now = time.time()
     greeting = _greeting_for(profile_id)
@@ -137,7 +143,7 @@ async def start_session(user_id: str, profile_id: Optional[str]) -> Dict[str, An
     }
 
 
-async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any]:
+async def run_turn(user_id: str, session_id: str, message: str, owner_profile: Optional[dict] = None) -> Dict[str, Any]:
     """One message in, one reply out. Bills once, on the first reply."""
     from app.services import voice_agent_service as va
 
@@ -160,26 +166,28 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
             raise ChatError("You're out of credits.", 402, "no_credits")
 
     profile_id = session.get("profile_id") or None
+    from app.services.assistant_ownership import require_owned_assistant
+    try:
+        await asyncio.to_thread(require_owned_assistant, user_id, profile_id)
+    except ValueError:
+        raise ChatError('Assistant not found.', 404, 'profile_not_found') from None
     persona = await va.get_persona(profile_id, max_chars=settings.WIDGET_PERSONA_MAX_CHARS)
 
     from app.services.user_service import get_user_profile
     from app.services.timezone_service import business_timezone
     try:
-        user_name = va.get_user_display_name(get_user_profile(user_id))
+        owner_profile = owner_profile or await asyncio.to_thread(get_user_profile,user_id)
+        user_name = va.get_user_display_name(owner_profile)
     except Exception:
         user_name = ""
 
     from app.services.voice_tools import ToolContext
+    context = ToolContext(user_id=user_id,profile_id=profile_id,
+                          timezone=business_timezone(owner_profile or {}),channel=va.CHAT_CHANNEL,surface='app')
     reply = await va.generate_reply(
         text, _history(session_id), persona, user_name,
         channel=va.CHAT_CHANNEL,
-        tool_context=ToolContext(
-            user_id=user_id,
-            profile_id=profile_id,
-            timezone=business_timezone(get_user_profile(user_id)),
-            channel=va.CHAT_CHANNEL,
-            surface="app",
-        ),
+        tool_context=context,
     )
     if not reply:
         raise ChatError("The assistant couldn't reply just then. Try again.", 502, "generation_failed")
@@ -217,7 +225,8 @@ async def run_turn(user_id: str, session_id: str, message: str) -> Dict[str, Any
         except Exception as e:  # noqa: BLE001 — never fail a delivered reply
             logger.warning(f"[InAppChat] assistant-initiated close failed (swallowed): {e}")
 
-    return {"reply": reply, "credits_charged": charged, "ended": ended}
+    return {"reply": reply, "credits_charged": charged, "ended": ended,
+            'sources':context.extra.get('knowledge_sources',[])}
 
 
 def _bill(user_id: str, session_id: str) -> float:
@@ -282,6 +291,7 @@ def end_session(session_id: str, user_id: Optional[str] = None) -> Dict[str, Any
                 # spoken one at a glance; same source_type because both are the
                 # owner talking to their own assistant.
                 title_prefix="Chat AI",
+                source_type='assistant_chat',
             )
             saved = True
         except Exception as e:

@@ -727,6 +727,11 @@ def _make_stt_callbacks(controller: VoiceTurnController, websocket: WebSocket, l
 
 @router.websocket("/ws/voice-agent")
 async def voice_agent_ws(websocket: WebSocket):
+    if not settings.ASSISTANT_VOICE_ENABLED:
+        await websocket.accept()
+        await websocket.send_json({'type':'error','message':'Voice conversations have been retired. Open Chat Assistant.'})
+        await websocket.close(code=4004)
+        return
     # ── Auth (verify BEFORE accept, like /ws/live) ──────────────────────
     # F-001 Phase 3: single-use ?ticket= is the only WS auth path.
     ticket = websocket.query_params.get("ticket")
@@ -790,6 +795,12 @@ async def voice_agent_ws(websocket: WebSocket):
             return
         raw_pid = start_data.get("profile_id")
         profile_id = raw_pid.strip() if isinstance(raw_pid, str) and raw_pid.strip() else None
+        from app.services.assistant_ownership import require_owned_assistant
+        try:
+            await asyncio.to_thread(require_owned_assistant,user_id,profile_id)
+        except ValueError:
+            await websocket.close(code=4004,reason='Assistant not found')
+            return
         persona = await va.get_persona(profile_id)
 
         # ── Acquire AssemblyAI streaming key ───────────────────────────

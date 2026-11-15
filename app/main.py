@@ -285,6 +285,8 @@ app.include_router(voice_agent_router)
 app.include_router(tts_translator_ws_router)
 app.include_router(consent_router, dependencies=_origin_guard)
 app.include_router(assistant_router, dependencies=_origin_guard)
+from app.routes.knowledge_library import router as knowledge_library_router
+app.include_router(knowledge_library_router, dependencies=_origin_guard)
 app.include_router(report_router)
 app.include_router(telegram_router)
 app.include_router(tts_translator_router, dependencies=_origin_guard)
@@ -318,8 +320,9 @@ app.include_router(messenger_public_router)
 app.include_router(messenger_manage_router, dependencies=_origin_guard)
 
 # Text chat with your own assistant (the Chat tab on Voice/Chat AI).
-from app.routes.inapp_chat import router as inapp_chat_router
+from app.routes.inapp_chat import router as inapp_chat_router, chat_router
 app.include_router(inapp_chat_router, dependencies=_origin_guard)
+app.include_router(chat_router, dependencies=_origin_guard)
 
 
 @app.get("/", include_in_schema=False)

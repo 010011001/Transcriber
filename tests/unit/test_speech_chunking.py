@@ -98,7 +98,7 @@ def test_a_single_clip_still_gets_its_handover_pause():
 
 def test_the_widget_queues_audio():
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     assert "audioQueue" in js
     assert "onended" in js, "nothing advances the queue"
 
@@ -106,14 +106,14 @@ def test_the_widget_queues_audio():
 def test_the_widget_frees_each_clip():
     """A long call plays many clips; every one leaks without this."""
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     assert "revokeObjectURL" in js
 
 
 def test_hanging_up_drops_queued_audio():
     """Otherwise the assistant keeps talking after the call has ended."""
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     stop = js[js.index("function stopVoice"):]
     assert "clearAudioQueue" in stop[:400]
 
@@ -131,7 +131,7 @@ def test_voice_start_is_guarded_before_the_first_await():
     the owner's AssemblyAI streaming slots for nothing.
     """
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     body = js[js.index("async function startVoice()"):]
     body = body[:body.index("async function beginVoice()")]
 
@@ -144,7 +144,7 @@ def test_the_starting_flag_cannot_leak():
     """A flag left set would block every later attempt to talk — trading an
     overlap for a mic button that silently does nothing."""
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     body = js[js.index("async function startVoice()"):]
     body = body[:body.index("async function beginVoice()")]
     assert "finally" in body, "the flag is not cleared on every exit path"
@@ -152,6 +152,13 @@ def test_the_starting_flag_cannot_leak():
 
 def test_hanging_up_clears_it_too():
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     stop = js[js.index("function stopVoice"):]
     assert "voiceStarting = false" in stop[:400]
+
+
+def _archived_voice_widget():
+    # The production widget is text-only; preserve rollback-client regression coverage.
+    import tarfile
+    with tarfile.open('archive/assistant-voice-2026-11-15/source.tar.gz') as archive:
+        return archive.extractfile('frontend/public/widget.js').read().decode('utf-8')

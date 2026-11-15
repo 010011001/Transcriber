@@ -43,6 +43,11 @@ router = APIRouter()
 
 @router.websocket("/ws/widget-voice")
 async def widget_voice_ws(websocket: WebSocket):
+    if not settings.ASSISTANT_VOICE_ENABLED:
+        await websocket.accept()
+        await websocket.send_json({'type':'error','message':'Voice conversations have been retired. Please use chat.'})
+        await websocket.close(code=4004)
+        return
     token = websocket.query_params.get("token") or ""
     origin = websocket.headers.get("origin") or ""
 

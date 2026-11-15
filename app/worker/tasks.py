@@ -29,7 +29,7 @@ from celery import Task
 from celery.exceptions import Ignore
 
 from app.config import settings
-from app.celery_app import STALE_TASK_TIMEOUT_SECONDS
+from app.celery_app import STALE_TASK_TIMEOUT_SECONDS, celery_app
 from app.services.audio_extractor import AudioExtractor
 from app.services.downloader import Downloader
 from app.services.groq_whisper import GroqWhisperService
@@ -45,6 +45,21 @@ from app.services.exceptions import (
 from app.services.supabase_storage_service import save_transcription, save_url_cache
 
 logger = logging.getLogger(__name__)
+
+
+@celery_app.task(name='app.worker.tasks.index_knowledge_document')
+def index_knowledge_document(document_id,token):
+    from app.services.knowledge_library import index_document
+    return index_document(document_id,token)
+
+
+@celery_app.task(name='app.worker.tasks.recover_knowledge_imports')
+def recover_knowledge_imports():
+    from app.services.supabase_client import get_supabase_client
+    rows=get_supabase_client().from_('knowledge_documents').select('id,job_token').eq('status','queued').limit(25).execute().data or []
+    for row in rows:
+        index_knowledge_document.delay(row['id'],row['job_token'])
+    return len(rows)
 
 
 def get_media_duration_seconds(audio_path: str) -> float:

@@ -23,19 +23,20 @@ def _fail(e: ChatError) -> HTTPException:
     return HTTPException(status_code=e.status_code, detail={"code": e.code, "message": str(e)})
 
 
-def _gate(user_id: str) -> None:
+def _gate(user_id: str) -> dict:
     from app.services.access_control import can_access, Service
     from app.services.user_service import get_user_profile
     try:
         profile = get_user_profile(user_id)
     except Exception:
         profile = {"subscription_tier": "free"}
-    if not can_access(profile, Service.VOICE_AGENT):
+    if not can_access(profile, Service.CHAT_ASSISTANT):
         raise HTTPException(status_code=403, detail={
             "code": "not_entitled",
-            "message": "Voice/Chat AI is available on the Pro plan or during your free trial.",
+            "message": "Chat Assistant is available on the Pro plan or during your free trial.",
             "upgrade_url": "/pricing",
         })
+    return profile
 
 
 class StartRequest(BaseModel):
@@ -58,9 +59,9 @@ class TurnRequest(BaseModel):
 
 @router.post("/sessions/{session_id}/turn")
 async def chat_turn(session_id: str, body: TurnRequest, user=Depends(require_auth)):
-    _gate(user["sub"])
+    profile = _gate(user["sub"])
     try:
-        return await chat.run_turn(user["sub"], session_id, body.message)
+        return await chat.run_turn(user["sub"], session_id, body.message,owner_profile=profile)
     except ChatError as e:
         raise _fail(e)
     except Exception as e:
@@ -81,3 +82,9 @@ async def end_chat(session_id: str, user=Depends(require_auth)):
     except Exception as e:
         logger.warning(f"[InAppChat] end failed: {e}")
         return {"ended": False}
+
+
+# Canonical routes; legacy dashboard clients keep their existing URLs.
+chat_router = APIRouter(prefix='/api/chat',tags=['chat-assistant'])
+for route in router.routes:
+    chat_router.add_api_route(route.path.removeprefix('/api/voice-chat'),route.endpoint,methods=list(route.methods))

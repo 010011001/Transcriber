@@ -383,6 +383,10 @@ async def api_voice_ai_start(user=Depends(require_api_key)):
     from app.services.user_service import get_paid_credits
     from app.config import settings
 
+    if not settings.ASSISTANT_VOICE_ENABLED:
+        raise HTTPException(410,detail={'code':'voice_retired','message':'Use the text Chat Assistant API at /api/v1/chat/sessions.'},
+                            headers={'Link':'</api/v1/chat/sessions>; rel="successor-version"',
+                                     'Deprecation':'@'+str(int(datetime(2026,11,15,tzinfo=timezone.utc).timestamp()))})
     profile = _require_voice_ai_access(user)
     # Voice AI drains trial → sub → addon (never the daily file/URL pool).
     if get_paid_credits(user["sub"]) < settings.VOICE_AGENT_CREDITS_PER_BLOCK:
@@ -448,6 +452,39 @@ async def api_voice_ai_end(session_id: str, user=Depends(require_api_key)):
 
 
 # ── 6. Webhook Settings ───────────────────────────────────────
+class ChatStartRequest(BaseModel):
+    profile_id: Optional[str] = None
+
+
+class ChatTurnRequest(BaseModel):
+    message: str
+
+
+@router.post('/chat/sessions')
+async def api_chat_start(body:ChatStartRequest,user=Depends(require_api_key)):
+    from app.routes.inapp_chat import _gate, _fail
+    from app.services.inapp_chat_service import start_session,ChatError
+    from app.services.voice_api_service import _get_active_voice_profile_id
+    _gate(user['sub'])
+    try:
+        return await start_session(user['sub'],body.profile_id or _get_active_voice_profile_id(user['sub']))
+    except ChatError as exc: raise _fail(exc)
+
+
+@router.post('/chat/sessions/{session_id}/turn')
+async def api_chat_turn(session_id:str,body:ChatTurnRequest,user=Depends(require_api_key)):
+    from app.routes.inapp_chat import _gate,_fail
+    from app.services.inapp_chat_service import run_turn,ChatError
+    profile=_gate(user['sub'])
+    try: return await run_turn(user['sub'],session_id,body.message,owner_profile=profile)
+    except ChatError as exc: raise _fail(exc)
+
+
+@router.post('/chat/sessions/{session_id}/end')
+def api_chat_end(session_id:str,user=Depends(require_api_key)):
+    from app.services.inapp_chat_service import end_session
+    return end_session(session_id,user['sub'])
+
 
 @router.get("/settings/webhook")
 def get_webhook_settings(user=Depends(require_service(Service.API_ACCESS))):

@@ -59,6 +59,8 @@ def widget_mode(config: Dict[str, Any]) -> str:
     the mode column existed, so an un-migrated database still behaves exactly
     as its owner configured rather than silently switching everyone to voice.
     """
+    if not settings.ASSISTANT_VOICE_ENABLED:
+        return 'chat'
     mode = (config.get("mode") or "").strip().lower()
     if mode in WIDGET_MODES:
         return mode
@@ -554,6 +556,7 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
 
     return {
         "reply": reply,
+        'sources':tool_context.extra.get('knowledge_sources',[]),
         "messages_remaining": max(0, settings.WIDGET_MAX_MESSAGES_PER_SESSION - (sent + 1)),
         # The widget uses this to show the farewell, then disable the composer
         # instead of leaving a dead input box that 401s on the next message.

@@ -14,6 +14,11 @@ def fake_redis(monkeypatch):
     exercising its own httpx stub: the first test cached the slots, and every
     later one was served from cache instead of calling the fake client.
     """
+    from app.config import settings
+    # Speech regression tests exercise the retained compatibility path. New
+    # retirement tests explicitly disable it. No unit test queries real docs.
+    monkeypatch.setattr(settings,'ASSISTANT_VOICE_ENABLED',True)
+    monkeypatch.setattr(settings,'KNOWLEDGE_LIBRARY_ENABLED',False)
     fake = fakeredis.FakeStrictRedis()
 
     import app.services.redis_service as rs

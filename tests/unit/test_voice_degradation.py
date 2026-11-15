@@ -142,7 +142,7 @@ def test_degradation_is_recorded_as_a_swallowed_error():
 
 def test_the_widget_handles_voice_degraded():
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     assert "voice_degraded" in js
     assert "voiceDegraded" in js
     # It must NOT be routed through stopVoice — the mic keeps working.
@@ -155,14 +155,14 @@ def test_the_widget_stops_claiming_it_is_speaking():
     """'Speaking…' with no audio coming leaves someone waiting for a sound that
     never arrives."""
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     assert "state.voiceDegraded ? 'Typing a reply…'" in js
 
 
 def test_a_new_session_starts_optimistic():
     """TTS may be fixed by the time they tap the mic again."""
     from pathlib import Path
-    js = Path("frontend/public/widget.js").read_text(encoding="utf-8")
+    js = _archived_voice_widget()
     stop = js[js.index("function stopVoice"):]
     stop = stop[:stop.index("\n  }")]
     assert "voiceDegraded = false" in stop
@@ -176,3 +176,10 @@ def test_the_in_app_page_releases_its_mic_gate():
     block = ts[ts.index("case 'voice_degraded'"):]
     block = block[:block.index("break;")]
     assert "speakingRef.current = false" in block
+
+
+def _archived_voice_widget():
+    # The production widget is text-only; preserve rollback-client regression coverage.
+    import tarfile
+    with tarfile.open('archive/assistant-voice-2026-11-15/source.tar.gz') as archive:
+        return archive.extractfile('frontend/public/widget.js').read().decode('utf-8')
