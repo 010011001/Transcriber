@@ -134,6 +134,25 @@ repeat the controlled check; it performs real model requests.
 
 ## Operations
 
+### Knowledge Library layout correction (2026-11-15)
+
+Hidden file inputs used `sr-only` (absolute positioning) without a containing
+positioned ancestor inside the dashboard scroller. Their static positions
+escaped to the root document: a 1440×900 browser with 17 sources had an HTML
+scroll height of 4,187 pixels even though the app itself occupied 900 pixels.
+The result was a large blank area below the app, visible in full-page captures.
+The library and upload labels now contain those inputs; root height stays at
+the viewport height on desktop and mobile.
+
+Document cards now use theme borders, readable controls, status badges and a
+two-column desktop grid. Title/tag fields are under **Edit document details**
+and retain their existing save-on-blur behavior. Previews use a native modal
+dialog with contained scrolling, keyboard focus containment, Escape dismissal
+and focus restoration. Tag search and clear-search feedback are included.
+All 16 browser checks passed, including new regression checks for 17-source
+scrolling on desktop/mobile, editing, search and preview focus. No API, storage
+or uploaded content was changed. The production frontend was rebuilt and deployed.
+
 `KNOWLEDGE_LIBRARY_ENABLED=true` enables retrieval.
 `ASSISTANT_VOICE_ENABLED=false` retires assistant speech; the latter is retained
 for controlled rollback. Defaults are in `.env.example`. API, four workers,

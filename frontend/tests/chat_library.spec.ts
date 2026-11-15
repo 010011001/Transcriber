@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const profile='00000000-0000-4000-8000-000000000001';
 
-async function app(page:Page){
-  let docs:any[]=[];let uploaded=0;
+async function app(page:Page,initialDocuments:any[]=[]){
+  let docs:any[]=initialDocuments;let uploaded=0;
   await page.route('**/*',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
     if(path==='/auth/me')return route.fulfill({json:{id:'synthetic',email:'synthetic@example.invalid',full_name:'Test Owner',subscription_tier:'pro',profile_completed:true,terms_accepted:true,access_summary:{chat_assistant:true,voice_agent:true,live_coach:true}}});
@@ -95,4 +95,65 @@ test('website widget opens text chat even with a legacy both-mode response',asyn
   await page.locator('.row textarea').fill('Tell me about Atlas');
   await page.locator('.send').click();
   await expect(page.getByText('Reference sources: Atlas project')).toBeVisible();
+});
+
+const libraryDocuments=()=>Array.from({length:17},(_,i)=>({
+  id:`doc-${i}`,title:i===0?'A very long project title with a workflow and inventory dashboard for a growing business':`Project ${i}`,
+  filename:`project-${i}.txt`,status:'ready',revision:1,enabled:true,tags:[],
+}));
+
+for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+  test(`17 documents stay inside the app scroller at ${viewport.width}px`,async({page})=>{
+    await page.setViewportSize(viewport);await app(page,libraryDocuments());
+    await page.goto('/chat-assistant?tab=knowledge');
+    await expect(page.getByText('17 documents attached · 17 searchable')).toBeVisible();
+    const main=page.locator('main');
+    const root=await page.evaluate(()=>({height:document.documentElement.scrollHeight,width:document.documentElement.scrollWidth,viewportHeight:innerHeight,viewportWidth:innerWidth}));
+    // A hidden upload input used to escape the scroller and make a 4,000px
+    // root document, despite only one viewport of visible app content.
+    expect(root.height).toBeLessThanOrEqual(root.viewportHeight+1);
+    expect(root.width).toBeLessThanOrEqual(root.viewportWidth+1);
+    expect(await main.evaluate(e=>e.scrollHeight>e.clientHeight)).toBe(true);
+    await main.evaluate(e=>{e.scrollTop=e.scrollHeight;});
+    const gap=await page.locator('article').last().evaluate(e=>e.closest('main')!.getBoundingClientRect().bottom-e.getBoundingClientRect().bottom);
+    expect(gap).toBeGreaterThanOrEqual(0);expect(gap).toBeLessThanOrEqual(48);
+    expect(await page.evaluate(()=>document.documentElement.scrollTop)).toBe(0);
+  });
+}
+
+test('document details remain editable and searchable by tag',async({page})=>{
+  await app(page,libraryDocuments());await page.goto('/chat-assistant?tab=knowledge');
+  const first=page.locator('article').first();
+  await expect(first.getByLabel('Title for project-0.txt')).not.toBeVisible();
+  await first.getByText('Edit document details',{exact:true}).click();
+  await first.getByLabel('Title for project-0.txt').fill('Atlas inventory');
+  await first.getByLabel('Tags for project-0.txt').focus();
+  await expect(first.getByRole('heading',{name:'Atlas inventory'})).toBeVisible();
+  await first.getByLabel('Tags for project-0.txt').fill('logistics, warehouse');
+  await page.getByLabel('Search documents',{exact:true}).focus();
+  await page.getByLabel('Search documents',{exact:true}).fill('warehouse');
+  await expect(page.locator('article')).toHaveCount(1);
+  await expect(page.getByRole('heading',{name:'Atlas inventory'})).toBeVisible();
+  await page.getByLabel('Search documents',{exact:true}).fill('no-such-document');
+  await expect(page.getByText('No documents match your search.')).toBeVisible();
+  await page.getByRole('button',{name:'Clear search'}).click();
+  await expect(page.locator('article')).toHaveCount(17);
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Atlas inventory'})).toBeVisible();
+});
+
+test('preview opens in the viewport with trapped focus and restores its trigger',async({page})=>{
+  await app(page,libraryDocuments());
+  await page.route('**/api/assistant/documents/doc-16',route=>route.fulfill({json:{title:'Project 16',content:'Workflow: collect, validate, submit, confirm.\n'.repeat(200)}}));
+  await page.goto('/chat-assistant?tab=knowledge');
+  const trigger=page.locator('article').last().getByRole('button',{name:'Preview',exact:true});
+  await trigger.click();
+  const preview=page.getByRole('dialog',{name:'Document preview'});
+  await expect(preview).toBeInViewport();
+  await expect(preview.getByRole('button',{name:'Close preview'})).toBeFocused();
+  expect(await preview.locator('pre').evaluate(e=>e.scrollHeight>e.clientHeight)).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(()=>!!document.activeElement?.closest('dialog'))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);await expect(trigger).toBeFocused();
 });
