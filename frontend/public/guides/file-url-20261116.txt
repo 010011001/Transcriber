@@ -1,0 +1,19 @@
+Transcribe a file or YouTube link
+Updated November 16, 2026
+Example workspace. Responses and processing are simulated.
+
+00:00:00 — Choose a file or public link
+Open Transcripts. Upload an audio or video file, or paste a public YouTube link. Only submit material you are authorized to transcribe and process.
+
+00:00:11 — Upload your recording
+Choose a recording from your device. The upload continues on the processing screen. Keep the page open until uploading finishes; processing can continue after that.
+
+00:00:22 — Review the finished transcript
+When the job completes, open the transcript. Review names, numbers and technical terms before sharing it. Processing time varies with the recording, queue and provider availability.
+
+00:00:36 — Try a YouTube link
+For a link, paste the full public video URL and submit it. SoundInked uses available captions or retrieves the media for transcription. Private, restricted or unavailable videos may not work.
+
+00:00:51 — Copy or download the text
+Open the finished result to copy or download its text. If a URL cannot be retrieved, check that it is public, or upload an authorized copy of the recording instead.
+

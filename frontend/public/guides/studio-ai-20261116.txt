@@ -1,0 +1,19 @@
+Summarize a transcript with Studio AI
+Updated November 16, 2026
+Example workspace. Responses and processing are simulated.
+
+00:00:00 — Open a finished transcript
+Open a completed transcript. Studio AI appears beside the source text, with cards suited to the detected content type. Choose a transcript you have permission to analyze.
+
+00:00:12 — Generate a summary
+Open Summary, then choose Generate for a concise overview. Keep the source nearby and check the facts. Generation can take time; the guide uses example responses and does not represent a speed benchmark.
+
+00:00:28 — Find the next actions
+Open Action Items and choose Generate to see proposed next steps. Check that owners and dates actually appear in the source. Treat missing details as unknown rather than assuming the assistant can fill them in.
+
+00:00:41 — Ask a focused question
+Use Ask anything for a question about this transcript, such as who owns the launch checklist. A specific question usually makes the answer easier to verify.
+
+00:00:53 — Review and keep the result
+Review the generated text before using it. Copy the result you need. Card allowances and any additional credit cost are shown in the app; starting another card may use your allowance or credits.
+

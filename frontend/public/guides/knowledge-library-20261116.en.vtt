@@ -1,0 +1,47 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.791
+Open Chat Assistant and choose the assistant you want to teach.
+
+00:00:04.791 --> 00:00:07.840
+Select Knowledge to manage its reference documents.
+
+00:00:09.040 --> 00:00:16.394
+Choose Upload files for several documents, or Upload folder for
+a project collection.
+
+00:00:16.394 --> 00:00:21.485
+Text, Markdown, text-based PDF and Word documents are supported.
+
+00:00:21.485 --> 00:00:24.880
+Keep each file under five megabytes.
+
+00:00:26.080 --> 00:00:30.400
+Wait until the documents are ready, then open Preview.
+
+00:00:30.400 --> 00:00:33.280
+Check that the text is readable.
+
+00:00:33.280 --> 00:00:37.600
+Scanned PDFs need text recognition before you import them.
+
+00:00:38.800 --> 00:00:40.587
+New imports start disabled.
+
+00:00:40.587 --> 00:00:45.503
+Enable only the documents this assistant and its visitors may
+use.
+
+00:00:45.503 --> 00:00:51.759
+Disabling a source later stops future retrieval; it does not
+erase earlier chat replies.
+
+00:00:52.959 --> 00:00:57.107
+Open Playground and ask a specific question about your projects.
+
+00:00:57.107 --> 00:01:00.426
+Check the reference source titles below the reply.
+
+00:01:00.426 --> 00:01:04.159
+Ask list all projects to see the document catalogue.
+

@@ -1,0 +1,19 @@
+Upload your CV and add projects
+Updated November 16, 2026
+Example workspace. Responses and processing are simulated.
+
+00:00:00 — Find the profile editor
+In Chat Assistant, select Settings, then Upload CV and add projects. This opens the editor for the assistant you selected.
+
+00:00:10 — Choose your CV
+Use the CV upload area to select a PDF or Word document, up to five megabytes. Use a document with selectable text so the information can be extracted.
+
+00:00:22 — Review before applying
+Review the suggested sections in the preview. Keep the sections you want and choose Apply Selected. Uploading alone does not apply the preview to your profile.
+
+00:00:34 — Add project context
+Choose Add projects for reference. Describe what you built, the tools you used and the result, then save. For many project files, use the Knowledge Library instead.
+
+00:00:46 — Test what the assistant knows
+Return to Playground and ask about your experience. Check the answer against your CV. Your selected profile information can inform replies, so include only details you intend to share.
+

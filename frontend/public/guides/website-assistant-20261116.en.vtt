@@ -1,0 +1,54 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.535
+First prepare your assistant and enable the knowledge it may
+share.
+
+00:00:04.535 --> 00:00:08.658
+Open Integration and create a website assistant for that
+profile.
+
+00:00:08.658 --> 00:00:10.720
+Website conversations use text chat.
+
+00:00:11.920 --> 00:00:17.364
+Add your website origin, including H T T P S and the domain.
+
+00:00:17.364 --> 00:00:20.715
+The assistant accepts requests only from allowed websites.
+
+00:00:20.715 --> 00:00:26.160
+Add separate origins if you use both your main domain and a
+subdomain.
+
+00:00:27.360 --> 00:00:30.749
+Decide whether to save visitor conversations in Transcripts.
+
+00:00:30.749 --> 00:00:32.868
+Saving is off by default.
+
+00:00:32.868 --> 00:00:38.799
+Explain your choice and how visitor information is processed in
+your website privacy notice.
+
+00:00:40.000 --> 00:00:45.555
+Copy the snippet and paste it into your website, just before the
+closing body tag.
+
+00:00:45.555 --> 00:00:47.407
+Keep the widget switched on.
+
+00:00:47.407 --> 00:00:49.999
+Visitors do not need a SoundInked account.
+
+00:00:51.199 --> 00:00:56.122
+Open your website and ask a question that your enabled knowledge
+can answer.
+
+00:00:56.122 --> 00:00:58.394
+Check the response and source references.
+
+00:00:58.394 --> 00:01:02.559
+The chat box is text-only and does not request microphone
+access.
+

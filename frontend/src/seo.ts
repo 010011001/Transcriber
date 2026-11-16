@@ -154,7 +154,7 @@ export const PAGE_META: Record<string, PageMeta> = {
   '/help': {
     title: 'Help and setup guides — SoundInked',
     description:
-      'How to transcribe files and live audio, connect Cal.com and Facebook Page messages, and set up your AI assistant.',
+      'Captioned video walkthroughs and written help for CV uploads, project knowledge, website chat, YouTube transcription, Studio AI and live tools.',
   },
   '/contact': {
     title: 'Contact — SoundInked',

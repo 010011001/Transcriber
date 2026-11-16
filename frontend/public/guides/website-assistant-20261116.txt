@@ -1,0 +1,19 @@
+Publish a website chat assistant
+Updated November 16, 2026
+Example workspace. Responses and processing are simulated.
+
+00:00:00 — Create the website assistant
+First prepare your assistant and enable the knowledge it may share. Open Integration and create a website assistant for that profile. Website conversations use text chat.
+
+00:00:11 — Allow your website
+Add your website origin, including H T T P S and the domain. The assistant accepts requests only from allowed websites. Add separate origins if you use both your main domain and a subdomain.
+
+00:00:27 — Choose whether to save chats
+Decide whether to save visitor conversations in Transcripts. Saving is off by default. Explain your choice and how visitor information is processed in your website privacy notice.
+
+00:00:40 — Copy the embed snippet
+Copy the snippet and paste it into your website, just before the closing body tag. Keep the widget switched on. Visitors do not need a SoundInked account.
+
+00:00:51 — Test as a visitor
+Open your website and ask a question that your enabled knowledge can answer. Check the response and source references. The chat box is text-only and does not request microphone access.
+

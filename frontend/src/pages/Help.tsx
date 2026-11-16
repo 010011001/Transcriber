@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { PLANS, FREE_TIER, TRIAL, ADDONS, RATES, LIMITS } from '../lib/plans';
+import HelpVideoGuides from '../components/HelpVideoGuides';
 
 /**
  * Public help centre (/help).
@@ -13,40 +14,6 @@ import { PLANS, FREE_TIER, TRIAL, ADDONS, RATES, LIMITS } from '../lib/plans';
  */
 
 const RESET = `${LIMITS.dailyResetUtcHour}:00 UTC`;
-
-// Short screen-recording walkthroughs, served as static assets from public/guides.
-// preload="none" + a light poster keeps the page cheap until someone hits play.
-const GUIDES = [
-  {
-    title: 'File & URL transcription',
-    len: '0:41',
-    src: '/guides/file-url.mp4',
-    poster: '/guides/file-url.jpg',
-    desc: 'Upload a file or paste a link, then turn it into a summary and action items with Studio AI.',
-  },
-  {
-    title: 'Live Transcript + AI Assistant',
-    len: '0:39',
-    src: '/guides/live-assistant.mp4',
-    poster: '/guides/live-assistant.jpg',
-    desc: 'Capture a conversation live while the assistant suggests your next question in real time.',
-  },
-  {
-    title: 'TTS Translator',
-    len: '0:36',
-    src: '/guides/tts-translator.mp4',
-    poster: '/guides/tts-translator.jpg',
-    desc: 'Speak in one language and hear it read back translated aloud.',
-  },
-
-  {
-    title: 'Website assistant',
-    len: '0:49',
-    src: '/guides/website-assistant.mp4',
-    poster: '/guides/website-assistant.jpg',
-    desc: 'Put your assistant on your own site — visitors type, or talk, and it can book for them.',
-  },
-];
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
@@ -82,36 +49,11 @@ function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
   );
 }
 
-function VideoGuide({ title, desc, src, poster, len }: { title: string; desc: string; src: string; poster: string; len: string }) {
-  return (
-    <div className="rounded-xl border border-outline/20 overflow-hidden bg-surface-container-low">
-      <video
-        className="w-full aspect-video bg-black"
-        controls
-        preload="none"
-        poster={poster}
-        playsInline
-        aria-label={`${title} — video guide`}
-      >
-        <source src={src} type="video/mp4" />
-        Your browser can’t play this video.
-      </video>
-      <div className="p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-on-surface">{title}</h3>
-          <span className="text-[11px] font-medium text-on-surface-variant shrink-0 tabular-nums">{len}</span>
-        </div>
-        <p className="text-xs text-on-surface-variant mt-1 leading-relaxed">{desc}</p>
-      </div>
-    </div>
-  );
-}
-
 const yes = <span className="text-green font-semibold">Yes</span>;
 const no = <span className="text-on-surface-variant">—</span>;
 
 export default function Help() {
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
 
   // Deep links land here from in-app entry points (credits widget -> #credits,
   // lock screens -> #plans). React Router does NOT scroll to a hash on its own,
@@ -127,26 +69,33 @@ export default function Help() {
       }
     }
     window.scrollTo(0, 0);
-  }, [hash]);
+  }, [hash, search]);
 
   const tiers = [PLANS.starter, PLANS.creator, PLANS.pro];
 
   return (
     <div className="w-full pt-8 pb-16 px-6">
-      <div className="max-w-3xl mx-auto">
+      <div className="max-w-6xl mx-auto">
         <div className="mb-10">
           <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Help centre</p>
-          <h1 className="text-4xl font-extrabold text-on-surface mb-2">How to use SoundInked</h1>
-          <p className="text-sm text-on-surface-variant">
-            Turn any recording, link, or live conversation into text you can search, summarise and act on.
+          <h1 className="text-4xl font-extrabold text-on-surface mb-3">Help &amp; guides</h1>
+          <p className="max-w-2xl text-base leading-relaxed text-on-surface-variant">
+            Upload your CV, teach an assistant about your projects, or turn a recording into useful text. Follow a video or find the instructions below.
           </p>
+          <div className="mt-5 flex flex-wrap gap-2 text-xs font-semibold"><Link to="?guide=cv-projects#guides" className="rounded-full bg-primary/10 px-3.5 py-2 text-primary hover:bg-primary/15">I want to upload my CV</Link><Link to="?guide=knowledge-library#guides" className="rounded-full bg-primary/10 px-3.5 py-2 text-primary hover:bg-primary/15">I have lots of project files</Link><Link to="?guide=file-url#guides" className="rounded-full bg-primary/10 px-3.5 py-2 text-primary hover:bg-primary/15">I want to transcribe a link</Link><a href="#help-topics" className="rounded-full px-3.5 py-2 text-on-surface-variant hover:text-primary">Browse written help ↓</a></div>
         </div>
 
-        {/* Contents */}
-        <nav className="mb-10 grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div className="space-y-10 text-on-surface-variant leading-relaxed">
+          <Section id="guides" title="Watch and follow along">
+            <HelpVideoGuides />
+          </Section>
+          <section id="help-topics" className="scroll-mt-24">
+            <h2 className="text-lg font-bold text-on-surface mb-3">Browse written help</h2>
+        <nav aria-label="Help contents" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
           {[
-            ['start', 'Getting started'],
             ['guides', 'Video guides'],
+            ['start', 'Getting started'],
+            ['knowledge', 'CV & project files'],
             ['credits', 'How credits work'],
             ['plans', 'Plans'],
             ['tools', 'The tools'],
@@ -165,9 +114,13 @@ export default function Help() {
             </a>
           ))}
         </nav>
-
-        <div className="space-y-10 text-on-surface-variant leading-relaxed">
+          </section>
           <Section id="start" title="Getting started">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Link to="/chat-assistant" className="rounded-xl border border-outline/25 bg-surface p-4 hover:border-primary/40"><h3 className="font-semibold text-on-surface">Build a chat assistant</h3><p className="mt-1 text-sm">Create a profile, upload your CV or project files, enable its sources, then test in Playground.</p></Link>
+              <Link to="/transcripts" className="rounded-xl border border-outline/25 bg-surface p-4 hover:border-primary/40"><h3 className="font-semibold text-on-surface">Transcribe a recording</h3><p className="mt-1 text-sm">Upload an audio/video file or public link, then read, summarize or export the result.</p></Link>
+            </div>
+            <h3 className="font-semibold text-on-surface pt-2">Your first transcript</h3>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
                 <span className="font-semibold text-on-surface">Add something to transcribe.</span>{' '}
@@ -186,16 +139,19 @@ export default function Help() {
             </ol>
           </Section>
 
-          <Section id="guides" title="Video guides">
-            <p>
-              Short walkthroughs of the main tools — click any to play. Each one follows the whole flow
-              end to end, from opening the tool to exporting or saving your result.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-              {GUIDES.map((g) => (
-                <VideoGuide key={g.src} {...g} />
-              ))}
+          <Section id="knowledge" title="CVs, projects and the Knowledge Library">
+            <p>There are two ways to teach your assistant. Use <strong className="text-on-surface">CV upload</strong> for a short professional profile you can review and edit. Use the <strong className="text-on-surface">Knowledge Library</strong> for complete project documents, workflows and other reference files.</p>
+            <div className="space-y-2">
+              {[
+                ['Where is the CV upload?', <>Open Chat Assistant, choose your assistant, then Settings → Upload CV &amp; add projects / edit instructions. Select a PDF or DOCX up to {LIMITS.cvMaxMB} MB. Review the preview and choose Apply Selected; uploading alone does not apply it. <Link className="font-semibold text-primary" to="?guide=cv-projects#guides">Watch CV upload →</Link></>],
+                ['How do I add lots of project or workflow files?', <>Open Chat Assistant → Knowledge. Choose Upload files for multiple files, or Upload folder for a collection on your device. Use TXT, Markdown, text-based PDF or DOCX. Each batch can contain {LIMITS.knowledgeLibrary.batchFiles} files and {LIMITS.knowledgeLibrary.batchMB} MB total, with a {LIMITS.knowledgeLibrary.fileMB} MB limit per file. Review each upload result, then enable the ready documents. <Link className="font-semibold text-primary" to="?guide=knowledge-library#guides">Watch knowledge import →</Link></>],
+                ['Why does my PDF fail or have no readable text?', <>The importer needs selectable text. Image-only scans need OCR first. Password protection, unsupported formats, an empty file or a file over the limit can also prevent import. Check the result shown beside that file; a failed file does not mean every file in the batch failed.</>],
+                ['Why does the assistant not know a file I uploaded?', <>Confirm that you selected the right assistant, the document is ready and “Use for this assistant” is enabled. New documents start disabled. Preview the text, give the source a clear title and search tags, then ask a specific question in Playground. Check the source titles returned with the reply. Retrieval may omit an unrelated or weakly matched passage.</>],
+                ['Can I reuse files or replace an outdated version?', <>Use the existing-document attachment control in Knowledge to reuse your own library sources. Replace updates a document after indexing succeeds. Disabling a document affects retrieval for the selected assistant. Deleting the library document removes it across your assistants; earlier saved chat replies remain.</>],
+                ['Will visitors see my CV and project information?', <>Selected profile sections and enabled documents can inform replies on your published channels. Raw library previews require your account, but content and source titles can appear in answers. Include only material you are authorized to share. Review your visitor privacy notice before publishing.</>],
+              ].map(([question, answer]) => <details key={String(question)} className="rounded-xl border border-outline/25 bg-surface px-4 py-3"><summary className="cursor-pointer text-sm font-semibold text-on-surface">{question}</summary><div className="mt-3 text-sm leading-relaxed">{answer}</div></details>)}
             </div>
+            <p className="text-sm">You can keep up to {LIMITS.knowledgeLibrary.documents.toLocaleString()} documents and {LIMITS.knowledgeLibrary.accountMB} MB of extracted text in an account. Keep your original files: the library retains extracted text rather than an original-file download. See the <Link to="/privacy" className="font-semibold text-primary">Privacy Policy</Link> for retention and deletion details.</p>
           </Section>
 
           <Section id="credits" title="How credits work">
@@ -366,7 +322,7 @@ export default function Help() {
               certified translation is required.
             </p>
 
-            <h3 className="text-base font-bold text-on-surface pt-2">AI Assistant</h3>
+            <h3 className="text-base font-bold text-on-surface pt-2">Live Coach</h3>
             <p>
               During a live session the assistant listens and suggests what to say next, working from a
               knowledge base you write in advance. There are three kinds — <span className="font-medium text-on-surface">Interview</span>{' '}
@@ -375,7 +331,7 @@ export default function Help() {
               (your track record and the questions you need answered).
             </p>
             <p>
-              Build these on the AI Assistant page: create a profile, add sections, and star the one you
+              Build these on the <Link to="/assistant" className="font-medium text-primary">Live Coach</Link> page: create a profile, add sections, and star the one you
               want live sessions to use. Each section holds up to {LIMITS.knowledgeChars.toLocaleString()}{' '}
               characters. For an interview profile you can upload a CV (.pdf or .docx, up to {LIMITS.cvMaxMB} MB)
               and it will fill the sections for you to review.
@@ -548,26 +504,26 @@ export default function Help() {
               Conversations are <span className="font-semibold text-on-surface">not saved by
               default</span> and the widget tells visitors so. Turn on "Save conversations"
               and they appear in your Transcripts, tagged <em>Website</em> so they're easy to
-              tell apart from your own voice sessions. Your visitors' messages are your
+              tell apart from your own in-app chats. Your visitors' messages are your
               responsibility, so check what your country requires you to disclose first.
             </p>
             <p>
-              You choose how visitors reach it: <span className="font-semibold text-on-surface">type
-              only</span>, <span className="font-semibold text-on-surface">talk only</span>, or{' '}
-              <span className="font-semibold text-on-surface">let them choose</span> — which asks
-              once, when the chat box opens, and then stays on whatever they picked for the rest
-              of the conversation.
+              The website assistant uses <span className="font-semibold text-on-surface">text
+              chat</span>. Visitors type a message; it answers using the selected profile and
+              enabled knowledge sources. They do not need a SoundInked account, and the chat box
+              does not request microphone access.
             </p>
             <p>
-              Whichever you pick, someone whose microphone is blocked or missing always gets the
-              text box back, with a line saying why. A denied permission should cost them the
-              microphone, not the ability to reach you. The same happens if speech itself fails
-              mid-conversation: it says so once and carries on in text.
+              Test the published assistant on an allowed website. If it cannot answer a question,
+              check the selected profile and enabled sources in Chat Assistant → Knowledge. If it
+              cannot load, check the embed snippet, allowed website origin and daily conversation
+              limit. Conversational Voice AI has been retired; the transcription and translation
+              tools still support speech.
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">Letting it book appointments</h3>
             <p>
-              Under Integration → Booking &amp; actions you can connect a calendar, and the
+              Under <Link to="/connectors" className="font-medium text-primary">Connectors → Actions</Link> you can connect a calendar, and the
               assistant will check whether a time is genuinely free before it offers or books
               it. Two ways in:
             </p>
@@ -593,9 +549,10 @@ export default function Help() {
               went wrong from inside a live conversation.
             </p>
             <p>
-              You don't need to write anything in your profile to switch booking on. Once a
-              calendar is connected the assistant knows it can check, book, move and cancel,
-              and it will do those things rather than telling people to phone you.
+              Connecting a calendar makes its booking tools available to the assistant. Keep
+              your instructions consistent with the actions you allow, and review any required
+              confirmation before booking, moving or cancelling an appointment. Treat an action
+              as completed only when the connected service confirms success.
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">Four things that catch people out</h3>
@@ -783,9 +740,10 @@ export default function Help() {
               ))}
             </dl>
             <p>
-              Anything else — use <span className="font-semibold text-on-surface">Share feedback</span> at
-              the bottom of the app. Include the transcript name or roughly when it happened and it's much
-              faster to look into.
+              Anything else — use <span className="font-semibold text-on-surface">Feedback</span> at
+              the bottom of this page, or <Link to="/contact" className="font-semibold text-primary">Contact</Link>.
+              Include the tool, the error message and roughly when it happened. Avoid sending private
+              CV or customer content unless support asks for it.
             </p>
           </Section>
 
@@ -794,6 +752,9 @@ export default function Help() {
               head={['Thing', 'Limit']}
               rows={[
                 ['Upload size', `${LIMITS.webUploadGB} GB in the app · ${LIMITS.apiUploadMB} MB via the API`],
+                ['Knowledge file', `${LIMITS.knowledgeLibrary.fileMB} MB · TXT, MD, text-based PDF or DOCX`],
+                ['Knowledge batch', `${LIMITS.knowledgeLibrary.batchFiles} files · ${LIMITS.knowledgeLibrary.batchMB} MB total`],
+                ['Knowledge account storage', `${LIMITS.knowledgeLibrary.documents.toLocaleString()} documents · ${LIMITS.knowledgeLibrary.accountMB} MB of extracted text`],
                 ['Live session length', `${LIMITS.liveMaxHours} hours`],
                 ['Daily free credits', `${FREE_TIER.dailyCredits}, reset ${RESET} (file & link only)`],
                 ['Studio AI cards', `Daily by plan, reset ${RESET}`],

@@ -1,0 +1,19 @@
+Use Live Transcript and Live Coach
+Updated November 16, 2026
+Example workspace. Responses and processing are simulated.
+
+00:00:00 — Prepare a coaching profile
+Open Live Transcript. Choose Interview, Sales or Discovery if you want Live Coach suggestions, then choose the prepared profile for that conversation. Use no assistant for transcription alone.
+
+00:00:15 — Confirm permission before capture
+Tell participants how their speech will be transcribed and processed, and obtain the permissions your situation requires. The checkbox records your acknowledgement, not their consent.
+
+00:00:26 — Start and select an audio source
+Start the session and allow microphone access. If the browser offers tab or screen capture, select the intended source and share its audio. Use headphones to reduce echo.
+
+00:00:39 — Follow the transcript and coaching
+Watch the transcript while you speak. With coaching enabled, suggestions appear alongside the conversation. Review them before using them; they are prompts for you, not automatic messages to participants.
+
+00:00:52 — Stop and save
+Choose Stop and Save when finished, and wait for saving to complete. Open the saved transcript from Transcripts. Optional local audio recordings stay on your device and have separate handling.
+

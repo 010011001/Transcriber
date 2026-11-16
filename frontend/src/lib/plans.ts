@@ -121,6 +121,7 @@ export const LIMITS = {
   liveMaxHours: 2,           // LIVE_MAX_DURATION_SEC (7200)
   knowledgeChars: 8000,      // SECTION_CONTENT_MAX (Assistant.tsx)
   cvMaxMB: 5,                // CV upload guard
+  knowledgeLibrary: { fileMB: 5, batchFiles: 100, batchMB: 20, documents: 1000, accountMB: 50 }, // knowledge_library service/routes + migration 38
   starterCoachPreviews: 5,   // STARTER_COACH_PREVIEWS_PER_WEEK (per ISO week)
   dailyResetUtcHour: 12,     // free credits + Studio AI cards reset at noon UTC
   apiPerMinute: { creator: 10, pro: 20 },   // tiers.TIER_MATRIX api_rpm

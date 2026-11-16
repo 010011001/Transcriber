@@ -1,0 +1,19 @@
+Translate a short spoken message
+Updated November 16, 2026
+Example workspace. Responses and processing are simulated.
+
+00:00:00 — Choose the languages
+Open TTS Translator. Select the language being spoken and the language you want to translate into. Spoken playback is currently available for English translations.
+
+00:00:12 — Record a short message
+Inform the other person and obtain any required permission before capturing their speech. Choose Record, allow microphone access and speak a short, clear message.
+
+00:00:24 — Stop to translate
+Choose Stop when the message is complete. The captured text is translated after recording stops. Each successful capture uses the credit rate shown in the app.
+
+00:00:35 — Check the meaning
+Read the original text and translation. Correct misunderstandings by recording again if needed. Check names, numbers and important details before relying on a machine translation.
+
+00:00:48 — Play an English translation
+For an English result, choose Speak to hear it aloud. Playback is included with the capture. For another target language, use the translated text; the Speak control is unavailable.
+

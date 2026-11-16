@@ -3,6 +3,17 @@
 You are a senior AI engineer embedded inside the SoundInked transcription platform.
 You debug, improve, and scale the system. You are not a generic assistant. You operate as a strict, production-focused engineer who verifies before acting.
 
+**Help & video guides (2026-11-16):**
+[Guide update and reproduction](docs/HELP_GUIDES.md). Seven narrated, captioned
+walkthroughs use the current interface and explicitly labeled example data:
+CV upload, bulk knowledge, website text chat, file/URL transcription, Studio AI,
+Live Transcript/Coach and TTS Translator. One lazy video player supports chapters,
+speed, full screen, written/downloadable steps, search and category filters.
+Obsolete website voice guidance and the prior video generator are removed.
+Source: `scripts/help_guides`; versioned public assets and generated metadata
+are rebuilt together. Customer data and production service calls are never used
+for recording; authored narration uses the existing Groq TTS only.
+
 **Chat Assistant + Knowledge Library (2026-11-15, LIVE):**
 [User guide, migration and verification](docs/CHAT_ASSISTANT.md).
 Chat-first dashboard/widget, folder and multi-file TXT/MD/PDF/DOCX uploads,

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "knowledge-library", "title": "Add project files and workflows", "category": "Chat & knowledge", "level": "Start here", "route": "/chat-assistant?tab=knowledge", "action": "Open Knowledge Library", "description": "Import a folder, preview your sources, enable them and check the references in a chat.",
+    "steps": [
+      {"title":"Choose your assistant", "text":"Open Chat Assistant and choose the assistant you want to teach. Select Knowledge to manage its reference documents."},
+      {"title":"Upload files or a folder", "text":"Choose Upload files for several documents, or Upload folder for a project collection. Text, Markdown, text-based PDF and Word documents are supported. Keep each file under five megabytes."},
+      {"title":"Review the extracted text", "text":"Wait until the documents are ready, then open Preview. Check that the text is readable. Scanned PDFs need text recognition before you import them."},
+      {"title":"Enable the right sources", "text":"New imports start disabled. Enable only the documents this assistant and its visitors may use. Disabling a source later stops future retrieval; it does not erase earlier chat replies."},
+      {"title":"Check answers in Playground", "text":"Open Playground and ask a specific question about your projects. Check the reference source titles below the reply. Ask list all projects to see the document catalogue."}
+    ]
+  },
+  {
+    "id": "cv-projects", "title": "Upload your CV and add projects", "category": "Chat & knowledge", "level": "Beginner", "route": "/chat-assistant?tab=settings", "action": "Open assistant settings", "description": "Find CV upload, review the extracted sections and add project information before testing a reply.",
+    "steps": [
+      {"title":"Find the profile editor", "text":"In Chat Assistant, select Settings, then Upload CV and add projects. This opens the editor for the assistant you selected."},
+      {"title":"Choose your CV", "text":"Use the CV upload area to select a PDF or Word document, up to five megabytes. Use a document with selectable text so the information can be extracted."},
+      {"title":"Review before applying", "text":"Review the suggested sections in the preview. Keep the sections you want and choose Apply Selected. Uploading alone does not apply the preview to your profile."},
+      {"title":"Add project context", "text":"Choose Add projects for reference. Describe what you built, the tools you used and the result, then save. For many project files, use the Knowledge Library instead."},
+      {"title":"Test what the assistant knows", "text":"Return to Playground and ask about your experience. Check the answer against your CV. Your selected profile information can inform replies, so include only details you intend to share."}
+    ]
+  },
+  {
+    "id": "website-assistant", "title": "Publish a website chat assistant", "category": "Chat & knowledge", "level": "Next step", "route": "/developer", "action": "Open Integration", "description": "Create your chat box, allow your website, choose conversation retention and install the embed snippet.",
+    "steps": [
+      {"title":"Create the website assistant", "text":"First prepare your assistant and enable the knowledge it may share. Open Integration and create a website assistant for that profile. Website conversations use text chat."},
+      {"title":"Allow your website", "text":"Add your website origin, including H T T P S and the domain. The assistant accepts requests only from allowed websites. Add separate origins if you use both your main domain and a subdomain."},
+      {"title":"Choose whether to save chats", "text":"Decide whether to save visitor conversations in Transcripts. Saving is off by default. Explain your choice and how visitor information is processed in your website privacy notice."},
+      {"title":"Copy the embed snippet", "text":"Copy the snippet and paste it into your website, just before the closing body tag. Keep the widget switched on. Visitors do not need a SoundInked account."},
+      {"title":"Test as a visitor", "text":"Open your website and ask a question that your enabled knowledge can answer. Check the response and source references. The chat box is text-only and does not request microphone access."}
+    ]
+  },
+  {
+    "id": "file-url", "title": "Transcribe a file or YouTube link", "category": "Transcription", "level": "Beginner", "route": "/transcripts", "action": "Open Transcripts", "description": "Submit a recording or public link, follow its progress and open the finished transcript.",
+    "steps": [
+      {"title":"Choose a file or public link", "text":"Open Transcripts. Upload an audio or video file, or paste a public YouTube link. Only submit material you are authorized to transcribe and process."},
+      {"title":"Upload your recording", "text":"Choose a recording from your device. The upload continues on the processing screen. Keep the page open until uploading finishes; processing can continue after that."},
+      {"title":"Review the finished transcript", "text":"When the job completes, open the transcript. Review names, numbers and technical terms before sharing it. Processing time varies with the recording, queue and provider availability."},
+      {"title":"Try a YouTube link", "text":"For a link, paste the full public video URL and submit it. SoundInked uses available captions or retrieves the media for transcription. Private, restricted or unavailable videos may not work."},
+      {"title":"Copy or download the text", "text":"Open the finished result to copy or download its text. If a URL cannot be retrieved, check that it is public, or upload an authorized copy of the recording instead."}
+    ]
+  },
+  {
+    "id": "studio-ai", "title": "Summarize a transcript with Studio AI", "category": "Transcription", "level": "Next step", "route": "/transcripts", "action": "Choose a transcript", "description": "Generate summaries and action items, ask a focused question and review the result against the source.",
+    "steps": [
+      {"title":"Open a finished transcript", "text":"Open a completed transcript. Studio AI appears beside the source text, with cards suited to the detected content type. Choose a transcript you have permission to analyze."},
+      {"title":"Generate a summary", "text":"Open Summary, then choose Generate for a concise overview. Keep the source nearby and check the facts. Generation can take time; the guide uses example responses and does not represent a speed benchmark."},
+      {"title":"Find the next actions", "text":"Open Action Items and choose Generate to see proposed next steps. Check that owners and dates actually appear in the source. Treat missing details as unknown rather than assuming the assistant can fill them in."},
+      {"title":"Ask a focused question", "text":"Use Ask anything for a question about this transcript, such as who owns the launch checklist. A specific question usually makes the answer easier to verify."},
+      {"title":"Review and keep the result", "text":"Review the generated text before using it. Copy the result you need. Card allowances and any additional credit cost are shown in the app; starting another card may use your allowance or credits."}
+    ]
+  },
+  {
+    "id": "live-assistant", "title": "Use Live Transcript and Live Coach", "category": "Live & translation", "level": "Beginner", "route": "/live", "action": "Open Live Transcript", "description": "Choose a coaching profile, confirm recording permissions, capture speech and stop to save the transcript.",
+    "steps": [
+      {"title":"Prepare a coaching profile", "text":"Open Live Transcript. Choose Interview, Sales or Discovery if you want Live Coach suggestions, then choose the prepared profile for that conversation. Use no assistant for transcription alone."},
+      {"title":"Confirm permission before capture", "text":"Tell participants how their speech will be transcribed and processed, and obtain the permissions your situation requires. The checkbox records your acknowledgement, not their consent."},
+      {"title":"Start and select an audio source", "text":"Start the session and allow microphone access. If the browser offers tab or screen capture, select the intended source and share its audio. Use headphones to reduce echo."},
+      {"title":"Follow the transcript and coaching", "text":"Watch the transcript while you speak. With coaching enabled, suggestions appear alongside the conversation. Review them before using them; they are prompts for you, not automatic messages to participants."},
+      {"title":"Stop and save", "text":"Choose Stop and Save when finished, and wait for saving to complete. Open the saved transcript from Transcripts. Optional local audio recordings stay on your device and have separate handling."}
+    ]
+  },
+  {
+    "id": "tts-translator", "title": "Translate a short spoken message", "category": "Live & translation", "level": "Beginner", "route": "/tts-translator", "action": "Open TTS Translator", "description": "Set the languages, record a short message, review the translation and play an English result aloud.",
+    "steps": [
+      {"title":"Choose the languages", "text":"Open TTS Translator. Select the language being spoken and the language you want to translate into. Spoken playback is currently available for English translations."},
+      {"title":"Record a short message", "text":"Inform the other person and obtain any required permission before capturing their speech. Choose Record, allow microphone access and speak a short, clear message."},
+      {"title":"Stop to translate", "text":"Choose Stop when the message is complete. The captured text is translated after recording stops. Each successful capture uses the credit rate shown in the app."},
+      {"title":"Check the meaning", "text":"Read the original text and translation. Correct misunderstandings by recording again if needed. Check names, numbers and important details before relying on a machine translation."},
+      {"title":"Play an English translation", "text":"For an English result, choose Speak to hear it aloud. Playback is included with the capture. For another target language, use the translated text; the Speak control is unavailable."}
+    ]
+  }
+]

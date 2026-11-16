@@ -1,0 +1,19 @@
+Add project files and workflows
+Updated November 16, 2026
+Example workspace. Responses and processing are simulated.
+
+00:00:00 — Choose your assistant
+Open Chat Assistant and choose the assistant you want to teach. Select Knowledge to manage its reference documents.
+
+00:00:09 — Upload files or a folder
+Choose Upload files for several documents, or Upload folder for a project collection. Text, Markdown, text-based PDF and Word documents are supported. Keep each file under five megabytes.
+
+00:00:26 — Review the extracted text
+Wait until the documents are ready, then open Preview. Check that the text is readable. Scanned PDFs need text recognition before you import them.
+
+00:00:38 — Enable the right sources
+New imports start disabled. Enable only the documents this assistant and its visitors may use. Disabling a source later stops future retrieval; it does not erase earlier chat replies.
+
+00:00:52 — Check answers in Playground
+Open Playground and ask a specific question about your projects. Check the reference source titles below the reply. Ask list all projects to see the document catalogue.
+
