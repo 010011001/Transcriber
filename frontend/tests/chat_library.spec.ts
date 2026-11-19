@@ -34,6 +34,7 @@ async function app(page:Page,initialDocuments:any[]=[]){
       if(req.method()==='DELETE'){docs=docs.filter(d=>d.id!==id);return route.fulfill({json:{deleted:true}});}
       return route.fulfill({json:{...d,content:d.content||'Workflow: collect details, validate, submit and confirm.'}});
     }
+    if(path==='/api/chat/usage')return route.fulfill({json:{limit:null,used:0,remaining:null,resets_at:'2026-12-01T00:00:00Z'}});
     if(path==='/api/chat/sessions')return route.fulfill({json:{session_id:'synthetic-session',greeting:'Hello from Portfolio',credits_per_conversation:1}});
     if(path.endsWith('/synthetic-session/turn'))return route.fulfill({json:{reply:'Project 0 uses React.',sources:[{id:'doc-0',title:'Project 0'}],credits_charged:1}});
     if(/^\/(api|auth|profile|dashboard-stats|usage-stats)(\/|$)/.test(path))return route.fulfill({json:{}});

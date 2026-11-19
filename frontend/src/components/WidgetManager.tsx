@@ -9,6 +9,7 @@ import { widgetApi } from '../lib/widget';
 import { assistantApi } from '../lib/assistant';
 import type { WidgetConfig, WidgetDailyStat } from '../types/widget';
 import type { Profile } from '../types/assistant';
+import { useAuth } from '../contexts/AuthContext';
 
 /**
  * Website assistant (embeddable widget) management.
@@ -24,6 +25,8 @@ import type { Profile } from '../types/assistant';
  * more than one.
  */
 export default function WidgetManager() {
+  const {user}=useAuth();
+  const allowed=user?.access_summary?.website_assistant??user?.access_summary?.voice_agent??false;
   const { showError, showSuccess } = useToast();
   const navigate = useNavigate();
 
@@ -38,6 +41,7 @@ export default function WidgetManager() {
 
   // Resolve which voice profile we're managing before anything else.
   useEffect(() => {
+    if(!allowed){setLoading(false);return;}
     let cancelled = false;
     assistantApi.listProfiles()
       .then((all) => {
@@ -50,7 +54,7 @@ export default function WidgetManager() {
       })
       .catch(() => { if (!cancelled) { setProfiles([]); setLoading(false); } });
     return () => { cancelled = true; };
-  }, []);
+  }, [allowed]);
 
   const load = useCallback(async () => {
     if (!profileId) return;
@@ -113,6 +117,7 @@ export default function WidgetManager() {
     setDomainDraft('');
   }
 
+  if(!allowed)return <SaaSCard className="p-5"><Header/><p className="mt-3 text-sm text-on-surface-variant">Publish website chat with your business knowledge on Pro or during an active trial. Private CV and project chat is included on Starter and above.</p><button onClick={()=>navigate('/pricing')} className="mt-3 font-semibold text-primary">Upgrade to Pro</button></SaaSCard>;
   if (loading) {
     return (
       <SaaSCard className="p-5">

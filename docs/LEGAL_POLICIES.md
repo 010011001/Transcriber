@@ -3,6 +3,11 @@
 Revised 2026-11-15 for the retirement of conversational Voice AI and deployment
 of text-only Chat Assistant and the reusable Knowledge Library.
 
+November 19 package update: Terms now explain Starter/Creator private-chat
+allowances and shared-credit billing. Privacy covers the new billing/usage
+records and their owner-scoped data export. Those two pages are dated November
+19; Cookies and Recording Consent retain November 15. See [package rules](PRICING_ACCESS.md).
+
 ## Findings and changes
 
 - Terms and Privacy already named Reymark Fallorina as the individual operator

@@ -12,7 +12,7 @@ export default function Terms() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Terms of Service</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: November 15, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: November 19, 2026</p>
             <p className="mt-3 text-sm text-on-surface-variant">This revision covers text-only Chat Assistant, reusable knowledge documents, publishing responsibilities and current data handling.</p>
           </div>
 
@@ -79,7 +79,8 @@ export default function Terms() {
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>1,000 subscription credits per month + 20 free daily credits</li>
                     <li>Live Transcription and Live Translator</li>
-                    <li>5 AI-assistant preview sessions per week (resets weekly)</li>
+                    <li>5 Live Coach preview sessions per week (resets weekly); live transcription minutes still use credits</li>
+                    <li>50 private Chat Assistant conversations per UTC calendar month using your CV and project knowledge</li>
                     <li>20 free Studio AI cards per day · 2 concurrent services</li>
                     <li>Add-on credit packs available</li>
                   </ul>
@@ -88,7 +89,7 @@ export default function Terms() {
                   <p className="font-semibold text-on-surface mb-1">Creator ($20/month, auto-renews)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>2,000 subscription credits per month + 20 free daily credits</li>
-                    <li>Everything in Starter, plus unlimited AI assistant (Interview, Sales &amp; Discovery — no per-session charge), TTS Translator, and public API + webhooks (Chat Assistant API not included)</li>
+                    <li>Everything in Starter, with 200 private chat conversations per UTC calendar month, Live Coach without an extra session cap (live transcription minutes still use credits), TTS Translator, and public API + webhooks (Chat Assistant API not included)</li>
                     <li>50 free Studio AI cards per day · 3 concurrent services · higher queue priority</li>
                   </ul>
                 </div>
@@ -96,7 +97,7 @@ export default function Terms() {
                   <p className="font-semibold text-on-surface mb-1">Pro ($30/month, auto-renews)</p>
                   <ul className="list-disc pl-5 space-y-1 text-sm">
                     <li>3,000 subscription credits per month + 20 free daily credits</li>
-                    <li>Everything in Creator, plus Chat Assistant in the app, website chat and Chat Assistant API access</li>
+                    <li>Everything in Creator, with private chat using shared credits without an extra monthly conversation cap, website publishing, Messenger, bookings, business actions and Chat Assistant API access</li>
                     <li>100 free Studio AI cards per day · up to 7 concurrent services · top queue priority and highest API rate limits</li>
                   </ul>
                 </div>
@@ -105,7 +106,7 @@ export default function Terms() {
               <p className="mt-4 font-semibold text-on-surface">How credits work:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2 text-sm">
                 <li><strong>Daily free credits</strong> (20/day, all plans) can be spent on file and URL transcription only, and reset daily at 12:00 PM UTC — they do not accumulate.</li>
-                <li><strong>Subscription credits</strong> reset to your plan's full monthly amount at each renewal. Unused subscription credits do NOT roll over.</li>
+                <li><strong>Subscription credits</strong> reset to your plan's full monthly amount at monthly renewal, or on the first day of each UTC calendar month for annual plans. Unused subscription credits do NOT roll over.</li>
                 <li><strong>Add-on pack credits never expire.</strong> They are spent only after your subscription credits run out, and they remain in your account even if your subscription ends.</li>
                 <li><strong>Trial credits</strong> (50 for new accounts) work on every feature and expire 7 days after signup.</li>
                 <li>Spend order: daily free credits (file/URL only) → trial credits → subscription credits → add-on credits.</li>
@@ -116,11 +117,11 @@ export default function Terms() {
                 <li>File and URL transcription: 1 credit per started 3 minutes of audio</li>
                 <li>Live Transcription: 1 credit per 2 minutes; the AI assistant and Live Translator add NO extra charge</li>
                 <li>TTS Translator: 1 credit per successful audio capture (record, transcribe &amp; translate) — voice playback included at no extra charge</li>
-                <li>Chat Assistant (Pro or eligible trial): 1 credit per conversation, charged on the first successful reply; empty sessions are free</li>
+                <li>Private Chat Assistant (Starter, Creator, Pro or eligible trial): 1 credit per conversation, charged on the first successful reply; empty sessions and failed replies are free. Starter has a 50-conversation monthly cap and Creator 200; Pro and active trials have no extra monthly private-chat cap. Usage resets on the first day of each month at 00:00 UTC, separately from subscription credit renewals. Upgrades retain current-month usage; continuing an already billed conversation does not use another allowance slot</li>
                 <li>Studio AI cards: free within your plan's daily allowance, then 1 credit per additional card</li>
                 <li>Transcript translation: 3 credits for recordings under 30 minutes, 6 credits for longer recordings</li>
               </ul>
-              <p className="mt-2 text-sm">Current rates are always displayed in the app before you use a paid feature. We may adjust rates with notice per Section 13.</p>
+              <p className="mt-2 text-sm">Plan credits form one shared balance: published file hours and live hours are alternative maximums, not separate allowances. Website and Messenger conversations use their displayed credit rates and do not count against the private-chat allowance. Current rates are always displayed in the app before you use a paid feature. We may adjust rates with notice per Section 13.</p>
 
               <p className="mt-4 font-semibold text-on-surface">Payment and renewal terms:</p>
               <ul className="list-disc pl-5 space-y-1 mt-2">

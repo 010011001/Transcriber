@@ -26,10 +26,16 @@ def env(monkeypatch, fake_redis):
     monkeypatch.setattr('app.services.assistant_ownership.require_owned_assistant',lambda uid,pid: {'id':pid})
 
     monkeypatch.setattr(chat, "_greeting_for", lambda pid: "Hi, Maria Dental here.", raising=False)
+    monkeypatch.setattr(chat.private_chat_usage,'require_available',lambda *args: {'remaining':50})
+    billed=set()
+    def charge(uid,sid):
+        if sid in billed:return 0.0
+        billed.add(sid);state['charged'].append((uid,1.0));return 1.0
+    monkeypatch.setattr(chat.private_chat_usage,'charge',charge)
 
     import app.services.user_service as us
     monkeypatch.setattr(us, "get_paid_credits", lambda uid: state["credits"], raising=False)
-    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"full_name": "Ana"}, raising=False)
+    monkeypatch.setattr(us, "get_user_profile", lambda uid: {"full_name": "Ana",'subscription_tier':'pro'}, raising=False)
     monkeypatch.setattr(
         us, "consume_transcription_credit",
         lambda uid, amount=0: state["charged"].append((uid, amount)), raising=False,
@@ -178,3 +184,25 @@ def test_sweep_finalises_only_idle_sessions(env, fake_redis):
     fake_redis.hset(chat._skey(sid), "last_seen", str(time.time() - chat.STALE_GRACE_SEC - 10))
     assert chat.sweep_stale_chat_sessions() == 1
     assert env["saved"], "the sweep must persist what it finalises"
+
+
+def test_failed_generation_uses_no_allowance_or_credits(env):
+    sid = _start(env)
+    env['reply']=''
+    with pytest.raises(chat.ChatError):_run(chat.run_turn(USER,sid,'hello'))
+    assert not env['charged']
+    assert not any(t['role']=='user' for t in chat._history(sid))
+
+
+def test_billing_failure_withholds_reply_and_allows_retry(env,monkeypatch):
+    sid=_start(env)
+    charge=chat.private_chat_usage.charge
+    def unavailable(*args):
+        raise chat.private_chat_usage.ChatUsageError('usage_unavailable','Retry',503)
+    monkeypatch.setattr(chat.private_chat_usage,'charge',unavailable)
+    with pytest.raises(chat.private_chat_usage.ChatUsageError):_run(chat.run_turn(USER,sid,'hello'))
+    assert not any(t['role']=='user' for t in chat._history(sid))
+    assert chat._load(sid)['billed']=='0'
+    monkeypatch.setattr(chat.private_chat_usage,'charge',charge)
+    assert _run(chat.run_turn(USER,sid,'hello'))['credits_charged']==1
+    assert len(env['charged'])==1

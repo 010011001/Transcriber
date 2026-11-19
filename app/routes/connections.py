@@ -27,7 +27,7 @@ def _gate(user_id: str) -> None:
         profile = get_user_profile(user_id)
     except Exception:
         profile = {"subscription_tier": "free"}
-    if not can_access(profile, Service.VOICE_AGENT):
+    if not can_access(profile, Service.BUSINESS_ACTIONS):
         raise HTTPException(status_code=403, detail={
             "code": "not_entitled",
             "message": "Connections are available on the Pro plan or during your free trial.",

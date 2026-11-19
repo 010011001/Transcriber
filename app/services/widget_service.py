@@ -284,7 +284,7 @@ def start_session(public_key: str, origin: str) -> Dict[str, Any]:
         owner_profile = get_user_profile(owner_id)
     except Exception:
         owner_profile = {"subscription_tier": "free"}
-    if not can_access(owner_profile, Service.VOICE_AGENT):
+    if not can_access(owner_profile, Service.WEBSITE_ASSISTANT):
         raise WidgetError("The assistant is unavailable right now.", 403, "owner_not_entitled")
 
     # Cheap early rejections, so the widget can show an honest state instead of
@@ -444,6 +444,13 @@ async def run_chat_turn(token: str, message: str, origin: str) -> Dict[str, Any]
         raise WidgetError("The assistant is unavailable right now.", 404, "widget_not_found")
 
     owner_id = session.get("owner_id") or config["user_id"]
+
+    # A signed visitor token must not preserve publishing access after the
+    # owner's subscription lapses or is downgraded.
+    from app.services.access_control import can_access, Service
+    from app.services.user_service import get_user_profile
+    if not can_access(get_user_profile(owner_id), Service.WEBSITE_ASSISTANT):
+        raise WidgetError("The assistant is unavailable right now.", 403, "owner_not_entitled")
 
     # A voice-only widget still accepts typed turns, deliberately. The widget
     # falls back to the text box when a visitor's microphone is blocked or

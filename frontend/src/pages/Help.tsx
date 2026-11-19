@@ -173,7 +173,7 @@ export default function Help() {
                 ['AI Assistant during a live session', <span className="text-green font-semibold">Included</span>],
                 ['Studio AI card', `Free within your daily allowance, then ${RATES.cardOverflow} credit each`],
                 ['TTS Translator capture', `${RATES.ttsCapture} credit per capture — playback included`],
-                ['Chat Assistant — chat', '1 credit per conversation, charged on the first reply'],
+                ['Chat Assistant — chat', '1 credit per conversation, charged on the first successful reply; empty and failed chats are free'],
                 [
                   'Translating a transcript',
                   `${RATES.translateShort} credits under ${RATES.translateThresholdMinutes} min · ${RATES.translateLong} credits over`,
@@ -197,7 +197,7 @@ export default function Help() {
               </li>
               <li>
                 <span className="font-semibold text-on-surface">Plan credits</span> — your monthly allowance.
-                These reset to full on your renewal date; unused ones don't carry over.
+                These reset to full at monthly renewal, or on the first of each UTC month for annual plans; unused credits do not carry over.
               </li>
               <li>
                 <span className="font-semibold text-on-surface">Add-on credits</span> — bought in a pack.
@@ -237,7 +237,8 @@ export default function Help() {
                   ...tiers.map((t) => String(t.cardsPerDay)),
                 ],
                 ['TTS Translator', no, no, yes, yes],
-                ['Chat Assistant', no, no, no, yes],
+                ['Private chat conversations / month', no, '50', '200', 'Shared credits; no extra cap'],
+                ['Website chat, Messenger, bookings & Chat API', no, no, no, yes],
                 ['API & webhooks', no, no, yes, yes],
                 ['Jobs at once', String(FREE_TIER.concurrent), ...tiers.map((t) => String(t.concurrent))],
               ]}
@@ -360,7 +361,7 @@ export default function Help() {
             </p>
 
             <h3 className="text-base font-bold text-on-surface pt-2">Chat Assistant</h3>
-            <p>Create your assistant, upload CV, project and workflow files in Knowledge, and enable the documents it may use. Ask questions in Playground or publish the chat box on your website from Integration. Chat Assistant is text-only; Live Transcript, Live Coach and the translators still handle speech.</p>
+            <p>Create your assistant, upload CV, project and workflow files in Knowledge, and enable the documents it may use. Starter includes 50 private conversations per UTC calendar month; Creator includes 200. Pro has no extra private-chat conversation cap. Each successful new conversation uses 1 shared credit. Empty or failed chats do not use the allowance. Publishing website chat from Integration, Messenger, bookings and Chat API require Pro or an active trial. Ask private questions in Playground. Chat Assistant is text-only; Live Transcript, Live Coach and the translators still handle speech.</p>
             <p>Original knowledge file binaries are not retained; extracted text is saved in your account. Enable only information you may share in visitor replies. Disable a document to stop future retrieval for that assistant, or delete it from Knowledge to remove it across your assistants. Deleting an assistant leaves reusable library documents in your account, and deleting a source does not erase earlier saved replies. See the <Link to="/privacy" className="text-primary font-medium">Privacy Policy</Link> for storage and deletion details.</p>
             <p>TXT, Markdown, PDF and DOCX imports preserve complete text. Each reply searches the selected assistant's enabled documents. Chat costs 1 credit per conversation, charged on its first successful reply; an empty session is free. Saved conversations appear in Transcripts.</p>
 

@@ -519,3 +519,12 @@ def test_widget_chat_is_stored_as_its_own_source_type(widget_env, monkeypatch):
 
     assert captured["source_type"] == "widget_chat"
     assert captured["title_prefix"] == "Website chat"
+
+
+def test_existing_visitor_token_loses_access_on_owner_downgrade(widget_env):
+    token=_open(widget_env)
+    _run(ws.run_chat_turn(token,'hello',ORIGIN))
+    widget_env['tier']='creator'
+    with pytest.raises(ws.WidgetError) as error:_run(ws.run_chat_turn(token,'again',ORIGIN))
+    assert error.value.code=='owner_not_entitled'
+    assert len(widget_env['charged'])==1

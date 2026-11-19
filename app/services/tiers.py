@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 PAID_TIERS = ("starter", "creator", "pro")
+PRIVATE_CHAT_MONTHLY_LIMITS={'starter':50,'basic':50,'creator':200,'pro':None}
 
 # Everything a tier grants numerically, in one table. Per-service ACCESS
 # lives next to the gates in access_control.SERVICE_POLICY; keep quantities

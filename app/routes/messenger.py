@@ -41,6 +41,11 @@ manage_router = APIRouter(prefix="/api/messenger", tags=["messenger"])
 GRAPH = f"https://graph.facebook.com/{settings.FACEBOOK_GRAPH_VERSION}"
 
 
+def _messenger_gate(user=Depends(require_auth)):
+    from app.services.access_control import require_service,Service
+    return require_service(Service.MESSENGER)(user)
+
+
 def _auth(token: str) -> dict:
     """Bearer header, never a query parameter — httpx logs URLs at INFO, so
     ?access_token=... wrote live credentials into the container logs."""
@@ -167,7 +172,7 @@ async def receive_customer_webhook(slug: str, request: Request,
 
 # ── connecting a Page ─────────────────────────────────────────────────────
 
-@manage_router.get("/pages")
+@manage_router.get("/pages",dependencies=[Depends(_messenger_gate)])
 async def list_pages(user=Depends(require_auth)):
     """Pages this account has connected."""
     from app.services.supabase_client import get_supabase_client
@@ -225,7 +230,7 @@ def _public_base() -> str:
     return settings.FRONTEND_URL.rstrip("/")
 
 
-@manage_router.get("/app")
+@manage_router.get("/app",dependencies=[Depends(_messenger_gate)])
 async def get_app(user=Depends(require_auth)):
     """What the owner has configured, plus the URL to paste into Facebook."""
     from app.services.connection_service import facebook_app_for_user
@@ -238,7 +243,7 @@ async def get_app(user=Depends(require_auth)):
     }
 
 
-@manage_router.post("/app/verify-token")
+@manage_router.post("/app/verify-token",dependencies=[Depends(_messenger_gate)])
 async def new_verify_token(user=Depends(require_auth)):
     """Issue a fresh Verify Token for this owner's webhook.
 
@@ -255,7 +260,7 @@ async def new_verify_token(user=Depends(require_auth)):
                             detail={"code": e.code, "message": str(e)})
 
 
-@manage_router.post("/app/test")
+@manage_router.post("/app/test",dependencies=[Depends(_messenger_gate)])
 async def test_webhook(user=Depends(require_auth)):
     """Run Meta's handshake against our own webhook, over the public internet.
 
@@ -343,7 +348,7 @@ async def test_webhook(user=Depends(require_auth)):
                        f"challenge. Facebook needs a 200."}
 
 
-@manage_router.post("/app")
+@manage_router.post("/app",dependencies=[Depends(_messenger_gate)])
 async def save_app(body: FacebookAppRequest, user=Depends(require_auth)):
     from app.services.connection_service import save_facebook_app, ConnectionError_
     try:
@@ -369,7 +374,7 @@ class ManualPageRequest(BaseModel):
     profile_id: Optional[str] = None
 
 
-@manage_router.post("/connect-token")
+@manage_router.post("/connect-token",dependencies=[Depends(_messenger_gate)])
 async def connect_with_token(body: ManualPageRequest, user=Depends(require_auth)):
     """Verify a pasted Page token, subscribe the Page, then store it.
 
@@ -497,7 +502,7 @@ class PageSettings(BaseModel):
     store_conversations: Optional[bool] = None
 
 
-@manage_router.put("/pages/{page_id}")
+@manage_router.put("/pages/{page_id}",dependencies=[Depends(_messenger_gate)])
 async def update_page(page_id: str, body: PageSettings, user=Depends(require_auth)):
     from app.services.connection_service import update_messenger_page
     return update_messenger_page(user["sub"], page_id, body.enabled,

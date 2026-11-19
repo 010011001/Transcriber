@@ -1,8 +1,7 @@
-"""Text chat with your own assistant — the Chat tab on Voice/Chat AI.
+"""Private dashboard chat for paid tiers and active trials.
 
-Normal dashboard surface: cookie auth + browser-origin guard, and the same
-Pro gate the Voice tab uses. It is the same product, reached by typing instead
-of speaking, so it must not be easier to get at than the spoken version.
+Cookie auth and the browser-origin guard protect the dashboard. Publishing,
+business tools and the public Chat API have separate Pro permissions.
 """
 import logging
 from typing import Optional
@@ -13,13 +12,14 @@ from pydantic import BaseModel, Field
 from app.middleware.auth import require_auth
 from app.services import inapp_chat_service as chat
 from app.services.inapp_chat_service import ChatError
+from app.services.private_chat_usage import ChatUsageError
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/voice-chat", tags=["voice-chat"])
 
 
-def _fail(e: ChatError) -> HTTPException:
+def _fail(e) -> HTTPException:
     return HTTPException(status_code=e.status_code, detail={"code": e.code, "message": str(e)})
 
 
@@ -33,7 +33,7 @@ def _gate(user_id: str) -> dict:
     if not can_access(profile, Service.CHAT_ASSISTANT):
         raise HTTPException(status_code=403, detail={
             "code": "not_entitled",
-            "message": "Chat Assistant is available on the Pro plan or during your free trial.",
+            "message": "Private Chat Assistant requires Starter, Creator, Pro or an active free trial.",
             "upgrade_url": "/pricing",
         })
     return profile
@@ -43,13 +43,24 @@ class StartRequest(BaseModel):
     profile_id: Optional[str] = None
 
 
+@router.get('/usage')
+async def chat_usage(user=Depends(require_auth)):
+    _gate(user['sub'])
+    from app.services.private_chat_usage import usage
+    from starlette.concurrency import run_in_threadpool
+    try:
+        return await run_in_threadpool(usage,user['sub'])
+    except ChatUsageError as exc:
+        raise _fail(exc)
+
+
 @router.post("/sessions")
 async def start_chat(body: StartRequest, user=Depends(require_auth)):
     """Open a chat. Nothing is charged until the assistant actually replies."""
     _gate(user["sub"])
     try:
         return await chat.start_session(user["sub"], body.profile_id)
-    except ChatError as e:
+    except (ChatError,ChatUsageError) as e:
         raise _fail(e)
 
 
@@ -62,7 +73,7 @@ async def chat_turn(session_id: str, body: TurnRequest, user=Depends(require_aut
     profile = _gate(user["sub"])
     try:
         return await chat.run_turn(user["sub"], session_id, body.message,owner_profile=profile)
-    except ChatError as e:
+    except (ChatError,ChatUsageError) as e:
         raise _fail(e)
     except Exception as e:
         logger.error(f"[InAppChat] turn crashed: {e}")

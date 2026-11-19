@@ -121,7 +121,7 @@ export default function Footer() {
 
         <div className="border-t border-[#262626] pt-8 text-center">
           <p className="text-xs text-[#a3a3a3] mb-3">
-            Policies updated November 15, 2026 for Chat Assistant and the Knowledge Library.{' '}
+            Terms and Privacy updated November 19, 2026 for package access and private-chat usage records.{' '}
             <Link to="/privacy" className="underline hover:text-white">Read the privacy update</Link>
           </p>
           <p className="text-xs text-[#8a8a8a]">

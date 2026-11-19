@@ -11,7 +11,7 @@ interface Turn { role: 'user' | 'assistant'; text: string; sources?: {id:string;
  * as the Voice tab and produces the same transcript. Charged once, on the first
  * assistant reply, so opening the tab and typing nothing is free.
  */
-export default function ChatLane({ profileId }: { profileId: string | null }) {
+export default function ChatLane({ profileId,onUsageChange,newChatBlocked=false }: { profileId: string | null; onUsageChange?:()=>void; newChatBlocked?:boolean }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
@@ -50,6 +50,7 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
     try {
       const { data } = await api.post(`/api/chat/sessions/${sessionId}/turn`, { message: text });
       setTurns((prev) => [...prev, { role: 'assistant', text: data.reply, sources: data.sources }]);
+      onUsageChange?.();
     } catch (e: any) {
       setError(e?.response?.data?.detail?.message || 'Could not get a reply. Try again.');
     } finally {
@@ -73,12 +74,11 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 py-10">
         <p className="text-[13px] text-on-surface-variant max-w-sm">
-          Type to your assistant instead of speaking. Your instructions and searchable documents,
-          and it can use the same actions you've connected.
+          Ask questions using your instructions, CV and searchable documents.
         </p>
         <button
           onClick={start}
-          disabled={starting}
+          disabled={starting||newChatBlocked}
           className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-primary text-on-primary font-semibold text-[14px] hover:bg-primary/90 disabled:opacity-50 transition-colors"
         >
           {starting ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
@@ -87,6 +87,7 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
         <p className="text-[11px] text-on-surface-variant">
           {rate} credit per conversation, charged on the first reply.
         </p>
+        {newChatBlocked&&<p className="text-sm text-error">Your monthly private chat allowance is used up. It resets on the first of the next UTC month; you can also upgrade your plan.</p>}
         {error && <p className="text-[12px] text-red-500">{error}</p>}
       </div>
     );
@@ -111,8 +112,9 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
         ))}
         {sending && (
           <div className="flex justify-start">
-            <div className="px-3 py-2 rounded-2xl bg-surface-container border border-outline/10">
+            <div role="status" className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-container border border-outline/10">
               <Loader2 size={14} className="animate-spin text-on-surface-variant" />
+              <span className="text-xs text-on-surface-variant">Generating reply…</span>
             </div>
           </div>
         )}
@@ -149,6 +151,7 @@ export default function ChatLane({ profileId }: { profileId: string | null }) {
         </button>
         <button
           onClick={() => { end().then(start); }}
+          disabled={newChatBlocked||sending}
           className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-on-surface-variant hover:text-primary"
         >
           <RotateCcw size={12} /> New chat

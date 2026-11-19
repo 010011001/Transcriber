@@ -13,7 +13,10 @@ chat-only product and actual knowledge/data lifecycle on 2026-11-15. See
 Open **Chat Assistant** and select an assistant:
 
 - **Playground:** start a real chat and see reference source titles with replies.
-  Pro/eligible trial access and one credit per conversation are unchanged.
+  Starter includes 50 private conversations/month, Creator 200; Pro/trial have
+  no extra private cap. Each successful new conversation uses one shared credit.
+  Website/Messenger publishing, bookings and Chat API remain Pro/trial.
+  See [package access and quota rules](PRICING_ACCESS.md).
   Charging happens on the first successful reply; opening an empty session is free.
 - **Knowledge:** select multiple files or a folder. TXT, Markdown, text-based PDF
   and DOCX are supported. Preview, edit titles/tags, and enable the documents the

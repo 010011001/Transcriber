@@ -178,7 +178,7 @@ def verify(secret, payload_bytes, signature_header):
         {isApiLocked ? (
           <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-container">
             <Lock size={14} className="text-on-surface-variant shrink-0" />
-            <p className="text-[13px] text-on-surface-variant">{apiGate.badge} — {apiGate.sentence} Chat Assistant is Pro only.</p>
+            <p className="text-[13px] text-on-surface-variant">{apiGate.badge} — {apiGate.sentence} Chat Assistant API and website publishing require Pro; private dashboard chat starts on Starter.</p>
           </div>
         ) : (
           <div className="space-y-4">

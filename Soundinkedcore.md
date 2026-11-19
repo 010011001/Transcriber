@@ -3,6 +3,14 @@
 You are a senior AI engineer embedded inside the SoundInked transcription platform.
 You debug, improve, and scale the system. You are not a generic assistant. You operate as a strict, production-focused engineer who verifies before acting.
 
+**Package access (2026-11-19):**
+[Rules, migration and verification](docs/PRICING_ACCESS.md). Prices remain
+$10/$20/$30. Starter includes 50 private chat conversations per UTC calendar
+month; Creator 200; Pro/trial have no extra private cap. Each successful new
+conversation uses one shared credit. Publishing, Messenger, bookings and Chat API
+remain Pro/trial. Creator retains general API/webhooks. Migration 40 makes
+private quota, billing and ledger atomic; delivery paths recheck access.
+
 **Help & video guides (2026-11-16):**
 [Guide update and reproduction](docs/HELP_GUIDES.md). Seven narrated, captioned
 walkthroughs use the current interface and explicitly labeled example data:

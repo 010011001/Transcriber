@@ -17,12 +17,12 @@ No more duplicated `_has_tools_access` shims. No more inline
 helper. One file, grep-able, testable.
 
 Tier model (2026-07-16 billing redesign — STORED subscription state):
-    pro     : active Pro subscription ($29.99/mo)
-    creator : active Creator subscription ($19.99/mo)
-    starter : active Starter subscription ($9.99/mo)
+    pro     : active Pro subscription ($30/mo)
+    creator : active Creator subscription ($20/mo)
+    starter : active Starter subscription ($10/mo)
     free    : no subscription
         - If trial_ends_at > now → 7-day trial is active → ALL services unlocked
-        - Else → free features only (file/URL via daily credits, 3 cards/day)
+        - Else → free features only (file/URL via daily credits)
 
 Tier is written by the Dodo subscription webhooks (payments.py) and lazily
 expired by get_user_profile() (sub_renews_at + grace). This module reads the
@@ -50,6 +50,9 @@ class Service(str, Enum):
     TTS_TRANSLATOR = "tts_translator"          # /api/tts-translator/* + its WS
     VOICE_AGENT = "voice_agent"                # Voice AI — API-only product, Pro tier
     CHAT_ASSISTANT = "chat_assistant"
+    WEBSITE_ASSISTANT = "website_assistant"
+    BUSINESS_ACTIONS = "business_actions"
+    MESSENGER = "messenger"
 
 
 # ── Core predicate ────────────────────────────────────────────────────────
@@ -214,9 +217,16 @@ def can_access(profile: dict, service: Service) -> bool:
 
 SERVICE_POLICY[Service.CHAT_ASSISTANT] = {
     **SERVICE_POLICY[Service.VOICE_AGENT],
-    'message': 'Chat Assistant is available on Pro or during your free trial.',
+    'allowed_tiers': PAID_TIERS,
+    'message': 'Private Chat Assistant is available on Starter, Creator, Pro or during your free trial.',
     'error_code': 'chat_assistant_locked',
 }
+for _service,_label in ((Service.WEBSITE_ASSISTANT,'Website Chat Assistant'),
+                        (Service.BUSINESS_ACTIONS,'Business actions and bookings'),
+                        (Service.MESSENGER,'Messenger')):
+    SERVICE_POLICY[_service]={**SERVICE_POLICY[Service.VOICE_AGENT],
+        'message':f'{_label} requires Pro or an active free trial.',
+        'error_code':f'{_service.value}_locked'}
 
 
 def user_access_summary(profile: dict) -> dict:

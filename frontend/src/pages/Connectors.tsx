@@ -3,6 +3,8 @@ import { Calendar, MessageCircle, Plug, ExternalLink, Loader2 } from 'lucide-rea
 import { SaaSCard } from '../components';
 import ConnectionsManager from '../components/ConnectionsManager';
 import FacebookPagesManager from '../components/connectors/FacebookPagesManager';
+import { useAuth } from '../contexts/AuthContext';
+import { Link } from 'react-router-dom';
 
 /** Everything the assistant plugs into, in one place.
  *
@@ -60,6 +62,9 @@ function ComingSoon({ name, why }: { name: string; why: string }) {
 }
 
 export default function Connectors() {
+  const {user}=useAuth();
+  const business=user?.access_summary?.business_actions??user?.access_summary?.voice_agent??false;
+  const messenger=user?.access_summary?.messenger??user?.access_summary?.voice_agent??false;
   const [ready, setReady] = useState(false);
   useEffect(() => { setReady(true); }, []);
 
@@ -87,7 +92,7 @@ export default function Connectors() {
               blurb="Where your assistant answers people."
             />
             <div className="space-y-3">
-              <FacebookPagesManager />
+              {messenger?<FacebookPagesManager />:<SaaSCard className="p-4"><p className="text-sm">Messenger is available on Pro or during your free trial.</p><Link to="/pricing" className="mt-2 inline-block text-sm font-semibold text-primary">Upgrade to Pro</Link></SaaSCard>}
               <ComingSoon
                 name="WhatsApp Business"
                 why="How most customers actually message a business. Needs Meta business verification."
@@ -109,7 +114,7 @@ export default function Connectors() {
               title="Actions"
               blurb="What your assistant can do for a customer — check a time, take a booking."
             />
-            <ConnectionsManager />
+            {business?<ConnectionsManager />:<SaaSCard className="p-4"><p className="text-sm">Business actions and bookings require Pro or an active free trial.</p><Link to="/pricing" className="mt-2 inline-block text-sm font-semibold text-primary">Upgrade to Pro</Link></SaaSCard>}
           </section>
 
           {/* ── Destinations ─────────────────────────────────────────── */}

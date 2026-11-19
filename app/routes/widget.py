@@ -180,7 +180,7 @@ async def create_my_widget(body: CreateWidgetRequest, user=Depends(require_auth)
         profile = get_user_profile(user["sub"])
     except Exception:
         profile = {"subscription_tier": "free"}
-    if not can_access(profile, Service.VOICE_AGENT):
+    if not can_access(profile, Service.WEBSITE_ASSISTANT):
         raise HTTPException(status_code=403, detail={
             "code": "not_entitled",
             "message": "The website assistant is available on the Pro plan or during your free trial.",
@@ -225,6 +225,8 @@ class UpdateWidgetRequest(BaseModel):
 
 @manage_router.patch("/{widget_id}")
 async def update_my_widget(widget_id: str, body: UpdateWidgetRequest, user=Depends(require_auth)):
+    from app.services.access_control import require_service,Service
+    require_service(Service.WEBSITE_ASSISTANT)(user)
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
     if "allowed_origins" in fields:
         fields["allowed_origins"] = _clean_origins(fields["allowed_origins"])
@@ -260,6 +262,8 @@ def _clean_origins(origins: List[str]) -> List[str]:
 async def rotate_my_widget_key(widget_id: str, user=Depends(require_auth)):
     """Issue a new public key. The old snippet stops working immediately — this
     is the remedy when a key is being abused on a site you don't control."""
+    from app.services.access_control import require_service,Service
+    require_service(Service.WEBSITE_ASSISTANT)(user)
     try:
         return _public_view(ws.rotate_public_key(user["sub"], widget_id))
     except WidgetError as e:

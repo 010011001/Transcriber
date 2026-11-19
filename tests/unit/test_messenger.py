@@ -20,6 +20,11 @@ import json
 
 import pytest
 
+@pytest.fixture(autouse=True)
+def entitled_owner(monkeypatch):
+    monkeypatch.setattr('app.services.user_service.get_user_profile',lambda uid:{'subscription_tier':'pro'})
+    monkeypatch.setattr('app.services.access_control.get_user_profile',lambda uid:{'subscription_tier':'pro'})
+
 from app.services import messenger_service as ms
 
 
@@ -1076,3 +1081,28 @@ def test_nothing_new_means_nothing_stored(monkeypatch):
     assert ms.store_conversation(
         {"page_id": "P1", "user_id": "u1", "page_name": "Clinic",
          "store_conversations": True}, "PSID", from_index=1) is False
+
+
+def test_downgraded_owner_does_not_generate_or_send_reply(monkeypatch):
+    import asyncio
+    from unittest.mock import Mock
+    monkeypatch.setattr(ms.settings,'MESSENGER_ENABLED',True)
+    monkeypatch.setattr(ms,'already_handled',lambda mid:False)
+    monkeypatch.setattr(ms,'page_owner',lambda page:{'user_id':'synthetic-owner'})
+    monkeypatch.setattr('app.services.user_service.get_user_profile',lambda uid:{'subscription_tier':'creator'})
+    outgoing=Mock(side_effect=AssertionError('No Graph requests allowed'))
+    monkeypatch.setattr(ms,'send_text',outgoing)
+    assert asyncio.run(ms.handle_message('synthetic-page','synthetic-visitor','Hello','unique')) is None
+    outgoing.assert_not_called()
+
+
+def test_downgraded_page_cannot_transcribe_incoming_audio(monkeypatch):
+    import asyncio
+    from unittest.mock import Mock
+    monkeypatch.setattr(ms,'extract_messages',lambda payload:[{'page_id':'synthetic-page','audio_url':'https://example.invalid/note','text':''}])
+    monkeypatch.setattr(ms,'page_owner',lambda page:{'user_id':'synthetic-owner'})
+    monkeypatch.setattr('app.services.user_service.get_user_profile',lambda uid:{'subscription_tier':'creator'})
+    transcription=Mock(side_effect=AssertionError('No media processing allowed'))
+    monkeypatch.setattr(ms,'transcribe_voice_note',transcription)
+    assert asyncio.run(ms.handle_payload({}))==0
+    transcription.assert_not_called()

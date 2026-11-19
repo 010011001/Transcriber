@@ -55,6 +55,11 @@ def _is_available(spec: ToolSpec, context: ToolContext,
     if cache is None:
         cache = {}
 
+    if context.extra.get('personal_chat') and (
+        getattr(spec,'_requires_booking',False) or getattr(spec,'_requires_connection',None)
+    ):
+        return False
+
     if getattr(spec, "_requires_booking", False):
         key = "booking"
         if key not in cache:
@@ -95,6 +100,10 @@ def run_tool(name: str, arguments: Dict[str, Any], context: ToolContext) -> str:
         )
 
     try:
+        # Recheck at execution as well as discovery: model-proposed tool names
+        # do not grant a lower-tier private conversation business permissions.
+        if context.extra.get('personal_chat') and not _is_available(spec,context):
+            return 'UNAVAILABLE — Business actions require Pro. No action was performed.'
         result = spec.handler(arguments or {}, context)
         text = (result or "").strip()
         if not text:

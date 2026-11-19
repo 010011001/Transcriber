@@ -341,6 +341,14 @@ async def handle_message(page_id: str, psid: str, text: str, mid: str = "") -> O
         return None
     owner_id = page["user_id"]
 
+    # Revalidate on delivery as well as setup; a downgrade cannot keep using
+    # a previously connected Page or trigger an outgoing Graph request.
+    from app.services.user_service import get_user_profile
+    from app.services.access_control import can_access,Service
+    owner_profile=get_user_profile(owner_id)
+    if not can_access(owner_profile,Service.MESSENGER):
+        return None
+
     text = (text or "").strip()[:settings.MESSENGER_MAX_MESSAGE_CHARS]
     if not text:
         return None
@@ -649,6 +657,12 @@ async def handle_payload(payload: Dict[str, Any]) -> int:
     """Process one webhook body. Returns how many messages were answered."""
     answered = 0
     for msg in extract_messages(payload):
+        if msg['audio_url']:
+            from app.services.user_service import get_user_profile
+            from app.services.access_control import can_access,Service
+            page=page_owner(msg['page_id'])
+            if not page or not can_access(get_user_profile(page['user_id']),Service.MESSENGER):
+                continue
         text = msg["text"]
         if not text and msg["audio_url"]:
             text = transcribe_voice_note(msg["audio_url"])

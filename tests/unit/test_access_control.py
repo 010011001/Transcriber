@@ -237,7 +237,9 @@ def test_summary_for_starter():
 def test_summary_for_creator_lacks_only_voice_agent():
     summary = user_access_summary(_profile("creator"))
     assert summary["voice_agent"] is False
-    others = {k: v for k, v in summary.items() if k not in ("voice_agent", "chat_assistant")}
+    assert summary['chat_assistant'] is True
+    assert not summary['website_assistant'] and not summary['business_actions'] and not summary['messenger']
+    others = {k: v for k, v in summary.items() if k not in ("voice_agent", "website_assistant", "business_actions", "messenger")}
     assert all(others.values()), f"Creator should have everything but Voice AI: {summary}"
 
 

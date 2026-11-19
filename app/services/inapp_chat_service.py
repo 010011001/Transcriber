@@ -1,17 +1,9 @@
-"""Text conversations with your own assistant, inside SoundInked.
+"""Private text conversations with your own assistant.
 
-The Chat tab on the Voice/Chat AI page. Same assistant as the Voice tab and the
-same one your website visitors get — a different way to talk to it, not a
-different thing.
-
-Deliberately a REAL, BILLED conversation rather than a free preview: it is the
-same work as a website chat, it produces the same transcript, and two prices for
-one thing is impossible to explain on a pricing page. Charged on the FIRST
-assistant reply, so opening the tab and typing nothing costs nothing — the same
-empty-session guard every other path applies.
-
-State lives in Redis, keyed to the SESSION, and the owner is read from that
-session rather than from anything the caller sends.
+Starter and Creator have UTC calendar-month conversation caps. Pro and trials
+use shared credits without an additional private cap. The first successful
+reply commits the quota, credit deduction and ledger together in Postgres.
+Session ownership comes from Redis and verified authentication.
 """
 import asyncio
 import json
@@ -24,6 +16,7 @@ from typing import Any, Dict, List, Optional
 from app.config import settings
 # Module (not name) import so tests can monkeypatch get_redis_client.
 from app.services import redis_service
+from app.services import private_chat_usage
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +109,7 @@ async def start_session(user_id: str, profile_id: Optional[str]) -> Dict[str, An
         await asyncio.to_thread(require_owned_assistant, user_id, profile_id)
     except ValueError:
         raise ChatError('Assistant not found.', 404, 'profile_not_found') from None
+    await asyncio.to_thread(private_chat_usage.require_available,user_id)
     session_id = str(uuid.uuid4())
     now = time.time()
     greeting = _greeting_for(profile_id)
@@ -161,6 +155,7 @@ async def run_turn(user_id: str, session_id: str, message: str, owner_profile: O
 
     first_reply = session.get("billed") != "1"
     if first_reply:
+        await asyncio.to_thread(private_chat_usage.require_available,user_id,session_id)
         from app.services.user_service import get_paid_credits
         if get_paid_credits(user_id) < settings.CHAT_CREDITS_PER_SESSION:
             raise ChatError("You're out of credits.", 402, "no_credits")
@@ -184,6 +179,8 @@ async def run_turn(user_id: str, session_id: str, message: str, owner_profile: O
     from app.services.voice_tools import ToolContext
     context = ToolContext(user_id=user_id,profile_id=profile_id,
                           timezone=business_timezone(owner_profile or {}),channel=va.CHAT_CHANNEL,surface='app')
+    from app.services.access_control import can_access,Service
+    context.extra['personal_chat']=not can_access(owner_profile or {},Service.BUSINESS_ACTIONS)
     reply = await va.generate_reply(
         text, _history(session_id), persona, user_name,
         channel=va.CHAT_CHANNEL,
@@ -202,6 +199,9 @@ async def run_turn(user_id: str, session_id: str, message: str, owner_profile: O
     if not reply:
         reply = "Thanks for chatting. Have a great day!"
 
+    # Charge/quota commit before publishing the reply or adding it to history.
+    # A failure remains retryable and cannot become a free/billed-lock session.
+    charged=await asyncio.to_thread(_bill,user_id,session_id) if first_reply else 0.0
     _append(session_id, "user", text)
     _append(session_id, "assistant", reply)
 
@@ -212,10 +212,6 @@ async def run_turn(user_id: str, session_id: str, message: str, owner_profile: O
         "wrap_asked": "1" if wrap_asked else "0",
     })
     client.expire(_skey(session_id), SESSION_TTL_SEC)
-
-    charged = 0.0
-    if first_reply:
-        charged = _bill(user_id, session_id)
 
     if ended:
         # Finalise AFTER billing so a hang-up still counts as the conversation
@@ -230,30 +226,13 @@ async def run_turn(user_id: str, session_id: str, message: str, owner_profile: O
 
 
 def _bill(user_id: str, session_id: str) -> float:
-    """Charge once per conversation.
-
-    The flag is claimed with HSETNX before the charge, so two turns racing (a
-    double-click, a retry) cannot both bill.
-    """
-    amount = float(settings.CHAT_CREDITS_PER_SESSION)
-    if amount <= 0:
-        return 0.0
+    """Quota + credits + ledger are one durable, idempotent DB transaction."""
+    amount=private_chat_usage.charge(user_id,session_id)
     try:
-        client = get_redis_client()
-        if not client.hsetnx(_skey(session_id), "billed_lock", "1"):
-            return 0.0
-        client.hset(_skey(session_id), "billed", "1")
-    except Exception as e:
-        logger.warning(f"[InAppChat] bill claim failed: {e}")
-        return 0.0
-
-    try:
-        from app.services.user_service import consume_transcription_credit
-        consume_transcription_credit(user_id, amount=amount)
-        return amount
-    except Exception as e:
-        logger.error(f"[InAppChat] credit charge FAILED for {user_id}: {e}")
-        return 0.0
+        get_redis_client().hset(_skey(session_id),'billed','1')
+    except Exception:
+        logger.warning('Private chat billed in database; Redis mirror unavailable')
+    return amount
 
 
 def end_session(session_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:

@@ -14,7 +14,7 @@ test('legal routes and legacy aliases remain public and link to current policies
   ]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
-    await expect(page.getByText('Last updated: November 15, 2026', { exact: true })).toBeVisible();
+    await expect(page.getByText(`Last updated: November ${/terms|privacy/.test(path) ? '19' : '15'}, 2026`, { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Read the privacy update' })).toHaveAttribute('href', '/privacy');
   }
   await page.getByRole('link', { name: 'Privacy Policy', exact: true }).first().click();

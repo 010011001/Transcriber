@@ -1118,6 +1118,11 @@ async def export_my_data(payload: dict = Depends(require_auth)):
             select="document_id,profile_id,user_id,enabled",
             order=("document_id", "profile_id"),
         ),
+        "private_chat_charges": _rows(
+            'private_chat_charges',
+            select='session_id,user_id,period,tier,credits,created_at',
+            order=('session_id',),
+        ),
         "credit_transactions": _rows("credit_transactions"),
         "payments": _rows("payments"),
         "notifications": _rows("notifications"),

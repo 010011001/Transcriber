@@ -7,8 +7,8 @@
  * AppLayout all render from this file, so they can no longer drift apart.
  *
  * Rates (2026-07-31 rev 6 — the CENT CREDIT): 1 credit = $0.01 exactly on
- * every tier. 1 credit = 3 min of file/URL, 2 min of live; Chat Assistant 12 credits
- * per 3-min block (GBP 0.03/min). Tiers are priced at round dollars so the
+ * every tier. 1 credit = 3 min of file/URL, 2 min of live; private chat costs 1 credit
+ * per successful new conversation. Tiers are priced at round dollars so the
  * equivalence holds.
  */
 
@@ -29,6 +29,7 @@ export interface PlanInfo {
   concurrent: number;
   fileHours: number;    // monthlyCredits × 3 min
   liveHours: number;    // monthlyCredits × 2 min
+  privateChatsPerMonth: number | null; // UTC calendar-month allowance; each uses one shared credit
 }
 
 export const PLANS: Record<PaidTier, PlanInfo> = {
@@ -37,18 +38,21 @@ export const PLANS: Record<PaidTier, PlanInfo> = {
     priceAnnual: 100, priceAnnualMonthly: 8.33,
     monthlyCredits: 1000, cardsPerDay: 20, concurrent: 2,
     fileHours: 50, liveHours: 33,
+    privateChatsPerMonth: 50,
   },
   creator: {
     id: 'creator', name: 'Creator', price: '$20', priceMonthly: 20,
     priceAnnual: 200, priceAnnualMonthly: 16.66,
     monthlyCredits: 2000, cardsPerDay: 50, concurrent: 3,
     fileHours: 100, liveHours: 66,
+    privateChatsPerMonth: 200,
   },
   pro: {
     id: 'pro', name: 'Pro', price: '$30', priceMonthly: 30,
     priceAnnual: 300, priceAnnualMonthly: 25,
     monthlyCredits: 3000, cardsPerDay: 100, concurrent: 7,
     fileHours: 150, liveHours: 100,
+    privateChatsPerMonth: null,
   },
 };
 
@@ -156,7 +160,10 @@ export const SERVICE_MIN_TIER: Record<string, PaidTier> = {
   tts_translator: 'creator',
   api_access: 'creator',
   voice_agent: 'pro',
-  chat_assistant: 'pro',
+  chat_assistant: 'starter',
+  website_assistant: 'pro',
+  business_actions: 'pro',
+  messenger: 'pro',
 };
 
 const SERVICE_NAME: Record<string, string> = {
@@ -167,6 +174,9 @@ const SERVICE_NAME: Record<string, string> = {
   api_access: 'API access',
   voice_agent: 'Chat Assistant',
   chat_assistant: 'Chat Assistant',
+  website_assistant: 'Website Chat Assistant',
+  business_actions: 'Business actions and bookings',
+  messenger: 'Messenger',
 };
 
 /**

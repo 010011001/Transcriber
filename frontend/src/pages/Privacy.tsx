@@ -12,7 +12,7 @@ export default function Privacy() {
         <div className="mb-10">
             <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">Legal</p>
             <h1 className="text-4xl font-extrabold text-on-surface mb-2">Privacy Policy</h1>
-            <p className="text-sm text-on-surface-variant">Last updated: November 15, 2026</p>
+            <p className="text-sm text-on-surface-variant">Last updated: November 19, 2026</p>
             <p className="mt-3 text-sm text-on-surface-variant">This update covers the move from conversational Voice AI to text-only Chat Assistant, the Knowledge Library, and current processing and storage arrangements.</p>
           </div>
 
@@ -158,7 +158,7 @@ export default function Privacy() {
               <h2 className="text-lg font-bold text-on-surface mb-3">7. Your Rights</h2>
               <p className="mb-2">We grant these rights to every user, wherever you live, rather than only where a law requires them. If you are in the EEA or the UK, they broadly correspond to your rights under the GDPR. You have the right to:</p>
               <ul className="list-disc pl-5 space-y-1">
-                <li><strong className="text-on-surface">Access and portability</strong> — use Profile → Download my data for a JSON export of your profile, saved transcripts and chats, assistant profiles and knowledge sections, Knowledge Library documents and assistant links, credit history, payment records and recording-notice acknowledgements. Export failures are marked in the file; contact support if a section is incomplete. Original knowledge file binaries are not retained and are not included.</li>
+                <li><strong className="text-on-surface">Access and portability</strong> — use Profile → Download my data for a JSON export of your profile, saved transcripts and chats, assistant profiles and knowledge sections, Knowledge Library documents and assistant links, credit history, private-chat charge and monthly-usage records, payment records and recording-notice acknowledgements. Export failures are marked in the file; contact support if a section is incomplete. Original knowledge file binaries are not retained and are not included.</li>
                 <li><strong className="text-on-surface">Correction</strong> — update inaccurate information (via Profile settings)</li>
                 <li><strong className="text-on-surface">Deletion</strong> — delete documents in Chat Assistant → Knowledge, saved conversations in Transcripts, or your account via Profile → Danger Zone. Section 8 explains temporary copies, backups and records that may need separate handling.</li>
                 <li><strong className="text-on-surface">Objection</strong> — object to certain processing of your data</li>
@@ -189,6 +189,7 @@ export default function Privacy() {
                       ["Inference queues and cached task results", "Inference payloads/results expire after 15 minutes; other session and task caches have separate expiries and may outlast deletion of a database row"],
                       ["Public URL transcript cache", "May remain available for reuse independently of an individual account’s saved transcript"],
                       ["Recording-notice acknowledgements", "Stored with your account until account deletion, subject to any required preservation"],
+                      ["Private-chat billing and monthly-usage records", "Conversation identifier, account, UTC month, plan and credits charged are retained until account deletion; these records contain no chat message text and are separate from saved conversations"],
                       ["Payment and operational records", "Held for account operation, billing, dispute handling and applicable legal obligations; contact support for a retention request"],
                       ["Server logs", "Size-based rotation; no fixed 30-day deletion guarantee"],
                       ["Encrypted database backups", "Seven rotating daily slots are configured locally and in R2; a failed backup leaves the previous slot intact, and manual recovery snapshots can remain longer"],

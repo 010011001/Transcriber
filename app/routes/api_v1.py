@@ -462,22 +462,24 @@ class ChatTurnRequest(BaseModel):
 
 @router.post('/chat/sessions')
 async def api_chat_start(body:ChatStartRequest,user=Depends(require_api_key)):
-    from app.routes.inapp_chat import _gate, _fail
+    from app.routes.inapp_chat import _fail
     from app.services.inapp_chat_service import start_session,ChatError
+    from app.services.private_chat_usage import ChatUsageError
     from app.services.voice_api_service import _get_active_voice_profile_id
-    _gate(user['sub'])
+    _require_voice_ai_access(user)
     try:
         return await start_session(user['sub'],body.profile_id or _get_active_voice_profile_id(user['sub']))
-    except ChatError as exc: raise _fail(exc)
+    except (ChatError,ChatUsageError) as exc: raise _fail(exc)
 
 
 @router.post('/chat/sessions/{session_id}/turn')
 async def api_chat_turn(session_id:str,body:ChatTurnRequest,user=Depends(require_api_key)):
-    from app.routes.inapp_chat import _gate,_fail
+    from app.routes.inapp_chat import _fail
     from app.services.inapp_chat_service import run_turn,ChatError
-    profile=_gate(user['sub'])
+    from app.services.private_chat_usage import ChatUsageError
+    profile=_require_voice_ai_access(user)
     try: return await run_turn(user['sub'],session_id,body.message,owner_profile=profile)
-    except ChatError as exc: raise _fail(exc)
+    except (ChatError,ChatUsageError) as exc: raise _fail(exc)
 
 
 @router.post('/chat/sessions/{session_id}/end')

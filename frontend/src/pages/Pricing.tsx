@@ -167,10 +167,10 @@ export default function Pricing() {
         <header className="text-center mb-8 mt-8">
           <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
           <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
-            Simple plans, honest credits
+            Choose the plan for the work you do
           </h1>
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
-            Subscriptions auto-renew — cancel anytime. Add-on credits never expire.
+            Personal productivity, professional tools, or business chat. One shared credit balance, with clear access at every level.
           </p>
           {/* Stated up front, not buried in Terms: an EU/UK buyer sees VAT added
               at checkout, and "you advertised $30 and charged me $36" is the
@@ -189,7 +189,10 @@ export default function Pricing() {
           </div>
         )}
 
-        <div className="flex gap-6 justify-center mt-4 mb-8 text-sm text-gray-500">
+        <nav aria-label="Paid plan quick comparison" className="grid grid-cols-3 gap-2 w-full max-w-2xl mb-6">
+          {(['starter','creator','pro'] as PaidTier[]).map((tier,i)=><a key={tier} href={`#plan-${tier}`} className="rounded-xl border border-outline/30 bg-surface px-3 py-3 text-center hover:border-primary"><span className="block text-xs font-semibold text-on-surface">{['Personal','Professional','Business'][i]}</span><span className="mt-1 block text-lg font-bold text-primary">{priceLabel(tier)}<span className="text-xs font-normal">/mo</span></span><span className="text-[11px] text-on-surface-variant">{PLANS[tier].name}</span></a>)}
+        </nav>
+        <div className="flex flex-wrap gap-4 justify-center mt-2 mb-6 text-sm text-on-surface-variant">
           <span>⏱ <strong>1 credit = 3 min</strong> of file/URL transcription · <strong>2 min</strong> live</span>
           <span>🆓 <strong>20 free credits/day</strong> (1 hour of file &amp; URL transcription), on every plan</span>
         </div>
@@ -231,17 +234,18 @@ export default function Pricing() {
           </div>
 
           {/* Starter Plan */}
-          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+          <div id="plan-starter" className="scroll-mt-24 bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.starter.name}</h4>
             <CadenceToggle tier="starter" />
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-1">{priceLabel('starter')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel('starter')}</span></div>
             <p className="text-[11px] text-[#9ca3af] mb-2">{isAnnual('starter') ? `billed annually — $${PLANS.starter.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + 20 free daily credits</p>
-            <p className="text-xs text-[#818cf8] font-medium mb-8">Real-time transcription in 100+ languages</p>
+            <p className="text-xs text-on-surface-variant font-medium mb-1">{PLANS.starter.monthlyCredits.toLocaleString()} shared credits/month: up to {PLANS.starter.fileHours} file hours OR {PLANS.starter.liveHours} live hours, or a mix of features. Daily file credits are extra.</p>
+            <p className="text-sm text-primary font-semibold mb-6">Personal · recordings, CVs and project questions</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> Everything in Free
               </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>{PLANS.starter.privateChatsPerMonth} private chat conversations/month using your CV and project knowledge; 1 credit each</div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> Live Transcription — real time, 100+ languages
               </div>
@@ -258,7 +262,7 @@ export default function Pricing() {
                 <span className="text-primary text-xs">✓</span> Add-on credit packs (never expire)
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> All export formats · 2 concurrent services
+                <span className="text-primary text-xs">✓</span> TXT export · 2 concurrent services
               </div>
             </div>
             <button
@@ -271,22 +275,23 @@ export default function Pricing() {
           </div>
 
           {/* Creator Plan */}
-          <div className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
+          <div id="plan-creator" className="scroll-mt-24 relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
             <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
-              MOST POPULAR
+              RECOMMENDED
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">{PLANS.creator.name}</h4>
             <CadenceToggle tier="creator" dark />
             <div className="text-4xl font-extrabold text-white tracking-tight mb-1">{priceLabel('creator')}<span className="text-base font-semibold text-white/60">{periodLabel('creator')}</span></div>
             <p className="text-[11px] text-white/60 mb-2">{isAnnual('creator') ? `billed annually — $${PLANS.creator.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
-            <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + 20 free daily credits</p>
-            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
+            <p className="text-xs text-white/90 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} shared credits/month: up to {PLANS.creator.fileHours} file hours OR {PLANS.creator.liveHours} live hours, or a mix of features. Daily file credits are extra.</p>
+            <p className="text-sm text-white font-semibold mb-6">Professional · coaching, translation and automation</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> Everything in Starter
               </div>
+              <div className="flex items-center gap-2 text-sm text-white/90"><span className="text-white text-xs">✓</span>{PLANS.creator.privateChatsPerMonth} private chat conversations/month; 1 shared credit each</div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> AI assistant — Interview, Sales &amp; Discovery, unlimited &amp; free in every live session
+                <span className="text-white text-xs">✓</span> Live coaching — Interview, Sales &amp; Discovery included with your paid live minutes
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> TTS Translator — record, translate &amp; speak (1 credit per capture, playback included)
@@ -314,20 +319,22 @@ export default function Pricing() {
           </div>
 
           {/* Pro Plan */}
-          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+          <div id="plan-pro" className="scroll-mt-24 bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">{PLANS.pro.name}</h4>
             <CadenceToggle tier="pro" />
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-1">{priceLabel('pro')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel('pro')}</span></div>
             <p className="text-[11px] text-[#9ca3af] mb-2">{isAnnual('pro') ? `billed annually — $${PLANS.pro.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + 20 free daily credits</p>
-            <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
+            <p className="text-xs text-on-surface-variant font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} shared credits/month: up to {PLANS.pro.fileHours} file hours OR {PLANS.pro.liveHours} live hours, or a mix of features. Daily file credits are extra.</p>
+            <p className="text-sm text-primary font-semibold mb-6">Business · website chat and connected actions</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Chat Assistant — searchable knowledge + website chat (1 credit per conversation)
+                <span className="text-[#5a55d1] text-xs">✓</span> Publish website chat using your business knowledge
               </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>Messenger, calendar bookings and business actions</div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>Private chat has no extra monthly conversation cap; conversations still use your shared credits</div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Full API incl. Chat Assistant endpoints
               </div>
@@ -355,6 +362,7 @@ export default function Pricing() {
 
         </div>
 
+        <p className="mt-5 max-w-3xl text-center text-sm text-on-surface-variant">Private chat allowances reset on the first of each calendar month at 00:00 UTC. Each successful new conversation uses 1 shared credit as well as an allowance slot; empty and failed chats use neither. Monthly plan credits renew with your billing cycle; annual plan credits refresh each UTC calendar month. Website chat, Messenger, bookings and Chat API require Pro or an active trial.</p>
         <p className="text-center text-xs text-gray-400 mt-6 max-w-2xl">
           Plans renew automatically — monthly, or yearly if you pick Annual. Either way your monthly credits reset in full each month (unused monthly credits don't roll over).
           Cancel anytime — your plan stays active until the end of the paid period, and add-on credits are yours forever.
@@ -429,7 +437,8 @@ export default function Pricing() {
               ["AI assistant (Interview, Sales, Discovery)", "FREE — included in every live session (Creator+; 5 previews/week on Starter)"],
               ["Live Translator", "regular live rate — no surcharge"],
               ["TTS Translator", "1 credit per capture — voice playback included"],
-              ["Chat Assistant (Pro only)", "1 credit per conversation, charged on the first reply"],
+              ["Private Chat Assistant (Starter+)", "1 credit per new successful conversation; Starter 50/month, Creator 200/month, Pro no extra conversation cap"],
+              ["Website chat, Messenger and Chat API (Pro)", "1 shared credit per conversation; active trial access included"],
               ["Studio AI cards", "free daily allowance (20 / 50 / 100 by plan · 3/day on the free trial · none on Free), then 1 credit per card"],
               ["Transcript translation", "3 credits under 30 min · 6 credits above"],
             ].map(([feature, rate]) => (
