@@ -350,8 +350,8 @@ export default function Processing() {
                     <ShieldCheck size={16} />
                   </div>
                   <div>
-                    <h5 className="text-sm font-bold text-on-surface mb-1">Secure Isolation</h5>
-                    <p className="text-xs text-on-surface-variant leading-relaxed opacity-80">Your data is processed in a temporary encrypted environment and purged after export.</p>
+                    <h5 className="text-sm font-bold text-on-surface mb-1">Your saved data</h5>
+                    <p className="text-xs text-on-surface-variant leading-relaxed opacity-80">Your recording is processed to create a transcript. Manage and delete saved results in Transcripts.</p>
                   </div>
                </div>
                <div className="flex-1 flex items-start gap-4 p-4 rounded-xl bg-surface-container-lowest border border-outline/50 hover:primary/20 transition-colors">

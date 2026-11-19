@@ -56,6 +56,25 @@ export const PLANS: Record<PaidTier, PlanInfo> = {
   },
 };
 
+// Keep the landing-page summary and full pricing page on the same package copy.
+export const PLAN_POSITIONING: Record<PaidTier, string> = {
+  starter: 'Personal · recordings, CVs and project questions',
+  creator: 'Professional · coaching, translation and automation',
+  pro: 'Business · website chat and connected actions',
+};
+
+export function sharedCreditsDescription(tier: PaidTier): string {
+  const plan = PLANS[tier];
+  return `${plan.monthlyCredits.toLocaleString()} shared credits/month: up to ${plan.fileHours} file hours OR ${plan.liveHours} live hours, or a mix of features. Daily file credits are extra.`;
+}
+
+export function privateChatDescription(tier: PaidTier): string {
+  const limit = PLANS[tier].privateChatsPerMonth;
+  return limit === null
+    ? 'Private chat has no extra monthly conversation cap; conversations still use your shared credits'
+    : `${limit} private chat conversations/month using your CV and project knowledge; 1 credit each`;
+}
+
 /**
  * Maximum upload size.
  *

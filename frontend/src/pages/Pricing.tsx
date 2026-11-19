@@ -4,7 +4,7 @@ import { Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotificationContext } from '../contexts/NotificationContext';
 import { api } from '../lib/api';
-import { PLANS, ADDONS, type Tier, type PaidTier } from '../lib/plans';
+import { PLANS, ADDONS, PLAN_POSITIONING, sharedCreditsDescription, privateChatDescription, type Tier, type PaidTier } from '../lib/plans';
 
 export default function Pricing() {
   const { user } = useAuth();
@@ -239,13 +239,13 @@ export default function Pricing() {
             <CadenceToggle tier="starter" />
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-1">{priceLabel('starter')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel('starter')}</span></div>
             <p className="text-[11px] text-[#9ca3af] mb-2">{isAnnual('starter') ? `billed annually — $${PLANS.starter.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
-            <p className="text-xs text-on-surface-variant font-medium mb-1">{PLANS.starter.monthlyCredits.toLocaleString()} shared credits/month: up to {PLANS.starter.fileHours} file hours OR {PLANS.starter.liveHours} live hours, or a mix of features. Daily file credits are extra.</p>
-            <p className="text-sm text-primary font-semibold mb-6">Personal · recordings, CVs and project questions</p>
+            <p className="text-xs text-on-surface-variant font-medium mb-1">{sharedCreditsDescription('starter')}</p>
+            <p className="text-sm text-primary font-semibold mb-6">{PLAN_POSITIONING.starter}</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> Everything in Free
               </div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>{PLANS.starter.privateChatsPerMonth} private chat conversations/month using your CV and project knowledge; 1 credit each</div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>{privateChatDescription('starter')}</div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> Live Transcription — real time, 100+ languages
               </div>
@@ -283,13 +283,13 @@ export default function Pricing() {
             <CadenceToggle tier="creator" dark />
             <div className="text-4xl font-extrabold text-white tracking-tight mb-1">{priceLabel('creator')}<span className="text-base font-semibold text-white/60">{periodLabel('creator')}</span></div>
             <p className="text-[11px] text-white/60 mb-2">{isAnnual('creator') ? `billed annually — $${PLANS.creator.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
-            <p className="text-xs text-white/90 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} shared credits/month: up to {PLANS.creator.fileHours} file hours OR {PLANS.creator.liveHours} live hours, or a mix of features. Daily file credits are extra.</p>
-            <p className="text-sm text-white font-semibold mb-6">Professional · coaching, translation and automation</p>
+            <p className="text-xs text-white/90 font-medium mb-1">{sharedCreditsDescription('creator')}</p>
+            <p className="text-sm text-white font-semibold mb-6">{PLAN_POSITIONING.creator}</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> Everything in Starter
               </div>
-              <div className="flex items-center gap-2 text-sm text-white/90"><span className="text-white text-xs">✓</span>{PLANS.creator.privateChatsPerMonth} private chat conversations/month; 1 shared credit each</div>
+              <div className="flex items-center gap-2 text-sm text-white/90"><span className="text-white text-xs">✓</span>{privateChatDescription('creator')}</div>
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> Live coaching — Interview, Sales &amp; Discovery included with your paid live minutes
               </div>
@@ -324,8 +324,8 @@ export default function Pricing() {
             <CadenceToggle tier="pro" />
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-1">{priceLabel('pro')}<span className="text-base font-semibold text-[#9ca3af]">{periodLabel('pro')}</span></div>
             <p className="text-[11px] text-[#9ca3af] mb-2">{isAnnual('pro') ? `billed annually — $${PLANS.pro.priceAnnual}/yr` : 'billed monthly'} · excl. tax</p>
-            <p className="text-xs text-on-surface-variant font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} shared credits/month: up to {PLANS.pro.fileHours} file hours OR {PLANS.pro.liveHours} live hours, or a mix of features. Daily file credits are extra.</p>
-            <p className="text-sm text-primary font-semibold mb-6">Business · website chat and connected actions</p>
+            <p className="text-xs text-on-surface-variant font-medium mb-1">{sharedCreditsDescription('pro')}</p>
+            <p className="text-sm text-primary font-semibold mb-6">{PLAN_POSITIONING.pro}</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
@@ -334,7 +334,7 @@ export default function Pricing() {
                 <span className="text-[#5a55d1] text-xs">✓</span> Publish website chat using your business knowledge
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>Messenger, calendar bookings and business actions</div>
-              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>Private chat has no extra monthly conversation cap; conversations still use your shared credits</div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>{privateChatDescription('pro')}</div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Full API incl. Chat Assistant endpoints
               </div>

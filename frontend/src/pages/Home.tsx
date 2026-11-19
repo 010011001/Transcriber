@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Check, AlignLeft, Clock, Link2, X, Radio, Languages, Bot, MessagesSquare, Pause, Play } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ProcessingFeature } from '../components';
 // Plan/credit facts render from lib/plans so this page can't drift from
 // Pricing, Help and the backend config (it did until 2026-07-30).
-import { PLANS, FREE_TIER, RATES } from '../lib/plans';
+import { PLANS, FREE_TIER, RATES, PLAN_POSITIONING, sharedCreditsDescription, privateChatDescription } from '../lib/plans';
 
 const mockData = {
   'Podcast': {
@@ -214,7 +214,7 @@ const mockData = {
         items: [
           "Set its role, greeting & guardrails",
           "Feed it your own knowledge",
-          "Talk naturally — it listens, thinks & speaks back"
+          "Ask questions using your CV, projects and workflows"
         ]
       }
     ]
@@ -365,7 +365,7 @@ export default function Home() {
               <div className="flex-1 p-6 border-b md:border-b-0 md:border-r border-outline/30">
                 <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-4">
                   {activeTab === 'Live Translator' ? 'Live speech — original language'
-                    : activeTab === 'Chat Assistant' ? 'You speak'
+                    : activeTab === 'Chat Assistant' ? 'Your messages'
                     : activeTab === 'API & Webhooks' ? 'Your request'
                     : 'Raw Transcript'}
                 </p>
@@ -495,7 +495,7 @@ export default function Home() {
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
-                  <span>Live translation & a talking AI agent, same credits</span>
+                  <span>Live translation and knowledge-based text chat</span>
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
@@ -503,7 +503,7 @@ export default function Home() {
                 </li>
                 <li className="flex gap-3 text-[15px] text-[#4b5563]">
                   <Check size={18} className="text-[#10b981] shrink-0 mt-0.5" strokeWidth={3} />
-                  <span>Encrypted, purged after export</span>
+                  <span>Manage and delete your saved transcripts and knowledge</span>
                 </li>
               </ul>
             </div>
@@ -624,11 +624,11 @@ export default function Home() {
               </div>
               <h4 className="text-base font-bold text-[#111827]">Your own Chat Assistant agent</h4>
               <p className="text-[14px] text-[#4b5563] leading-relaxed">
-                Build a chat assistant with your documents, projects and workflows. Set its instructions, test its answers, and publish it on your website.
+                Ask private questions using your CV, documents, projects and workflows on Starter and above. Pro adds website publishing, Messenger and business actions.
               </p>
               <div className="mt-auto pt-4">
                 <span className="inline-block text-[11px] font-semibold text-[#7c3aed] bg-[#f5f3ff] px-3 py-1 rounded-full">
-                  Pro plan
+                  Private chat: Starter+ · Publishing: Pro
                 </span>
               </div>
             </div>
@@ -644,7 +644,7 @@ export default function Home() {
               </p>
               <div className="mt-auto pt-4">
                 <span className="inline-block text-[11px] font-semibold text-[#2563eb] bg-[#eff6ff] px-3 py-1 rounded-full">
-                  Creator &amp; Pro
+                  Starter: 5 previews/week · Creator &amp; Pro
                 </span>
               </div>
             </div>
@@ -669,10 +669,10 @@ export default function Home() {
       <div className="w-full max-w-[1200px] mx-auto px-6 py-12 flex flex-col items-center">
 
       {/* Pricing Section — hidden for logged-in users */}
-      {!user && <section className="w-full max-w-4xl py-24">
+      {!user && <section id="pricing" aria-labelledby="home-pricing-title" className="w-full max-w-4xl py-24">
         <p className="text-[10px] font-bold text-primary uppercase tracking-widest text-center mb-4">Pricing</p>
-        <h2 className="text-3xl sm:text-4xl font-extrabold text-on-surface font-display text-center mb-3 tracking-tight">
-          Simple plans, honest credits
+        <h2 id="home-pricing-title" className="text-3xl sm:text-4xl font-extrabold text-on-surface font-display text-center mb-3 tracking-tight">
+          Choose the plan for the work you do
         </h2>
         <p className="text-sm text-on-surface-variant text-center mb-4 max-w-sm mx-auto">
           1 credit = {RATES.fileMinutesPerCredit} min of file transcription ({RATES.liveMinutesPerCredit} min live). Cancel anytime — add-on credits never expire.
@@ -687,14 +687,16 @@ export default function Home() {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {/* Starter */}
-          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+          <div role="group" aria-label="Starter plan" className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Starter</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.starter.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.starter.monthlyCredits} credits/month ({PLANS.starter.fileHours} hrs file · {PLANS.starter.liveHours} hrs live) + {FREE_TIER.dailyCredits} free daily credits</p>
-            <p className="text-xs text-[#818cf8] font-medium mb-8">Live transcription in 100+ languages</p>
+            <p className="text-xs text-on-surface-variant font-medium mb-1">{sharedCreditsDescription('starter')}</p>
+            <p className="text-sm text-primary font-semibold mb-6">{PLAN_POSITIONING.starter}</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> File, URL & Live Transcription
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span aria-hidden="true">✓</span>{privateChatDescription('starter')}
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> Live Translator — real-time speech translation
@@ -715,20 +717,22 @@ export default function Home() {
           </div>
 
           {/* Creator */}
-          <div className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
+          <div role="group" aria-label="Creator plan" className="relative bg-[#5a55d1] text-white rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 md:-translate-y-2 hover:-translate-y-3 shadow-xl">
             <div className="absolute top-4 left-6 bg-[#ffffff33] text-white text-[10px] font-bold uppercase tracking-widest py-1 px-3 rounded-full backdrop-blur-sm">
-              Most popular
+              Recommended
             </div>
             <h4 className="text-sm font-bold text-white mb-2 mt-8">Creator</h4>
             <div className="text-4xl font-extrabold text-white tracking-tight mb-2">{PLANS.creator.price}<span className="text-base font-semibold text-white/60">/mo</span></div>
-            <p className="text-xs text-white/70 font-medium mb-1">{PLANS.creator.monthlyCredits.toLocaleString()} credits/month ({PLANS.creator.fileHours} hrs file · {PLANS.creator.liveHours} hrs live) + {FREE_TIER.dailyCredits} free daily credits</p>
-            <p className="text-xs text-[#a5b4fc] font-medium mb-8">Your live sessions get an AI brain — and an API</p>
+            <p className="text-xs text-white/70 font-medium mb-1">{sharedCreditsDescription('creator')}</p>
+            <p className="text-sm text-white font-semibold mb-6">{PLAN_POSITIONING.creator}</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> Everything in Starter
               </div>
+              <div className="flex items-center gap-2 text-sm text-white/90"><span aria-hidden="true">✓</span>{privateChatDescription('creator')}
+              </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="text-white text-xs">✓</span> AI assistant — unlimited & free in live sessions
+                <span className="text-white text-xs">✓</span> Live Coach included with paid live minutes; no extra session cap
               </div>
               <div className="flex items-center gap-2 text-sm text-white/90">
                 <span className="text-white text-xs">✓</span> TTS Translator — record, translate & speak
@@ -749,17 +753,22 @@ export default function Home() {
           </div>
 
           {/* Pro */}
-          <div className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+          <div role="group" aria-label="Pro plan" className="bg-[#fcfcfd] border border-[#e5e7eb] rounded-2xl px-6 py-8 flex flex-col transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
             <h4 className="text-sm font-bold text-on-surface mb-2">Pro</h4>
             <div className="text-4xl font-extrabold text-on-surface tracking-tight mb-2">{PLANS.pro.price}<span className="text-base font-semibold text-[#9ca3af]">/mo</span></div>
-            <p className="text-xs text-[#9ca3af] font-medium mb-1">{PLANS.pro.monthlyCredits.toLocaleString()} credits/month ({PLANS.pro.fileHours} hrs file · {PLANS.pro.liveHours} hrs live) + {FREE_TIER.dailyCredits} free daily credits</p>
-            <p className="text-xs text-[#818cf8] font-medium mb-8">For power users and builders</p>
+            <p className="text-xs text-on-surface-variant font-medium mb-1">{sharedCreditsDescription('pro')}</p>
+            <p className="text-sm text-primary font-semibold mb-6">{PLAN_POSITIONING.pro}</p>
             <div className="space-y-3 mb-8 flex-1">
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> Everything in Creator
               </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span aria-hidden="true">✓</span>{privateChatDescription('pro')}
+              </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-[#5a55d1] text-xs">✓</span> Chat Assistant — knowledge-based website chat widget
+                <span className="text-[#5a55d1] text-xs">✓</span> Website publishing, Messenger, bookings and business actions
+              </div>
+              <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                <span className="text-[#5a55d1] text-xs">✓</span> Chat Assistant API
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-[#5a55d1] text-xs">✓</span> 100 free Studio AI cards per day
@@ -776,6 +785,8 @@ export default function Home() {
             </button>
           </div>
         </div>
+        <p className="mt-6 text-center text-sm text-on-surface-variant">Private chat allowances reset on the first of each month at 00:00 UTC. Each successful new conversation uses 1 shared credit; empty and failed chats are free. Website publishing, Messenger, bookings and Chat API require Pro or an active trial.</p>
+        <p className="mt-4 text-center"><Link className="font-semibold text-primary hover:underline" to="/pricing">Compare all features and limits →</Link></p>
         <p className="text-center text-xs text-gray-400 mt-6">
           Free tier included: {FREE_TIER.dailyCredits} credits ({FREE_TIER.dailyFileMinutes / 60} hour) of file &amp; URL transcription daily, forever. Studio AI cards come with your 7-day trial and every paid plan.
         </p>

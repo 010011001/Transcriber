@@ -176,8 +176,8 @@ export default function ProcessingFeature() {
             <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary mb-3">
               <Lock size={16} />
             </div>
-            <h4 className="text-sm font-bold text-on-surface mb-1">Secure isolation</h4>
-            <p className="text-xs text-on-surface-variant leading-relaxed">Processed in an encrypted environment and purged after export</p>
+            <h4 className="text-sm font-bold text-on-surface mb-1">Your saved data</h4>
+            <p className="text-xs text-on-surface-variant leading-relaxed">Manage saved transcripts and delete them from your account</p>
           </div>
           <div className="flex-1 bg-surface border border-outline/30 rounded-2xl p-5 flex flex-col items-start shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-primary/30">
             <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary mb-3">

@@ -10,6 +10,8 @@ month; Creator 200; Pro/trial have no extra private cap. Each successful new
 conversation uses one shared credit. Publishing, Messenger, bookings and Chat API
 remain Pro/trial. Creator retains general API/webhooks. Migration 40 makes
 private quota, billing and ledger atomic; delivery paths recheck access.
+Home and Pricing share package descriptions and private-chat allowances;
+landing-page desktop/mobile checks cover both pages and the text-chat demo.
 
 **Help & video guides (2026-11-16):**
 [Guide update and reproduction](docs/HELP_GUIDES.md). Seven narrated, captioned

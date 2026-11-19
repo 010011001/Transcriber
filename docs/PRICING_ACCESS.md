@@ -109,3 +109,25 @@ speech/chat sessions or Celery jobs were active at preflight. Old hashed assets
 are preserved. Full strict TypeScript checking still reports existing errors in
 unrelated files (AuthContext, Home, Transcripts and unused imports); changed
 components introduce no additional reported errors.
+
+## Home-page correction — 2026-11-19
+
+The first rollout updated `/pricing` but missed the separately authored home-page
+summary and feature badges. Home still omitted Starter/Creator private chat,
+showed the older combined file/live-hours wording and labeled Chat Assistant
+as Pro-only. The separate home-page copy was missed; backend entitlements were already updated.
+
+Home and Pricing now share package positioning, shared-credit descriptions and
+private-chat allowance text from `frontend/src/lib/plans.ts`. Home includes the
+50/200 conversation allowances, Pro publishing/Messenger/bookings/Chat API,
+calendar-month reset, one-credit first successful reply and a full comparison
+link. The demo and badges describe private text chat, and the obsolete claim
+that data is purged after export is replaced by the actual user deletion controls.
+Prices and backend access remain unchanged. Frontend smoke covers desktop/mobile,
+matching descriptions on both pages, comparison navigation and the text-chat demo.
+
+Verification: 12 existing tier UI checks passed; all three new home-page checks
+passed locally and again against `https://soundinked.com` after deployment.
+Production build passed. Assets were published before atomic index replacement,
+with a private index backup and old hashed assets preserved. No API restart,
+database changes, package changes or test accounts were needed for this copy fix.
