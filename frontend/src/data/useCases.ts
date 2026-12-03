@@ -224,7 +224,7 @@ export const USE_CASES: UseCase[] = [
       {
         title: 'Lectures in a second language',
         body:
-          'Live transcription handles over 100 languages, and a non-English transcript can be translated, which matters if you are studying in a language you are still learning.',
+          'Translate a transcript into English to review an unfamiliar term alongside the original lecture.',
       },
     ],
     sample: {
@@ -264,7 +264,7 @@ export const USE_CASES: UseCase[] = [
       },
       {
         q: 'Does it work for lectures that are not in English?',
-        a: 'Live transcription supports over 100 languages, and a transcript in another language can be translated afterwards.',
+        a: 'Yes. Live transcription supports Spanish, French, German, Italian and Portuguese as well as English. You can translate a saved transcript into English afterwards.',
       },
       {
         q: 'Am I allowed to record my lectures?',
@@ -273,7 +273,7 @@ export const USE_CASES: UseCase[] = [
     ],
     metaTitle: 'Lecture transcription and study notes — SoundInked',
     metaDescription:
-      'Transcribe lectures live or from a recording and get the key concepts pulled into study notes. Free daily allowance, and support for 100+ languages.',
+      'Transcribe a lecture recording or capture a class live. Search the transcript, review key concepts, and turn the lecture into study notes with AI summaries.',
   },
 
   {
@@ -333,7 +333,7 @@ export const USE_CASES: UseCase[] = [
       },
       {
         q: 'Can I transcribe an interview in another language?',
-        a: 'Yes. Live transcription covers over 100 languages, and a non-English transcript can be translated afterwards while the original is kept.',
+        a: 'Yes. For live interviews, choose English, Spanish, French, German, Italian or Portuguese. You can translate a saved transcript into English and keep the original text.',
       },
       {
         q: 'Do I need consent to record an interview?',
@@ -346,7 +346,7 @@ export const USE_CASES: UseCase[] = [
     ],
     metaTitle: 'Interview transcription with speaker labels — SoundInked',
     metaDescription:
-      'Transcribe interviews and get speakers attributed, so you can search the text and quote exactly. Supports 100+ languages, live or from a recording.',
+      'Transcribe an interview recording or capture it live. Generate suggested speaker labels, search for quotes, and download the interview transcript as text.',
   },
 ];
 

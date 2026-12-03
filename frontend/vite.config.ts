@@ -1,3 +1,4 @@
+import { publicPagesPlugin } from "./publicPagesPlugin"
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -14,6 +15,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    publicPagesPlugin(),
   ],
   server: {
     allowedHosts: [

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Upload, Link2, Radio, Sparkles, Languages, Globe, MessagesSquare, Mic, CalendarCheck } from 'lucide-react';
+import { Upload, Link2, Radio, Sparkles, Languages, Globe, MessagesSquare, CalendarCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { PLANS, FREE_TIER, RATES, UPLOAD } from '../lib/plans';
 import { USE_CASES } from '../data/useCases';
@@ -33,9 +33,9 @@ const CREDIT_ROWS: { label: string; cost: string; note: string }[] = [
     note: 'Charged while the session is running.',
   },
   {
-    label: 'Voice agent',
-    cost: `${RATES.voiceCreditsPerBlock} credits / ${RATES.voiceBlockMinutes} minutes`,
-    note: 'Spoken conversation, charged per block.',
+    label: 'Private Chat Assistant',
+    cost: '1 credit per conversation',
+    note: 'Charged on the first successful reply in a new chat.',
   },
   {
     label: 'Website widget chat',
@@ -81,7 +81,7 @@ export default function HowItWorks() {
         <div className="mb-14">
           <p className="text-xs font-bold text-primary uppercase tracking-widest mb-3">How it works</p>
           <h1 className="text-4xl sm:text-5xl font-extrabold text-on-surface tracking-tight leading-tight mb-5">
-            SoundInked does two things
+            How transcription and Chat Assistant work
           </h1>
           <p className="text-lg text-on-surface-variant leading-relaxed">
             It turns recordings into text you can actually use — and it gives you an assistant that
@@ -141,9 +141,8 @@ export default function HowItWorks() {
               <div>
                 <h3 className="text-base font-bold text-on-surface mb-1">Or translate it</h3>
                 <p className="text-on-surface-variant leading-relaxed">
-                  Live Translator transcribes and translates as someone speaks. TTS Translator reads
-                  the translation back out loud in a natural voice. Live transcription covers over
-                  100 languages.
+                  Choose the spoken language and the language you want to read in Live Translator.
+                  To hear an English translation, record a phrase in TTS Translator and play it back.
                 </p>
               </div>
             </div>
@@ -165,9 +164,8 @@ export default function HowItWorks() {
               <div>
                 <h3 className="text-base font-bold text-on-surface mb-1">Teach it what it needs to know</h3>
                 <p className="text-on-surface-variant leading-relaxed">
-                  You fill in what you do, what you sell, your pricing, and the objections you hear
-                  most. That becomes the only thing it is allowed to answer from — it will say it
-                  does not know rather than invent something about your business.
+                  Add your services, pricing, and answers to common questions. Enable the documents
+                  you want your assistant to use, then check its answers and sources in a private chat.
                 </p>
               </div>
             </li>
@@ -207,12 +205,12 @@ export default function HowItWorks() {
 
                   <div className="rounded-xl border border-outline/20 p-5">
                     <div className="flex items-center gap-2 mb-2">
-                      <Mic className="w-4 h-4 text-primary" aria-hidden="true" />
-                      <h4 className="text-sm font-bold text-on-surface">As a voice conversation</h4>
+                      <MessagesSquare className="w-4 h-4 text-primary" aria-hidden="true" />
+                      <h4 className="text-sm font-bold text-on-surface">In your private Playground</h4>
                     </div>
                     <p className="text-sm text-on-surface-variant leading-relaxed">
-                      Talk to it out loud and it answers out loud — useful for testing how it sounds
-                      before you put it in front of customers.
+                      Ask questions about your projects or test how the assistant handles a customer
+                      question before publishing it.
                     </p>
                   </div>
                 </div>

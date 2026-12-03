@@ -1,27 +1,4 @@
-/**
- * Per-page <title>, description and canonical URL.
- *
- * WHY THIS EXISTS. Vite serves one index.html for every route, so without this
- * every page inherits the homepage's title and — far worse — the homepage's
- * <link rel="canonical">. A canonical pointing at a different URL is not a
- * hint. It tells Google "this page is a duplicate, index that one instead",
- * which quietly keeps /pricing and /help out of results no matter what
- * sitemap.xml claims. index.html therefore ships NO canonical and NO og:url;
- * this module supplies the canonical per route.
- *
- * WHAT THIS DOES NOT FIX. Social scrapers (Facebook, X, LinkedIn, WhatsApp)
- * do not run JavaScript — they only ever see index.html's static tags. So a
- * shared subpage still previews with the site-wide title and card. Giving each
- * page its own preview needs prerendering or server-side rendering, not this.
- * Google does render JavaScript, which is why the search side works here.
- *
- * STRUCTURED DATA. Routes may also carry schema.org JSON-LD. It lives here
- * rather than in index.html because the values come from lib/plans.ts — the
- * single source of truth for prices — and a hardcoded price in the markup
- * would drift the first time a plan changed, publishing a number we no longer
- * charge. The site-wide Organization node is the exception and IS static in
- * index.html: it contains no figures, so it cannot go stale.
- */
+/** Route metadata shared by the production HTML build and client navigation. */
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { PLANS } from './lib/plans';
@@ -80,11 +57,11 @@ function softwareApplicationLd(): object[] {
       featureList: [
         'Transcribe audio and video files',
         'Transcribe from a URL',
-        'Live real-time transcription in 100+ languages',
+        'Live meeting transcription',
         'AI summaries, action items and key concepts',
-        'Speaker identification',
-        'Translation with text-to-speech',
-        'Voice and chat AI assistant',
+        'AI-assisted speaker labelling',
+        'Speech translation with English audio playback',
+        'Chat assistant for project documents, websites and Facebook Messenger',
         'REST API with webhooks',
       ],
       offers: {
@@ -139,17 +116,17 @@ const USE_CASE_META: Record<string, PageMeta> = Object.fromEntries(
 
 export const PAGE_META: Record<string, PageMeta> = {
   '/': {
-    title: 'SoundInked — AI Transcription & Voice Tools',
+    title: 'Audio and Video Transcription with AI Summaries | SoundInked',
     description:
-      'SoundInked turns audio into accurate, searchable text — upload files or transcribe live, translate with natural text-to-speech, and work with AI voice tools.',
+      'Transcribe audio files, video recordings, and YouTube links into searchable text. Capture meetings live and turn transcripts into summaries and action items.',
     jsonLd: softwareApplicationLd,
   },
 
   ...USE_CASE_META,
   '/pricing': {
-    title: 'Pricing — SoundInked',
+    title: 'Transcription and Chat Assistant Pricing | SoundInked',
     description:
-      'Plans and credit packs for transcription, translation and AI voice tools. Start free and upgrade when you need more.',
+      'Compare free file transcription with paid plans for live transcription, AI summaries, translation, and chat. See credit allowances and add-on prices.',
   },
   '/help': {
     title: 'Help and setup guides — SoundInked',
@@ -216,7 +193,8 @@ export const PAGE_META: Record<string, PageMeta> = {
   },
 };
 
-const FALLBACK: PageMeta = {
+export const FALLBACK: PageMeta = {
+  noindex: true,
   title: 'SoundInked',
   description: PAGE_META['/'].description,
 };
@@ -227,11 +205,11 @@ function normalise(pathname: string): string {
   return trimmed === '' ? '/' : trimmed;
 }
 
-function setMeta(name: string, content: string): void {
-  let tag = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+function setMeta(name: string, content: string, attribute: 'name' | 'property' = 'name'): void {
+  let tag = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${name}"]`);
   if (!tag) {
     tag = document.createElement('meta');
-    tag.setAttribute('name', name);
+    tag.setAttribute(attribute, name);
     document.head.appendChild(tag);
   }
   tag.setAttribute('content', content);
@@ -284,7 +262,13 @@ export function usePageMeta(): void {
 
     document.title = meta.title;
     setMeta('description', meta.description);
-    setCanonical(`${SITE_ORIGIN}${meta.canonical ?? path}`);
+    const canonicalUrl = `${SITE_ORIGIN}${meta.canonical ?? path}`;
+    setCanonical(canonicalUrl);
+    setMeta('og:url', canonicalUrl, 'property');
+    setMeta('og:title', meta.title, 'property');
+    setMeta('og:description', meta.description, 'property');
+    setMeta('twitter:title', meta.title);
+    setMeta('twitter:description', meta.description);
     setJsonLd(meta.jsonLd?.() ?? []);
 
     // Removed rather than set to 'index' — an explicit index tag is noise, and

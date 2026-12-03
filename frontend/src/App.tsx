@@ -2,7 +2,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Outlet, useLocation } fr
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { NotificationProvider } from './contexts/NotificationContext';
-import { Navbar, Footer, AdminRoute, AppLayout } from './components';
+import { AdminRoute, AppLayout } from './components';
 import { usePageMeta } from './seo';
 import { ActivityTracker } from './components/common/ActivityTracker';
 import Home from './pages/Home';
@@ -23,14 +23,7 @@ import TtsTranslator from './pages/TtsTranslator';
 import ChatAssistant from './pages/ChatAssistant';
 import Pricing from './pages/Pricing';
 import PaymentSuccess from './pages/PaymentSuccess';
-import Privacy from './pages/Privacy';
-import Terms from './pages/Terms';
-import Cookies from './pages/Cookies';
-import Help from './pages/Help';
-import HowItWorks from './pages/HowItWorks';
-import Contact from './pages/Contact';
-import UseCase from './pages/UseCase';
-import RecordingConsent from './pages/RecordingConsent';
+import { publicInfoRoutes, PublicLayout as Layout } from './publicRoutes';
 import Assistant from './pages/Assistant';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
@@ -62,16 +55,6 @@ const PublicRoute = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
-const Layout = ({ children }: { children: React.ReactNode }) => (
-  <div className="min-h-screen flex flex-col bg-background text-on-surface overflow-x-hidden w-full">
-    <Navbar />
-    <main className="flex-1 pt-16 flex flex-col">
-      {children}
-    </main>
-    <Footer />
-  </div>
-);
-
 const PricingRoute = () => {
   const { user, loading } = useAuth();
   if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
@@ -96,9 +79,7 @@ const ActivityTrackerWrapper = ({ children }: { children: React.ReactNode }) => 
   );
 };
 
-// Renders nothing; keeps <title>, description and canonical in step with the
-// route. Every route serves the same index.html, so without it each page would
-// claim the homepage as its canonical and drop out of search results.
+// Keep the initial HTML metadata in sync after client-side navigation.
 const PageMeta = () => {
   usePageMeta();
   return null;
@@ -138,22 +119,7 @@ const router = createBrowserRouter([
       { path: 'forgot-password', element: <PublicRoute><Layout><ForgotPassword /></Layout></PublicRoute> },
       { path: 'reset-password', element: <Layout><ResetPassword /></Layout> },
       { path: 'pricing', element: <PricingRoute /> },
-      { path: 'privacy', element: <Layout><Privacy /></Layout> },
-      { path: 'terms', element: <Layout><Terms /></Layout> },
-      { path: 'legal/privacy', element: <Layout><Privacy /></Layout> },
-      { path: 'legal/terms', element: <Layout><Terms /></Layout> },
-      { path: 'cookies', element: <Layout><Cookies /></Layout> },
-      // Public help centre — readable before signup (it explains what each plan
-      // unlocks), and reachable from the footer + in-app links.
-      { path: 'help', element: <Layout><Help /></Layout> },
-      { path: 'how-it-works', element: <Layout><HowItWorks /></Layout> },
-      { path: 'contact', element: <Layout><Contact /></Layout> },
-      // Audience landing pages. Plain Layout, not PublicRoute: these are the
-      // pages strangers arrive on from search, and a signed-in user following a
-      // link to one should read it rather than be bounced to /transcripts.
-      // Unknown slugs redirect home from inside the component — see UseCase.tsx.
-      { path: 'for/:slug', element: <Layout><UseCase /></Layout> },
-      { path: 'legal/recording-consent', element: <Layout><RecordingConsent /></Layout> },
+      ...publicInfoRoutes,
       {
         path: 'transcripts',
         element: <ProtectedRoute><AppLayout><Transcripts /></AppLayout></ProtectedRoute>,

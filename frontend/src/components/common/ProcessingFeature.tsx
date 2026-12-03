@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Activity, UploadCloud, Server, Cpu, Check, Lock, Sparkles } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { FREE_TIER } from '../../lib/plans';
 
@@ -17,7 +17,6 @@ const steps = ['UPLOADED', 'ANALYZING', 'FINALIZING', 'SAVING', 'DONE'];
 
 export default function ProcessingFeature() {
   const [currentIndex, setCurrentIndex] = useState(0);
-  const navigate = useNavigate();
   const { user } = useAuth();
 
   useEffect(() => {
@@ -46,7 +45,7 @@ export default function ProcessingFeature() {
             subheading, leaving the site's most important page with no top-level
             heading for search engines or screen readers to anchor on. */}
         <h1 className="text-4xl sm:text-5xl font-extrabold text-on-surface tracking-tight mb-6 leading-tight font-display">
-          Turn audio into <span className="text-primary">decisions.</span><br />Instantly.
+          Transcribe audio and video <span className="text-primary">into text.</span>
         </h1>
         
         {/* Named the second half on 2026-08-18. The old copy sold transcription
@@ -54,24 +53,24 @@ export default function ProcessingFeature() {
             booking — was invisible to anyone who never scrolled, which is most
             people. Half the product was a secret. */}
         <p className="text-lg text-on-surface-variant leading-relaxed mb-6 max-w-lg">
-          Turn any recording into summaries and action items in seconds — then put an AI assistant
-          on your website and Facebook Page that answers customers for you.
+          Upload a recording, paste a YouTube link, or transcribe a meeting live. Get a searchable
+          transcript, then pull out a summary and action items. You can also set up a chat assistant
+          to answer customers on your website or Facebook Page.
         </p>
 
         <div className="flex flex-wrap gap-4 items-center mb-4">
-          <button
-            onClick={() => navigate(user ? '/' : '/signup')}
+          <Link
+            to={user ? '/' : '/signup'}
             className="px-6 py-3 bg-primary text-on-primary rounded-xl font-bold shadow-glow hover:brightness-105 transition-all"
           >
             Start for free
-          </button>
-          {/* Pointed nowhere until 2026-08-18 — a styled <button> with no handler. */}
-          <button
-            onClick={() => navigate('/how-it-works')}
+          </Link>
+          <Link
+            to="/how-it-works"
             className="px-6 py-3 border-2 border-outline text-on-surface hover:border-primary hover:text-primary rounded-xl font-bold transition-colors"
           >
             See how it works
-          </button>
+          </Link>
         </div>
         
         {/* This said "5 free credits daily" — hardcoded, and wrong since the free

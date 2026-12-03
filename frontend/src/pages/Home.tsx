@@ -185,7 +185,7 @@ const mockData = {
         title: "How it works",
         isChecklist: true,
         items: [
-          "Speak in ~99 languages — English out in real time",
+          "Choose the spoken language and the language to read",
           "Each sentence translated as it's spoken",
           "Full bilingual transcript saved to your account"
         ]
@@ -606,13 +606,13 @@ export default function Home() {
               <div className="w-10 h-10 rounded-full bg-[#fef3c7] text-[#d97706] flex items-center justify-center mb-1">
                 <Languages size={18} strokeWidth={2.5} />
               </div>
-              <h4 className="text-base font-bold text-[#111827]">Speak any language</h4>
+              <h4 className="text-base font-bold text-[#111827]">Live speech translation</h4>
               <p className="text-[14px] text-[#4b5563] leading-relaxed">
-                Live Translator turns speech in ~99 languages into English as it's spoken. TTS Translator records, translates, and speaks your words back out loud.
+                Read a translation as someone speaks. With TTS Translator, you can also record a phrase and play its English translation aloud.
               </p>
               <div className="mt-auto pt-4">
                 <span className="inline-block text-[11px] font-semibold text-[#d97706] bg-[#fffbeb] px-3 py-1 rounded-full">
-                  ~99 languages
+                  Speech to text
                 </span>
               </div>
             </div>
@@ -622,7 +622,7 @@ export default function Home() {
               <div className="w-10 h-10 rounded-full bg-[#ede9fe] text-[#7c3aed] flex items-center justify-center mb-1">
                 <Bot size={18} strokeWidth={2.5} />
               </div>
-              <h4 className="text-base font-bold text-[#111827]">Your own Chat Assistant agent</h4>
+              <h4 className="text-base font-bold text-[#111827]">Chat with your documents</h4>
               <p className="text-[14px] text-[#4b5563] leading-relaxed">
                 Ask private questions using your CV, documents, projects and workflows on Starter and above. Pro adds website publishing, Messenger and business actions.
               </p>
@@ -796,23 +796,20 @@ export default function Home() {
       {/* CTA Footer */}
       <section className="w-full bg-[#5a55d1] py-20 px-6 text-center text-white">
         <h2 className="text-3xl sm:text-4xl font-extrabold font-display tracking-tight mb-4 text-white">
-          Stop re-listening. Start working.
+          Transcribe your first recording
         </h2>
         <p className="text-[15px] text-white/90 max-w-xl mx-auto leading-relaxed mb-8">
-          Turn hours of audio into decisions in minutes — not another app to babysit.
+          Your free daily allowance covers up to {FREE_TIER.dailyFileMinutes} minutes of file or link transcription.
         </p>
         <div className="flex items-center justify-center gap-1 mb-8 text-xs text-[#c7d2fe]">
-          <span>No credit card required · Results in under 60 seconds</span>
+          <span>No credit card required</span>
         </div>
-        <button
-          onClick={() => navigate(user ? '/' : '/signup')}
-          className="px-8 py-3 text-sm font-semibold text-white bg-transparent border border-white/40 rounded-lg hover:bg-white/10 transition-all mb-4"
+        <Link
+          to={user ? '/' : '/signup'}
+          className="inline-block px-8 py-3 text-sm font-semibold text-white bg-transparent border border-white/40 rounded-lg hover:bg-white/10 transition-all mb-4"
         >
           Upload your first recording — it's free &rarr;
-        </button>
-        <p className="text-xs text-[#a5b4fc]">
-          Takes 30 seconds to sign up. Cancel anytime.
-        </p>
+        </Link>
       </section>
     </div>
   );

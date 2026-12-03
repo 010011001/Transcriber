@@ -289,7 +289,8 @@ export default function Help() {
 
             <h3 className="text-base font-bold text-on-surface pt-2">Live Transcript</h3>
             <p>
-              Transcribes a conversation in real time, in 100+ languages. A session can run up to{' '}
+              Transcribes a conversation as people speak. Choose English, Spanish, French, German,
+              Italian, or Portuguese in the spoken-language picker. A session can run up to{' '}
               <span className="font-semibold text-on-surface">{LIMITS.liveMaxHours} hours</span>. Use the
               float window to pop the transcript out while you work elsewhere, and turn on the AI Assistant
               before you start if you want live suggestions. Credits are taken as the session runs, so

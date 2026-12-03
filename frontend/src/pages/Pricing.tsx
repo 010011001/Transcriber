@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotificationContext } from '../contexts/NotificationContext';
@@ -41,7 +41,8 @@ export default function Pricing() {
   const savingPct = (t: PaidTier) =>
     Math.round((1 - PLANS[t].priceAnnual / (PLANS[t].priceMonthly * 12)) * 100);
 
-  const cancelled = new URLSearchParams(window.location.search).get('cancelled');
+  const [searchParams] = useSearchParams();
+  const cancelled = searchParams.get('cancelled');
 
   // Push notification when payment was cancelled (once only)
   useEffect(() => {
@@ -167,10 +168,10 @@ export default function Pricing() {
         <header className="text-center mb-8 mt-8">
           <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
           <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
-            Choose the plan for the work you do
+            Transcription and Chat Assistant plans
           </h1>
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
-            Personal productivity, professional tools, or business chat. One shared credit balance, with clear access at every level.
+            Transcribe recordings for free. Compare paid plans for live meetings, AI summaries, translation, and chat with your documents.
           </p>
           {/* Stated up front, not buried in Terms: an EU/UK buyer sees VAT added
               at checkout, and "you advertised $30 and charged me $36" is the
@@ -247,7 +248,7 @@ export default function Pricing() {
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant"><span className="text-primary text-xs">✓</span>{privateChatDescription('starter')}</div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <span className="text-primary text-xs">✓</span> Live Transcription — real time, 100+ languages
+                <span className="text-primary text-xs">✓</span> Live Transcription from your microphone or shared audio
               </div>
               <div className="flex items-center gap-2 text-sm text-on-surface-variant">
                 <span className="text-primary text-xs">✓</span> Live Translator — real-time speech translation

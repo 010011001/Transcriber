@@ -4,17 +4,11 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SoundInked — AI Transcription & Voice Tools</title>
-    <meta name="description" content="SoundInked turns audio into accurate, searchable text — upload files or transcribe live, translate with natural text-to-speech, and work with AI voice tools." />
-    <meta property="og:title" content="SoundInked — AI Transcription & Voice Tools" />
-    <meta property="og:description" content="Turn audio into accurate, searchable text. File and live transcription, text-to-speech translation, and AI voice tools." />
+    <!-- route-head:start -->
+    <title>SoundInked</title>
+    <!-- route-head:end -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="SoundInked" />
-    <!-- No og:url here on purpose. This one file is served for every route, so
-         a hardcoded value would tell every scraper that /pricing and /help are
-         really the homepage. Omitted, each platform falls back to the URL that
-         was actually shared, which is right on every page. -->
-
     <!-- Without og:image every shared link renders as a grey placeholder box —
          on X, LinkedIn and in WhatsApp alike. The ?v= is a cache-buster: those
          platforms cache a preview per URL for days, so a new image needs a new
@@ -33,13 +27,7 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Whatever you record, SoundInked turns it into output — what a podcaster, a sales team and a researcher each get back" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="SoundInked — AI Transcription &amp; Voice Tools" />
-    <meta name="twitter:description" content="Turn audio into accurate, searchable text. Paste a link or upload a file, transcribe live, and let AI summarise it." />
     <meta name="twitter:image" content="https://soundinked.com/og-image.png?v=4" />
-    <!-- Canonical is set per route by src/seo.ts, not here. Hardcoded to the
-         homepage it told Google that /pricing, /help and every legal page were
-         duplicates of "/" — which keeps them out of results entirely, however
-         good sitemap.xml is. -->
     <!-- ANALYTICS. There is deliberately no analytics script in this file.
          Cloudflare Web Analytics (RUM) is injected at the EDGE — dashboard:
          Web Analytics -> Manage site -> Real User Measurements -> Enable.
@@ -123,12 +111,7 @@
     </style>
   </head>
   <body>
-    <!-- Boot splash + crawler fallback. React's createRoot() clears #root on
-         mount, so users only see this branded loading screen while the app
-         bundle downloads. The heading, tagline, and Pricing/Privacy/Terms links
-         stay in the DOM so crawlers and Google's no-JS OAuth brand reviewer see
-         real, non-login content (never an empty page). -->
-    <div id="root">
+    <div id="root"><!-- route-body:start -->
       <main class="si-boot">
         <img src="/favicon.svg" alt="SoundInked" />
         <div class="si-spinner" role="status" aria-label="Loading SoundInked"></div>
@@ -139,11 +122,11 @@
         </p>
         <p class="si-links">
           <a href="/pricing">Pricing</a> &middot;
-          <a href="/legal/privacy">Privacy Policy</a> &middot;
-          <a href="/legal/terms">Terms of Service</a>
+          <a href="/privacy">Privacy Policy</a> &middot;
+          <a href="/terms">Terms of Service</a>
         </p>
       </main>
-    </div>
+    <!-- route-body:end --></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
