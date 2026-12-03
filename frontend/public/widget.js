@@ -271,7 +271,6 @@
   var sendBtn = root.querySelector('.send');
   var closeBtn = root.querySelector('.x');
   var micBtn = root.querySelector('.mic');
-  var vstate = root.querySelector('.vstate');
   var pick = root.querySelector('.pick');
   var composer = root.querySelector('.row');
   var detailsBox = root.querySelector('.details');
@@ -435,35 +434,6 @@
     clearIdle();  // minimised, not abandoned
   }
 
-  /** Can this browser actually do voice, whatever the owner configured? */
-  function voicePossible() {
-    return state.voiceAvailable && !!navigator.mediaDevices && !!window.AudioWorklet;
-  }
-
-  // ── Typed contact details, during a spoken call ─────────────────────────
-  // Speech-to-text is excellent at conversation and bad at exact strings. A
-  // real booking was made against "Raymark.foliorina@gmail.com" — plausible
-  // enough that the calendar accepted it, close enough that nobody noticed,
-  // and wrong enough that the confirmation reached no one. A phone number
-  // mis-heard by one digit fails the same way, silently.
-  //
-  // So when the assistant needs contact details mid-call, ask for them in
-  // WRITING. The conversation carries on either way: this is an offer, not a
-  // gate, and ignoring it leaves the call exactly as it was.
-  function showDetailsForm(fields, note) {
-    if (detailsBox.classList.contains('show')) return;   // never stack
-    var wantEmail = fields.indexOf('email') !== -1;
-    var wantPhone = fields.indexOf('phone') !== -1;
-    detailsBox.querySelector('.d-email').style.display = wantEmail ? '' : 'none';
-    detailsBox.querySelector('.d-phone').style.display = wantPhone ? '' : 'none';
-    detailsBox.querySelector('.d-note').textContent = note || '';
-    detailsBox.classList.add('show');
-    setTimeout(function () {
-      var first = detailsBox.querySelector(wantEmail ? '.d-email' : '.d-phone');
-      if (first) first.focus();
-    }, 50);
-  }
-
   function hideDetailsForm() {
     detailsBox.classList.remove('show');
     detailsBox.querySelector('.d-email').value = '';
@@ -511,8 +481,6 @@
       host.setAttribute('data-voice', state.voiceAvailable ? 'available' : 'no');
     } catch { /* never let a debug aid break the widget */ }
   }
-
-  function chooseChannel() { applyMode(); input.focus(); }
 
   function start() {
     post('session', { public_key: PUBLIC_KEY }).then(function (data) {
@@ -590,7 +558,7 @@
 
   // Old cached clients are supported server-side; this build is text-only.
   function stopVoice() {}
-  function safely(fn) { try { fn(); } catch (_) {} }
+  function safely(fn) { try { fn(); } catch { /* Continue cleanup if a resource is already closed. */ } }
 
   // ── Events ──────────────────────────────────────────────────────────────
 
