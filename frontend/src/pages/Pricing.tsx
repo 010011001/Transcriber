@@ -167,7 +167,7 @@ export default function Pricing() {
       <main className="flex-1 py-12 px-6 flex flex-col items-center">
         <header className="text-center mb-8 mt-8">
           <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-4">Pricing</p>
-          <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
+          <h1 id="compare-plans" tabIndex={-1} className="scroll-mt-24 text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight mb-4 font-display">
             Transcription and Chat Assistant plans
           </h1>
           <p className="text-lg text-on-surface-variant max-w-xl mx-auto">
@@ -403,15 +403,14 @@ export default function Pricing() {
                       Buy
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => navigate('/pricing')}
+                    <a
+                      href="#compare-plans"
                       title="Subscribe to a plan to buy add-on packs"
                       className="mt-3 w-full py-1.5 border border-outline text-on-surface-variant/70 rounded-lg text-sm font-semibold hover:border-primary hover:text-primary transition-all inline-flex items-center justify-center gap-1"
                     >
                       <Lock size={12} />
-                      Subscribe
-                    </button>
+                      Compare plans
+                    </a>
                   )}
                 </div>
               ));

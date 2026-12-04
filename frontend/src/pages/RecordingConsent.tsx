@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Info } from 'lucide-react';
 
@@ -70,9 +69,6 @@ const JURISDICTIONS: Jurisdiction[] = [
 ];
 
 export default function RecordingConsent() {
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, []);
 
   return (
     <div className="w-full pt-8 pb-16 px-6">

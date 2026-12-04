@@ -1,3 +1,4 @@
+import { signinDestination } from '../lib/signinDestination';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { SaaSCard, LogoIcon } from '../components';
@@ -29,7 +30,7 @@ export default function Onboarding() {
 
         <OnboardingForm
           provider={provider}
-          onComplete={() => navigate('/transcripts', { replace: true })}
+          onComplete={() => navigate(signinDestination(), { replace: true })}
         />
       </SaaSCard>
     </div>

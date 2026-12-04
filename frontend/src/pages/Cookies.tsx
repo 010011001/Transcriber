@@ -1,10 +1,6 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 
 export default function Cookies() {
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, []);
 
   return (
     <div className="w-full pt-8 pb-16 px-6">

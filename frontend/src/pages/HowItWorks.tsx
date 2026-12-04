@@ -1,5 +1,4 @@
-import { useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Upload, Link2, Radio, Sparkles, Languages, Globe, MessagesSquare, CalendarCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { PLANS, FREE_TIER, RATES, UPLOAD } from '../lib/plans';
@@ -51,24 +50,6 @@ const CREDIT_ROWS: { label: string; cost: string; note: string }[] = [
 
 export default function HowItWorks() {
   const { user } = useAuth();
-  const { hash } = useLocation();
-
-  // React Router does not act on the fragment itself, and the scroll-to-top
-  // below would beat the browser to it anyway. Footer links point at
-  // #recordings and #assistant, so without this they land at the top of the
-  // page and read as broken links rather than deep links.
-  useEffect(() => {
-    if (!hash) { window.scrollTo(0, 0); return; }
-    const el = document.getElementById(hash.slice(1));
-    if (!el) { window.scrollTo(0, 0); return; }
-    // Layout puts a fixed 4rem navbar over the top of the document.
-    const NAVBAR_OFFSET = 80;
-    window.scrollTo({
-      top: el.getBoundingClientRect().top + window.scrollY - NAVBAR_OFFSET,
-      behavior: 'smooth',
-    });
-  }, [hash]);
-
   const cta = user ? '/transcripts' : '/signup';
   const ctaLabel = user ? 'Go to your transcripts' : 'Start for free';
 

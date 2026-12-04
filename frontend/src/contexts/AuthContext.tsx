@@ -1,3 +1,4 @@
+import { signinDestination } from '../lib/signinDestination';
 import { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -147,7 +148,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           completed = me.data?.profile_completed !== false;
         } catch {}
         await checkAuth();
-        navigate(completed ? '/transcripts' : '/signup/onboarding', { replace: true });
+        navigate(completed ? signinDestination() : '/signup/onboarding', { replace: true });
       }
     })();
   }, [navigate]);

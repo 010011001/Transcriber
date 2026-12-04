@@ -63,16 +63,16 @@ export default function ResetPassword() {
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               {[
-                { label: 'New Password', val: password, set: setPassword, show: showPassword, toggle: () => setShowPassword(p => !p) },
-                { label: 'Confirm Password', val: confirmPassword, set: setConfirmPassword, show: showConfirm, toggle: () => setShowConfirm(p => !p) },
-              ].map(({ label, val, set, show, toggle }) => (
+                { id: 'new-password', label: 'New Password', val: password, set: setPassword, show: showPassword, toggle: () => setShowPassword(p => !p) },
+                { id: 'confirm-password', label: 'Confirm Password', val: confirmPassword, set: setConfirmPassword, show: showConfirm, toggle: () => setShowConfirm(p => !p) },
+              ].map(({ id, label, val, set, show, toggle }) => (
                 <div key={label}>
-                  <label className="block text-sm font-semibold text-on-surface mb-2">{label}</label>
+                  <label htmlFor={id} className="block text-sm font-semibold text-on-surface mb-2">{label}</label>
                   <div className="relative">
-                    <input type={show ? 'text' : 'password'} value={val} onChange={e => set(e.target.value)} autoComplete="new-password"
+                    <input id={id} type={show ? 'text' : 'password'} value={val} onChange={e => set(e.target.value)} autoComplete="new-password"
                       className="w-full px-4 py-3 pr-12 bg-surface-container-low border border-surface-container-high rounded-lg text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all"
                       placeholder="••••••••" required />
-                    <button type="button" onClick={toggle} tabIndex={-1}
+                    <button type="button" onClick={toggle} aria-label={`${show ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
                       className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-on-surface-variant hover:text-on-surface transition-colors">
                       {show ? <EyeOff size={18} /> : <Eye size={18} />}
                     </button>

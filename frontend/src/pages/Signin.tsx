@@ -1,3 +1,4 @@
+import { signinDestination } from '../lib/signinDestination';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronLeft, Eye, EyeOff } from 'lucide-react';
@@ -59,7 +60,7 @@ export default function Signin() {
       const result = await login(email, password);
       // Incomplete signups resume at onboarding; everyone else lands in the app.
       const completed = result?.user?.profile_completed;
-      navigate(completed === false ? '/signup/onboarding' : '/transcripts', { replace: true });
+      navigate(completed === false ? '/signup/onboarding' : signinDestination(), { replace: true });
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Invalid email or password.'));
     } finally {

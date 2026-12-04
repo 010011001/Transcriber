@@ -1,8 +1,8 @@
-import { useEffect } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import NotFound from './NotFound';
+import { Link, useParams } from 'react-router-dom';
 import { Check, ArrowRight } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { USE_CASE_BY_SLUG, USE_CASES } from '../data/useCases';
+import { USE_CASES } from '../data/useCases';
 
 /**
  * One component behind every /for/* page.
@@ -11,20 +11,14 @@ import { USE_CASE_BY_SLUG, USE_CASES } from '../data/useCases';
  * JSON-LD — schema that describes Q&A a visitor cannot see is a structured-data
  * violation, so both have to read one source.
  *
- * An unknown slug redirects home rather than rendering an empty shell: a soft
- * 404 that returns 200 with no content is the kind of page Google indexes and
- * then holds against the whole domain.
  */
 export default function UseCase() {
   const { slug } = useParams<{ slug: string }>();
   const { user } = useAuth();
-  const useCase = slug ? USE_CASE_BY_SLUG[slug] : undefined;
+  const useCase = USE_CASES.find(item => item.slug === slug);
 
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [slug]);
 
-  if (!useCase) return <Navigate to="/" replace />;
+  if (!useCase) return <NotFound />;
 
   const others = USE_CASES.filter((u) => u.slug !== useCase.slug);
 

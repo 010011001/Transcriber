@@ -45,6 +45,11 @@ export function publicPagesPlugin(): Plugin {
         const body = /<!-- route-body:start -->[\s\S]*?<!-- route-body:end -->/
         if (!head.test(template) || !body.test(template)) throw new Error('Missing route template markers')
         this.emitFile({ type: 'asset', fileName: 'app-shell.html', source: template.replace(head, () => routeHead(FALLBACK)) })
+        this.emitFile({
+          type: 'asset', fileName: '404.html',
+          source: template.replace(head, () => routeHead({ ...FALLBACK, title: 'Page not found — SoundInked' }))
+            .replace(body, () => renderPublicBody('/404')),
+        })
         for (const [path, meta] of Object.entries<PageMeta>(PAGE_META)) {
           const url = SITE_ORIGIN + (meta.canonical ?? path)
           let html = template.replace(head, () => routeHead(meta, url))

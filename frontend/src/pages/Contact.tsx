@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail, LifeBuoy, Bug, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -19,7 +18,6 @@ const SUPPORT_EMAIL = 'support@soundinked.com';
  */
 export default function Contact() {
   const { user } = useAuth();
-  useEffect(() => { window.scrollTo(0, 0); }, []);
 
   return (
     <div className="w-full pt-8 pb-16 px-6">

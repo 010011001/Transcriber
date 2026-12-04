@@ -1,4 +1,7 @@
-import { createBrowserRouter, RouterProvider, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { rememberDestination, signinDestination, clearDestination } from './lib/signinDestination';
+import NotFound from './pages/NotFound';
+import { createBrowserRouter, RouterProvider, Navigate, Outlet, useLocation, useNavigate, ScrollRestoration, useNavigationType } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { NotificationProvider } from './contexts/NotificationContext';
@@ -39,25 +42,51 @@ import Disputes from './pages/admin/Disputes';
 import Infrastructure from './pages/admin/Infrastructure';
 import Settings from './pages/admin/Settings';
 
+function SigninRedirect() {
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    rememberDestination(pathname + search + hash);
+    navigate('/signin', { replace: true });
+  }, [pathname, search, hash, navigate]);
+  return null;
+}
+
+function RouteFocus() {
+  const { pathname, hash } = useLocation();
+  const navigation = useNavigationType();
+  const previous = useRef(pathname);
+  useEffect(() => {
+    const changed = previous.current !== pathname;
+    previous.current = pathname;
+    if (!changed || hash || navigation === 'POP') return;
+    const heading = document.querySelector<HTMLElement>('main h1');
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  }, [pathname, hash, navigation]);
+  return null;
+}
+
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
+  useEffect(() => { if (user && user.profile_completed !== false) clearDestination(); }, [user]);
   if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
-  if (!user) return <Navigate to="/" replace />;
+  if (!user) return <SigninRedirect />;
   // Auth redesign: every authenticated route funnels incomplete signups to
   // /signup/onboarding (URL-bar entry included — see RequireOnboarding).
   return <RequireOnboarding>{children}</RequireOnboarding>;
 };
 
 const PublicRoute = ({ children }: { children: React.ReactNode }) => {
-  const { user, loading } = useAuth();
-  if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
-  if (user) return <Navigate to="/transcripts" replace />;
+  const { user } = useAuth();
+  if (user) return <Navigate to={user.profile_completed === false ? "/signup/onboarding" : signinDestination()} replace />;
   return <>{children}</>;
 };
 
 const PricingRoute = () => {
-  const { user, loading } = useAuth();
-  if (loading) return <div className="h-screen flex items-center justify-center font-semibold text-on-surface-variant">Loading...</div>;
+  const { user } = useAuth();
   if (user) return <RequireOnboarding><AppLayout><Pricing /></AppLayout></RequireOnboarding>;
   return <Layout><Pricing /></Layout>;
 };
@@ -92,6 +121,8 @@ const Providers = ({ children }: { children: React.ReactNode }) => (
         <PwaProvider>
           <ActivityTrackerWrapper>
             <PageMeta />
+            <ScrollRestoration />
+            <RouteFocus />
             {children}
           </ActivityTrackerWrapper>
         </PwaProvider>
@@ -198,7 +229,7 @@ const router = createBrowserRouter([
           },
         ],
       },
-      { path: '*', element: <Navigate to="/" replace /> },
+      { path: '*', element: <Layout><NotFound /></Layout> },
     ],
   },
 ]);

@@ -1,3 +1,4 @@
+import { signinDestination } from '../lib/signinDestination';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -75,7 +76,7 @@ export default function AuthCallback() {
         }
         await checkAuth();
         const completed = response.data?.user?.profile_completed;
-        navigate(completed === false ? '/signup/onboarding' : '/transcripts', { replace: true });
+        navigate(completed === false ? '/signup/onboarding' : signinDestination(), { replace: true });
       } catch (e: any) {
         setErrorMsg(
           e?.response?.data?.detail ||

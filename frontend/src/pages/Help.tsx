@@ -1,5 +1,4 @@
-import { useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { PLANS, FREE_TIER, TRIAL, ADDONS, RATES, LIMITS } from '../lib/plans';
 import HelpVideoGuides from '../components/HelpVideoGuides';
 
@@ -53,24 +52,6 @@ const yes = <span className="text-green font-semibold">Yes</span>;
 const no = <span className="text-on-surface-variant">—</span>;
 
 export default function Help() {
-  const { hash, search } = useLocation();
-
-  // Deep links land here from in-app entry points (credits widget -> #credits,
-  // lock screens -> #plans). React Router does NOT scroll to a hash on its own,
-  // and scrolling to top unconditionally would swallow those links — so honour
-  // the hash when there is one, and only reset to top when there isn't.
-  useEffect(() => {
-    const id = hash.replace('#', '');
-    if (id) {
-      const el = document.getElementById(id);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        return;
-      }
-    }
-    window.scrollTo(0, 0);
-  }, [hash, search]);
-
   const tiers = [PLANS.starter, PLANS.creator, PLANS.pro];
 
   return (

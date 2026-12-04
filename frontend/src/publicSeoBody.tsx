@@ -1,3 +1,4 @@
+import NotFound from './pages/NotFound';
 // Build entry. Only the signed-out view of published pages is rendered here.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter, useRoutes } from 'react-router-dom';
@@ -8,6 +9,7 @@ import { PublicLayout, publicInfoRoutes } from './publicRoutes';
 import { PAGE_META } from './seo';
 
 const publicRoutes = [
+  { path: '/404', element: <PublicLayout><NotFound /></PublicLayout> },
   { path: '/', element: <PublicLayout><Home /></PublicLayout> },
   { path: '/pricing', element: <PublicLayout><Pricing /></PublicLayout> },
   ...publicInfoRoutes,
